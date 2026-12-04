@@ -1,0 +1,33 @@
+# Secrets (app-CLAUDE §1, §2)
+.env
+.env.*
+*.pem
+*.key
+
+# Customer photos and any image (app-CLAUDE §1). Exceptions hold generated images only.
+*.jpg
+*.jpeg
+*.png
+*.heic
+*.heif
+*.webp
+!web/public/**/*.png
+!tests/fixtures/synthetic/**
+
+# Customer data folders (never in this repo)
+images/
+refs/
+output/
+data/
+
+# Build / tooling
+node_modules/
+dist/
+venv/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+coverage/
+*.log
+.DS_Store
