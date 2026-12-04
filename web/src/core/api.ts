@@ -21,6 +21,8 @@ export interface Api {
   getMap(k: string, source: MapSource, edited: boolean): Promise<unknown>;
   saveMap(k: string, base: MapSource, map: MapSpec): Promise<void>;
   log(k: string, base: MapSource, events: object[]): Promise<void>;
+  /** Earlier saved versions of the edited map, oldest first (undo after a reload). */
+  history(k: string, base: MapSource): Promise<unknown[]>;
   snap(k: string, map: MapSpec, names: string[], searchPx: number): Promise<SnapResult>;
 }
 
@@ -47,6 +49,7 @@ export function createApi(http: HttpFn, root = '/api/v1'): Api {
     getMap: (k, s, edited) => call(`/kitchens/${encodeURIComponent(k)}/maps/${edited ? 'edit-' : ''}${s}`),
     saveMap: async (k, base, map) => { await call(`/kitchens/${encodeURIComponent(k)}/maps/edit-${base}`, json('PUT', { map })); },
     log: async (k, base, events) => { await call(`/kitchens/${encodeURIComponent(k)}/log`, json('POST', { base, events })); },
+    history: async (k, base) => (await call<{ versions: unknown[] }>(`/kitchens/${encodeURIComponent(k)}/history/${base}`)).versions,
     snap: (k, map, names, searchPx) => call('/snap', json('POST', { kitchen: k, map, names, search_px: searchPx })),
   };
 }

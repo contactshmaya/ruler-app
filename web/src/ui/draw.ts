@@ -18,7 +18,9 @@ export interface DrawInput {
   image: CanvasImageSource | null;
   view: View;
   selectedFront: string | null;
-  highlight: Set<string>;     // lines of the current drag / selection
+  highlight: Set<string>;     // lines of the current drag / selection (they move together)
+  active: string | null;      // the one line pressed or selected: drawn apart from its group, with its name
+  grab: { name: string; at: Pt; mode: 'shift' | 'tilt-start' | 'tilt-end' } | null;   // image px of the finger
   preview: boolean;
   previewColor: string;
   showLabels: boolean;
@@ -84,6 +86,40 @@ export function draw(ctx: CanvasRenderingContext2D, w: number, h: number, dpr: n
     ctx.stroke();
   }
   ctx.setLineDash([]);
+
+  // the active line on top: thick cyan with a dark edge, so it stands out from its group and from the photo
+  const act = d.active ? lineExtent(map, d.active, qs) : null;
+  if (act && d.active) {
+    const a = toScreen(v, act[0]);
+    const b = toScreen(v, act[1]);
+    for (const [w, c] of [[7, 'rgba(0,0,0,0.75)'], [4, '#22d3ee']] as const) {
+      ctx.lineWidth = w;
+      ctx.strokeStyle = c;
+      ctx.beginPath();
+      ctx.moveTo(a[0], a[1]);
+      ctx.lineTo(b[0], b[1]);
+      ctx.stroke();
+    }
+    // name tag + what a drag does here: ↔ moves the line, ↻ tilts it around its far end
+    const at = d.grab ? toScreen(v, d.grab.at) : [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] as Pt;
+    if (d.grab) {
+      ctx.fillStyle = '#22d3ee';
+      ctx.beginPath();
+      ctx.arc(at[0], at[1], 6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const tag = d.active + (d.grab ? (d.grab.mode === 'shift' ? '  ↔' : '  ↻') : '');
+    ctx.font = 'bold 14px system-ui, sans-serif';
+    ctx.textAlign = 'start';
+    ctx.textBaseline = 'middle';
+    const tw = ctx.measureText(tag).width + 10;
+    const tx = Math.min(at[0] + 12, w - tw - 4);
+    const ty = Math.max(at[1] - 22, 12);
+    ctx.fillStyle = 'rgba(0,0,0,0.8)';
+    ctx.fillRect(tx, ty - 11, tw, 22);
+    ctx.fillStyle = '#22d3ee';
+    ctx.fillText(tag, tx + 5, ty);
+  }
 
   // selected front outline + corners
   if (d.selectedFront && qs.get(d.selectedFront)) {

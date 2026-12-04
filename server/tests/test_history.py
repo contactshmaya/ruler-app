@@ -1,0 +1,61 @@
+"""Saved-version history (undo after a reload) and the error log. Temp folders only, no customer data."""
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+import app  # noqa: E402
+
+
+class TestHistory(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        (root / "ruler" / "bench_d42").mkdir(parents=True)
+        (root / "ruler" / "bench_d42" / "k1.json").write_text("{}", encoding="utf-8")
+        self.old = (app.RULER_DIR, app.DATA_DIR)
+        app.RULER_DIR, app.DATA_DIR = root / "ruler", root / "data"
+
+    def tearDown(self):
+        app.RULER_DIR, app.DATA_DIR = self.old
+        self.tmp.cleanup()
+
+    def save(self, n):
+        app.save_map("k1", "agent", app.SaveBody(map={"lines": {}, "fronts": [], "n": n}))
+
+    def test_versions_kept_in_order_without_repeats(self):
+        for n in (1, 2, 2, 3):
+            self.save(n)
+        v = app.get_history("k1", "agent")["versions"]
+        self.assertEqual([x["n"] for x in v], [1, 2, 3])
+        self.assertEqual(json.loads(app._edit_paths("k1", "agent")[0].read_text(encoding="utf-8"))["n"], 3)
+
+    def test_limit(self):
+        for n in range(10):
+            self.save(n)
+        self.assertEqual([x["n"] for x in app.get_history("k1", "agent", limit=3)["versions"]], [7, 8, 9])
+
+    def test_no_history_yet(self):
+        self.assertEqual(app.get_history("k1", "best")["versions"], [])
+
+    def test_error_log_written(self):
+        try:
+            raise RuntimeError("boom")
+        except RuntimeError as e:
+            app.log_error("test", e)
+        text = (app.DATA_DIR / "server-errors.log").read_text(encoding="utf-8")
+        self.assertIn("RuntimeError: boom", text)
+
+    def test_snap_failure_is_reported_not_crashing(self):
+        body = app.SnapBody(kitchen="k1", map={"lines": {}, "fronts": []}, names=["X"], search_px=10)
+        with self.assertRaises(app.HTTPException) as cm:
+            app.snap(body)          # no photo for k1 -> PHOTO_MISSING (404), server stays up
+        self.assertIn(cm.exception.status_code, (404, 422))
+
+
+if __name__ == "__main__":
+    unittest.main()

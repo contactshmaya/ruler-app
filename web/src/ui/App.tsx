@@ -53,6 +53,19 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  // server not answering: keep trying every 3 s, so waiting edits are sent as soon as it is back
+  useEffect(() => {
+    if (s.saveState !== 'error') return;
+    const id = setInterval(() => store.getState().retrySave(), 3000);
+    return () => clearInterval(id);
+  }, [s.saveState]);
+  useEffect(() => {
+    // @NATIVE_MIGRATION navigation: window beforeunload (warn before closing with unsent edits); native: app-state listener
+    const onLeave = (e: BeforeUnloadEvent) => { if (store.getState().unsaved > 0) e.preventDefault(); };
+    window.addEventListener('beforeunload', onLeave);
+    return () => window.removeEventListener('beforeunload', onLeave);
+  }, []);
+
   const info = s.kitchens.find((k) => k.id === s.kitchen);
   const front = s.map?.fronts.find((f) => f.id === s.selectedFront) ?? null;
   const photoUrl = useMemo(() => (s.kitchen ? api.photoUrl(s.kitchen) : null), [s.kitchen]);
@@ -122,6 +135,7 @@ export default function App() {
             <Btn disabled={!s.future.length} onClick={s.redo} label={t('tool.redo')}><Redo2 size={18} /></Btn>
             <Btn disabled={!s.map} onClick={() => setFit((x) => x + 1)} label={t('tool.fit')}><Maximize size={18} /></Btn>
           </section>
+          {s.map && <p className="text-xs text-slate-400">{t('undoSteps', { n: s.past.length })}</p>}
           {s.tool !== 'select' && <p className="text-xs text-amber-300">{t(`hint.${s.tool}`)}</p>}
 
           <section className="flex flex-col gap-1.5">

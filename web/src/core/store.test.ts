@@ -24,6 +24,7 @@ function fakeApi() {
     getMap: async () => structuredClone(MAP),
     saveMap: async (_k, _b, m) => { saved.push(m); },
     log: async (_k, _b, ev) => { logged.push(...ev); },
+    history: async () => [],
     // the "photo" says the top edge is at y = 98
     snap: async (_k, _m, names) => ({
       ms: 1, engine: 'T7',
@@ -67,5 +68,51 @@ describe('editor store', () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(logged.map((e) => (e as { op: string }).op)).toEqual(['open', 'split', 'type', 'join', 'delete']);
     expect(s.getState().map!.fronts.map((f) => f.id)).toEqual(['U2']);
+  });
+
+  it('server down: edits are kept, nothing is lost, and they are sent when it is back', async () => {
+    const { api, saved, logged } = fakeApi();
+    let down = false;
+    const realSave = api.saveMap;
+    api.saveMap = async (...a) => { if (down) throw new Error('down'); return realSave(...a); };
+    const s = createEditorStore(api, () => 0);
+    await s.getState().loadKitchens();
+    await s.getState().open('k1', 'agent');
+    down = true;
+    s.getState().selectFront('U1');
+    s.getState().setKind('drawer');
+    s.getState().setKind('panel');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(s.getState().saveState).toBe('error');
+    expect(s.getState().unsaved).toBe(2);
+    down = false;
+    s.getState().retrySave();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(s.getState().saveState).toBe('saved');
+    expect(s.getState().unsaved).toBe(0);
+    expect(s.getState().message?.code).toBe('info.saveRecovered');
+    expect(saved.map((m) => m.fronts.find((f) => f.id === 'U1')!.kind)).toEqual(['drawer', 'panel']);   // every version, in order
+    expect(logged.map((e) => (e as { op: string }).op)).toEqual(['open', 'type', 'type']);       // every event, once
+  });
+
+  it('undo goes back many steps, and past a reload (saved versions come back from the server)', async () => {
+    const { api } = fakeApi();
+    const versions: MapSpec[] = [];
+    for (let i = 0; i < 260; i++) {
+      const m = structuredClone(MAP);
+      m.lines.T = [[0, 100 + i], [600, 100 + i]];
+      versions.push(m);
+    }
+    api.kitchens = async () => [{ id: 'k1', maps: ['agent'], edits: ['agent'] }];
+    api.getMap = async () => structuredClone(versions[versions.length - 1]!);
+    api.history = async () => structuredClone(versions);
+    const s = createEditorStore(api, () => 0);
+    await s.getState().loadKitchens();
+    await s.getState().open('k1', 'agent');
+    expect(s.getState().fromEdit).toBe(true);
+    expect(s.getState().past.length).toBe(259);               // the newest version is the map itself
+    for (let i = 0; i < 259; i++) s.getState().undo();
+    expect(s.getState().map!.lines.T).toEqual([[0, 100], [600, 100]]);
+    expect(s.getState().past.length).toBe(0);
   });
 });

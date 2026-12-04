@@ -11,6 +11,7 @@ import { parseMap, type Line, type MapSpec, type Pt } from './schema';
 
 export type Tool = 'select' | 'add' | 'join';
 export const SNAP_PX_DEFAULT = 10;
+export const UNDO_LIMIT = 500;   // undo steps kept (also loaded back from the server after a reload)
 
 export interface LastMove { lines: Record<string, number>; snapped: boolean; snapAction?: string | null }
 
@@ -35,6 +36,7 @@ export interface EditorState {
   lastMove: LastMove | null;
   edits: number;
   saveState: 'saved' | 'saving' | 'error';
+  unsaved: number;                   // edits waiting for the server (retried automatically)
 }
 
 export interface EditorActions {
@@ -54,6 +56,7 @@ export interface EditorActions {
   setKind(k: Exclude<FrontKind, 'other'>): void;
   undo(): void;
   redo(): void;
+  retrySave(): void;
 }
 
 export type EditorStore = ReturnType<typeof createEditorStore>;
@@ -61,21 +64,38 @@ export type EditorStore = ReturnType<typeof createEditorStore>;
 export function createEditorStore(api: Api, now: () => number = () => Date.now()) {
   let clock = new EditClock(now());
   let saveChain: Promise<void> = Promise.resolve();
+  const outbox: { k: string; base: MapSource; map: MapSpec | null; ev: EditEvent | null }[] = [];
 
   return createStore<EditorState & EditorActions>()((set, get) => {
-    function queueSave(map: MapSpec, ev: EditEvent | null) {
+    /** Unsent saves stay here until the server takes them (a failed save is retried, never dropped). */
+    function queueSave(map: MapSpec | null, ev: EditEvent | null) {
       const { kitchen, base } = get();
       if (!kitchen) return;
+      outbox.push({ k: kitchen, base, map, ev });
+      flush();
+    }
+
+    function flush() {
       set({ saveState: 'saving' });
       saveChain = saveChain
         .then(async () => {
-          await api.saveMap(kitchen, base, map);
-          if (ev) await api.log(kitchen, base, [ev]);
-          const kitchens = get().kitchens.map((x) =>
-            x.id === kitchen && !x.edits.includes(base) ? { ...x, edits: [...x.edits, base] } : x);
-          set({ saveState: 'saved', kitchens });
+          while (outbox.length) {
+            // oldest first, every version (each one is an undo step after a reload), then its log event
+            const x = outbox[0]!;
+            if (x.map) {
+              await api.saveMap(x.k, x.base, x.map);
+              x.map = null;                                             // saved: a retry only re-sends the log
+              const kitchens = get().kitchens.map((y) =>
+                y.id === x.k && !y.edits.includes(x.base) ? { ...y, edits: [...y.edits, x.base] } : y);
+              set({ kitchens });
+            }
+            if (x.ev) await api.log(x.k, x.base, [x.ev]);
+            outbox.shift();
+          }
+          const msg = get().message?.code;
+          set({ saveState: 'saved', unsaved: 0, ...(msg === 'error.save' ? { message: { code: 'info.saveRecovered' } } : {}) });
         })
-        .catch(() => set({ saveState: 'error', message: { code: 'error.save' } }));
+        .catch(() => set({ saveState: 'error', unsaved: outbox.length, message: { code: 'error.save', params: { n: outbox.length } } }));
     }
 
     function event(op: EditOp, extra: Partial<EditEvent>): EditEvent {
@@ -87,7 +107,7 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
     function commit(next: MapSpec, op: EditOp, extra: Partial<EditEvent> = {}, patch: Partial<EditorState> = {}) {
       const { map, past, edits } = get();
       if (!map) return;
-      set({ map: next, past: [...past, map].slice(-200), future: [], edits: edits + 1, ...patch });
+      set({ map: next, past: [...past, map].slice(-UNDO_LIMIT), future: [], edits: edits + 1, ...patch });
       queueSave(next, event(op, extra));
     }
 
@@ -116,6 +136,7 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
       lastMove: null,
       edits: 0,
       saveState: 'saved',
+      unsaved: 0,
 
       async loadKitchens() {
         try {
@@ -143,14 +164,23 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
             map = j.map;
             joined = j.removed;
           }
+          // undo after a reload: earlier saved versions of this edit (the newest one is the map itself)
+          let past: MapSpec[] = [];
+          if (edited) {
+            const vs = await api.history(k, base).catch(() => [] as unknown[]);
+            past = vs.flatMap((v) => { const r = parseMap(v); return r.ok ? [r.map] : []; });
+            const last = past[past.length - 1];
+            if (last && JSON.stringify(last) === JSON.stringify(map)) past.pop();
+            past = past.slice(-UNDO_LIMIT);
+          }
           clock = new EditClock(now());
           set({
-            kitchen: k, base, fromEdit: edited, map, past: [], future: [], edits: 0, selectedFront: null,
+            kitchen: k, base, fromEdit: edited, map, past, future: [], edits: 0, selectedFront: null,
             selectedLine: null, lastMove: null, busy: false, tool: 'select',
             message: joined ? { code: 'info.joined', params: { n: joined } } : null,
           });
           const ev = event('open', { detail: { from_edit: edited, joined_lines: joined, fronts: map.fronts.length } });
-          api.log(k, base, [ev]).catch(() => set({ saveState: 'error' }));
+          queueSave(null, ev);
         } catch (e) {
           set({ busy: false, message: { code: e instanceof ApiError && e.code === 'ENGINE_DOWN' ? 'error.engineDown' : 'error.load' } });
         }
@@ -160,10 +190,11 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
         const { kitchen, base } = get();
         if (!kitchen) return;
         const prev = get().map;
+        const before = get().past;
         await get().open(kitchen, base, false);
         const m = get().map;
         if (m && prev) {
-          set({ past: [prev] });
+          set({ past: [...before, prev].slice(-UNDO_LIMIT) });     // the reset itself can be undone, and so can what came before
           queueSave(m, event('reset', {}));
         }
       },
@@ -191,7 +222,7 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
         let final = moved;
         let snapped = false;
         let snapAction: string | null | undefined;
-        set({ map: moved, past: [...get().past, d.map].slice(-200), future: [], busy: get().snapOn });
+        set({ map: moved, past: [...get().past, d.map].slice(-UNDO_LIMIT), future: [], busy: get().snapOn });
         if (get().snapOn && get().kitchen) {
           try {
             const r = await api.snap(get().kitchen!, moved, d.group.snap, get().snapPx);
@@ -200,8 +231,9 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
             snapAction = r.lines[d.name]?.action;
             final = applySnap(moved, d, got);
             snapped = Object.keys(got).length > 0;
-          } catch {
-            set({ message: { code: 'error.snap' } });
+          } catch (e) {
+            // say why: server down, or the engine's own reason (SNAP_FAILED:<type>, PHOTO_MISSING …)
+            set({ message: { code: 'error.snap', params: { reason: e instanceof ApiError ? e.code : 'ERROR' } } });
           }
         }
         const moved_px = sizes(final);
@@ -259,6 +291,10 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
         const prev = past[past.length - 1]!;
         set({ map: prev, past: past.slice(0, -1), future: [map, ...future], lastMove: null });
         queueSave(prev, event('undo', {}));
+      },
+
+      retrySave() {
+        if (outbox.length && get().saveState === 'error') flush();
       },
 
       redo() {

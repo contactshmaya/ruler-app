@@ -11,18 +11,21 @@ API (v1):
   GET  /api/v1/kitchens/{k}/maps/{source}       -> source = hand | agent | best | edit-hand | edit-agent | edit-best
   PUT  /api/v1/kitchens/{k}/maps/edit-{base}    -> save the edited map
   POST /api/v1/kitchens/{k}/log                 -> append edit events (one JSON line each, with timestamps)
+  GET  /api/v1/kitchens/{k}/history/{base}      -> earlier saved versions of the edited map (undo after a reload)
   POST /api/v1/snap                             -> photo snap of the given lines (engine/line_fit.fit_lines)
+Errors are written to data/server-errors.log (time, request, error; never image bytes).
 """
 import json
 import os
 import time
+import traceback
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 import cv2
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from engine import line_fit
@@ -42,6 +45,24 @@ SNAP_MAX_PX = 30.0
 
 app = FastAPI(title="Ruler local editor server", version="A0-dev")
 _img_cache: dict[str, Any] = {}
+HISTORY_LIMIT = 500
+
+
+def log_error(where: str, e: BaseException) -> None:
+    """Server errors to a local file so a failure can be found afterwards (ids and text only, no image data)."""
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        with (DATA_DIR / "server-errors.log").open("a", encoding="utf-8") as f:
+            f.write(f"{datetime.now(timezone.utc).isoformat()} {where} {type(e).__name__}: {e}\n")
+            f.write("".join(traceback.format_exception(e, limit=6)) + "\n")
+    except OSError:
+        pass
+
+
+@app.exception_handler(Exception)
+async def _unhandled(request: Request, e: Exception):
+    log_error(f"{request.method} {request.url.path}", e)
+    return JSONResponse(status_code=500, content={"detail": f"SERVER_ERROR:{type(e).__name__}"})
 
 
 def kitchens() -> list[str]:
@@ -58,6 +79,10 @@ def _check_k(k: str) -> str:
 def _edit_paths(k: str, base: str) -> tuple[Path, Path]:
     d = DATA_DIR / "edits" / k
     return d / f"{base}.json", d / f"{base}.log.jsonl"
+
+
+def _history_path(k: str, base: str) -> Path:
+    return DATA_DIR / "edits" / k / f"{base}.history.jsonl"
 
 
 def _photo_path(k: str) -> Path:
@@ -124,7 +149,34 @@ def save_map(k: str, base: str, body: SaveBody):
     tmp = p.with_suffix(".tmp")
     tmp.write_text(json.dumps(body.map, ensure_ascii=False, indent=1), encoding="utf-8")
     tmp.replace(p)
+    # every saved version, oldest first: lets undo go back past a reload or a crash
+    line = json.dumps(body.map, ensure_ascii=False, separators=(",", ":"))
+    h = _history_path(k, base)
+    last = None
+    if h.is_file():
+        with h.open("rb") as f:
+            try:
+                f.seek(-min(h.stat().st_size, 2_000_000), os.SEEK_END)
+            except OSError:
+                f.seek(0)
+            tail = f.read().decode("utf-8", errors="replace").rstrip("\n").rsplit("\n", 1)
+            last = tail[-1] if tail else None
+    if line != last:
+        with h.open("a", encoding="utf-8", newline="\n") as f:     # "\n" only, so the repeat check above matches
+            f.write(line + "\n")
     return {"saved": True, "at": datetime.now(timezone.utc).isoformat()}
+
+
+@app.get("/api/v1/kitchens/{k}/history/{base}")
+def get_history(k: str, base: str, limit: int = 200):
+    _check_k(k)
+    if base not in BASES:
+        raise HTTPException(404, "UNKNOWN_SOURCE")
+    h = _history_path(k, base)
+    if not h.is_file():
+        return {"versions": []}
+    lines = [x for x in h.read_text(encoding="utf-8").splitlines() if x.strip()]
+    return {"versions": [json.loads(x) for x in lines[-max(1, min(limit, HISTORY_LIMIT)):]]}
 
 
 class LogBody(BaseModel):
@@ -179,6 +231,7 @@ def snap(body: SnapBody):
     t0 = time.perf_counter()
     try:
         res = snap_lines(body.map, _image(body.kitchen), body.names, body.search_px)
-    except (KeyError, ValueError, IndexError, TypeError) as e:     # bad map from the client: say what, not crash
-        raise HTTPException(422, f"MAP_INVALID: {type(e).__name__}")
+    except Exception as e:                       # say what failed, keep the server up, keep a record
+        log_error(f"snap {body.kitchen} {body.names}", e)
+        raise HTTPException(422, f"SNAP_FAILED:{type(e).__name__}")
     return {"lines": res, "ms": round((time.perf_counter() - t0) * 1000), "engine": line_fit.__version__}

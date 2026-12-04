@@ -6,6 +6,7 @@
     "edits": "{{n}} edits"
   },
   "map": { "hand": "Hand map", "agent": "Agent map", "best": "Best map" },
+  "undoSteps": "{{n}} undo steps",
   "save": { "saved": "saved", "saving": "saving…", "error": "NOT saved" },
   "label": { "preview": "Preview – not a measurement" },
   "hint": {
@@ -20,14 +21,14 @@
   "kind": { "door": "Door", "drawer": "Drawer", "panel": "Panel", "glass": "Glass (kept)", "other": "Other part" },
   "confirm": { "reset": "Go back to the original map? Your edits stay in the log." },
   "feedback": { "button": "Feedback", "title": "Note about this kitchen or the editor", "send": "Send", "cancel": "Cancel" },
-  "info": { "joined": "{{n}} side lines that were one straight line were joined, so rows move together." },
+  "info": { "saveRecovered": "The server is back: all waiting edits are saved.", "joined": "{{n}} side lines that were one straight line were joined, so rows move together." },
   "error": {
-    "engineDown": "The local engine server isn't answering (start it with server\run.ps1). Your saved edits are safe.",
+    "engineDown": "The local engine server isn't answering. Start it by double-clicking start-editor.cmd in the ruler-app folder. Your saved edits are safe.",
     "load": "The map could not be loaded.",
     "photo": "The photo could not be loaded.",
     "mapInvalid": "This map has {{n}} problems and can't be edited.",
-    "save": "Your last change was NOT saved: the local server isn't answering. Keep this page open and start the server.",
-    "snap": "The photo snap didn't answer; the line stays where you put it.",
+    "save": "{{n}} edits are NOT saved yet: the local server isn't answering. Keep this page open and start the server (start-editor.cmd); they are sent automatically when it answers.",
+    "snap": "The photo snap failed ({{reason}}); the line stays where you put it.",
     "notNeighbours": "These two fronts don't share a side, so they can't be joined."
   }
 }

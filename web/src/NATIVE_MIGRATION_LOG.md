@@ -7,6 +7,7 @@
 | `main.tsx` | navigation: mounts into the DOM with react-dom; native: AppRegistry / Expo root component. |
 | `ui/App.tsx` | navigation: window keyboard shortcuts (undo / redo); native: on-screen buttons only (already present). |
 | `ui/App.tsx` | navigation: window keydown; native: none (buttons) |
+| `ui/App.tsx` | navigation: window beforeunload (warn before closing with unsent edits); native: app-state listener |
 | `ui/App.tsx` | navigation: window.confirm; native: Alert.alert |
 | `ui/draw.ts` | canvas: draws with CanvasRenderingContext2D; native: @shopify/react-native-skia with the same core geometry. |
 | `ui/EditorCanvas.tsx` | canvas: HTML canvas + Pointer Events + ResizeObserver + devicePixelRatio; native: Skia canvas + react-native-gesture-handler. |

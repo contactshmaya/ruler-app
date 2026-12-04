@@ -5,7 +5,7 @@ import { useStore } from 'zustand';
 import type { EditorStore } from '../core/store';
 import type { Pt } from '../core/schema';
 import { hitFront, hitLine } from '../core/geom';
-import { startDrag, type DragStart } from '../core/drag';
+import { dragMode, startDrag, type DragMode, type DragStart } from '../core/drag';
 import { fitView, hitTolerance, panBy, pinch, toImage, zoomAt, type View } from '../core/view';
 import { loadImage, type LoadedImage } from '../adapters/image';
 import { draw } from './draw';
@@ -28,6 +28,8 @@ export default function EditorCanvas({ store, photoUrl, fitSignal }: { store: Ed
   const [view, setView] = useState<View>({ scale: 1, tx: 0, ty: 0 });
   const [addRect, setAddRect] = useState<[Pt, Pt] | null>(null);
   const [highlight, setHighlight] = useState<Set<string>>(new Set());
+  // the line under the finger, shown from the moment of the press (before anything moves)
+  const [grab, setGrab] = useState<{ name: string; at: Pt; mode: DragMode } | null>(null);
   const fitScale = useRef(1);
   const pointers = useRef(new Map<number, Pt>());
   const gesture = useRef<Gesture>({ kind: 'none' });
@@ -61,12 +63,17 @@ export default function EditorCanvas({ store, photoUrl, fitSignal }: { store: Ed
   }, [img, size.w, size.h, fitSignal]);
 
   // highlight: the selected line's move group
+  function selectionHighlight() {
+    const st = store.getState();
+    if (st.selectedLine && st.map) {
+      const d = startDrag(st.map, st.selectedLine, 0.5, st.rowMode);
+      setHighlight(new Set(d ? [...d.group.snap, ...d.group.follow] : [st.selectedLine]));
+    } else setHighlight(new Set());
+  }
   useEffect(() => {
     if (gesture.current.kind === 'drag') return;
-    if (s.selectedLine && s.map) {
-      const d = startDrag(s.map, s.selectedLine, 0.5, s.rowMode);
-      setHighlight(new Set(d ? [...d.group.snap, ...d.group.follow] : [s.selectedLine]));
-    } else setHighlight(new Set());
+    selectionHighlight();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [s.selectedLine, s.map, s.rowMode]);
 
   // draw
@@ -80,9 +87,10 @@ export default function EditorCanvas({ store, photoUrl, fitSignal }: { store: Ed
     if (!ctx) return;
     draw(ctx, size.w, size.h, dpr, {
       map: s.map, image: img?.source ?? null, view, selectedFront: s.selectedFront, highlight,
+      active: grab?.name ?? s.selectedLine, grab,
       preview: s.preview, previewColor: s.previewColor, showLabels: !s.preview, addRect,
     });
-  }, [s.map, s.selectedFront, s.preview, s.previewColor, img, view, size, highlight, addRect]);
+  }, [s.map, s.selectedFront, s.selectedLine, s.preview, s.previewColor, img, view, size, highlight, addRect, grab]);
 
   const local = (e: React.PointerEvent): Pt => {
     const r = canvas.current!.getBoundingClientRect();
@@ -109,6 +117,11 @@ export default function EditorCanvas({ store, photoUrl, fitSignal }: { store: Ed
     const line = st.tool === 'select' ? hitLine(st.map, ip, hitTolerance(view)) : null;
     const front = hitFront(st.map, ip);
     gesture.current = { kind: 'pending', start: p, line: line && { name: line.name, t: line.t }, front };
+    if (line) {
+      const d = startDrag(st.map, line.name, line.t, st.rowMode);
+      setHighlight(new Set(d ? [...d.group.snap, ...d.group.follow] : [line.name]));
+      setGrab({ name: line.name, at: ip, mode: dragMode(line.t) });
+    }
   }
 
   function onMove(e: React.PointerEvent) {
@@ -133,11 +146,14 @@ export default function EditorCanvas({ store, photoUrl, fitSignal }: { store: Ed
         }
       }
       gesture.current = { kind: 'pan', last: g.start };
+      setGrab(null);
+      selectionHighlight();
       onMove(e);
     } else if (g.kind === 'drag') {
       const ip = toImage(view, p);
       st.previewDrag(g.d, [ip[0] - g.startImg[0], ip[1] - g.startImg[1]]);
       gesture.current = { ...g, last: p };
+      setGrab((x) => x && { ...x, at: ip });
     } else if (g.kind === 'pan') {
       setView((v) => panBy(v, p[0] - g.last[0], p[1] - g.last[1]));
       gesture.current = { kind: 'pan', last: p };
@@ -152,6 +168,7 @@ export default function EditorCanvas({ store, photoUrl, fitSignal }: { store: Ed
     const g = gesture.current;
     if (g.kind === 'drag') store.setState({ map: g.d.map });
     setAddRect(null);
+    setGrab(null);
     gesture.current = { kind: 'none' };
   }
 
@@ -177,6 +194,7 @@ export default function EditorCanvas({ store, photoUrl, fitSignal }: { store: Ed
       st.add(g.p0, g.p1);
       setAddRect(null);
     }
+    setGrab(null);
     gesture.current = { kind: 'none' };
   }
 
