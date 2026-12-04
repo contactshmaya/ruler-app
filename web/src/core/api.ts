@@ -1,0 +1,52 @@
+// Client for the local engine server (/api/v1). The HTTP function is injected by an adapter (core has no fetch).
+import type { Line, MapSpec } from './schema';
+
+export interface HttpResponse { ok: boolean; status: number; json(): Promise<unknown> }
+export type HttpFn = (url: string, init?: { method?: string; body?: string; headers?: Record<string, string> }) => Promise<HttpResponse>;
+
+export type MapSource = 'hand' | 'agent' | 'best';
+export const MAP_SOURCES: MapSource[] = ['hand', 'agent', 'best'];
+
+export interface KitchenInfo { id: string; maps: MapSource[]; edits: MapSource[] }
+export interface SnapLine { line: Line; action: string | null; shift_px: [number, number] | null }
+export interface SnapResult { lines: Record<string, SnapLine>; ms: number; engine: string }
+
+export class ApiError extends Error {
+  constructor(public code: string, public status: number) { super(code); }
+}
+
+export interface Api {
+  kitchens(): Promise<KitchenInfo[]>;
+  photoUrl(k: string): string;
+  getMap(k: string, source: MapSource, edited: boolean): Promise<unknown>;
+  saveMap(k: string, base: MapSource, map: MapSpec): Promise<void>;
+  log(k: string, base: MapSource, events: object[]): Promise<void>;
+  snap(k: string, map: MapSpec, names: string[], searchPx: number): Promise<SnapResult>;
+}
+
+export function createApi(http: HttpFn, root = '/api/v1'): Api {
+  async function call<T>(url: string, init?: Parameters<HttpFn>[1]): Promise<T> {
+    let r: HttpResponse;
+    try {
+      r = await http(root + url, init);
+    } catch {
+      throw new ApiError('ENGINE_DOWN', 0);
+    }
+    const body = (await r.json().catch(() => ({}))) as { detail?: unknown };
+    if (!r.ok) throw new ApiError(typeof body.detail === 'string' ? body.detail : `HTTP_${r.status}`, r.status);
+    return body as T;
+  }
+  const json = (method: string, data: unknown) => ({
+    method,
+    body: JSON.stringify(data),
+    headers: { 'Content-Type': 'application/json' },
+  });
+  return {
+    kitchens: async () => (await call<{ kitchens: KitchenInfo[] }>('/kitchens')).kitchens,
+    photoUrl: (k) => `${root}/kitchens/${encodeURIComponent(k)}/photo`,
+    getMap: (k, s, edited) => call(`/kitchens/${encodeURIComponent(k)}/maps/${edited ? 'edit-' : ''}${s}`),
+    saveMap: async (k, base, map) => { await call(`/kitchens/${encodeURIComponent(k)}/maps/edit-${base}`, json('PUT', { map })); },
+    log: async (k, base, events) => { await call(`/kitchens/${encodeURIComponent(k)}/log`, json('POST', { base, events })); },
+    snap: (k, map, names, searchPx) => call('/snap', json('POST', { kitchen: k, map, names, search_px: searchPx })),
+  };
+}

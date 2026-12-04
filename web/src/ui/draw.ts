@@ -1,0 +1,130 @@
+// @NATIVE_MIGRATION canvas: draws with CanvasRenderingContext2D; native: @shopify/react-native-skia with the same core geometry.
+// Drawing only: every position comes from core/ (quads, extents, view maths).
+import type { MapSpec, Pt } from '../core/schema';
+import { centroid, lineExtent, quads, usedLines } from '../core/geom';
+import { frontKind, isPainted, type FrontKind } from '../core/ops';
+import { toScreen, type View } from '../core/view';
+
+const KIND_TINT: Record<FrontKind, string> = {
+  door: 'rgba(59,130,246,0.16)',
+  drawer: 'rgba(245,158,11,0.18)',
+  panel: 'rgba(139,92,246,0.18)',
+  glass: 'rgba(34,211,238,0.20)',
+  other: 'rgba(148,163,184,0.22)',
+};
+
+export interface DrawInput {
+  map: MapSpec | null;
+  image: CanvasImageSource | null;
+  view: View;
+  selectedFront: string | null;
+  highlight: Set<string>;     // lines of the current drag / selection
+  preview: boolean;
+  previewColor: string;
+  showLabels: boolean;
+  addRect: [Pt, Pt] | null;   // image px
+}
+
+export function draw(ctx: CanvasRenderingContext2D, w: number, h: number, dpr: number, d: DrawInput) {
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = '#1f2937';
+  ctx.fillRect(0, 0, w, h);
+  const v = d.view;
+  if (d.image) {
+    ctx.imageSmoothingEnabled = v.scale < 2;
+    const iw = (d.image as { width: number }).width;
+    const ih = (d.image as { height: number }).height;
+    ctx.drawImage(d.image, v.tx, v.ty, iw * v.scale, ih * v.scale);
+  }
+  if (!d.map) return;
+  const map = d.map;
+  const qs = quads(map);
+  const path = (pts: Pt[]) => {
+    ctx.beginPath();
+    pts.forEach((p, i) => {
+      const s = toScreen(v, p);
+      if (i === 0) ctx.moveTo(s[0], s[1]);
+      else ctx.lineTo(s[0], s[1]);
+    });
+    ctx.closePath();
+  };
+
+  // fronts: tint by kind, or the flat preview colour on painted fronts
+  for (const f of map.fronts) {
+    const q = qs.get(f.id);
+    if (!q) continue;
+    path(q);
+    if (d.preview) {
+      if (!isPainted(f)) continue;
+      ctx.globalAlpha = 0.88;
+      ctx.fillStyle = d.previewColor;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    } else {
+      ctx.fillStyle = KIND_TINT[frontKind(f)];
+      ctx.fill();
+    }
+  }
+
+  // lines (visible extents)
+  const fixed = new Set(map.fixed_lines ?? []);
+  for (const n of usedLines(map)) {
+    const e = lineExtent(map, n, qs);
+    if (!e) continue;
+    const a = toScreen(v, e[0]);
+    const b = toScreen(v, e[1]);
+    const hi = d.highlight.has(n);
+    ctx.setLineDash(fixed.has(n) ? [6, 4] : []);
+    ctx.lineWidth = hi ? 3 : 1.5;
+    ctx.strokeStyle = hi ? '#f43f5e' : d.preview ? 'rgba(255,255,255,0.55)' : '#22c55e';
+    ctx.beginPath();
+    ctx.moveTo(a[0], a[1]);
+    ctx.lineTo(b[0], b[1]);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+
+  // selected front outline + corners
+  if (d.selectedFront && qs.get(d.selectedFront)) {
+    const q = qs.get(d.selectedFront)!;
+    path(q);
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#facc15';
+    ctx.stroke();
+    ctx.fillStyle = '#facc15';
+    for (const c of q) {
+      const s = toScreen(v, c);
+      ctx.beginPath();
+      ctx.arc(s[0], s[1], 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // front ids
+  if (d.showLabels) {
+    ctx.font = '12px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const f of map.fronts) {
+      const q = qs.get(f.id);
+      if (!q) continue;
+      const s = toScreen(v, centroid(q));
+      ctx.fillStyle = 'rgba(0,0,0,0.55)';
+      const tw = ctx.measureText(f.id).width + 8;
+      ctx.fillRect(s[0] - tw / 2, s[1] - 9, tw, 18);
+      ctx.fillStyle = '#fff';
+      ctx.fillText(f.id, s[0], s[1]);
+    }
+  }
+
+  if (d.addRect) {
+    const [p, q] = d.addRect;
+    path([p, [q[0], p[1]], q, [p[0], q[1]]]);
+    ctx.setLineDash([6, 4]);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#facc15';
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ruler-app/map.schema.json",
+  "title": "Ruler kitchen map (lines + fronts)",
+  "description": "Single map schema of the repo. web/src/core/schema.ts (Zod) mirrors it; web test schema.test.ts keeps them in step. Unknown keys are allowed and kept (config, seams, occluders, notes ...).",
+  "type": "object",
+  "required": ["lines", "fronts"],
+  "properties": {
+    "lines": {
+      "type": "object",
+      "description": "name -> two points [[x1,y1],[x2,y2]] in photo pixels; a line is infinite, corners are intersections",
+      "additionalProperties": {
+        "type": "array", "minItems": 2, "maxItems": 2,
+        "items": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number" } }
+      }
+    },
+    "fronts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "sides"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "type": { "type": "string", "description": "front | panel | glass | plinth | appliance | frame | recess | filler" },
+          "kind": { "type": "string", "description": "door | drawer | panel | glass | ..." },
+          "group": { "type": "string" },
+          "sides": { "type": "array", "minItems": 4, "maxItems": 4, "items": { "type": "string" }, "description": "[top, right, bottom, left] line names" }
+        }
+      }
+    },
+    "fixed_lines": { "type": "array", "items": { "type": "string" } },
+    "seams": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["line", "edges"],
+        "properties": {
+          "line": { "type": "string" },
+          "edges": { "type": "object", "additionalProperties": { "type": "string" } },
+          "gap_px": { "type": "number" }
+        }
+      }
+    }
+  }
+}

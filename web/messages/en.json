@@ -1,0 +1,33 @@
+{
+  "app": { "title": "Ruler – map editor" },
+  "top": {
+    "kitchen": "Kitchen", "pickKitchen": "Choose a kitchen…", "map": "Map",
+    "original": "original map", "editedCopy": "your edited copy",
+    "edits": "{{n}} edits"
+  },
+  "map": { "hand": "Hand map", "agent": "Agent map", "best": "Best map" },
+  "save": { "saved": "saved", "saving": "saving…", "error": "NOT saved" },
+  "label": { "preview": "Preview – not a measurement" },
+  "hint": {
+    "pick": "Choose a kitchen to start.",
+    "add": "Drag a box over the new front.",
+    "join": "Tap the neighbouring front to join it with the selected one."
+  },
+  "tool": { "add": "Add front", "join": "Join", "undo": "Undo", "redo": "Redo", "fit": "Fit", "reset": "Back to the original map" },
+  "opt": { "rowMode": "Move whole row", "snap": "Snap to photo", "snapRange": "Snap range {{n}} px", "preview": "Colour preview" },
+  "move": { "title": "Last move", "snapped": "The photo snap placed it.", "notSnapped": "Not snapped ({{why}}): kept where you put it." },
+  "front": { "selected": "Front {{id}}", "splitV": "Split ⇆", "splitH": "Split ⇅", "delete": "Delete" },
+  "kind": { "door": "Door", "drawer": "Drawer", "panel": "Panel", "glass": "Glass (kept)", "other": "Other part" },
+  "confirm": { "reset": "Go back to the original map? Your edits stay in the log." },
+  "feedback": { "button": "Feedback", "title": "Note about this kitchen or the editor", "send": "Send", "cancel": "Cancel" },
+  "info": { "joined": "{{n}} side lines that were one straight line were joined, so rows move together." },
+  "error": {
+    "engineDown": "The local engine server isn't answering (start it with server\run.ps1). Your saved edits are safe.",
+    "load": "The map could not be loaded.",
+    "photo": "The photo could not be loaded.",
+    "mapInvalid": "This map has {{n}} problems and can't be edited.",
+    "save": "Your last change was NOT saved: the local server isn't answering. Keep this page open and start the server.",
+    "snap": "The photo snap didn't answer; the line stays where you put it.",
+    "notNeighbours": "These two fronts don't share a side, so they can't be joined."
+  }
+}

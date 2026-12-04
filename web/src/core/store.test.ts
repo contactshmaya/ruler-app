@@ -1,0 +1,71 @@
+import { describe, expect, it } from 'vitest';
+import type { Api, MapSource } from './api';
+import type { MapSpec } from './schema';
+import { createEditorStore } from './store';
+import { startDrag } from './drag';
+
+const MAP: MapSpec = {
+  lines: {
+    T: [[0, 100], [600, 100]], B: [[0, 300], [600, 300]],
+    V0: [[0, 0], [0, 400]], V1: [[200, 0], [200, 400]], V2: [[400, 0], [400, 400]],
+  },
+  fronts: [
+    { id: 'U1', type: 'front', kind: 'door', sides: ['T', 'V1', 'B', 'V0'] },
+    { id: 'U2', type: 'front', kind: 'door', sides: ['T', 'V2', 'B', 'V1'] },
+  ],
+};
+
+function fakeApi() {
+  const saved: MapSpec[] = [];
+  const logged: object[] = [];
+  const api: Api = {
+    kitchens: async () => [{ id: 'k1', maps: ['agent'] as MapSource[], edits: [] }],
+    photoUrl: () => '',
+    getMap: async () => structuredClone(MAP),
+    saveMap: async (_k, _b, m) => { saved.push(m); },
+    log: async (_k, _b, ev) => { logged.push(...ev); },
+    // the "photo" says the top edge is at y = 98
+    snap: async (_k, _m, names) => ({
+      ms: 1, engine: 'T7',
+      lines: Object.fromEntries(names.map((n) => [n, { line: [[0, 98], [600, 98]], action: 'moved', shift_px: [0, 0] }])),
+    }),
+  } as Api;
+  return { api, saved, logged };
+}
+
+describe('editor store', () => {
+  it('drag + snap: map updated, saved, logged with times and px moved; undo restores', async () => {
+    let t = 10_000;
+    const { api, saved, logged } = fakeApi();
+    const s = createEditorStore(api, () => t);
+    await s.getState().loadKitchens();
+    await s.getState().open('k1', 'agent');
+    t += 4000;
+    const d = startDrag(s.getState().map!, 'T', 0.5, true)!;
+    await s.getState().finishDrag(d, [0, 5]);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(s.getState().map!.lines.T).toEqual([[0, 98], [600, 98]]);
+    expect(saved.length).toBe(1);
+    const drag = logged.find((e) => (e as { op: string }).op === 'drag') as Record<string, unknown>;
+    expect(drag.dt_ms).toBe(4000);
+    expect((drag.moved_px as Record<string, number>).T).toBeCloseTo(2, 6);
+    expect((drag.detail as Record<string, unknown>).hand_px).toEqual({ T: 5 });
+    s.getState().undo();
+    expect(s.getState().map!.lines.T).toEqual([[0, 100], [600, 100]]);
+  });
+
+  it('split, type change, join and delete each make one logged edit', async () => {
+    const { api, logged } = fakeApi();
+    const s = createEditorStore(api, () => 0);
+    await s.getState().loadKitchens();
+    await s.getState().open('k1', 'agent');
+    s.getState().selectFront('U1');
+    s.getState().split('h');
+    s.getState().setKind('drawer');
+    s.getState().joinWith('U1.2');
+    s.getState().remove();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(logged.map((e) => (e as { op: string }).op)).toEqual(['open', 'split', 'type', 'join', 'delete']);
+    expect(s.getState().map!.fronts.map((f) => f.id)).toEqual(['U2']);
+  });
+});

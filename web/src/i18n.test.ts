@@ -1,0 +1,36 @@
+// app-CLAUDE §6: every user-facing string from messages/{he,en}.json; this test fails on a missing key.
+import { describe, expect, it } from 'vitest';
+import he from '../messages/he.json';
+import en from '../messages/en.json';
+
+const flat = (o: object, p = ''): string[] =>
+  Object.entries(o).flatMap(([k, v]) => (v && typeof v === 'object' ? flat(v, `${p}${k}.`) : [`${p}${k}`]));
+
+const sources = import.meta.glob(['./ui/**/*.{ts,tsx}', './core/**/*.ts', '!./**/*.test.ts'], {
+  query: '?raw', import: 'default', eager: true,
+}) as Record<string, string>;
+
+describe('i18n', () => {
+  it('Hebrew and English have the same keys', () => {
+    expect(flat(he).sort()).toEqual(flat(en).sort());
+  });
+
+  it('every key used in the code exists', () => {
+    const keys = new Set(flat(en));
+    const used = new Set<string>();
+    for (const src of Object.values(sources)) {
+      for (const m of src.matchAll(/\bt\(\s*'([a-zA-Z.]+)'/g)) used.add(m[1]!);
+      for (const m of src.matchAll(/\bcode:\s*'([a-zA-Z.]+)'/g)) used.add(m[1]!);
+      // template keys like t(`map.${m}`) -> check every value the prefix can take
+      for (const m of src.matchAll(/\bt\(\s*`([a-zA-Z]+)\.\$\{/g)) expect([...keys].some((k) => k.startsWith(`${m[1]}.`))).toBe(true);
+    }
+    expect(used.size).toBeGreaterThan(20);
+    for (const k of used) expect(keys.has(k), `missing message key ${k}`).toBe(true);
+    for (const p of ['map.hand', 'map.agent', 'map.best', 'kind.door', 'kind.drawer', 'kind.panel', 'kind.glass', 'kind.other',
+      'save.saved', 'save.saving', 'save.error', 'hint.add', 'hint.join']) expect(keys.has(p), p).toBe(true);
+  });
+
+  it('numbers stay readable inside Hebrew text (placeholder kept)', () => {
+    expect((he as { top: { edits: string } }).top.edits).toContain('{{n}}');
+  });
+});

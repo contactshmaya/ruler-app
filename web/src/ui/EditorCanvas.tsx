@@ -1,0 +1,202 @@
+// @NATIVE_MIGRATION canvas: HTML canvas + Pointer Events + ResizeObserver + devicePixelRatio; native: Skia canvas + react-native-gesture-handler.
+// Pointer handling only; hit tests, drag and zoom maths come from core/.
+import { useEffect, useRef, useState } from 'react';
+import { useStore } from 'zustand';
+import type { EditorStore } from '../core/store';
+import type { Pt } from '../core/schema';
+import { hitFront, hitLine } from '../core/geom';
+import { startDrag, type DragStart } from '../core/drag';
+import { fitView, hitTolerance, panBy, pinch, toImage, zoomAt, type View } from '../core/view';
+import { loadImage, type LoadedImage } from '../adapters/image';
+import { draw } from './draw';
+
+const TAP_SLOP = 6; // screen px: less movement than this = a tap
+
+type Gesture =
+  | { kind: 'none' }
+  | { kind: 'pending'; start: Pt; line: { name: string; t: number } | null; front: string | null }
+  | { kind: 'drag'; d: DragStart; startImg: Pt; last: Pt }
+  | { kind: 'pan'; last: Pt }
+  | { kind: 'pinch'; a: Pt; b: Pt }
+  | { kind: 'add'; p0: Pt; p1: Pt };
+
+export default function EditorCanvas({ store, photoUrl, fitSignal }: { store: EditorStore; photoUrl: string | null; fitSignal: number }) {
+  const wrap = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [size, setSize] = useState({ w: 800, h: 600 });
+  const [img, setImg] = useState<LoadedImage | null>(null);
+  const [view, setView] = useState<View>({ scale: 1, tx: 0, ty: 0 });
+  const [addRect, setAddRect] = useState<[Pt, Pt] | null>(null);
+  const [highlight, setHighlight] = useState<Set<string>>(new Set());
+  const fitScale = useRef(1);
+  const pointers = useRef(new Map<number, Pt>());
+  const gesture = useRef<Gesture>({ kind: 'none' });
+
+  const s = useStore(store);
+
+  // size
+  useEffect(() => {
+    const el = wrap.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: el.clientHeight }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // photo
+  useEffect(() => {
+    setImg(null);
+    if (!photoUrl) return;
+    let alive = true;
+    loadImage(photoUrl).then((i) => alive && setImg(i)).catch(() => store.setState({ message: { code: 'error.photo' } }));
+    return () => { alive = false; };
+  }, [photoUrl, store]);
+
+  // fit on new photo, resize or "fit" button
+  useEffect(() => {
+    if (!img) return;
+    const v = fitView(img.width, img.height, size.w, size.h);
+    fitScale.current = v.scale;
+    setView(v);
+  }, [img, size.w, size.h, fitSignal]);
+
+  // highlight: the selected line's move group
+  useEffect(() => {
+    if (gesture.current.kind === 'drag') return;
+    if (s.selectedLine && s.map) {
+      const d = startDrag(s.map, s.selectedLine, 0.5, s.rowMode);
+      setHighlight(new Set(d ? [...d.group.snap, ...d.group.follow] : [s.selectedLine]));
+    } else setHighlight(new Set());
+  }, [s.selectedLine, s.map, s.rowMode]);
+
+  // draw
+  useEffect(() => {
+    const c = canvas.current;
+    if (!c) return;
+    const dpr = window.devicePixelRatio || 1;
+    c.width = Math.round(size.w * dpr);
+    c.height = Math.round(size.h * dpr);
+    const ctx = c.getContext('2d');
+    if (!ctx) return;
+    draw(ctx, size.w, size.h, dpr, {
+      map: s.map, image: img?.source ?? null, view, selectedFront: s.selectedFront, highlight,
+      preview: s.preview, previewColor: s.previewColor, showLabels: !s.preview, addRect,
+    });
+  }, [s.map, s.selectedFront, s.preview, s.previewColor, img, view, size, highlight, addRect]);
+
+  const local = (e: React.PointerEvent): Pt => {
+    const r = canvas.current!.getBoundingClientRect();
+    return [e.clientX - r.left, e.clientY - r.top];
+  };
+
+  function onDown(e: React.PointerEvent) {
+    canvas.current!.setPointerCapture(e.pointerId);
+    const p = local(e);
+    pointers.current.set(e.pointerId, p);
+    const st = store.getState();
+    if (pointers.current.size === 2) {
+      cancelDrag();
+      const [a, b] = [...pointers.current.values()] as [Pt, Pt];
+      gesture.current = { kind: 'pinch', a, b };
+      return;
+    }
+    if (pointers.current.size > 2 || !st.map || st.busy) return;
+    const ip = toImage(view, p);
+    if (st.tool === 'add') {
+      gesture.current = { kind: 'add', p0: ip, p1: ip };
+      return;
+    }
+    const line = st.tool === 'select' ? hitLine(st.map, ip, hitTolerance(view)) : null;
+    const front = hitFront(st.map, ip);
+    gesture.current = { kind: 'pending', start: p, line: line && { name: line.name, t: line.t }, front };
+  }
+
+  function onMove(e: React.PointerEvent) {
+    if (!pointers.current.has(e.pointerId)) return;
+    const p = local(e);
+    pointers.current.set(e.pointerId, p);
+    const g = gesture.current;
+    const st = store.getState();
+    if (g.kind === 'pinch' && pointers.current.size >= 2) {
+      const [a, b] = [...pointers.current.values()] as [Pt, Pt];
+      setView((v) => pinch(v, g.a, g.b, a, b, fitScale.current));
+      gesture.current = { kind: 'pinch', a, b };
+    } else if (g.kind === 'pending') {
+      if (Math.hypot(p[0] - g.start[0], p[1] - g.start[1]) < TAP_SLOP) return;
+      if (g.line && st.map) {
+        const d = startDrag(st.map, g.line.name, g.line.t, st.rowMode);
+        if (d) {
+          setHighlight(new Set([...d.group.snap, ...d.group.follow]));
+          gesture.current = { kind: 'drag', d, startImg: toImage(view, g.start), last: p };
+          onMove(e);
+          return;
+        }
+      }
+      gesture.current = { kind: 'pan', last: g.start };
+      onMove(e);
+    } else if (g.kind === 'drag') {
+      const ip = toImage(view, p);
+      st.previewDrag(g.d, [ip[0] - g.startImg[0], ip[1] - g.startImg[1]]);
+      gesture.current = { ...g, last: p };
+    } else if (g.kind === 'pan') {
+      setView((v) => panBy(v, p[0] - g.last[0], p[1] - g.last[1]));
+      gesture.current = { kind: 'pan', last: p };
+    } else if (g.kind === 'add') {
+      const p1 = toImage(view, p);
+      gesture.current = { ...g, p1 };
+      setAddRect([g.p0, p1]);
+    }
+  }
+
+  function cancelDrag() {
+    const g = gesture.current;
+    if (g.kind === 'drag') store.setState({ map: g.d.map });
+    setAddRect(null);
+    gesture.current = { kind: 'none' };
+  }
+
+  function onUp(e: React.PointerEvent) {
+    pointers.current.delete(e.pointerId);
+    const g = gesture.current;
+    const st = store.getState();
+    if (g.kind === 'pinch') {
+      gesture.current = pointers.current.size ? { kind: 'pan', last: [...pointers.current.values()][0]! } : { kind: 'none' };
+      return;
+    }
+    if (g.kind === 'drag') {
+      const ip = toImage(view, g.last);
+      void st.finishDrag(g.d, [ip[0] - g.startImg[0], ip[1] - g.startImg[1]]);
+    } else if (g.kind === 'pending') {
+      // a tap: join mode joins, otherwise select the front (or the line if outside every front)
+      if (st.tool === 'join' && g.front) st.joinWith(g.front);
+      else if (g.front) st.selectFront(g.front);
+      else if (g.line) st.selectLine(g.line.name);
+      else st.selectFront(null);
+      if (st.tool !== 'join' && g.line && g.front) st.selectLine(g.line.name);
+    } else if (g.kind === 'add') {
+      st.add(g.p0, g.p1);
+      setAddRect(null);
+    }
+    gesture.current = { kind: 'none' };
+  }
+
+  function onWheel(e: React.WheelEvent) {
+    const p = local(e as unknown as React.PointerEvent);
+    setView((v) => zoomAt(v, p, Math.exp(-e.deltaY * 0.0015), fitScale.current));
+  }
+
+  return (
+    <div ref={wrap} className="relative h-full w-full overflow-hidden">
+      <canvas
+        ref={canvas}
+        className="editor-canvas"
+        style={{ width: size.w, height: size.h, cursor: s.tool === 'add' ? 'crosshair' : 'default' }}
+        onPointerDown={onDown}
+        onPointerMove={onMove}
+        onPointerUp={onUp}
+        onPointerCancel={(e) => { pointers.current.delete(e.pointerId); cancelDrag(); }}
+        onWheel={onWheel}
+      />
+    </div>
+  );
+}

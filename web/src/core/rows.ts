@@ -1,0 +1,150 @@
+// Which lines move together: seam partners, parallel twins and whole rows (fix plan 2026-12-02 §10: the remaining
+// map errors are whole rows on the wrong straight edge, so one drag must move a whole row). No DOM.
+import type { Line, MapSpec, Pt } from './schema';
+import { add, angleBetween, dir, dot, lineExtent, maxOffset, mul, normal, quads, sub, usedLines } from './geom';
+
+export const ROW_ANGLE_DEG = 2;   // editor grouping only (not a QA threshold)
+export const ROW_DIST_PX = 4;
+export const JOIN_ANGLE_DEG = 1;
+export const JOIN_DIST_PX = 1;
+export const JOIN_GAP_PX = 40;
+
+/** Lines of the same seam (centre line + its two edge lines, map format d42-1). */
+export function seamPartners(map: MapSpec, name: string): string[] {
+  for (const s of map.seams ?? []) {
+    const all = [s.line, ...Object.values(s.edges)];
+    if (all.includes(name)) return all.filter((n) => n !== name);
+  }
+  return [];
+}
+
+/** Overlap of two extents along direction u, as a share of the shorter one (negative = gap, in px / shorter). */
+function along(a: Line, b: Line, u: Pt): { overlap: number; gap: number; shorter: number } {
+  const ta = [dot(a[0], u), dot(a[1], u)].sort((x, y) => x - y) as [number, number];
+  const tb = [dot(b[0], u), dot(b[1], u)].sort((x, y) => x - y) as [number, number];
+  const ov = Math.min(ta[1], tb[1]) - Math.max(ta[0], tb[0]);
+  const shorter = Math.max(1e-9, Math.min(ta[1] - ta[0], tb[1] - tb[0]));
+  return { overlap: ov / shorter, gap: -ov, shorter };
+}
+
+function near(map: MapSpec, a: string, b: string, angDeg: number, distPx: number, qs = quads(map)): boolean {
+  const la = map.lines[a], lb = map.lines[b];
+  const ea = lineExtent(map, a, qs), eb = lineExtent(map, b, qs);
+  if (!la || !lb || !ea || !eb) return false;
+  return angleBetween(la, lb) <= angDeg && maxOffset(eb, la) <= distPx && maxOffset(ea, lb) <= distPx;
+}
+
+export interface MoveGroup {
+  /** Lines the photo snap places one by one (the grabbed line first, then its row partners). */
+  snap: string[];
+  /** Lines that keep their offset to the grabbed line (seam edges, a twin line beside it). */
+  follow: string[];
+}
+
+/** The lines a drag of `name` moves. rowMode adds every line in line with it (same row, end to end). */
+export function moveGroup(map: MapSpec, name: string, rowMode: boolean): MoveGroup {
+  const qs = quads(map);
+  const follow = new Set(seamPartners(map, name));
+  const snap = [name];
+  const base = map.lines[name];
+  const eb = lineExtent(map, name, qs);
+  if (!base || !eb) return { snap, follow: [...follow] };
+  const u = dir(base);
+  for (const n of usedLines(map)) {
+    if (n === name || follow.has(n)) continue;
+    if (!near(map, name, n, ROW_ANGLE_DEG, ROW_DIST_PX, qs)) continue;
+    const en = lineExtent(map, n, qs)!;
+    if (along(eb, en, u).overlap > 0.3) {
+      follow.add(n);                                      // side by side: one edge pair, keeps its gap
+      for (const p of seamPartners(map, n)) follow.add(p);
+    } else if (rowMode) {
+      snap.push(n);                                       // end to end: same row
+      for (const p of seamPartners(map, n)) follow.add(p);
+    }
+  }
+  return { snap, follow: [...follow].filter((n) => !snap.includes(n)) };
+}
+
+/**
+ * Join collinear sides into one shared line (for maps with one line per front side, e.g. the "best" maps), so a
+ * row can be moved with one drag. Strict tolerances: only sides that are already the same line within 1 px / 1°.
+ */
+export function joinCollinear(
+  map: MapSpec,
+  angDeg = JOIN_ANGLE_DEG,
+  distPx = JOIN_DIST_PX,
+  gapPx = JOIN_GAP_PX,
+): { map: MapSpec; removed: number; groups: string[][] } {
+  const qs = quads(map);
+  const names = usedLines(map).filter((n) => seamPartners(map, n).length === 0);
+  const parent = new Map(names.map((n) => [n, n] as const));
+  const find = (n: string): string => {
+    let r = n;
+    while (parent.get(r) !== r) r = parent.get(r)!;
+    return r;
+  };
+  for (let i = 0; i < names.length; i++)
+    for (let j = i + 1; j < names.length; j++) {
+      const a = names[i]!, b = names[j]!;
+      if (!near(map, a, b, angDeg, distPx, qs)) continue;
+      const g = along(lineExtent(map, a, qs)!, lineExtent(map, b, qs)!, dir(map.lines[a]!)).gap;
+      if (g <= gapPx) parent.set(find(a), find(b));
+    }
+  const groups = new Map<string, string[]>();
+  for (const n of names) {
+    const r = find(n);
+    groups.set(r, [...(groups.get(r) ?? []), n]);
+  }
+  const lines = { ...map.lines };
+  const rename = new Map<string, string>();
+  const out: string[][] = [];
+  for (const g of groups.values()) {
+    if (g.length < 2) continue;
+    g.sort();
+    const keep = g[0]!;
+    const pts: Pt[] = g.flatMap((n) => lineExtent(map, n, qs)!);
+    lines[keep] = fitLine(pts, map.lines[keep]!);
+    for (const n of g.slice(1)) { rename.set(n, keep); delete lines[n]; }
+    out.push(g);
+  }
+  const fronts = map.fronts.map((f) => ({
+    ...f,
+    sides: f.sides.map((s) => rename.get(s) ?? s) as [string, string, string, string],
+  }));
+  const fixed = map.fixed_lines?.map((s) => rename.get(s) ?? s);
+  return {
+    map: { ...map, lines, fronts, ...(fixed ? { fixed_lines: [...new Set(fixed)] } : {}) },
+    removed: rename.size,
+    groups: out,
+  };
+}
+
+/** Total-least-squares line through points, returned as the segment spanning them, oriented like `like`. */
+export function fitLine(pts: Pt[], like: Line): Line {
+  const n = pts.length;
+  const m: Pt = [pts.reduce((s, p) => s + p[0], 0) / n, pts.reduce((s, p) => s + p[1], 0) / n];
+  let sxx = 0, syy = 0, sxy = 0;
+  for (const p of pts) {
+    const d = sub(p, m);
+    sxx += d[0] * d[0]; syy += d[1] * d[1]; sxy += d[0] * d[1];
+  }
+  const th = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+  let u: Pt = [Math.cos(th), Math.sin(th)];
+  if (dot(u, dir(like)) < 0) u = mul(u, -1);
+  const ts = pts.map((p) => dot(sub(p, m), u));
+  return [add(m, mul(u, Math.min(...ts))), add(m, mul(u, Math.max(...ts)))].map(
+    (p) => [round1(p[0]), round1(p[1])] as Pt,
+  ) as Line;
+}
+
+export const round1 = (x: number): number => Math.round(x * 10) / 10 || 0;   // || 0: no -0 in saved maps
+
+/** Point on line `to` at the same along-position and the same offset that p has relative to line `from`. */
+export function carry(p: Pt, from: Line, to: Line): Pt {
+  const uf = dir(from), ut = dir(to);
+  const t = dot(sub(p, from[0]), uf);
+  const o = dot(sub(p, from[0]), normal(from));
+  // along-position measured from the foot of from[0] on `to`, so a pure shift carries points straight across
+  const foot = add(to[0], mul(ut, dot(sub(from[0], to[0]), ut)));
+  return add(add(foot, mul(ut, t)), mul(normal(to), o));
+}

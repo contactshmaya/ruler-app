@@ -1,0 +1,35 @@
+# ruler-app – Ruler pilot app (clean history)
+
+Rules: `CLAUDE.md` (binding). Architecture: `product-governance/design/2026-11-28_architecture.md`.
+
+## Map editor v1 (local dev mode, this PC only)
+First use: the owner reviews and corrects the 12 bench maps and gets "how far off" numbers per correction.
+
+Start: `.\start-editor.ps1` (or `-Synthetic` for a generated fake kitchen). Opens http://127.0.0.1:5173.
+- Choose a kitchen, then Hand map / Agent map / Best map. Each map has its own edited copy; reopening loads it.
+- Drag a line roughly; the photo snap (engine `line_fit`, ± snap range) places it. "Move whole row" moves every line
+  in line with it. Grab near a line end (outer 10 %) to tilt it instead of shifting it.
+- Tap a front: set Door / Drawer / Panel / Glass, split ⇆ / ⇅, delete. Join: select a front, Join, tap its neighbour.
+  Add front: drag a box. Undo / Redo (also Ctrl+Z / Ctrl+Y). Zoom: wheel or pinch; pan: drag empty space.
+- Colour preview: flat neutral colour on painted fronts (glass and other parts keep the photo). Full render: later.
+- Every change is saved at once to `data/edits/<kitchen>/<map>.json` and logged with a timestamp, the time since the
+  previous change and how far each line moved (px) in `data/edits/<kitchen>/<map>.log.jsonl`. `data/` is git-ignored.
+
+Photos are read in place from the Ruler repo's photo folder and are never copied, committed or sent anywhere.
+
+## Layout
+- `web/` Vite + React + TypeScript. `src/core/` pure TS (geometry, rows, drag, ops, view maths, store, API client;
+  compiles without DOM types), `src/adapters/` browser APIs, `src/ui/` screens + canvas (drawing only).
+  Strings: `web/messages/{he,en}.json` (Hebrew default).
+- `server/` local FastAPI engine server bound to 127.0.0.1. Engine copies + sources: `server/engine/SOURCES.md`.
+- `schema/map.schema.json` the one map schema (Zod in `core/schema.ts` mirrors it, a test keeps them in step).
+
+## Checks
+- Web: `cd web; npm run check` (native-tag check, core no-DOM compile, full type check, unit tests).
+- Build: `npm run build` (also scans the bundle for key patterns).
+- Server: `cd server; .\.venv\Scripts\python -m unittest discover -s tests -v`
+- Before each commit: `node scripts/privacy-check.mjs` (also run by the git pre-commit hook in `.git/hooks/`).
+
+## Dependencies
+Owner-approved list (D-54): `docs/dependency-request-2026-12-03.md`. Exact pins; lockfiles `web/package-lock.json`,
+`server/requirements.lock.txt`. New packages need the owner's OK (CLAUDE.md §8).
