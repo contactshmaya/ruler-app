@@ -3,8 +3,8 @@ import type { Line, MapSpec, Pt } from './schema';
 import { add, dir, dot, lineExtent, mul, normal, quads, sub } from './geom';
 import { carry, moveGroup, round1, type MoveGroup } from './rows';
 
-/** Grab zone: the outer 10 % at each end tilts the line about its other end; the middle shifts it. */
-export const END_ZONE = 0.1;   // rows are mostly off by a parallel shift (fix plan §10), so shifting is the big zone
+/** Old grab rule, kept only when no mode is given: the outer 10 % at each end tilts, the middle shifts. */
+export const END_ZONE = 0.1;
 
 export interface DragStart {
   map: MapSpec;
@@ -12,22 +12,37 @@ export interface DragStart {
   t: number;            // grab position 0..1 along the visible extent
   extent: Line;
   group: MoveGroup;
-}
-
-export function startDrag(map: MapSpec, name: string, t: number, rowMode: boolean): DragStart | null {
-  const extent = lineExtent(map, name);
-  if (!extent) return null;
-  return { map, name, t, extent, group: moveGroup(map, name, rowMode) };
+  mode: DragMode;       // shift = the whole line moves; tilt-start / tilt-end = that end moves, the other stays
 }
 
 export type DragMode = 'shift' | 'tilt-start' | 'tilt-end';
 export const dragMode = (t: number): DragMode => (t < END_ZONE ? 'tilt-start' : t > 1 - END_ZONE ? 'tilt-end' : 'shift');
 
+export function startDrag(map: MapSpec, name: string, t: number, rowMode: boolean, mode?: DragMode): DragStart | null {
+  const extent = lineExtent(map, name);
+  if (!extent) return null;
+  return { map, name, t, extent, group: moveGroup(map, name, rowMode), mode: mode ?? dragMode(t) };
+}
+
+/**
+ * Visible handles: pressing within `tol` (image px) of a line's end moves that end only; anywhere else moves the
+ * whole line. On a short line the handles shrink to a third of it each, so the middle stays reachable.
+ */
+export function grabMode(extent: Line, p: Pt, tol: number): DragMode {
+  const [A, B] = extent;
+  const r = Math.min(tol, Math.hypot(B[0] - A[0], B[1] - A[1]) / 3);
+  const dA = Math.hypot(p[0] - A[0], p[1] - A[1]);
+  const dB = Math.hypot(p[0] - B[0], p[1] - B[1]);
+  if (dA <= r && dA <= dB) return 'tilt-start';
+  if (dB <= r) return 'tilt-end';
+  return 'shift';
+}
+
 /** Map after dragging by `delta` (image px). Every moved line keeps its own ends; moves are across the grabbed line. */
 export function applyDrag(d: DragStart, delta: Pt): MapSpec {
   const n = normal(d.map.lines[d.name]!);
   const s = dot(delta, n);
-  const mode = dragMode(d.t);
+  const mode = d.mode;
   const d0 = mode === 'tilt-end' ? 0 : s;
   const d1 = mode === 'tilt-start' ? 0 : s;
   const [A, B] = d.extent;

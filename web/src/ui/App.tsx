@@ -137,6 +137,7 @@ export default function App() {
           </section>
           {s.map && <p className="text-xs text-slate-400">{t('undoSteps', { n: s.past.length })}</p>}
           {s.tool !== 'select' && <p className="text-xs text-amber-300">{t(`hint.${s.tool}`)}</p>}
+          {s.tool === 'select' && s.selectedLine && <p className="text-xs text-cyan-300">{t('hint.line')}</p>}
 
           <section className="flex flex-col gap-1.5">
             <Btn on={s.rowMode} onClick={() => s.set({ rowMode: !s.rowMode })} label={t('opt.rowMode')}><Rows3 size={18} /></Btn>

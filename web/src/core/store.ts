@@ -5,7 +5,7 @@ import { ApiError } from './api';
 import { applyDrag, applySnap, type DragStart } from './drag';
 import { EditClock, type EditEvent, type EditOp } from './editlog';
 import { lineExtent, moveSize } from './geom';
-import { addFront, deleteFront, joinFronts, setFrontKind, splitFront, type FrontKind } from './ops';
+import { addFront, addFrontCorners, deleteFront, joinFronts, setFrontKind, splitFront, type FrontKind } from './ops';
 import { joinCollinear } from './rows';
 import { parseMap, type Line, type MapSpec, type Pt } from './schema';
 
@@ -52,6 +52,7 @@ export interface EditorActions {
   split(how: 'v' | 'h'): void;
   joinWith(otherId: string): void;
   add(p0: Pt, p1: Pt): void;
+  addCorners(taps: Pt[], tol: number): boolean;
   remove(): void;
   setKind(k: Exclude<FrontKind, 'other'>): void;
   undo(): void;
@@ -269,6 +270,19 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
         if (!map || Math.abs(p1[0] - p0[0]) < 8 || Math.abs(p1[1] - p0[1]) < 8) return;
         const r = addFront(map, p0, p1);
         commit(r.map, 'add', { target: [r.id] }, { selectedFront: r.id, tool: 'select' });
+      },
+
+      addCorners(taps, tol) {
+        const { map } = get();
+        if (!map) return false;
+        const r = addFrontCorners(map, taps, tol);
+        if (!r) {
+          set({ message: { code: 'error.addShape' } });
+          return false;
+        }
+        commit(r.map, 'add', { target: [r.id], detail: { how: 'corners', reused_lines: r.reused } },
+          { selectedFront: r.id, tool: 'select', message: null });
+        return true;
       },
 
       remove() {

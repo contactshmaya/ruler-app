@@ -1,6 +1,6 @@
 // Front operations: split, join, add, delete, set type. Pure functions returning a new map. No DOM.
 import type { Front, Line, MapSpec, Pt } from './schema';
-import { add, angleBetween, lineExtent, maxOffset, mul, quad, quads } from './geom';
+import { add, angleBetween, lineExtent, maxOffset, mul, polygonArea, quad, quads, signedDist, usedLines } from './geom';
 import { round1, seamPartners } from './rows';
 
 export type FrontKind = 'door' | 'drawer' | 'panel' | 'glass' | 'other';
@@ -97,6 +97,82 @@ export function addFront(map: MapSpec, p0: Pt, p1: Pt): { map: MapSpec; id: stri
   };
   const id = uniqueName(map.fronts.map((f) => f.id), 'N');
   return { map: { ...map, lines, fronts: [...map.fronts, { id, type: 'front', kind: 'door', sides: [T, R, B, L] }] }, id };
+}
+
+export const MIN_FRONT_AREA = 64;   // image px²: smaller is a mis-tap
+
+/**
+ * Add a front from 4 tapped corners, in any order (for fronts seen at an angle, e.g. a side panel).
+ * Each tap within `tol` of an existing front corner lands exactly on it; a side whose two corners both lie
+ * within `tol` of a line already in use reuses that line (so it moves with its neighbours). Null if the
+ * 4 points don't make a convex shape.
+ */
+export function addFrontCorners(map: MapSpec, taps: Pt[], tol: number): { map: MapSpec; id: string; reused: string[] } | null {
+  if (taps.length !== 4) return null;
+  const corners = [...quads(map).values()].flat();
+  const pts = taps.map((p) => {
+    let best: Pt = p, bd = tol;
+    for (const c of corners) {
+      const d = Math.hypot(c[0] - p[0], c[1] - p[1]);
+      if (d <= bd) { best = c; bd = d; }
+    }
+    return [round1(best[0]), round1(best[1])] as Pt;
+  });
+  const q = orderCorners(pts);
+  if (!q) return null;
+  const taken = Object.keys(map.lines);
+  const lines: Record<string, Line> = { ...map.lines };
+  const sides: string[] = [];
+  const reused: string[] = [];
+  const used = usedLines(map);
+  for (let i = 0; i < 4; i++) {
+    const a = q[i]!, b = q[(i + 1) % 4]!;
+    const hit = used
+      .map((n) => ({ n, d: Math.max(Math.abs(signedDist(a, map.lines[n]!)), Math.abs(signedDist(b, map.lines[n]!))) }))
+      .filter((x) => x.d <= tol && !sides.includes(x.n))
+      .sort((x, y) => x.d - y.d)[0];
+    if (hit) {
+      sides.push(hit.n);
+      reused.push(hit.n);
+    } else {
+      const n = uniqueName([...taken, ...sides], 'E');
+      lines[n] = [a, b];
+      sides.push(n);
+    }
+  }
+  const next: MapSpec = { ...map, lines };
+  const id = uniqueName(map.fronts.map((f) => f.id), 'N');
+  const front: Front = { id, type: 'front', kind: 'door', sides: sides as [string, string, string, string] };
+  const qq = quad(next, front);
+  if (!qq || polygonArea(qq) < MIN_FRONT_AREA || !isConvex(qq)) return null;
+  return { map: { ...next, fronts: [...map.fronts, front] }, id, reused };
+}
+
+/** 4 points → [top-left, top-right, bottom-right, bottom-left] (image y points down); null if not convex. */
+export function orderCorners(pts: Pt[]): Pt[] | null {
+  if (pts.length !== 4) return null;
+  const c: Pt = [pts.reduce((s, p) => s + p[0], 0) / 4, pts.reduce((s, p) => s + p[1], 0) / 4];
+  const ring = [...pts].sort((a, b) => Math.atan2(a[1] - c[1], a[0] - c[0]) - Math.atan2(b[1] - c[1], b[0] - c[0]));
+  if (!isConvex(ring) || polygonArea(ring) < MIN_FRONT_AREA) return null;
+  // clockwise on screen; the top side is the one whose middle is highest
+  let top = 0;
+  for (let i = 1; i < 4; i++) {
+    const m = (ring[i]![1] + ring[(i + 1) % 4]![1]) / 2;
+    if (m < (ring[top]![1] + ring[(top + 1) % 4]![1]) / 2) top = i;
+  }
+  return [0, 1, 2, 3].map((k) => ring[(top + k) % 4]!);
+}
+
+function isConvex(q: Pt[]): boolean {
+  let sign = 0;
+  for (let i = 0; i < q.length; i++) {
+    const a = q[i]!, b = q[(i + 1) % q.length]!, c = q[(i + 2) % q.length]!;
+    const z = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+    if (Math.abs(z) < 1e-9) return false;
+    if (sign === 0) sign = Math.sign(z);
+    else if (Math.sign(z) !== sign) return false;
+  }
+  return true;
 }
 
 /** Delete a front. Its lines stay in the map (other fronts or seams may use them; unused lines are not drawn). */

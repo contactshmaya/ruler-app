@@ -3,8 +3,8 @@ import type { MapSpec, Pt } from './schema';
 import { parseMap } from './schema';
 import { hitFront, hitLine, intersect, lineExtent, moveSize, quad, quads } from './geom';
 import { carry, fitLine, joinCollinear, moveGroup, seamPartners } from './rows';
-import { applyDrag, applySnap, dragMode, startDrag } from './drag';
-import { addFront, deleteFront, frontKind, isPainted, joinFronts, setFrontKind, splitFront } from './ops';
+import { applyDrag, applySnap, dragMode, grabMode, startDrag } from './drag';
+import { addFront, addFrontCorners, deleteFront, orderCorners, frontKind, isPainted, joinFronts, setFrontKind, splitFront } from './ops';
 import { fitView, hitTolerance, pinch, toImage, toScreen, zoomAt } from './view';
 import { EditClock } from './editlog';
 
@@ -174,6 +174,21 @@ describe('ops', () => {
     expect(quads(r.map).get(r.id)).toEqual([[650, 50], [700, 50], [700, 120], [650, 120]]);
     expect(deleteFront(r.map, r.id).fronts.length).toBe(4);
   });
+  it('adds a slanted front from 4 tapped corners in any order; near corners snap, a shared side reuses its line', () => {
+    const taps: Pt[] = [[700, 60], [601, 302], [690, 360], [603, 98]];
+    const r = addFrontCorners(rowMap(), taps, 8)!;
+    const q = quads(r.map).get(r.id)!;
+    const near = (a: Pt, b: Pt) => expect(Math.hypot(a[0] - b[0], a[1] - b[1])).toBeLessThan(0.01);
+    near(q[0]!, [600, 100]); near(q[1]!, [700, 60]); near(q[2]!, [690, 360]); near(q[3]!, [600, 300]);
+    expect(r.reused).toEqual(['V3']);                                   // the left side is U3's right line
+    expect(r.map.fronts.find((f) => f.id === r.id)!.sides[3]).toBe('V3');
+    expect(quads(r.map).get('U3')).toEqual(quads(rowMap()).get('U3')); // neighbours unchanged
+  });
+  it('refuses 4 corners that are not a convex shape', () => {
+    expect(addFrontCorners(rowMap(), [[700, 0], [800, 0], [750, 100], [750, 20]], 2)).toBeNull();   // one inside
+    expect(addFrontCorners(rowMap(), [[700, 0], [710, 0], [720, 0], [730, 0]], 2)).toBeNull();       // in a line
+    expect(orderCorners([[10, 10], [0, 0], [0, 10], [10, 0]])).toEqual([[0, 0], [10, 0], [10, 10], [0, 10]]);
+  });
   it('sets types; glass and other parts are not painted', () => {
     let m = setFrontKind(rowMap(), 'U1', 'glass');
     expect(frontKind(m.fronts[0]!)).toBe('glass');
@@ -182,6 +197,27 @@ describe('ops', () => {
     expect(m.fronts[0]).toMatchObject({ type: 'front', kind: 'door' });
     expect(frontKind({ id: 'x', sides: ['a', 'b', 'c', 'd'], kind: 'drawer' })).toBe('drawer');
     expect(frontKind({ id: 'x', sides: ['a', 'b', 'c', 'd'], type: 'appliance' })).toBe('other');
+  });
+});
+
+describe('grab handles', () => {
+  const ext: [Pt, Pt] = [[0, 0], [0, 400]];
+  it('pressing near an end moves only that end; elsewhere the whole line moves', () => {
+    expect(grabMode(ext, [3, 10], 22)).toBe('tilt-start');
+    expect(grabMode(ext, [-5, 390], 22)).toBe('tilt-end');
+    expect(grabMode(ext, [0, 30], 22)).toBe('shift');      // 30 px from the end: a tilt under the old 10 % rule (40 px)
+    expect(grabMode(ext, [0, 200], 22)).toBe('shift');
+  });
+  it('on a short line the handles shrink so the middle can still be grabbed', () => {
+    expect(grabMode([[0, 0], [0, 30]], [0, 15], 22)).toBe('shift');
+    expect(grabMode([[0, 0], [0, 30]], [0, 4], 22)).toBe('tilt-start');
+  });
+  it('a tilt keeps the other end in place', () => {
+    const d = startDrag(rowMap(), 'V0', 0, false, 'tilt-end')!;
+    const m = applyDrag(d, [10, 0]);
+    const e0 = lineExtent(rowMap(), 'V0')!;
+    const e1 = lineExtent(m, 'V0')!;
+    expect(Math.hypot(e1[0][0] - e0[0][0], e1[0][1] - e0[0][1])).toBeLessThan(0.2);
   });
 });
 

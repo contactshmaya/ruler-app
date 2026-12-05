@@ -25,6 +25,7 @@ export interface DrawInput {
   previewColor: string;
   showLabels: boolean;
   addRect: [Pt, Pt] | null;   // image px
+  addPts: Pt[];               // corners tapped so far for a new front (image px)
 }
 
 export function draw(ctx: CanvasRenderingContext2D, w: number, h: number, dpr: number, d: DrawInput) {
@@ -108,6 +109,17 @@ export function draw(ctx: CanvasRenderingContext2D, w: number, h: number, dpr: n
       ctx.arc(at[0], at[1], 6, 0, Math.PI * 2);
       ctx.fill();
     }
+    // end handles: press one to move that end only (the other end stays); press anywhere else to move the line
+    for (const [i, e] of [a, b].entries()) {
+      const moving = d.grab && d.grab.name === d.active && d.grab.mode === (i === 0 ? 'tilt-start' : 'tilt-end');
+      ctx.beginPath();
+      ctx.arc(e[0], e[1], 9, 0, Math.PI * 2);
+      ctx.fillStyle = moving ? '#22d3ee' : 'rgba(0,0,0,0.55)';
+      ctx.fill();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = moving ? '#fff' : '#22d3ee';
+      ctx.stroke();
+    }
     const tag = d.active + (d.grab ? (d.grab.mode === 'shift' ? '  ↔' : '  ↻') : '');
     ctx.font = 'bold 14px system-ui, sans-serif';
     ctx.textAlign = 'start';
@@ -152,6 +164,28 @@ export function draw(ctx: CanvasRenderingContext2D, w: number, h: number, dpr: n
       ctx.fillStyle = '#fff';
       ctx.fillText(f.id, s[0], s[1]);
     }
+  }
+
+  if (d.addPts.length) {
+    const ps = d.addPts.map((p) => toScreen(v, p));
+    ctx.setLineDash([6, 4]);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#facc15';
+    ctx.beginPath();
+    ps.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.font = 'bold 12px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ps.forEach((p, i) => {
+      ctx.beginPath();
+      ctx.arc(p[0], p[1], 9, 0, Math.PI * 2);
+      ctx.fillStyle = '#facc15';
+      ctx.fill();
+      ctx.fillStyle = '#111';
+      ctx.fillText(String(i + 1), p[0], p[1]);
+    });
   }
 
   if (d.addRect) {

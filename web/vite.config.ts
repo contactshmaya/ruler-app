@@ -9,7 +9,8 @@ export default defineConfig({
     host: '127.0.0.1',
     port: 5173,
     strictPort: true,
-    proxy: { '/api': { target: 'http://127.0.0.1:8765', changeOrigin: false } },
+    // RULER_API_PORT: a second, synthetic-only copy can run next to the owner's (tests, screenshots)
+    proxy: { '/api': { target: `http://127.0.0.1:${process.env.RULER_API_PORT ?? '8765'}`, changeOrigin: false } },
   },
   preview: { host: '127.0.0.1' },
   test: { include: ['src/**/*.test.ts'] },

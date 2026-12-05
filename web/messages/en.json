@@ -1,27 +1,80 @@
 {
-  "app": { "title": "Ruler – map editor" },
+  "app": {
+    "title": "Ruler – map editor"
+  },
   "top": {
-    "kitchen": "Kitchen", "pickKitchen": "Choose a kitchen…", "map": "Map",
-    "original": "original map", "editedCopy": "your edited copy",
+    "kitchen": "Kitchen",
+    "pickKitchen": "Choose a kitchen…",
+    "map": "Map",
+    "original": "original map",
+    "editedCopy": "your edited copy",
     "edits": "{{n}} edits"
   },
-  "map": { "hand": "Hand map", "agent": "Agent map", "best": "Best map" },
+  "map": {
+    "hand": "Hand map",
+    "agent": "Agent map",
+    "best": "Best map"
+  },
   "undoSteps": "{{n}} undo steps",
-  "save": { "saved": "saved", "saving": "saving…", "error": "NOT saved" },
-  "label": { "preview": "Preview – not a measurement" },
+  "save": {
+    "saved": "saved",
+    "saving": "saving…",
+    "error": "NOT saved"
+  },
+  "label": {
+    "preview": "Preview – not a measurement"
+  },
   "hint": {
     "pick": "Choose a kitchen to start.",
-    "add": "Drag a box over the new front.",
-    "join": "Tap the neighbouring front to join it with the selected one."
+    "add": "Tap the 4 corners of the new front, in any order (good for slanted parts like side panels). Or drag a box for a straight one.",
+    "join": "Tap the neighbouring front to join it with the selected one.",
+    "line": "Round handle at a line end: moves only that end (the other end stays). Anywhere else on the line: moves the whole line."
   },
-  "tool": { "add": "Add front", "join": "Join", "undo": "Undo", "redo": "Redo", "fit": "Fit", "reset": "Back to the original map" },
-  "opt": { "rowMode": "Move whole row", "snap": "Snap to photo", "snapRange": "Snap range {{n}} px", "preview": "Colour preview" },
-  "move": { "title": "Last move", "snapped": "The photo snap placed it.", "notSnapped": "Not snapped ({{why}}): kept where you put it." },
-  "front": { "selected": "Front {{id}}", "splitV": "Split ⇆", "splitH": "Split ⇅", "delete": "Delete" },
-  "kind": { "door": "Door", "drawer": "Drawer", "panel": "Panel", "glass": "Glass (kept)", "other": "Other part" },
-  "confirm": { "reset": "Go back to the original map? Your edits stay in the log." },
-  "feedback": { "button": "Feedback", "title": "Note about this kitchen or the editor", "send": "Send", "cancel": "Cancel" },
-  "info": { "saveRecovered": "The server is back: all waiting edits are saved.", "joined": "{{n}} side lines that were one straight line were joined, so rows move together." },
+  "tool": {
+    "add": "Add front",
+    "join": "Join",
+    "undo": "Undo",
+    "redo": "Redo",
+    "fit": "Fit",
+    "reset": "Back to the original map"
+  },
+  "opt": {
+    "rowMode": "Move whole row",
+    "snap": "Snap to photo",
+    "snapRange": "Snap range {{n}} px",
+    "preview": "Colour preview"
+  },
+  "move": {
+    "title": "Last move",
+    "snapped": "The photo snap placed it.",
+    "notSnapped": "Not snapped ({{why}}): kept where you put it."
+  },
+  "front": {
+    "selected": "Front {{id}}",
+    "splitV": "Split ⇆",
+    "splitH": "Split ⇅",
+    "delete": "Delete"
+  },
+  "kind": {
+    "door": "Door",
+    "drawer": "Drawer",
+    "panel": "Panel",
+    "glass": "Glass (kept)",
+    "other": "Other part"
+  },
+  "confirm": {
+    "reset": "Go back to the original map? Your edits stay in the log."
+  },
+  "feedback": {
+    "button": "Feedback",
+    "title": "Note about this kitchen or the editor",
+    "send": "Send",
+    "cancel": "Cancel"
+  },
+  "info": {
+    "saveRecovered": "The server is back: all waiting edits are saved.",
+    "joined": "{{n}} side lines that were one straight line were joined, so rows move together."
+  },
   "error": {
     "engineDown": "The local engine server isn't answering. Start it by double-clicking start-editor.cmd in the ruler-app folder. Your saved edits are safe.",
     "load": "The map could not be loaded.",
@@ -29,6 +82,7 @@
     "mapInvalid": "This map has {{n}} problems and can't be edited.",
     "save": "{{n}} edits are NOT saved yet: the local server isn't answering. Keep this page open and start the server (start-editor.cmd); they are sent automatically when it answers.",
     "snap": "The photo snap failed ({{reason}}); the line stays where you put it.",
-    "notNeighbours": "These two fronts don't share a side, so they can't be joined."
+    "notNeighbours": "These two fronts don't share a side, so they can't be joined.",
+    "addShape": "Those 4 corners don't make a front (they cross or are too close). Tap the 4 corners again, going around the shape."
   }
 }

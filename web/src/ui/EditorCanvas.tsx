@@ -4,8 +4,8 @@ import { useEffect, useRef, useState } from 'react';
 import { useStore } from 'zustand';
 import type { EditorStore } from '../core/store';
 import type { Pt } from '../core/schema';
-import { hitFront, hitLine } from '../core/geom';
-import { dragMode, startDrag, type DragMode, type DragStart } from '../core/drag';
+import { hitFront, hitLine, lineExtent } from '../core/geom';
+import { grabMode, startDrag, type DragMode, type DragStart } from '../core/drag';
 import { fitView, hitTolerance, panBy, pinch, toImage, zoomAt, type View } from '../core/view';
 import { loadImage, type LoadedImage } from '../adapters/image';
 import { draw } from './draw';
@@ -14,11 +14,11 @@ const TAP_SLOP = 6; // screen px: less movement than this = a tap
 
 type Gesture =
   | { kind: 'none' }
-  | { kind: 'pending'; start: Pt; line: { name: string; t: number } | null; front: string | null }
+  | { kind: 'pending'; start: Pt; line: { name: string; t: number; mode: DragMode } | null; front: string | null }
   | { kind: 'drag'; d: DragStart; startImg: Pt; last: Pt }
   | { kind: 'pan'; last: Pt }
   | { kind: 'pinch'; a: Pt; b: Pt }
-  | { kind: 'add'; p0: Pt; p1: Pt };
+  | { kind: 'add'; p0: Pt; p1: Pt; start: Pt; last: Pt };
 
 export default function EditorCanvas({ store, photoUrl, fitSignal }: { store: EditorStore; photoUrl: string | null; fitSignal: number }) {
   const wrap = useRef<HTMLDivElement>(null);
@@ -27,6 +27,7 @@ export default function EditorCanvas({ store, photoUrl, fitSignal }: { store: Ed
   const [img, setImg] = useState<LoadedImage | null>(null);
   const [view, setView] = useState<View>({ scale: 1, tx: 0, ty: 0 });
   const [addRect, setAddRect] = useState<[Pt, Pt] | null>(null);
+  const [addPts, setAddPts] = useState<Pt[]>([]);     // corners tapped so far for a new front (image px)
   const [highlight, setHighlight] = useState<Set<string>>(new Set());
   // the line under the finger, shown from the moment of the press (before anything moves)
   const [grab, setGrab] = useState<{ name: string; at: Pt; mode: DragMode } | null>(null);
@@ -76,6 +77,8 @@ export default function EditorCanvas({ store, photoUrl, fitSignal }: { store: Ed
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [s.selectedLine, s.map, s.rowMode]);
 
+  useEffect(() => { if (s.tool !== 'add') setAddPts([]); }, [s.tool]);
+
   // draw
   useEffect(() => {
     const c = canvas.current;
@@ -87,10 +90,10 @@ export default function EditorCanvas({ store, photoUrl, fitSignal }: { store: Ed
     if (!ctx) return;
     draw(ctx, size.w, size.h, dpr, {
       map: s.map, image: img?.source ?? null, view, selectedFront: s.selectedFront, highlight,
-      active: grab?.name ?? s.selectedLine, grab,
+      active: grab?.name ?? s.selectedLine, grab, addPts,
       preview: s.preview, previewColor: s.previewColor, showLabels: !s.preview, addRect,
     });
-  }, [s.map, s.selectedFront, s.selectedLine, s.preview, s.previewColor, img, view, size, highlight, addRect, grab]);
+  }, [s.map, s.selectedFront, s.selectedLine, s.preview, s.previewColor, img, view, size, highlight, addRect, grab, addPts]);
 
   const local = (e: React.PointerEvent): Pt => {
     const r = canvas.current!.getBoundingClientRect();
@@ -111,16 +114,18 @@ export default function EditorCanvas({ store, photoUrl, fitSignal }: { store: Ed
     if (pointers.current.size > 2 || !st.map || st.busy) return;
     const ip = toImage(view, p);
     if (st.tool === 'add') {
-      gesture.current = { kind: 'add', p0: ip, p1: ip };
+      gesture.current = { kind: 'add', p0: ip, p1: ip, start: p, last: p };
       return;
     }
     const line = st.tool === 'select' ? hitLine(st.map, ip, hitTolerance(view)) : null;
     const front = hitFront(st.map, ip);
-    gesture.current = { kind: 'pending', start: p, line: line && { name: line.name, t: line.t }, front };
+    const ext = line && lineExtent(st.map, line.name);
+    const mode: DragMode = ext ? grabMode(ext, ip, hitTolerance(view)) : 'shift';
+    gesture.current = { kind: 'pending', start: p, line: line && { name: line.name, t: line.t, mode }, front };
     if (line) {
-      const d = startDrag(st.map, line.name, line.t, st.rowMode);
+      const d = startDrag(st.map, line.name, line.t, st.rowMode, mode);
       setHighlight(new Set(d ? [...d.group.snap, ...d.group.follow] : [line.name]));
-      setGrab({ name: line.name, at: ip, mode: dragMode(line.t) });
+      setGrab({ name: line.name, at: ip, mode });
     }
   }
 
@@ -137,7 +142,7 @@ export default function EditorCanvas({ store, photoUrl, fitSignal }: { store: Ed
     } else if (g.kind === 'pending') {
       if (Math.hypot(p[0] - g.start[0], p[1] - g.start[1]) < TAP_SLOP) return;
       if (g.line && st.map) {
-        const d = startDrag(st.map, g.line.name, g.line.t, st.rowMode);
+        const d = startDrag(st.map, g.line.name, g.line.t, st.rowMode, g.line.mode);
         if (d) {
           setHighlight(new Set([...d.group.snap, ...d.group.follow]));
           gesture.current = { kind: 'drag', d, startImg: toImage(view, g.start), last: p };
@@ -159,8 +164,8 @@ export default function EditorCanvas({ store, photoUrl, fitSignal }: { store: Ed
       gesture.current = { kind: 'pan', last: p };
     } else if (g.kind === 'add') {
       const p1 = toImage(view, p);
-      gesture.current = { ...g, p1 };
-      setAddRect([g.p0, p1]);
+      gesture.current = { ...g, p1, last: p };
+      if (Math.hypot(p[0] - g.start[0], p[1] - g.start[1]) >= TAP_SLOP) setAddRect([g.p0, p1]);
     }
   }
 
@@ -191,7 +196,18 @@ export default function EditorCanvas({ store, photoUrl, fitSignal }: { store: Ed
       else st.selectFront(null);
       if (st.tool !== 'join' && g.line && g.front) st.selectLine(g.line.name);
     } else if (g.kind === 'add') {
-      st.add(g.p0, g.p1);
+      if (Math.hypot(g.last[0] - g.start[0], g.last[1] - g.start[1]) < TAP_SLOP) {
+        // a tap = one corner; the 4th tap makes the front (corners near existing ones snap onto them)
+        const pts = [...addPts, g.p0];
+        if (pts.length < 4) setAddPts(pts);
+        else {
+          st.addCorners(pts, hitTolerance(view, 12));
+          setAddPts([]);
+        }
+      } else {
+        st.add(g.p0, g.p1);
+        setAddPts([]);
+      }
       setAddRect(null);
     }
     setGrab(null);
