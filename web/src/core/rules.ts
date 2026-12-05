@@ -98,7 +98,7 @@ export function underSink(map: MapSpec, id: string): { map: MapSpec; changes: Ki
 // (less certain: they can be built to different heights). Side-by-side half-width drawers do not exist.
 export const SIMILAR = 0.1;                 // "look very similar": drawers paired without a larger part
 
-/** axis 'h' = same height (stacked), 'w' = same width (side by side); sure = false for drawers (strong likelihood, D-72). */
+/** axis 'h' = same height (stacked), 'w' = same width (side by side); sure = false for the less certain drawer case. */
 export interface SizePair { a: string; b: string; diff: number; axis: 'h' | 'w'; sure: boolean }
 
 const overlapY = (a: Box, b: Box) => Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0));
@@ -159,11 +159,10 @@ export function sizePairs(map: MapSpec, includeOwn = false): SizePair[] {
       const touching = Math.abs(B.y0 - A.y1) <= tol;
       const between = big.some(([, C]) => Math.abs(C.y0 - A.y1) <= tol && Math.abs(B.y0 - C.y1) <= tol);
       const onStack = big.some(([, C]) => Math.abs(C.y1 - A.y0) <= tol || Math.abs(C.y0 - B.y1) <= tol);
-      const stack = between || (touching && onStack);
-      const likely = !stack && touching && frontKind(fa) === 'drawer' && diff <= SIMILAR;
-      if (!stack && !likely) continue;
-      // D-72: drawers are never a sure pair, only a strong likelihood (they can be built to different heights)
-      out.push({ a, b, diff: r2(diff), axis: 'h', sure: stack && frontKind(fa) === 'door' });
+      const sure = between || (touching && onStack);
+      const likely = !sure && touching && frontKind(fa) === 'drawer' && diff <= SIMILAR;
+      if (!sure && !likely) continue;
+      out.push({ a, b, diff: r2(diff), axis: 'h', sure });
       used.add(a); used.add(b);
     }
   return out;

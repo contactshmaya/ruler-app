@@ -46,9 +46,9 @@ describe('kitchen rules (owner 2026-12-05, I11 / I13 / I14)', () => {
   it('I14: two stacked drawers beside a larger part are one size; the carpenter can split them', () => {
     expect(sizePairs(MAP)).toEqual([
       { a: 'D1', b: 'D2', diff: 0, axis: 'h', sure: false },          // equal drawers, no larger part: probably (D-68)
-      { a: 'A', b: 'B', diff: 0.03, axis: 'h', sure: false },
+      { a: 'A', b: 'B', diff: 0.03, axis: 'h', sure: true },
     ]);
-    expect(pairOf(sizePairs(MAP), 'B')).toEqual({ other: 'A', diff: 0.03, axis: 'h', sure: false });
+    expect(pairOf(sizePairs(MAP), 'B')).toEqual({ other: 'A', diff: 0.03, axis: 'h', sure: true });
     const own = setFront(setFront(MAP, 'A', { own_size: true }), 'B', { own_size: true });
     expect(sizePairs(own).map((p) => p.a)).toEqual(['D1']);
     expect(sizePairs(own, true)).toHaveLength(2);                    // still offered in the panel
@@ -64,14 +64,12 @@ describe('kitchen rules (owner 2026-12-05, I11 / I13 / I14)', () => {
         { id: 'B', type: 'front', kind: 'drawer', sides: ['y650', 'd', 'y795', 'c'] },
       ],
     };
-    expect(sizePairs(m)).toEqual([{ a: 'A', b: 'B', diff: 0.03, axis: 'h', sure: false }]);
+    expect(sizePairs(m)).toEqual([{ a: 'A', b: 'B', diff: 0.03, axis: 'h', sure: true }]);
   });
 
   it('I14 (D-68): very similar drawers without a larger part = probably one height; less similar = no pair', () => {
     const noOven = { ...MAP, fronts: MAP.fronts.filter((f) => f.id !== 'OV') };
     const AB = (m: MapSpec) => sizePairs(m).filter((p) => p.a === 'A');
-    const withOvenDoors = { ...MAP, fronts: MAP.fronts.map((f) => (f.id === 'A' || f.id === 'B' ? { ...f, kind: 'door' } : f)) };
-    expect(AB(withOvenDoors)).toEqual([{ a: 'A', b: 'B', diff: 0.03, axis: 'h', sure: true }]);   // doors beside the oven: sure
     expect(AB(noOven)).toEqual([{ a: 'A', b: 'B', diff: 0.03, axis: 'h', sure: false }]);
     const apart = { ...noOven, lines: { ...noOven.lines, y795: h(770) } };          // B 120 vs A 150: 20 % apart
     expect(AB(apart)).toEqual([]);
