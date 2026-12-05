@@ -3,16 +3,17 @@ import type { Front, Line, MapSpec, Pt } from './schema';
 import { add, angleBetween, lineExtent, maxOffset, mul, polygonArea, quad, quads, signedDist, usedLines } from './geom';
 import { round1, seamPartners } from './rows';
 
-export type FrontKind = 'door' | 'drawer' | 'panel' | 'glass' | 'other';
-export const SETTABLE_KINDS: Exclude<FrontKind, 'other'>[] = ['door', 'drawer', 'panel', 'glass'];
+export type FrontKind = 'door' | 'drawer' | 'panel' | 'glass' | 'plinth' | 'other';
+export const SETTABLE_KINDS: Exclude<FrontKind, 'other'>[] = ['door', 'drawer', 'panel', 'glass', 'plinth'];
 
 /** What the editor shows a front as. Glass doors stay as they are unless switched to a front (architecture §8). */
 export function frontKind(f: Front): FrontKind {
   const t = f.type ?? 'front';
   if (t === 'glass') return 'glass';
+  if (t === 'plinth') return 'plinth';
   if (t === 'panel' || (t === 'front' && f.kind === 'panel')) return 'panel';
   if (t === 'front') return f.kind === 'drawer' ? 'drawer' : 'door';
-  return 'other';   // plinth, appliance, frame, recess … shown, not changed here
+  return 'other';   // appliance, frame, recess … shown, not changed here
 }
 
 /** Painted in the quick preview: door, drawer, panel (glass and other parts keep the photo). */
@@ -23,6 +24,7 @@ export function setFrontKind(map: MapSpec, id: string, k: Exclude<FrontKind, 'ot
     if (f.id !== id) return f;
     if (k === 'glass') return { ...f, type: 'glass', kind: f.kind === 'drawer' ? 'drawer' : 'door' };
     if (k === 'panel') return { ...f, type: 'panel', kind: 'panel' };
+    if (k === 'plinth') return { ...f, type: 'plinth', kind: 'plinth' };
     return { ...f, type: 'front', kind: k };
   });
   return { ...map, fronts };

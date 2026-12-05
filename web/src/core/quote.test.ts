@@ -74,10 +74,11 @@ describe('quote marks (owner feedback 2026-12-05, I6–I9)', () => {
   it('I9: parts outside the photo or behind others are listed until confirmed or left out', () => {
     const m = toggleBehind(MAP, 'F1', 'R')!;
     expect(partsToCheck(m, PHOTO)).toEqual([
+      { id: '', reasons: ['noPlinth'], outside: 0 },            // rule I11 (no plinth in this test map)
       { id: 'F1', reasons: ['behind'], outside: 0 },
       { id: 'S', reasons: ['outside'], outside: 2 },
     ]);
     const ok = setFront(setFront(m, 'F1', { checked: true }), 'S', { quote: false });
-    expect(partsToCheck(ok, PHOTO)).toEqual([]);
+    expect(partsToCheck({ ...ok, no_plinth: true }, PHOTO)).toEqual([]);
   });
 });

@@ -7,19 +7,21 @@ import type { Front, Line, MapSpec, Pt } from './schema';
 import { lineUsers, quad, quads } from './geom';
 import { isPainted, uniqueName } from './ops';
 import { round1 } from './rows';
+import { isPlinth, plinthMissing } from './rules';
 
 export interface PhotoSize { w: number; h: number }
 
 /** In the quote: the carpenter's mark, else every door, drawer and panel. */
 export const inQuote = (f: Front): boolean => f.quote ?? isPainted(f);
 
-export function setFront(map: MapSpec, id: string, patch: Partial<Pick<Front, 'quote' | 'checked' | 'behind'>>): MapSpec {
+export function setFront(map: MapSpec, id: string, patch: Partial<Pick<Front, 'quote' | 'checked' | 'behind' | 'own_size'>>): MapSpec {
   return {
     ...map,
     fronts: map.fronts.map((f) => {
       if (f.id !== id) return f;
       const out: Front = { ...f, ...patch };
       if (out.behind && !out.behind.length) delete out.behind;
+      for (const k of Object.keys(patch) as (keyof typeof patch)[]) if (patch[k] === undefined) delete out[k];
       return out;
     }),
   };
@@ -81,14 +83,20 @@ export function toggleBehind(map: MapSpec, id: string, front: string): MapSpec |
   return setFront(map, id, { behind: [...cur, front], checked: false });
 }
 
-export type CheckReason = 'outside' | 'behind';
+export type CheckReason = 'outside' | 'behind' | 'plinth' | 'noPlinth';
+/** id '' = the whole kitchen (no plinth mapped). */
 export interface CheckItem { id: string; reasons: CheckReason[]; outside: number }
 
-/** Parts in the quote that the photo doesn't fully show, and the carpenter hasn't confirmed yet. */
+/**
+ * Parts in the quote that the photo doesn't fully show, and the carpenter hasn't confirmed yet; a plinth not yet
+ * marked replace / keep; a kitchen with no plinth mapped (rule I11).
+ */
 export function partsToCheck(map: MapSpec, photo: PhotoSize | null): CheckItem[] {
   const qs = quads(map);
   const out: CheckItem[] = [];
+  if (plinthMissing(map)) out.push({ id: '', reasons: ['noPlinth'], outside: 0 });
   for (const f of map.fronts) {
+    if (isPlinth(f) && f.quote === undefined) { out.push({ id: f.id, reasons: ['plinth'], outside: 0 }); continue; }
     if (!inQuote(f) || f.checked) continue;
     const q = qs.get(f.id);
     const n = q && photo ? cornersOutside(q, photo) : 0;

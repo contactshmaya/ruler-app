@@ -27,11 +27,14 @@
           "sides": { "type": "array", "minItems": 4, "maxItems": 4, "items": { "type": "string" }, "description": "[top, right, bottom, left] line names" },
           "quote": { "type": "boolean", "description": "in the quote; missing = in the quote if it is a door, drawer or panel (owner 2026-12-05, I6)" },
           "behind": { "type": "array", "items": { "type": "string" }, "description": "ids of fronts standing in front of this one: the covered part is estimated and never painted (I8)" },
-          "checked": { "type": "boolean", "description": "the carpenter confirmed a part not fully seen in the photo (outside it or behind another front) (I9)" }
+          "checked": { "type": "boolean", "description": "the carpenter confirmed a part not fully seen in the photo (outside it or behind another front) (I9)" },
+          "sink": { "type": "boolean", "description": "the part right under the sink (rule I13: fixed cover panel / doors by default)" },
+          "own_size": { "type": "boolean", "description": "quoted at its own size, not the same size as its column partner (rule I14)" }
         }
       }
     },
     "fixed_lines": { "type": "array", "items": { "type": "string" } },
+    "no_plinth": { "type": "boolean", "description": "the carpenter says this kitchen has no plinth to map (rule I11)" },
     "seams": {
       "type": "array",
       "items": {

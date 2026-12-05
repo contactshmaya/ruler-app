@@ -15,6 +15,8 @@ export const FrontSchema = z
     quote: z.boolean().optional(),               // in the quote (missing = door / drawer / panel are in)
     behind: z.array(z.string()).optional(),      // fronts standing in front of this one (covered part not painted)
     checked: z.boolean().optional(),             // carpenter confirmed a part not fully seen in the photo
+    sink: z.boolean().optional(),                // the part right under the sink (rule I13)
+    own_size: z.boolean().optional(),            // quoted at its own size, not the same as its column partner (I14)
   })
   .passthrough();
 
@@ -32,6 +34,7 @@ export const MapSchema = z
     fronts: z.array(FrontSchema),
     fixed_lines: z.array(z.string()).optional(),
     seams: z.array(SeamSchema).optional(),
+    no_plinth: z.boolean().optional(),           // carpenter: this kitchen has no plinth to map (I11)
   })
   .passthrough();
 

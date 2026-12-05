@@ -12,6 +12,7 @@ import { loadImage, type LoadedImage } from '../adapters/image';
 import { draw } from './draw';
 import { frontKind } from '../core/ops';
 import { partsToCheck } from '../core/quote';
+import { pairOf, sizePairs } from '../core/rules';
 
 const TAP_SLOP = 6; // screen px: less movement than this = a tap
 
@@ -107,12 +108,16 @@ export default function EditorCanvas({ store, photoUrl, fitSignal }: { store: Ed
     c.height = Math.round(size.h * dpr);
     const ctx = c.getContext('2d');
     if (!ctx) return;
+    const pairs = s.map ? sizePairs(s.map) : [];
     draw(ctx, size.w, size.h, dpr, {
       map: s.map, image: img?.source ?? null, view, selectedFront: s.selectedFront, highlight,
       active: grab?.name ?? s.selectedLine, grab, addPts,
       preview: s.preview, previewColor: s.previewColor, showLabels: !s.preview, addRect,
       photo: s.photo, toCheck: new Set(s.map ? partsToCheck(s.map, s.photo).map((x) => x.id) : []),
-      label: (f) => `${f.id} · ${t(`kind.${frontKind(f)}`)}`,
+      label: (f) => {
+        const p = pairOf(pairs, f.id);
+        return `${f.id} · ${t(`kind.${frontKind(f)}`)}${p ? ` =${p.other}` : ''}`;
+      },
     });
   }, [s.map, s.selectedFront, s.selectedLine, s.preview, s.previewColor, s.photo, img, view, size, highlight, addRect, grab, addPts, t]);
 

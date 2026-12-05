@@ -4,12 +4,13 @@ import { useTranslation } from 'react-i18next';
 import { useStore } from 'zustand';
 import {
   Columns2, Combine, Eye, EyeOff, Languages, Magnet, Maximize, MessageSquare, Redo2, RotateCcw, Rows2, Rows3,
-  SquarePlus, Trash2, Undo2, Layers, RectangleHorizontal, CircleCheck, Flag,
+  SquarePlus, Trash2, Undo2, Layers, RectangleHorizontal, CircleCheck, Flag, Droplet, Equal,
 } from 'lucide-react';
 import { createApi, MAP_SOURCES, type MapSource } from '../core/api';
 import { createEditorStore, type Tool } from '../core/store';
 import { frontKind, SETTABLE_KINDS } from '../core/ops';
 import { inQuote, partsToCheck } from '../core/quote';
+import { isPlinth, pairOf, sizePairs } from '../core/rules';
 import { KIND_TINT } from './draw';
 import { browserHttp } from '../adapters/http';
 import EditorCanvas from './EditorCanvas';
@@ -85,6 +86,8 @@ export default function App() {
   const tool = (x: Tool) => s.setTool(s.tool === x ? 'select' : x);
   const toCheck = useMemo(() => (s.map ? partsToCheck(s.map, s.photo) : []), [s.map, s.photo]);
   const frontCheck = front ? toCheck.find((x) => x.id === front.id) : undefined;
+  const pair = useMemo(() => (s.map && front ? pairOf(sizePairs(s.map, true), front.id) : null), [s.map, front]);
+  const hasPlinth = !!s.map?.fronts.some(isPlinth);
 
   function finish() {
     const open = s.finish(false);
@@ -203,8 +206,8 @@ export default function App() {
                 <span className="inline-block h-4 w-4 rounded border border-slate-400" style={{ background: KIND_TINT[frontKind(front)].replace(/[\d.]+\)$/, '0.8)') }} />
                 {t('front.selected', { id: front.id })} · {t(`kind.${frontKind(front)}`)}
               </div>
-              <div className={`text-xs ${inQuote(front) ? 'text-emerald-300' : 'text-slate-400'}`}>
-                {inQuote(front) ? t('front.isInQuote') : t('front.isOutOfQuote')}
+              <div className={`text-xs ${isPlinth(front) && front.quote === undefined ? 'text-amber-300' : inQuote(front) ? 'text-emerald-300' : 'text-slate-400'}`}>
+                {isPlinth(front) && front.quote === undefined ? t('check.plinth') : inQuote(front) ? t('front.isInQuote') : t('front.isOutOfQuote')}
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {SETTABLE_KINDS.map((k) => (
@@ -217,10 +220,24 @@ export default function App() {
                 <Btn onClick={s.remove} label={t('front.delete')}><Trash2 size={18} /></Btn>
               </div>
               <div className="flex flex-wrap gap-1.5">
-                <Btn on={inQuote(front)} onClick={() => s.setQuote(!inQuote(front))} label={t('front.inQuote')} />
+                {isPlinth(front) ? (
+                  <>
+                    <Btn on={front.quote === true} onClick={() => s.setQuote(true)} label={t('plinth.replace')} />
+                    <Btn on={front.quote === false} onClick={() => s.setQuote(false)} label={t('plinth.keep')} />
+                  </>
+                ) : (
+                  <Btn on={inQuote(front)} onClick={() => s.setQuote(!inQuote(front))} label={t('front.inQuote')} />
+                )}
                 <Btn onClick={s.square} label={t('front.square')}><RectangleHorizontal size={18} /></Btn>
                 <Btn on={s.tool === 'behind'} onClick={() => tool('behind')} label={t('tool.behind')}><Layers size={18} /></Btn>
+                {!isPlinth(front) && <Btn on={!!front.sink} onClick={s.underSink} label={t('front.underSink')}><Droplet size={18} /></Btn>}
               </div>
+              {pair && (
+                <div className="flex flex-col gap-1 text-xs">
+                  <Btn on={!front.own_size} onClick={() => s.setSameSize(!!front.own_size)}
+                    label={t('front.sameSize', { id: pair.other, pct: Math.round(pair.diff * 100) })}><Equal size={18} /></Btn>
+                </div>
+              )}
               {!!front.behind?.length && (
                 <div className="flex flex-wrap items-center gap-1.5 text-xs">
                   {t('front.behindList')}
@@ -229,7 +246,7 @@ export default function App() {
                   ))}
                 </div>
               )}
-              {(frontCheck || front.checked) && (
+              {(frontCheck?.reasons.some((r) => r === 'outside' || r === 'behind') || front.checked) && (
                 <div className="flex flex-col gap-1 rounded bg-amber-900/40 p-1.5 text-xs">
                   {frontCheck && <span>{frontCheck.reasons.map((r) => t(`check.${r}`, { n: frontCheck.outside })).join(' · ')}</span>}
                   <Btn on={!!front.checked} onClick={() => s.setChecked(!front.checked)} label={t('front.checked')}><CircleCheck size={18} /></Btn>
@@ -243,11 +260,12 @@ export default function App() {
               <div className="font-medium">{t('check.title', { n: toCheck.length })}</div>
               {toCheck.length === 0 && <span className="text-slate-400">{t('check.none')}</span>}
               {toCheck.map((x) => (
-                <button key={x.id} type="button" onClick={() => s.selectFront(x.id)}
+                <button key={x.id || 'kitchen'} type="button" onClick={() => { if (x.id) s.selectFront(x.id); }}
                   className={`min-h-11 rounded px-2 text-start ${s.selectedFront === x.id ? 'bg-amber-400 text-slate-900' : 'bg-amber-900/50'}`}>
-                  <span dir="ltr">{x.id}</span>: {x.reasons.map((r) => t(`check.${r}`, { n: x.outside })).join(' · ')}
+                  {x.id && <><span dir="ltr">{x.id}</span>: </>}{x.reasons.map((r) => t(`check.${r}`, { n: x.outside })).join(' · ')}
                 </button>
               ))}
+              {!hasPlinth && <Btn on={!!s.map.no_plinth} onClick={() => s.setNoPlinth(!s.map?.no_plinth)} label={t('plinth.none')} />}
               <Btn on={s.finished} onClick={finish} label={t('finish.button')}><Flag size={18} /></Btn>
             </section>
           )}
@@ -256,7 +274,7 @@ export default function App() {
             <section className="flex flex-col gap-1 text-xs text-slate-300">
               <div className="font-medium">{t('legend.title')}</div>
               <div className="flex flex-wrap gap-x-3 gap-y-1">
-                {(['door', 'drawer', 'panel', 'glass', 'other'] as const).map((k) => (
+                {(['door', 'drawer', 'panel', 'glass', 'plinth', 'other'] as const).map((k) => (
                   <span key={k} className="flex items-center gap-1">
                     <span className="inline-block h-3 w-3 rounded-sm border border-slate-500" style={{ background: KIND_TINT[k].replace(/[\d.]+\)$/, '0.8)') }} />
                     {t(`kind.${k}`)}

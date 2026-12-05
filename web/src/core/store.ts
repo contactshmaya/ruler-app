@@ -7,6 +7,7 @@ import { EditClock, type EditEvent, type EditOp } from './editlog';
 import { lineExtent, moveSize } from './geom';
 import { addFront, addFrontCorners, deleteFront, joinFronts, setFrontKind, splitFront, type FrontKind } from './ops';
 import { joinCollinear } from './rows';
+import { pairOf, sizePairs, underSink } from './rules';
 import { cornersOutside, partsToCheck, setFront, squareFront, toggleBehind, type CheckItem, type PhotoSize } from './quote';
 import { quad } from './geom';
 import { parseMap, type Line, type MapSpec, type Pt } from './schema';
@@ -67,6 +68,12 @@ export interface EditorActions {
   setChecked(on: boolean): void;
   square(): void;
   behindOf(frontId: string): void;
+  /** Rule I13 on the selected front (the part right under the sink). */
+  underSink(): void;
+  /** Rule I14: quote the selected front the same size as its column partner (on) or at its own size (off). */
+  setSameSize(on: boolean): void;
+  /** Rule I11: the carpenter says this kitchen has no plinth to map. */
+  setNoPlinth(on: boolean): void;
   /** Parts still to check; with none (or force) the kitchen is marked finished and logged. */
   finish(force: boolean): CheckItem[];
 }
@@ -334,6 +341,31 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
           return;
         }
         commit(next, 'behind', { target: [selectedFront, frontId] }, { tool: 'select', message: null });
+      },
+
+      underSink() {
+        const { map, selectedFront } = get();
+        if (!map || !selectedFront) return;
+        const r = underSink(map, selectedFront);
+        if (r) commit(r.map, 'sink', { target: [selectedFront, ...r.changes.map((c) => c.id)], detail: { changes: r.changes } });
+      },
+
+      setSameSize(on) {
+        const { map, selectedFront } = get();
+        if (!map || !selectedFront) return;
+        const p = pairOf(sizePairs(map, true), selectedFront);
+        if (!p) return;
+        let next = map;
+        for (const id of [selectedFront, p.other]) next = setFront(next, id, { own_size: on ? undefined : true });
+        commit(next, 'size', { target: [selectedFront, p.other], detail: { same_size: on, photo_diff: p.diff } });
+      },
+
+      setNoPlinth(on) {
+        const { map } = get();
+        if (!map) return;
+        const next: MapSpec = { ...map };
+        if (on) next.no_plinth = true; else delete next.no_plinth;
+        commit(next, 'plinth', { detail: { no_plinth: on } });
       },
 
       finish(force) {

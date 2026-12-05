@@ -61,14 +61,17 @@
     "inQuote": "In quote",
     "square": "Make sides parallel",
     "behindList": "Partly behind:",
-    "checked": "Size confirmed"
+    "checked": "Size confirmed",
+    "underSink": "Under the sink",
+    "sameSize": "Same size as {{id}} in the quote (photo differs {{pct}}%)"
   },
   "kind": {
     "door": "Door",
     "drawer": "Drawer",
     "panel": "Panel",
     "glass": "Glass (kept)",
-    "other": "Other part"
+    "other": "Other part",
+    "plinth": "Plinth"
   },
   "confirm": {
     "reset": "Go back to the original map? Your edits stay in the log.",
@@ -101,7 +104,9 @@
     "title": "To check before the quote ({{n}})",
     "none": "Nothing to check.",
     "outside": "{{n}} corner(s) outside the photo: size estimated",
-    "behind": "partly hidden: size estimated"
+    "behind": "partly hidden: size estimated",
+    "plinth": "Plinth: replace or keep?",
+    "noPlinth": "No plinth mapped: add a front and set it to Plinth (or \"No plinth\")"
   },
   "finish": {
     "button": "Finish kitchen"
@@ -111,5 +116,10 @@
     "out": "Hatched, crossed-out name: left out of the quote",
     "outside": "Dashed white: beyond the photo edge (estimated)",
     "behind": "Orange dashes: partly behind another front"
+  },
+  "plinth": {
+    "replace": "Plinth: replace",
+    "keep": "Plinth: keep",
+    "none": "No plinth in this kitchen"
   }
 }
