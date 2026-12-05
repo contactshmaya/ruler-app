@@ -84,13 +84,18 @@
     "button": "Feedback",
     "title": "Note about this kitchen or the editor",
     "send": "Send",
-    "cancel": "Cancel"
+    "cancel": "Cancel",
+    "needKitchen": "Pick a kitchen first: notes are saved with the kitchen.",
+    "hint": "Type your note, then press Send.",
+    "ready": "Ready to send."
   },
   "info": {
     "saveRecovered": "The server is back: all waiting edits are saved.",
     "joined": "{{n}} side lines that were one straight line were joined, so rows move together.",
-    "finished": "Kitchen finished: every part is confirmed.",
-    "finishedOpen": "Kitchen finished with {{n}} parts not confirmed (logged)."
+    "finished": "Kitchen finished: every part is confirmed. You can still edit; press the button again to reopen.",
+    "finishedOpen": "Kitchen finished with {{n}} parts not confirmed (logged).",
+    "reopened": "Kitchen open again – keep editing; press \"Finish kitchen\" when done.",
+    "feedbackSent": "Note sent. Thank you."
   },
   "error": {
     "engineDown": "The local engine server isn't answering. Start it by double-clicking start-editor.cmd in the ruler-app folder. Your saved edits are safe.",
@@ -101,7 +106,8 @@
     "snap": "The photo snap failed ({{reason}}); the line stays where you put it.",
     "notNeighbours": "These two fronts don't share a side, so they can't be joined.",
     "addShape": "Those 4 corners don't make a front (they cross or are too close). Tap the 4 corners again, going around the shape.",
-    "behind": "Can't: that front already stands behind this one."
+    "behind": "Can't: that front already stands behind this one.",
+    "feedback": "The note could not be sent (the engine server isn't answering). Your text is still in the box – try Send again."
   },
   "check": {
     "title": "To check before the quote ({{n}})",
@@ -113,7 +119,8 @@
     "opening": "Opening: missing front or space for an appliance?"
   },
   "finish": {
-    "button": "Finish kitchen"
+    "button": "Finish kitchen",
+    "reopen": "Finished – press to reopen"
   },
   "legend": {
     "title": "Colours",

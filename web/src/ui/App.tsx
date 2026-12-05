@@ -92,6 +92,8 @@ export default function App() {
   const hasPlinth = !!s.map?.fronts.some(isPlinth);
 
   function finish() {
+    // owner 2026-12-05: "after approving a kitchen, I can't go back" – a second press reopens it
+    if (s.finished) { s.reopen(); store.setState({ message: { code: 'info.reopened' } }); return; }
     const open = s.finish(false);
     if (!open.length) { store.setState({ message: { code: 'info.finished' } }); return; }
     if (!confirmReset(t('confirm.finish', { n: open.length, ids: open.map((x) => x.id).join(', ') }))) return;
@@ -99,9 +101,15 @@ export default function App() {
     store.setState({ message: { code: 'info.finishedOpen', params: { n: open.length } } });
   }
 
-  function sendFeedback() {
-    if (feedback && s.kitchen) void api.log(s.kitchen, s.base, [{ t: new Date().toISOString(), k: s.kitchen, base: s.base, op: 'feedback', screen: 'editor', text: feedback }]);
-    setFeedback(null);
+  async function sendFeedback() {
+    if (!feedback?.trim() || !s.kitchen) return;
+    try {
+      await api.log(s.kitchen, s.base, [{ t: new Date().toISOString(), k: s.kitchen, base: s.base, op: 'feedback', screen: 'editor', text: feedback }]);
+      setFeedback(null);
+      store.setState({ message: { code: 'info.feedbackSent' } });
+    } catch {
+      store.setState({ message: { code: 'error.feedback' } });   // the text stays in the box
+    }
   }
 
   return (
@@ -275,7 +283,7 @@ export default function App() {
               {!hasPlinth && <Btn on={!!s.map.no_plinth} onClick={() => s.setNoPlinth(!s.map?.no_plinth)} label={t('plinth.none')} />}
               {!hasPlinth && <Btn on={!!s.map.tile_plinth} onClick={() => s.setTilePlinth(!s.map?.tile_plinth)} label={t('plinth.tile')} />}
               {gaps > 0 && <Btn onClick={s.closeGaps} label={t('tower.closeGaps', { n: gaps })} />}
-              <Btn on={s.finished} onClick={finish} label={t('finish.button')}><Flag size={18} /></Btn>
+              <Btn on={s.finished} onClick={finish} label={t(s.finished ? 'finish.reopen' : 'finish.button')}><Flag size={18} /></Btn>
             </section>
           )}
 
@@ -308,10 +316,11 @@ export default function App() {
         <div className="absolute inset-0 flex items-center justify-center bg-black/60">
           <div className="flex w-96 flex-col gap-2 rounded-xl bg-slate-800 p-4">
             <div className="font-medium">{t('feedback.title')}</div>
-            <textarea className="min-h-28 rounded bg-slate-900 p-2" value={feedback} onChange={(e) => setFeedback(e.target.value)} />
+            <textarea autoFocus className="min-h-28 rounded bg-slate-900 p-2" value={feedback} onChange={(e) => setFeedback(e.target.value)} />
+            <span className="text-xs text-slate-300">{t(!s.kitchen ? 'feedback.needKitchen' : feedback.trim() ? 'feedback.ready' : 'feedback.hint')}</span>
             <div className="flex justify-end gap-2">
               <Btn onClick={() => setFeedback(null)} label={t('feedback.cancel')} />
-              <Btn on disabled={!s.kitchen || !feedback} onClick={sendFeedback} label={t('feedback.send')} />
+              <Btn on disabled={!s.kitchen || !feedback.trim()} onClick={() => void sendFeedback()} label={t('feedback.send')} />
             </div>
           </div>
         </div>

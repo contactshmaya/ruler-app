@@ -80,6 +80,8 @@ export interface EditorActions {
   closeGaps(): void;
   /** Parts still to check; with none (or force) the kitchen is marked finished and logged. */
   finish(force: boolean): CheckItem[];
+  /** Undo "finish": the kitchen is open again (owner 2026-12-05). Editing never stopped; this only clears the mark. */
+  reopen(): void;
 }
 
 export type EditorStore = ReturnType<typeof createEditorStore>;
@@ -395,6 +397,12 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
         set({ finished: true });
         queueSave(null, event('finish', { detail: { unchecked: open.map((x) => x.id), forced: open.length > 0 } }));
         return open;
+      },
+
+      reopen() {
+        if (!get().finished) return;
+        set({ finished: false });
+        queueSave(null, event('reopen', {}));
       },
 
       remove() {

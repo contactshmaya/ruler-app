@@ -115,4 +115,21 @@ describe('editor store', () => {
     expect(s.getState().map!.lines.T).toEqual([[0, 100], [600, 100]]);
     expect(s.getState().past.length).toBe(0);
   });
+
+  it('finish can be undone: reopen clears the mark and is logged; editing works throughout', async () => {
+    const { api, logged } = fakeApi();
+    const s = createEditorStore(api, () => 1000);
+    await s.getState().loadKitchens();
+    await s.getState().open('k1', 'agent');
+    s.getState().finish(true);
+    expect(s.getState().finished).toBe(true);
+    s.getState().selectFront('U1');
+    s.getState().setKind('drawer');                                   // still editable after finish
+    expect(s.getState().map!.fronts[0]!.kind).toBe('drawer');
+    s.getState().reopen();
+    expect(s.getState().finished).toBe(false);
+    await new Promise((r) => setTimeout(r, 0));
+    expect((logged as { op: string }[]).map((e) => e.op)).toContain('reopen');
+  });
 });
+
