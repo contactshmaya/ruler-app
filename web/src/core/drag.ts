@@ -1,13 +1,15 @@
 // Line drag maths. A drag is always computed from the map as it was when the finger went down (no drift).
 import type { Line, MapSpec, Pt } from './schema';
 import { add, dir, dot, lineExtent, mul, normal, quads, sub } from './geom';
-import { carry, moveGroup, round1, type MoveGroup } from './rows';
+import { carry, detachAt, moveGroup, round1, type MoveGroup } from './rows';
 
 /** Old grab rule, kept only when no mode is given: the outer 10 % at each end tilts, the middle shifts. */
 export const END_ZONE = 0.1;
 
 export interface DragStart {
-  map: MapSpec;
+  map: MapSpec;         // the map the drag works on (with the pressed fronts' own copy of a shared line, if split off)
+  orig: MapSpec;        // the map before the press: undo and cancel go back to this
+  detachedFrom: string | null;   // the shared line `name` was split off from, if any
   name: string;
   t: number;            // grab position 0..1 along the visible extent
   extent: Line;
@@ -18,10 +20,20 @@ export interface DragStart {
 export type DragMode = 'shift' | 'tilt-start' | 'tilt-end';
 export const dragMode = (t: number): DragMode => (t < END_ZONE ? 'tilt-start' : t > 1 - END_ZONE ? 'tilt-end' : 'shift');
 
-export function startDrag(map: MapSpec, name: string, t: number, rowMode: boolean, mode?: DragMode): DragStart | null {
+export function startDrag(
+  map: MapSpec, name: string, t: number, rowMode: boolean, mode?: DragMode, at?: { p: Pt; tol: number },
+): DragStart | null {
+  const orig = map;
+  let detachedFrom: string | null = null;
+  if (!rowMode && at) {
+    // "move whole row" off: only the fronts at the pressed spot move, not others further along the same line
+    const d = detachAt(map, name, at.p, at.tol);
+    ({ map, name } = d);
+    detachedFrom = d.from;
+  }
   const extent = lineExtent(map, name);
   if (!extent) return null;
-  return { map, name, t, extent, group: moveGroup(map, name, rowMode), mode: mode ?? dragMode(t) };
+  return { map, orig, detachedFrom, name, t, extent, group: moveGroup(map, name, rowMode), mode: mode ?? dragMode(t) };
 }
 
 /**

@@ -249,3 +249,48 @@ describe('schema and log', () => {
     expect(c.stamp(4500)).toMatchObject({ seq: 2, dt_ms: 3000, session_ms: 3500 });
   });
 });
+
+describe('move one front, not the whole line (owner feedback hp04 TH/U3, bs06 L2.1/L3.1.1)', () => {
+  // two fronts one above the other share their left line L; a third stands beside the lower one on line M
+  const M: MapSpec = {
+    lines: {
+      T: [[0, 0], [400, 0]], C: [[0, 200], [400, 200]], B: [[0, 400], [400, 400]],
+      L: [[100, 0], [100, 400]], M: [[300, 0], [300, 400]], R: [[500, 0], [500, 400]],
+    },
+    fronts: [
+      { id: 'UP', type: 'front', kind: 'door', sides: ['T', 'M', 'C', 'L'] },
+      { id: 'LO', type: 'front', kind: 'door', sides: ['C', 'M', 'B', 'L'] },
+      { id: 'NB', type: 'front', kind: 'door', sides: ['C', 'R', 'B', 'M'] },
+    ],
+  };
+  it('row mode off: pressing L beside the upper front moves only the upper front', () => {
+    const d = startDrag(M, 'L', 0.25, false, 'shift', { p: [100, 100], tol: 5 })!;
+    expect(d.detachedFrom).toBe('L');
+    const out = applyDrag(d, [20, 0]);
+    const up = out.fronts.find((f) => f.id === 'UP')!;
+    const lo = out.fronts.find((f) => f.id === 'LO')!;
+    expect(up.sides[3]).toBe('L.d1');
+    expect(lo.sides[3]).toBe('L');
+    expect(out.lines['L.d1']![0][0]).toBeCloseTo(120, 6);
+    expect(out.lines.L).toEqual(M.lines.L);
+    expect(d.orig).toBe(M);                                   // undo / cancel go back to the unsplit map
+  });
+  it('a line between two side-by-side fronts still moves for both', () => {
+    const d = startDrag(M, 'M', 0.75, false, 'shift', { p: [300, 300], tol: 5 })!;
+    // M is used by UP (above) and by LO + NB (at the press): UP keeps M, LO and NB move together
+    expect(d.detachedFrom).toBe('M');
+    const out = applyDrag(d, [10, 0]);
+    expect(out.fronts.find((f) => f.id === 'LO')!.sides[1]).toBe(d.name);
+    expect(out.fronts.find((f) => f.id === 'NB')!.sides[3]).toBe(d.name);
+    expect(out.fronts.find((f) => f.id === 'UP')!.sides[1]).toBe('M');
+  });
+  it('row mode on: the whole line moves, nothing is split', () => {
+    const d = startDrag(M, 'L', 0.25, true, 'shift', { p: [100, 100], tol: 5 })!;
+    expect(d.detachedFrom).toBeNull();
+    expect(d.name).toBe('L');
+  });
+  it('a line used only at the press is not split', () => {
+    const d = startDrag(M, 'R', 0.75, false, 'shift', { p: [500, 300], tol: 5 })!;
+    expect(d.detachedFrom).toBeNull();
+  });
+});

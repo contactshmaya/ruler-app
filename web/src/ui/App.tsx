@@ -66,6 +66,26 @@ export default function App() {
     return () => window.removeEventListener('beforeunload', onLeave);
   }, []);
 
+  useEffect(() => {
+    // @NATIVE_MIGRATION keyboard: window keydown shortcuts (owner feedback hp03); native: hardware-keyboard commands (UIKeyCommand / onKeyDown)
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT' || el.tagName === 'SELECT')) return;
+      const st = store.getState();
+      if (st.busy) return;
+      const mod = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
+      if (mod && key === 'z' && !e.shiftKey) st.undo();
+      else if (mod && (key === 'y' || (key === 'z' && e.shiftKey))) st.redo();
+      else if (!mod && (e.key === 'Delete' || e.key === 'Backspace') && st.selectedFront) st.remove();
+      else if (e.key === 'Escape') st.setTool('select');
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   const info = s.kitchens.find((k) => k.id === s.kitchen);
   const front = s.map?.fronts.find((f) => f.id === s.selectedFront) ?? null;
   const photoUrl = useMemo(() => (s.kitchen ? api.photoUrl(s.kitchen) : null), [s.kitchen]);

@@ -1,6 +1,6 @@
 // @NATIVE_MIGRATION canvas: draws with CanvasRenderingContext2D; native: @shopify/react-native-skia with the same core geometry.
 // Drawing only: every position comes from core/ (quads, extents, view maths).
-import type { MapSpec, Pt } from '../core/schema';
+import type { Line, MapSpec, Pt } from '../core/schema';
 import { centroid, lineExtent, quads, usedLines } from '../core/geom';
 import { frontKind, isPainted, type FrontKind } from '../core/ops';
 import { toScreen, type View } from '../core/view';
@@ -20,7 +20,7 @@ export interface DrawInput {
   selectedFront: string | null;
   highlight: Set<string>;     // lines of the current drag / selection (they move together)
   active: string | null;      // the one line pressed or selected: drawn apart from its group, with its name
-  grab: { name: string; at: Pt; mode: 'shift' | 'tilt-start' | 'tilt-end' } | null;   // image px of the finger
+  grab: { name: string; at: Pt; mode: 'shift' | 'tilt-start' | 'tilt-end'; ext: Line | null } | null;   // image px of the finger; ext = pressed piece
   preview: boolean;
   previewColor: string;
   showLabels: boolean;
@@ -79,7 +79,7 @@ export function draw(ctx: CanvasRenderingContext2D, w: number, h: number, dpr: n
     const b = toScreen(v, e[1]);
     const hi = d.highlight.has(n);
     ctx.setLineDash(fixed.has(n) ? [6, 4] : []);
-    ctx.lineWidth = hi ? 3 : 1.5;
+    ctx.lineWidth = 1.5;   // owner 2026-12-04: a picked line changes colour, never width (a thick line hides the photo edge)
     ctx.strokeStyle = hi ? '#f43f5e' : d.preview ? 'rgba(255,255,255,0.55)' : '#22c55e';
     ctx.beginPath();
     ctx.moveTo(a[0], a[1]);
@@ -88,36 +88,33 @@ export function draw(ctx: CanvasRenderingContext2D, w: number, h: number, dpr: n
   }
   ctx.setLineDash([]);
 
-  // the active line on top: thick cyan with a dark edge, so it stands out from its group and from the photo
-  const act = d.active ? lineExtent(map, d.active, qs) : null;
+  // the active line on top: same thin width, other colour, dashed, so the photo edge shows through the gaps
+  // (owner feedback 2026-12-04: colour, not thickness; dashed makes matching the photo easier)
+  const act = d.grab?.ext ?? (d.active ? lineExtent(map, d.active, qs) : null);
   if (act && d.active) {
     const a = toScreen(v, act[0]);
     const b = toScreen(v, act[1]);
-    for (const [w, c] of [[7, 'rgba(0,0,0,0.75)'], [4, '#22d3ee']] as const) {
-      ctx.lineWidth = w;
-      ctx.strokeStyle = c;
-      ctx.beginPath();
-      ctx.moveTo(a[0], a[1]);
-      ctx.lineTo(b[0], b[1]);
-      ctx.stroke();
-    }
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = '#22d3ee';
+    ctx.setLineDash([8, 6]);
+    ctx.beginPath();
+    ctx.moveTo(a[0], a[1]);
+    ctx.lineTo(b[0], b[1]);
+    ctx.stroke();
+    ctx.setLineDash([]);
     // name tag + what a drag does here: ↔ moves the line, ↻ tilts it around its far end
     const at = d.grab ? toScreen(v, d.grab.at) : [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] as Pt;
-    if (d.grab) {
-      ctx.fillStyle = '#22d3ee';
-      ctx.beginPath();
-      ctx.arc(at[0], at[1], 6, 0, Math.PI * 2);
-      ctx.fill();
-    }
     // end handles: press one to move that end only (the other end stays); press anywhere else to move the line
     for (const [i, e] of [a, b].entries()) {
       const moving = d.grab && d.grab.name === d.active && d.grab.mode === (i === 0 ? 'tilt-start' : 'tilt-end');
       ctx.beginPath();
-      ctx.arc(e[0], e[1], 9, 0, Math.PI * 2);
-      ctx.fillStyle = moving ? '#22d3ee' : 'rgba(0,0,0,0.55)';
-      ctx.fill();
-      ctx.lineWidth = 2.5;
-      ctx.strokeStyle = moving ? '#fff' : '#22d3ee';
+      ctx.arc(e[0], e[1], 9, 0, Math.PI * 2);   // hollow ring: the photo corner stays visible inside it
+      if (moving) {
+        ctx.fillStyle = 'rgba(34,211,238,0.35)';
+        ctx.fill();
+      }
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#22d3ee';
       ctx.stroke();
     }
     const tag = d.active + (d.grab ? (d.grab.mode === 'shift' ? '  ↔' : '  ↻') : '');

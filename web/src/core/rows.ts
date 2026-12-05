@@ -148,3 +148,37 @@ export function carry(p: Pt, from: Line, to: Line): Pt {
   const foot = add(to[0], mul(ut, dot(sub(from[0], to[0]), ut)));
   return add(add(foot, mul(ut, t)), mul(normal(to), o));
 }
+
+/**
+ * With "move whole row" off, a press moves only the fronts at the pressed spot: a line shared by fronts that sit end
+ * to end along it (one above the other) is split there, and the pressed fronts get their own copy. Fronts side by side
+ * on the line (its two neighbours) are both at the spot, so they still move together. Seam lines are never split.
+ */
+export function detachAt(map: MapSpec, name: string, p: Pt, tol: number): { map: MapSpec; name: string; from: string | null } {
+  const l = map.lines[name];
+  const same = { map, name, from: null };
+  if (!l || seamPartners(map, name).length) return same;
+  const qs = quads(map);
+  const u = dir(l);
+  const tp = dot(sub(p, l[0]), u);
+  const users = map.fronts.flatMap((f) => f.sides.flatMap((s, i) => (s === name ? [{ f, i }] : [])));
+  const at = new Set<string>();
+  for (const { f, i } of users) {
+    const q = qs.get(f.id);
+    if (!q) continue;
+    const ts = [q[i]!, q[(i + 1) % 4]!].map((c) => dot(sub(c, l[0]), u));
+    if (tp >= Math.min(...ts) - tol && tp <= Math.max(...ts) + tol) at.add(f.id);
+  }
+  if (!at.size || at.size === new Set(users.map((x) => x.f.id)).size) return same;
+  let k = 1;
+  while (`${name}.d${k}` in map.lines) k++;
+  const nn = `${name}.d${k}`;
+  const fronts = map.fronts.map((f) =>
+    at.has(f.id) ? { ...f, sides: f.sides.map((s) => (s === name ? nn : s)) as [string, string, string, string] } : f);
+  const fixed = map.fixed_lines;
+  return {
+    map: { ...map, lines: { ...map.lines, [nn]: l }, fronts, ...(fixed?.includes(name) ? { fixed_lines: [...fixed, nn] } : {}) },
+    name: nn,
+    from: name,
+  };
+}

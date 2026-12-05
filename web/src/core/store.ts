@@ -217,13 +217,13 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
         const sizes = (m: MapSpec) =>
           Object.fromEntries(names.filter((n) => m.lines[n]).map((n) => [n, round2(moveSize(before[n]!, m.lines[n]!, ext[n] ?? null))]));
         if (Math.hypot(delta[0], delta[1]) < 0.5) {   // a tap, not a drag
-          set({ map: d.map, selectedLine: d.name });
+          set({ map: d.orig, selectedLine: d.detachedFrom ?? d.name });
           return;
         }
         let final = moved;
         let snapped = false;
         let snapAction: string | null | undefined;
-        set({ map: moved, past: [...get().past, d.map].slice(-UNDO_LIMIT), future: [], busy: get().snapOn });
+        set({ map: moved, past: [...get().past, d.orig].slice(-UNDO_LIMIT), future: [], busy: get().snapOn });
         if (get().snapOn && get().kitchen) {
           try {
             const r = await api.snap(get().kitchen!, moved, d.group.snap, get().snapPx);
@@ -242,7 +242,7 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
         queueSave(final, event('drag', {
           target: names, moved_px, before, after: linesOf(final, names),
           detail: { grab_t: round2(d.t), drag_px: round2(Math.hypot(delta[0], delta[1])), snapped, snap_action: snapAction ?? null,
-            row_mode: get().rowMode, hand_px: sizes(moved) },
+            row_mode: get().rowMode, hand_px: sizes(moved), split_from: d.detachedFrom },
         }));
       },
 

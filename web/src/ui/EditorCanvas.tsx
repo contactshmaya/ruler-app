@@ -3,8 +3,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useStore } from 'zustand';
 import type { EditorStore } from '../core/store';
-import type { Pt } from '../core/schema';
-import { hitFront, hitLine, lineExtent } from '../core/geom';
+import type { Line, Pt } from '../core/schema';
+import { hitFront, hitLine } from '../core/geom';
 import { grabMode, startDrag, type DragMode, type DragStart } from '../core/drag';
 import { fitView, hitTolerance, panBy, pinch, toImage, zoomAt, type View } from '../core/view';
 import { loadImage, type LoadedImage } from '../adapters/image';
@@ -14,7 +14,7 @@ const TAP_SLOP = 6; // screen px: less movement than this = a tap
 
 type Gesture =
   | { kind: 'none' }
-  | { kind: 'pending'; start: Pt; line: { name: string; t: number; mode: DragMode } | null; front: string | null }
+  | { kind: 'pending'; start: Pt; line: { name: string; d: DragStart } | null; front: string | null }
   | { kind: 'drag'; d: DragStart; startImg: Pt; last: Pt }
   | { kind: 'pan'; last: Pt }
   | { kind: 'pinch'; a: Pt; b: Pt }
@@ -30,7 +30,8 @@ export default function EditorCanvas({ store, photoUrl, fitSignal }: { store: Ed
   const [addPts, setAddPts] = useState<Pt[]>([]);     // corners tapped so far for a new front (image px)
   const [highlight, setHighlight] = useState<Set<string>>(new Set());
   // the line under the finger, shown from the moment of the press (before anything moves)
-  const [grab, setGrab] = useState<{ name: string; at: Pt; mode: DragMode } | null>(null);
+  // ext: the pressed piece before it moves (a shared line split at the finger is only that piece)
+  const [grab, setGrab] = useState<{ name: string; at: Pt; mode: DragMode; ext: Line | null } | null>(null);
   const fitScale = useRef(1);
   const pointers = useRef(new Map<number, Pt>());
   const gesture = useRef<Gesture>({ kind: 'none' });
@@ -119,13 +120,13 @@ export default function EditorCanvas({ store, photoUrl, fitSignal }: { store: Ed
     }
     const line = st.tool === 'select' ? hitLine(st.map, ip, hitTolerance(view)) : null;
     const front = hitFront(st.map, ip);
-    const ext = line && lineExtent(st.map, line.name);
-    const mode: DragMode = ext ? grabMode(ext, ip, hitTolerance(view)) : 'shift';
-    gesture.current = { kind: 'pending', start: p, line: line && { name: line.name, t: line.t, mode }, front };
-    if (line) {
-      const d = startDrag(st.map, line.name, line.t, st.rowMode, mode);
-      setHighlight(new Set(d ? [...d.group.snap, ...d.group.follow] : [line.name]));
-      setGrab({ name: line.name, at: ip, mode });
+    const tol = hitTolerance(view);
+    const d0 = line ? startDrag(st.map, line.name, line.t, st.rowMode, 'shift', { p: ip, tol }) : null;
+    const d = d0 && { ...d0, mode: grabMode(d0.extent, ip, tol) };
+    gesture.current = { kind: 'pending', start: p, line: line && d && { name: line.name, d }, front };
+    if (line && d) {
+      setHighlight(new Set([...d.group.snap, ...d.group.follow, line.name]));
+      setGrab({ name: d.name, at: ip, mode: d.mode, ext: d.extent });
     }
   }
 
@@ -142,13 +143,11 @@ export default function EditorCanvas({ store, photoUrl, fitSignal }: { store: Ed
     } else if (g.kind === 'pending') {
       if (Math.hypot(p[0] - g.start[0], p[1] - g.start[1]) < TAP_SLOP) return;
       if (g.line && st.map) {
-        const d = startDrag(st.map, g.line.name, g.line.t, st.rowMode, g.line.mode);
-        if (d) {
-          setHighlight(new Set([...d.group.snap, ...d.group.follow]));
-          gesture.current = { kind: 'drag', d, startImg: toImage(view, g.start), last: p };
-          onMove(e);
-          return;
-        }
+        const d = g.line.d;
+        setHighlight(new Set([...d.group.snap, ...d.group.follow]));
+        gesture.current = { kind: 'drag', d, startImg: toImage(view, g.start), last: p };
+        onMove(e);
+        return;
       }
       gesture.current = { kind: 'pan', last: g.start };
       setGrab(null);
@@ -158,7 +157,7 @@ export default function EditorCanvas({ store, photoUrl, fitSignal }: { store: Ed
       const ip = toImage(view, p);
       st.previewDrag(g.d, [ip[0] - g.startImg[0], ip[1] - g.startImg[1]]);
       gesture.current = { ...g, last: p };
-      setGrab((x) => x && { ...x, at: ip });
+      setGrab((x) => x && { ...x, at: ip, ext: null });
     } else if (g.kind === 'pan') {
       setView((v) => panBy(v, p[0] - g.last[0], p[1] - g.last[1]));
       gesture.current = { kind: 'pan', last: p };
@@ -171,7 +170,7 @@ export default function EditorCanvas({ store, photoUrl, fitSignal }: { store: Ed
 
   function cancelDrag() {
     const g = gesture.current;
-    if (g.kind === 'drag') store.setState({ map: g.d.map });
+    if (g.kind === 'drag') store.setState({ map: g.d.orig });
     setAddRect(null);
     setGrab(null);
     gesture.current = { kind: 'none' };
