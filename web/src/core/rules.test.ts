@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { MapSpec } from './schema';
 import { frontKind } from './ops';
 import { partsToCheck, setFront } from './quote';
-import { closeTowerGaps, pairOf, plinthMissing, sizePairs, towerGaps, underSink } from './rules';
+import { addAppliances, appliancesOver, closeTowerGaps, missingAppliances, pairOf, plinthMissing, sizePairs, towerGaps, underSink } from './rules';
 import { quad } from './geom';
 import { setFrontKind } from './ops';
 
@@ -131,4 +131,24 @@ describe('kitchen rules (owner 2026-12-05, I11 / I13 / I14)', () => {
     expect(r.map.fronts.find((f) => f.id === 'U')).toEqual(m.fronts[0]);           // upper untouched
     expect(towerGaps(r.map)).toEqual([]);
   });
+
+  it('I26: appliances the agent map found are offered once; a front they overlap is listed, not marked', () => {
+    const agent: MapSpec = {
+      lines: { p: v(820), q: v(990), t: h(300), b: h(900) },
+      fronts: [{ id: 'FR1', type: 'appliance', kind: 'appliance', sides: ['t', 'q', 'b', 'p'] }],
+    };
+    const found = missingAppliances(MAP, agent);
+    expect(found.map((x) => x.id)).toEqual(['FR1']);
+    const r = addAppliances(MAP, found);
+    expect(r.added).toEqual(['FR1']);                                         // keeps the agent's name
+    expect(frontKind(r.map.fronts.find((f) => f.id === 'FR1')!)).toBe('appliance');
+    expect(r.map.fronts.find((f) => f.id === 'TD')!.behind).toBeUndefined(); // not marked automatically
+    expect(appliancesOver(r.map, 'TD')).toEqual(['FR1']);                     // TD (800–1000) overlaps it
+    const item = partsToCheck({ ...r.map, no_plinth: true }, null).find((x) => x.id === 'TD');
+    expect(item?.reasons).toEqual(['appliance']);
+    expect(missingAppliances(r.map, agent)).toEqual([]);                      // not offered twice
+    const marked = setFront(r.map, 'TD', { behind: ['FR1'] });
+    expect(appliancesOver(marked, 'TD')).toEqual([]);
+  });
 });
+

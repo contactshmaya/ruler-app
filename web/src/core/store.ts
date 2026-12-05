@@ -7,7 +7,7 @@ import { EditClock, type EditEvent, type EditOp } from './editlog';
 import { lineExtent, moveSize } from './geom';
 import { addFront, addFrontCorners, deleteFront, joinFronts, setFrontKind, splitFront, type FrontKind } from './ops';
 import { joinCollinear } from './rows';
-import { closeTowerGaps, pairOf, sizePairs, underSink } from './rules';
+import { addAppliances, closeTowerGaps, missingAppliances, pairOf, sizePairs, underSink } from './rules';
 import { cornersOutside, partsToCheck, setFront, squareFront, toggleBehind, type CheckItem, type PhotoSize } from './quote';
 import { quad } from './geom';
 import { parseMap, type Line, type MapSpec, type Pt } from './schema';
@@ -42,6 +42,7 @@ export interface EditorState {
   unsaved: number;                   // edits waiting for the server (retried automatically)
   photo: PhotoSize | null;           // size of the photo shown (image px), set by the canvas
   finished: boolean;                 // the carpenter pressed "finish" on this kitchen
+  agentMap: MapSpec | null;          // the kitchen's agent map (appliances to offer on hand / best maps, I26)
 }
 
 export interface EditorActions {
@@ -82,6 +83,8 @@ export interface EditorActions {
   finish(force: boolean): CheckItem[];
   /** Undo "finish": the kitchen is open again (owner 2026-12-05). Editing never stopped; this only clears the mark. */
   reopen(): void;
+  /** I26: add the appliances the agent map found (fronts they overlap are listed to check). */
+  addAgentAppliances(): void;
 }
 
 export type EditorStore = ReturnType<typeof createEditorStore>;
@@ -164,6 +167,7 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
       unsaved: 0,
       photo: null,
       finished: false,
+      agentMap: null,
 
       async loadKitchens() {
         try {
@@ -200,8 +204,14 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
             if (last && JSON.stringify(last) === JSON.stringify(map)) past.pop();
             past = past.slice(-UNDO_LIMIT);
           }
+          let agentMap: MapSpec | null = null;
+          if (base !== 'agent' && info?.maps.includes('agent')) {
+            const a = parseMap(await api.getMap(k, 'agent', false).catch(() => null));
+            agentMap = a.ok ? a.map : null;
+          }
           clock = new EditClock(now());
           set({
+            agentMap,
             kitchen: k, base, fromEdit: edited, map, past, future: [], edits: 0, selectedFront: null,
             selectedLine: null, lastMove: null, busy: false, tool: 'select', finished: false,
             message: joined ? { code: 'info.joined', params: { n: joined } } : null,
@@ -397,6 +407,13 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
         set({ finished: true });
         queueSave(null, event('finish', { detail: { unchecked: open.map((x) => x.id), forced: open.length > 0 } }));
         return open;
+      },
+
+      addAgentAppliances() {
+        const { map, agentMap } = get();
+        if (!map) return;
+        const r = addAppliances(map, missingAppliances(map, agentMap));
+        if (r.added.length) commit(r.map, 'appliances', { target: r.added, detail: { added: r.added } });
       },
 
       reopen() {

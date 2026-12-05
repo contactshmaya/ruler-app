@@ -74,7 +74,8 @@
     "glass": "Glass (kept)",
     "other": "Other part",
     "plinth": "Plinth",
-    "opening": "Opening"
+    "opening": "Opening",
+    "appliance": "Appliance (not painted)"
   },
   "confirm": {
     "reset": "Go back to the original map? Your edits stay in the log.",
@@ -116,7 +117,8 @@
     "behind": "partly hidden: size estimated",
     "plinth": "Plinth: replace or keep?",
     "noPlinth": "No plinth mapped: add a front and set it to Plinth (or \"No plinth\")",
-    "opening": "Opening: missing front or space for an appliance?"
+    "opening": "Opening: missing front or space for an appliance?",
+    "appliance": "overlaps an appliance: is it behind it?"
   },
   "finish": {
     "button": "Finish kitchen",
@@ -140,5 +142,9 @@
   },
   "tower": {
     "closeGaps": "Close {{n}} gap(s) under fronts (the lower front moves up)"
+  },
+  "appliance": {
+    "addFound": "Add {{n}} appliance(s) the agent map found (fridge, oven …)",
+    "behind": "Behind {{id}} (that part not painted)"
   }
 }

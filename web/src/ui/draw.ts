@@ -13,6 +13,7 @@ export const KIND_TINT: Record<FrontKind, string> = {
   glass: 'rgba(34,211,238,0.20)',
   plinth: 'rgba(16,185,129,0.20)',
   opening: 'rgba(244,63,94,0.20)',
+  appliance: 'rgba(71,85,105,0.35)',
   other: 'rgba(148,163,184,0.22)',
 };
 

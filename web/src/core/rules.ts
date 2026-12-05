@@ -9,7 +9,7 @@
 //                    different (the painting still follows the photo). D-67, D-68
 import type { Front, MapSpec, Pt } from './schema';
 import { quads } from './geom';
-import { frontKind, setFrontKind } from './ops';
+import { addFrontCorners, frontKind, setFrontKind, uniqueName } from './ops';
 
 // rule values (editor defaults, not QA thresholds)
 export const SINK_LOW_RATIO = 0.4;          // height / width below this = "low horizontal part"
@@ -215,4 +215,63 @@ export function closeTowerGaps(map: MapSpec): { map: MapSpec; gaps: TowerGap[] }
     },
     gaps,
   };
+}
+
+// ---------------------------------------------------------------- I26 appliances from the agent map
+// Owner 2026-12-05: "if we can have the app mark it as such to begin with, it would be better". The agent maps mark
+// fridges / ovens as appliances; hand and best maps mostly don't. Offer the agent's appliances on those maps. Fronts an
+// appliance overlaps are listed to check ("behind X?"), not marked automatically: on the bench a dishwasher overlaps
+// its own cabinet front, and best hp08 would have lost 5 painted fronts.
+export const APPLIANCE_SAME = 0.5;          // overlap share that makes two appliances the same one
+export const BEHIND_MIN = 0.02;             // a front this much covered by an appliance is listed to check
+
+export interface FoundAppliance { id: string; corners: Pt[] }
+
+const boxArea = (b: Box) => (b.x1 - b.x0) * (b.y1 - b.y0);
+const overlapArea = (a: Box, b: Box) => overlapX(a, b) * overlapY(a, b);
+
+/** Appliances in the agent map that the open map doesn't have yet. */
+export function missingAppliances(map: MapSpec, agent: MapSpec | null): FoundAppliance[] {
+  if (!agent) return [];
+  const mine = map.fronts.filter((f) => frontKind(f) === 'appliance');
+  const mq = quads(map);
+  const mineB = mine.flatMap((f) => { const q = mq.get(f.id); return q ? [box(q)] : []; });
+  const aq = quads(agent);
+  const out: FoundAppliance[] = [];
+  for (const f of agent.fronts) {
+    if (frontKind(f) !== 'appliance') continue;
+    const q = aq.get(f.id);
+    if (!q) continue;
+    const B = box(q);
+    if (mineB.some((m) => overlapArea(m, B) >= APPLIANCE_SAME * Math.min(boxArea(m), boxArea(B)))) continue;
+    out.push({ id: f.id, corners: q });
+  }
+  return out;
+}
+
+/** Add the found appliances (named as in the agent map). */
+export function addAppliances(map: MapSpec, found: FoundAppliance[]): { map: MapSpec; added: string[] } {
+  let m = map;
+  const added: string[] = [];
+  for (const a of found) {
+    const r = addFrontCorners(m, a.corners, 0);
+    if (!r) continue;
+    const id = uniqueName(m.fronts.map((f) => f.id), /^[A-Za-z]+/.exec(a.id)?.[0] ?? 'AP');
+    m = setFrontKind({ ...r.map, fronts: r.map.fronts.map((f) => (f.id === r.id ? { ...f, id } : f)) }, id, 'appliance');
+    added.push(id);
+  }
+  return { map: m, added };
+}
+
+/** Appliances overlapping front `id` that it is not yet marked behind (the carpenter decides). */
+export function appliancesOver(map: MapSpec, id: string): string[] {
+  const f = map.fronts.find((x) => x.id === id);
+  if (!f || frontKind(f) === 'appliance') return [];
+  const bs = boxes(map);
+  const F = bs.get(id);
+  if (!F) return [];
+  return map.fronts
+    .filter((a) => frontKind(a) === 'appliance' && !(f.behind ?? []).includes(a.id) && !(a.behind ?? []).includes(id))
+    .filter((a) => { const A = bs.get(a.id); return !!A && overlapArea(F, A) > BEHIND_MIN * boxArea(F); })
+    .map((a) => a.id);
 }

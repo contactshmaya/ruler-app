@@ -7,7 +7,7 @@ import type { Front, Line, MapSpec, Pt } from './schema';
 import { lineUsers, quad, quads } from './geom';
 import { frontKind, isPainted, uniqueName } from './ops';
 import { round1 } from './rows';
-import { isPlinth, plinthMissing } from './rules';
+import { appliancesOver, isPlinth, plinthMissing } from './rules';
 
 export interface PhotoSize { w: number; h: number }
 
@@ -83,7 +83,7 @@ export function toggleBehind(map: MapSpec, id: string, front: string): MapSpec |
   return setFront(map, id, { behind: [...cur, front], checked: false });
 }
 
-export type CheckReason = 'outside' | 'behind' | 'plinth' | 'noPlinth' | 'opening';
+export type CheckReason = 'outside' | 'behind' | 'plinth' | 'noPlinth' | 'opening' | 'appliance';
 /** id '' = the whole kitchen (no plinth mapped). */
 export interface CheckItem { id: string; reasons: CheckReason[]; outside: number }
 
@@ -104,6 +104,7 @@ export function partsToCheck(map: MapSpec, photo: PhotoSize | null): CheckItem[]
     const reasons: CheckReason[] = [];
     if (n) reasons.push('outside');
     if (f.behind?.length) reasons.push('behind');
+    if (appliancesOver(map, f.id).length) reasons.push('appliance');   // I26: overlaps an appliance – behind it?
     if (reasons.length) out.push({ id: f.id, reasons, outside: n });
   }
   return out;

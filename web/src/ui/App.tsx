@@ -10,7 +10,7 @@ import { createApi, MAP_SOURCES, type MapSource } from '../core/api';
 import { createEditorStore, type Tool } from '../core/store';
 import { frontKind, SETTABLE_KINDS } from '../core/ops';
 import { inQuote, partsToCheck } from '../core/quote';
-import { isPlinth, pairOf, sizePairs, towerGaps } from '../core/rules';
+import { appliancesOver, isPlinth, missingAppliances, pairOf, sizePairs, towerGaps } from '../core/rules';
 import { KIND_TINT } from './draw';
 import { browserHttp } from '../adapters/http';
 import EditorCanvas from './EditorCanvas';
@@ -87,6 +87,7 @@ export default function App() {
   const toCheck = useMemo(() => (s.map ? partsToCheck(s.map, s.photo) : []), [s.map, s.photo]);
   const frontCheck = front ? toCheck.find((x) => x.id === front.id) : undefined;
   const gaps = useMemo(() => (s.map ? towerGaps(s.map).length : 0), [s.map]);
+  const appliances = useMemo(() => (s.map ? missingAppliances(s.map, s.agentMap).length : 0), [s.map, s.agentMap]);
   const undecided = !!front && front.quote === undefined && (isPlinth(front) || frontKind(front) === 'opening');
   const pair = useMemo(() => (s.map && front ? pairOf(sizePairs(s.map, true), front.id) : null), [s.map, front]);
   const hasPlinth = !!s.map?.fronts.some(isPlinth);
@@ -261,9 +262,12 @@ export default function App() {
                   ))}
                 </div>
               )}
-              {(frontCheck?.reasons.some((r) => r === 'outside' || r === 'behind') || front.checked) && (
+              {(frontCheck?.reasons.some((r) => r === 'outside' || r === 'behind' || r === 'appliance') || front.checked) && (
                 <div className="flex flex-col gap-1 rounded bg-amber-900/40 p-1.5 text-xs">
                   {frontCheck && <span>{frontCheck.reasons.map((r) => t(`check.${r}`, { n: frontCheck.outside })).join(' · ')}</span>}
+                  {s.map && appliancesOver(s.map, front.id).map((a) => (
+                    <Btn key={a} onClick={() => s.behindOf(a)} label={t('appliance.behind', { id: a })}><Layers size={18} /></Btn>
+                  ))}
                   <Btn on={!!front.checked} onClick={() => s.setChecked(!front.checked)} label={t('front.checked')}><CircleCheck size={18} /></Btn>
                 </div>
               )}
@@ -283,6 +287,7 @@ export default function App() {
               {!hasPlinth && <Btn on={!!s.map.no_plinth} onClick={() => s.setNoPlinth(!s.map?.no_plinth)} label={t('plinth.none')} />}
               {!hasPlinth && <Btn on={!!s.map.tile_plinth} onClick={() => s.setTilePlinth(!s.map?.tile_plinth)} label={t('plinth.tile')} />}
               {gaps > 0 && <Btn onClick={s.closeGaps} label={t('tower.closeGaps', { n: gaps })} />}
+              {appliances > 0 && <Btn onClick={s.addAgentAppliances} label={t('appliance.addFound', { n: appliances })} />}
               <Btn on={s.finished} onClick={finish} label={t(s.finished ? 'finish.reopen' : 'finish.button')}><Flag size={18} /></Btn>
             </section>
           )}
@@ -291,7 +296,7 @@ export default function App() {
             <section className="flex flex-col gap-1 text-xs text-slate-300">
               <div className="font-medium">{t('legend.title')}</div>
               <div className="flex flex-wrap gap-x-3 gap-y-1">
-                {(['door', 'drawer', 'panel', 'glass', 'plinth', 'opening', 'other'] as const).map((k) => (
+                {(['door', 'drawer', 'panel', 'glass', 'plinth', 'opening', 'appliance', 'other'] as const).map((k) => (
                   <span key={k} className="flex items-center gap-1">
                     <span className="inline-block h-3 w-3 rounded-sm border border-slate-500" style={{ background: KIND_TINT[k].replace(/[\d.]+\)$/, '0.8)') }} />
                     {t(`kind.${k}`)}

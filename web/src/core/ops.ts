@@ -5,8 +5,9 @@ import { round1, seamPartners } from './rows';
 
 // opening (I23, D-69): a hole in a run of fronts – a missing front or space for a future built-in appliance; the
 // carpenter decides before the render (door = paint it, left out of the quote = leave it)
-export type FrontKind = 'door' | 'drawer' | 'panel' | 'glass' | 'plinth' | 'opening' | 'other';
-export const SETTABLE_KINDS: Exclude<FrontKind, 'other'>[] = ['door', 'drawer', 'panel', 'glass', 'plinth', 'opening'];
+// appliance (I26, owner 2026-12-05): fridge, oven … never painted; fronts can stand behind it
+export type FrontKind = 'door' | 'drawer' | 'panel' | 'glass' | 'plinth' | 'opening' | 'appliance' | 'other';
+export const SETTABLE_KINDS: Exclude<FrontKind, 'other'>[] = ['door', 'drawer', 'panel', 'glass', 'plinth', 'opening', 'appliance'];
 
 /** What the editor shows a front as. Glass doors stay as they are unless switched to a front (architecture §8). */
 export function frontKind(f: Front): FrontKind {
@@ -14,9 +15,10 @@ export function frontKind(f: Front): FrontKind {
   if (t === 'glass') return 'glass';
   if (t === 'plinth') return 'plinth';
   if (t === 'opening') return 'opening';
+  if (t === 'appliance') return 'appliance';
   if (t === 'panel' || (t === 'front' && f.kind === 'panel')) return 'panel';
   if (t === 'front') return f.kind === 'drawer' ? 'drawer' : 'door';
-  return 'other';   // appliance, frame, recess … shown, not changed here
+  return 'other';   // frame, recess … shown, not changed here
 }
 
 /** Painted in the quick preview: door, drawer, panel (glass and other parts keep the photo). */
@@ -29,6 +31,7 @@ export function setFrontKind(map: MapSpec, id: string, k: Exclude<FrontKind, 'ot
     if (k === 'panel') return { ...f, type: 'panel', kind: 'panel' };
     if (k === 'plinth') return { ...f, type: 'plinth', kind: 'plinth' };
     if (k === 'opening') return { ...f, type: 'opening', kind: 'opening' };
+    if (k === 'appliance') return { ...f, type: 'appliance', kind: 'appliance' };
     return { ...f, type: 'front', kind: k };
   });
   return { ...map, fronts };

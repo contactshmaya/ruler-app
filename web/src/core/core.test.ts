@@ -196,7 +196,9 @@ describe('ops', () => {
     m = setFrontKind(m, 'U1', 'door');
     expect(m.fronts[0]).toMatchObject({ type: 'front', kind: 'door' });
     expect(frontKind({ id: 'x', sides: ['a', 'b', 'c', 'd'], kind: 'drawer' })).toBe('drawer');
-    expect(frontKind({ id: 'x', sides: ['a', 'b', 'c', 'd'], type: 'appliance' })).toBe('other');
+    expect(frontKind({ id: 'x', sides: ['a', 'b', 'c', 'd'], type: 'appliance' })).toBe('appliance');   // I26
+    expect(isPainted({ id: 'x', sides: ['a', 'b', 'c', 'd'], type: 'appliance' })).toBe(false);
+    expect(frontKind({ id: 'x', sides: ['a', 'b', 'c', 'd'], type: 'frame' })).toBe('other');
   });
 });
 
