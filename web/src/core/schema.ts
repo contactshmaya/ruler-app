@@ -12,6 +12,9 @@ export const FrontSchema = z
     kind: z.string().optional(),
     group: z.string().optional(),
     sides: z.tuple([z.string(), z.string(), z.string(), z.string()]),
+    quote: z.boolean().optional(),               // in the quote (missing = door / drawer / panel are in)
+    behind: z.array(z.string()).optional(),      // fronts standing in front of this one (covered part not painted)
+    checked: z.boolean().optional(),             // carpenter confirmed a part not fully seen in the photo
   })
   .passthrough();
 

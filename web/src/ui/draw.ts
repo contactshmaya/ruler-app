@@ -1,11 +1,12 @@
 // @NATIVE_MIGRATION canvas: draws with CanvasRenderingContext2D; native: @shopify/react-native-skia with the same core geometry.
 // Drawing only: every position comes from core/ (quads, extents, view maths).
-import type { Line, MapSpec, Pt } from '../core/schema';
+import type { Front, Line, MapSpec, Pt } from '../core/schema';
 import { centroid, lineExtent, quads, usedLines } from '../core/geom';
 import { frontKind, isPainted, type FrontKind } from '../core/ops';
 import { toScreen, type View } from '../core/view';
+import { inQuote, type PhotoSize } from '../core/quote';
 
-const KIND_TINT: Record<FrontKind, string> = {
+export const KIND_TINT: Record<FrontKind, string> = {
   door: 'rgba(59,130,246,0.16)',
   drawer: 'rgba(245,158,11,0.18)',
   panel: 'rgba(139,92,246,0.18)',
@@ -26,6 +27,9 @@ export interface DrawInput {
   showLabels: boolean;
   addRect: [Pt, Pt] | null;   // image px
   addPts: Pt[];               // corners tapped so far for a new front (image px)
+  photo: PhotoSize | null;    // parts beyond it are drawn dashed (estimated, not seen)
+  toCheck: Set<string>;       // parts the carpenter still has to confirm (shown with "?")
+  label: (f: Front) => string;
 }
 
 export function draw(ctx: CanvasRenderingContext2D, w: number, h: number, dpr: number, d: DrawInput) {
@@ -53,21 +57,63 @@ export function draw(ctx: CanvasRenderingContext2D, w: number, h: number, dpr: n
     ctx.closePath();
   };
 
-  // fronts: tint by kind, or the flat preview colour on painted fronts
-  for (const f of map.fronts) {
+  // fronts: tint by kind, or the flat preview colour on painted fronts. Fronts standing behind others first.
+  const ordered = [...map.fronts].sort((a, b) => (b.behind?.length ? 1 : 0) - (a.behind?.length ? 1 : 0));
+  for (const f of ordered) {
     const q = qs.get(f.id);
     if (!q) continue;
-    path(q);
     if (d.preview) {
-      if (!isPainted(f)) continue;
+      if (!isPainted(f) || !inQuote(f)) continue;
+      ctx.save();
+      path(q);
+      ctx.clip();
+      // a front behind others: the covered part is never painted (only what the photo shows)
+      const cover = (f.behind ?? []).map((id) => qs.get(id)).filter((x): x is Pt[] => !!x);
+      if (cover.length) {
+        ctx.beginPath();
+        ctx.rect(0, 0, w, h);
+        for (const c of cover) c.forEach((p, i) => { const s = toScreen(v, p); if (i) ctx.lineTo(s[0], s[1]); else ctx.moveTo(s[0], s[1]); });
+        ctx.clip('evenodd');
+      }
       ctx.globalAlpha = 0.88;
       ctx.fillStyle = d.previewColor;
-      ctx.fill();
-      ctx.globalAlpha = 1;
+      ctx.fillRect(0, 0, w, h);
+      ctx.restore();
     } else {
-      ctx.fillStyle = KIND_TINT[frontKind(f)];
+      path(q);
+      ctx.fillStyle = inQuote(f) ? KIND_TINT[frontKind(f)] : 'rgba(100,116,139,0.10)';
       ctx.fill();
+      if (!inQuote(f)) hatch(ctx, q.map((p) => toScreen(v, p)));
+      if (f.behind?.length) {
+        path(q);
+        ctx.setLineDash([3, 4]);
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#fb923c';
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
     }
+  }
+
+  // beyond the photo edge: parts are estimated, drawn dashed (I7)
+  if (d.photo) {
+    const o = toScreen(v, [0, 0]);
+    const e = toScreen(v, [d.photo.w, d.photo.h]);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, w, h);
+    ctx.rect(o[0], o[1], e[0] - o[0], e[1] - o[1]);
+    ctx.clip('evenodd');
+    ctx.setLineDash([6, 5]);
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+    for (const f of map.fronts) {
+      const q = qs.get(f.id);
+      if (!q) continue;
+      path(q);
+      ctx.stroke();
+    }
+    ctx.restore();
   }
 
   // lines (visible extents)
@@ -155,11 +201,16 @@ export function draw(ctx: CanvasRenderingContext2D, w: number, h: number, dpr: n
       const q = qs.get(f.id);
       if (!q) continue;
       const s = toScreen(v, centroid(q));
-      ctx.fillStyle = 'rgba(0,0,0,0.55)';
-      const tw = ctx.measureText(f.id).width + 8;
+      const check = d.toCheck.has(f.id);
+      const text = (check ? '? ' : '') + d.label(f);
+      const tw = ctx.measureText(text).width + 8;
+      ctx.fillStyle = check ? 'rgba(180,83,9,0.9)' : inQuote(f) ? 'rgba(0,0,0,0.6)' : 'rgba(71,85,105,0.85)';
       ctx.fillRect(s[0] - tw / 2, s[1] - 9, tw, 18);
-      ctx.fillStyle = '#fff';
-      ctx.fillText(f.id, s[0], s[1]);
+      ctx.fillStyle = inQuote(f) ? '#fff' : '#cbd5e1';
+      ctx.fillText(text, s[0], s[1]);
+      if (!inQuote(f)) {   // left out of the quote: crossed out
+        ctx.fillRect(s[0] - tw / 2 + 3, s[1], tw - 6, 1.5);
+      }
     }
   }
 
@@ -194,4 +245,24 @@ export function draw(ctx: CanvasRenderingContext2D, w: number, h: number, dpr: n
     ctx.stroke();
     ctx.setLineDash([]);
   }
+}
+
+/** Diagonal hatching inside a polygon (screen px): marks a part left out of the quote. */
+function hatch(ctx: CanvasRenderingContext2D, q: Pt[]) {
+  ctx.save();
+  ctx.beginPath();
+  q.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
+  ctx.closePath();
+  ctx.clip();
+  const xs = q.map((p) => p[0]), ys = q.map((p) => p[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  ctx.strokeStyle = 'rgba(203,213,225,0.45)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let x = x0 - (y1 - y0); x < x1; x += 10) {
+    ctx.moveTo(x, y1);
+    ctx.lineTo(x + (y1 - y0), y0);
+  }
+  ctx.stroke();
+  ctx.restore();
 }

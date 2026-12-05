@@ -4,11 +4,13 @@ import { useTranslation } from 'react-i18next';
 import { useStore } from 'zustand';
 import {
   Columns2, Combine, Eye, EyeOff, Languages, Magnet, Maximize, MessageSquare, Redo2, RotateCcw, Rows2, Rows3,
-  SquarePlus, Trash2, Undo2,
+  SquarePlus, Trash2, Undo2, Layers, RectangleHorizontal, CircleCheck, Flag,
 } from 'lucide-react';
 import { createApi, MAP_SOURCES, type MapSource } from '../core/api';
 import { createEditorStore, type Tool } from '../core/store';
 import { frontKind, SETTABLE_KINDS } from '../core/ops';
+import { inQuote, partsToCheck } from '../core/quote';
+import { KIND_TINT } from './draw';
 import { browserHttp } from '../adapters/http';
 import EditorCanvas from './EditorCanvas';
 import { setLang, type Lang } from './i18n';
@@ -42,16 +44,6 @@ export default function App() {
   const [feedback, setFeedback] = useState<string | null>(null);
 
   useEffect(() => { void store.getState().loadKitchens(); }, []);
-  useEffect(() => {
-    // @NATIVE_MIGRATION navigation: window keydown; native: none (buttons)
-    const onKey = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey)) return;
-      if (e.key.toLowerCase() === 'z') { e.preventDefault(); store.getState().undo(); }
-      if (e.key.toLowerCase() === 'y') { e.preventDefault(); store.getState().redo(); }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
 
   // server not answering: keep trying every 3 s, so waiting edits are sent as soon as it is back
   useEffect(() => {
@@ -91,6 +83,16 @@ export default function App() {
   const photoUrl = useMemo(() => (s.kitchen ? api.photoUrl(s.kitchen) : null), [s.kitchen]);
   const lang = i18n.language as Lang;
   const tool = (x: Tool) => s.setTool(s.tool === x ? 'select' : x);
+  const toCheck = useMemo(() => (s.map ? partsToCheck(s.map, s.photo) : []), [s.map, s.photo]);
+  const frontCheck = front ? toCheck.find((x) => x.id === front.id) : undefined;
+
+  function finish() {
+    const open = s.finish(false);
+    if (!open.length) { store.setState({ message: { code: 'info.finished' } }); return; }
+    if (!confirmReset(t('confirm.finish', { n: open.length, ids: open.map((x) => x.id).join(', ') }))) return;
+    s.finish(true);
+    store.setState({ message: { code: 'info.finishedOpen', params: { n: open.length } } });
+  }
 
   function sendFeedback() {
     if (feedback && s.kitchen) void api.log(s.kitchen, s.base, [{ t: new Date().toISOString(), k: s.kitchen, base: s.base, op: 'feedback', screen: 'editor', text: feedback }]);
@@ -197,7 +199,13 @@ export default function App() {
 
           {front && (
             <section className="flex flex-col gap-1.5 rounded-lg bg-slate-800 p-2">
-              <div className="text-sm">{t('front.selected', { id: front.id })} · {t(`kind.${frontKind(front)}`)}</div>
+              <div className="flex items-center gap-2 text-base font-semibold">
+                <span className="inline-block h-4 w-4 rounded border border-slate-400" style={{ background: KIND_TINT[frontKind(front)].replace(/[\d.]+\)$/, '0.8)') }} />
+                {t('front.selected', { id: front.id })} · {t(`kind.${frontKind(front)}`)}
+              </div>
+              <div className={`text-xs ${inQuote(front) ? 'text-emerald-300' : 'text-slate-400'}`}>
+                {inQuote(front) ? t('front.isInQuote') : t('front.isOutOfQuote')}
+              </div>
               <div className="flex flex-wrap gap-1.5">
                 {SETTABLE_KINDS.map((k) => (
                   <Btn key={k} on={frontKind(front) === k} onClick={() => s.setKind(k)} label={t(`kind.${k}`)} />
@@ -208,6 +216,56 @@ export default function App() {
                 <Btn onClick={() => s.split('h')} label={t('front.splitH')}><Rows2 size={18} /></Btn>
                 <Btn onClick={s.remove} label={t('front.delete')}><Trash2 size={18} /></Btn>
               </div>
+              <div className="flex flex-wrap gap-1.5">
+                <Btn on={inQuote(front)} onClick={() => s.setQuote(!inQuote(front))} label={t('front.inQuote')} />
+                <Btn onClick={s.square} label={t('front.square')}><RectangleHorizontal size={18} /></Btn>
+                <Btn on={s.tool === 'behind'} onClick={() => tool('behind')} label={t('tool.behind')}><Layers size={18} /></Btn>
+              </div>
+              {!!front.behind?.length && (
+                <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                  {t('front.behindList')}
+                  {front.behind.map((id) => (
+                    <Btn key={id} onClick={() => s.behindOf(id)} label={`${id} ✕`} />
+                  ))}
+                </div>
+              )}
+              {(frontCheck || front.checked) && (
+                <div className="flex flex-col gap-1 rounded bg-amber-900/40 p-1.5 text-xs">
+                  {frontCheck && <span>{frontCheck.reasons.map((r) => t(`check.${r}`, { n: frontCheck.outside })).join(' · ')}</span>}
+                  <Btn on={!!front.checked} onClick={() => s.setChecked(!front.checked)} label={t('front.checked')}><CircleCheck size={18} /></Btn>
+                </div>
+              )}
+            </section>
+          )}
+
+          {s.map && (
+            <section className="flex flex-col gap-1 rounded-lg bg-slate-800 p-2 text-xs">
+              <div className="font-medium">{t('check.title', { n: toCheck.length })}</div>
+              {toCheck.length === 0 && <span className="text-slate-400">{t('check.none')}</span>}
+              {toCheck.map((x) => (
+                <button key={x.id} type="button" onClick={() => s.selectFront(x.id)}
+                  className={`min-h-11 rounded px-2 text-start ${s.selectedFront === x.id ? 'bg-amber-400 text-slate-900' : 'bg-amber-900/50'}`}>
+                  <span dir="ltr">{x.id}</span>: {x.reasons.map((r) => t(`check.${r}`, { n: x.outside })).join(' · ')}
+                </button>
+              ))}
+              <Btn on={s.finished} onClick={finish} label={t('finish.button')}><Flag size={18} /></Btn>
+            </section>
+          )}
+
+          {s.map && (
+            <section className="flex flex-col gap-1 text-xs text-slate-300">
+              <div className="font-medium">{t('legend.title')}</div>
+              <div className="flex flex-wrap gap-x-3 gap-y-1">
+                {(['door', 'drawer', 'panel', 'glass', 'other'] as const).map((k) => (
+                  <span key={k} className="flex items-center gap-1">
+                    <span className="inline-block h-3 w-3 rounded-sm border border-slate-500" style={{ background: KIND_TINT[k].replace(/[\d.]+\)$/, '0.8)') }} />
+                    {t(`kind.${k}`)}
+                  </span>
+                ))}
+              </div>
+              <span>{t('legend.out')}</span>
+              <span>{t('legend.outside')}</span>
+              <span>{t('legend.behind')}</span>
             </section>
           )}
 

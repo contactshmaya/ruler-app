@@ -7,9 +7,11 @@ import { EditClock, type EditEvent, type EditOp } from './editlog';
 import { lineExtent, moveSize } from './geom';
 import { addFront, addFrontCorners, deleteFront, joinFronts, setFrontKind, splitFront, type FrontKind } from './ops';
 import { joinCollinear } from './rows';
+import { cornersOutside, partsToCheck, setFront, squareFront, toggleBehind, type CheckItem, type PhotoSize } from './quote';
+import { quad } from './geom';
 import { parseMap, type Line, type MapSpec, type Pt } from './schema';
 
-export type Tool = 'select' | 'add' | 'join';
+export type Tool = 'select' | 'add' | 'join' | 'behind';
 export const SNAP_PX_DEFAULT = 10;
 export const UNDO_LIMIT = 500;   // undo steps kept (also loaded back from the server after a reload)
 
@@ -37,6 +39,8 @@ export interface EditorState {
   edits: number;
   saveState: 'saved' | 'saving' | 'error';
   unsaved: number;                   // edits waiting for the server (retried automatically)
+  photo: PhotoSize | null;           // size of the photo shown (image px), set by the canvas
+  finished: boolean;                 // the carpenter pressed "finish" on this kitchen
 }
 
 export interface EditorActions {
@@ -58,6 +62,13 @@ export interface EditorActions {
   undo(): void;
   redo(): void;
   retrySave(): void;
+  setPhoto(p: PhotoSize | null): void;
+  setQuote(on: boolean): void;
+  setChecked(on: boolean): void;
+  square(): void;
+  behindOf(frontId: string): void;
+  /** Parts still to check; with none (or force) the kitchen is marked finished and logged. */
+  finish(force: boolean): CheckItem[];
 }
 
 export type EditorStore = ReturnType<typeof createEditorStore>;
@@ -138,6 +149,8 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
       edits: 0,
       saveState: 'saved',
       unsaved: 0,
+      photo: null,
+      finished: false,
 
       async loadKitchens() {
         try {
@@ -177,7 +190,7 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
           clock = new EditClock(now());
           set({
             kitchen: k, base, fromEdit: edited, map, past, future: [], edits: 0, selectedFront: null,
-            selectedLine: null, lastMove: null, busy: false, tool: 'select',
+            selectedLine: null, lastMove: null, busy: false, tool: 'select', finished: false,
             message: joined ? { code: 'info.joined', params: { n: joined } } : null,
           });
           const ev = event('open', { detail: { from_edit: edited, joined_lines: joined, fronts: map.fronts.length } });
@@ -280,9 +293,57 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
           set({ message: { code: 'error.addShape' } });
           return false;
         }
-        commit(r.map, 'add', { target: [r.id], detail: { how: 'corners', reused_lines: r.reused } },
+        // a part reaching past the photo edge gets opposite sides parallel (owner 2026-12-05, I7)
+        const { photo } = get();
+        const f = r.map.fronts.find((x) => x.id === r.id)!;
+        const q = quad(r.map, f);
+        const outside = q && photo ? cornersOutside(q, photo) : 0;
+        if (outside) r.map = squareFront(r.map, r.id, photo) ?? r.map;
+        commit(r.map, 'add', { target: [r.id], detail: { how: 'corners', reused_lines: r.reused, squared: outside > 0 } },
           { selectedFront: r.id, tool: 'select', message: null });
         return true;
+      },
+
+      setPhoto(photo) { set({ photo }); },
+
+      setQuote(on) {
+        const { map, selectedFront } = get();
+        if (!map || !selectedFront) return;
+        commit(setFront(map, selectedFront, { quote: on }), 'quote', { target: [selectedFront], detail: { quote: on } });
+      },
+
+      setChecked(on) {
+        const { map, selectedFront } = get();
+        if (!map || !selectedFront) return;
+        commit(setFront(map, selectedFront, { checked: on }), 'check', { target: [selectedFront], detail: { checked: on } });
+      },
+
+      square() {
+        const { map, selectedFront, photo } = get();
+        if (!map || !selectedFront) return;
+        const next = squareFront(map, selectedFront, photo);
+        if (next && next !== map) commit(next, 'square', { target: [selectedFront] });
+      },
+
+      behindOf(frontId) {
+        const { map, selectedFront } = get();
+        if (!map || !selectedFront) return;
+        const next = toggleBehind(map, selectedFront, frontId);
+        if (!next) {
+          set({ message: { code: 'error.behind' } });
+          return;
+        }
+        commit(next, 'behind', { target: [selectedFront, frontId] }, { tool: 'select', message: null });
+      },
+
+      finish(force) {
+        const { map, photo } = get();
+        if (!map) return [];
+        const open = partsToCheck(map, photo);
+        if (open.length && !force) return open;
+        set({ finished: true });
+        queueSave(null, event('finish', { detail: { unchecked: open.map((x) => x.id), forced: open.length > 0 } }));
+        return open;
       },
 
       remove() {

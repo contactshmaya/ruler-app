@@ -6,7 +6,6 @@
 | `adapters/image.ts` | photo: decodes the work image with the browser's Image element; native: expo-image / Skia image loader. |
 | `main.tsx` | navigation: mounts into the DOM with react-dom; native: AppRegistry / Expo root component. |
 | `ui/App.tsx` | navigation: window keyboard shortcuts (undo / redo); native: on-screen buttons only (already present). |
-| `ui/App.tsx` | navigation: window keydown; native: none (buttons) |
 | `ui/App.tsx` | navigation: window beforeunload (warn before closing with unsent edits); native: app-state listener |
 | `ui/App.tsx` | keyboard: window keydown shortcuts (owner feedback hp03); native: hardware-keyboard commands (UIKeyCommand / onKeyDown) |
 | `ui/App.tsx` | navigation: window.confirm; native: Alert.alert |

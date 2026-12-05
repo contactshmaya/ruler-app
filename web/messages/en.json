@@ -28,7 +28,8 @@
     "pick": "Choose a kitchen to start.",
     "add": "Tap the 4 corners of the new front, in any order (good for slanted parts like side panels). Or drag a box for a straight one.",
     "join": "Tap the neighbouring front to join it with the selected one.",
-    "line": "Round handle at a line end: moves only that end (the other end stays). Anywhere else on the line: moves the whole line."
+    "line": "Round handle at a line end: moves only that end (the other end stays). Anywhere else on the line: moves the whole line.",
+    "behind": "Tap the front that stands in front of the selected one (it hides part of it). Tap it again later to undo."
   },
   "tool": {
     "add": "Add front",
@@ -36,7 +37,8 @@
     "undo": "Undo",
     "redo": "Redo",
     "fit": "Fit",
-    "reset": "Back to the original map"
+    "reset": "Back to the original map",
+    "behind": "Behind…"
   },
   "opt": {
     "rowMode": "Move whole row",
@@ -53,7 +55,13 @@
     "selected": "Front {{id}}",
     "splitV": "Split ⇆",
     "splitH": "Split ⇅",
-    "delete": "Delete"
+    "delete": "Delete",
+    "isInQuote": "In the quote",
+    "isOutOfQuote": "Left out of the quote (not painted, not priced)",
+    "inQuote": "In quote",
+    "square": "Make sides parallel",
+    "behindList": "Partly behind:",
+    "checked": "Size confirmed"
   },
   "kind": {
     "door": "Door",
@@ -63,7 +71,8 @@
     "other": "Other part"
   },
   "confirm": {
-    "reset": "Go back to the original map? Your edits stay in the log."
+    "reset": "Go back to the original map? Your edits stay in the log.",
+    "finish": "{{n}} parts are not confirmed ({{ids}}): their size is a guess and the price may be wrong. Confirm or remove them first, or finish anyway?"
   },
   "feedback": {
     "button": "Feedback",
@@ -73,7 +82,9 @@
   },
   "info": {
     "saveRecovered": "The server is back: all waiting edits are saved.",
-    "joined": "{{n}} side lines that were one straight line were joined, so rows move together."
+    "joined": "{{n}} side lines that were one straight line were joined, so rows move together.",
+    "finished": "Kitchen finished: every part is confirmed.",
+    "finishedOpen": "Kitchen finished with {{n}} parts not confirmed (logged)."
   },
   "error": {
     "engineDown": "The local engine server isn't answering. Start it by double-clicking start-editor.cmd in the ruler-app folder. Your saved edits are safe.",
@@ -83,6 +94,22 @@
     "save": "{{n}} edits are NOT saved yet: the local server isn't answering. Keep this page open and start the server (start-editor.cmd); they are sent automatically when it answers.",
     "snap": "The photo snap failed ({{reason}}); the line stays where you put it.",
     "notNeighbours": "These two fronts don't share a side, so they can't be joined.",
-    "addShape": "Those 4 corners don't make a front (they cross or are too close). Tap the 4 corners again, going around the shape."
+    "addShape": "Those 4 corners don't make a front (they cross or are too close). Tap the 4 corners again, going around the shape.",
+    "behind": "Can't: that front already stands behind this one."
+  },
+  "check": {
+    "title": "To check before the quote ({{n}})",
+    "none": "Nothing to check.",
+    "outside": "{{n}} corner(s) outside the photo: size estimated",
+    "behind": "partly hidden: size estimated"
+  },
+  "finish": {
+    "button": "Finish kitchen"
+  },
+  "legend": {
+    "title": "Colours",
+    "out": "Hatched, crossed-out name: left out of the quote",
+    "outside": "Dashed white: beyond the photo edge (estimated)",
+    "behind": "Orange dashes: partly behind another front"
   }
 }

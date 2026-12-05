@@ -24,7 +24,10 @@
           "type": { "type": "string", "description": "front | panel | glass | plinth | appliance | frame | recess | filler" },
           "kind": { "type": "string", "description": "door | drawer | panel | glass | ..." },
           "group": { "type": "string" },
-          "sides": { "type": "array", "minItems": 4, "maxItems": 4, "items": { "type": "string" }, "description": "[top, right, bottom, left] line names" }
+          "sides": { "type": "array", "minItems": 4, "maxItems": 4, "items": { "type": "string" }, "description": "[top, right, bottom, left] line names" },
+          "quote": { "type": "boolean", "description": "in the quote; missing = in the quote if it is a door, drawer or panel (owner 2026-12-05, I6)" },
+          "behind": { "type": "array", "items": { "type": "string" }, "description": "ids of fronts standing in front of this one: the covered part is estimated and never painted (I8)" },
+          "checked": { "type": "boolean", "description": "the carpenter confirmed a part not fully seen in the photo (outside it or behind another front) (I9)" }
         }
       }
     },

@@ -129,13 +129,15 @@ export function hitLine(map: MapSpec, p: Pt, tolPx: number): { name: string; t: 
 
 /** Smallest front containing p (small fronts inside big ones stay reachable). */
 export function hitFront(map: MapSpec, p: Pt): string | null {
-  let best: { id: string; a: number } | null = null;
-  for (const [id, q] of quads(map)) {
-    if (!pointInPolygon(p, q)) continue;
-    const a = polygonArea(q);
-    if (!best || a < best.a) best = { id, a };
-  }
-  return best?.id ?? null;
+  const hits: { id: string; a: number }[] = [];
+  for (const [id, q] of quads(map)) if (pointInPolygon(p, q)) hits.push({ id, a: polygonArea(q) });
+  // a front marked as standing behind another one under the finger is not the one tapped (I8)
+  const ids = new Set(hits.map((h) => h.id));
+  const behind = new Map(map.fronts.map((f) => [f.id, f.behind ?? []] as const));
+  const front = hits.filter((h) => !(behind.get(h.id) ?? []).some((b) => ids.has(b)));
+  const pool = front.length ? front : hits;
+  pool.sort((x, y) => x.a - y.a);
+  return pool[0]?.id ?? null;
 }
 
 /** Angle between two lines in degrees, 0..90 (direction-free). */

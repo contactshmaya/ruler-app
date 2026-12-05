@@ -2,6 +2,7 @@
 // Pointer handling only; hit tests, drag and zoom maths come from core/.
 import { useEffect, useRef, useState } from 'react';
 import { useStore } from 'zustand';
+import { useTranslation } from 'react-i18next';
 import type { EditorStore } from '../core/store';
 import type { Line, Pt } from '../core/schema';
 import { hitFront, hitLine } from '../core/geom';
@@ -9,6 +10,8 @@ import { grabMode, startDrag, type DragMode, type DragStart } from '../core/drag
 import { fitView, hitTolerance, panBy, pinch, toImage, zoomAt, type View } from '../core/view';
 import { loadImage, type LoadedImage } from '../adapters/image';
 import { draw } from './draw';
+import { frontKind } from '../core/ops';
+import { partsToCheck } from '../core/quote';
 
 const TAP_SLOP = 6; // screen px: less movement than this = a tap
 
@@ -26,6 +29,8 @@ export default function EditorCanvas({ store, photoUrl, fitSignal }: { store: Ed
   const [size, setSize] = useState({ w: 800, h: 600 });
   const [img, setImg] = useState<LoadedImage | null>(null);
   const [view, setView] = useState<View>({ scale: 1, tx: 0, ty: 0 });
+  const viewRef = useRef(view);
+  viewRef.current = view;
   const [addRect, setAddRect] = useState<[Pt, Pt] | null>(null);
   const [addPts, setAddPts] = useState<Pt[]>([]);     // corners tapped so far for a new front (image px)
   const [highlight, setHighlight] = useState<Set<string>>(new Set());
@@ -37,6 +42,7 @@ export default function EditorCanvas({ store, photoUrl, fitSignal }: { store: Ed
   const gesture = useRef<Gesture>({ kind: 'none' });
 
   const s = useStore(store);
+  const { t } = useTranslation();
 
   // size
   useEffect(() => {
@@ -50,17 +56,29 @@ export default function EditorCanvas({ store, photoUrl, fitSignal }: { store: Ed
   // photo
   useEffect(() => {
     setImg(null);
+    store.getState().setPhoto(null);
     if (!photoUrl) return;
     let alive = true;
-    loadImage(photoUrl).then((i) => alive && setImg(i)).catch(() => store.setState({ message: { code: 'error.photo' } }));
+    loadImage(photoUrl).then((i) => {
+      if (!alive) return;
+      setImg(i);
+      store.getState().setPhoto({ w: i.width, h: i.height });
+    }).catch(() => store.setState({ message: { code: 'error.photo' } }));
     return () => { alive = false; };
   }, [photoUrl, store]);
 
   // fit on new photo, resize or "fit" button
+  // a size change alone (e.g. the top bar wrapping while "saving…" shows) refits only if the user hasn't zoomed or
+  // panned since the last fit: their view is never thrown away by a layout change
+  const lastFit = useRef<{ img: LoadedImage | null; signal: number; view: View | null }>({ img: null, signal: -1, view: null });
   useEffect(() => {
     if (!img) return;
+    const lf = lastFit.current;
+    const forced = lf.img !== img || lf.signal !== fitSignal;
+    if (!forced && lf.view !== viewRef.current) return;
     const v = fitView(img.width, img.height, size.w, size.h);
     fitScale.current = v.scale;
+    lastFit.current = { img, signal: fitSignal, view: v };
     setView(v);
   }, [img, size.w, size.h, fitSignal]);
 
@@ -93,8 +111,10 @@ export default function EditorCanvas({ store, photoUrl, fitSignal }: { store: Ed
       map: s.map, image: img?.source ?? null, view, selectedFront: s.selectedFront, highlight,
       active: grab?.name ?? s.selectedLine, grab, addPts,
       preview: s.preview, previewColor: s.previewColor, showLabels: !s.preview, addRect,
+      photo: s.photo, toCheck: new Set(s.map ? partsToCheck(s.map, s.photo).map((x) => x.id) : []),
+      label: (f) => `${f.id} · ${t(`kind.${frontKind(f)}`)}`,
     });
-  }, [s.map, s.selectedFront, s.selectedLine, s.preview, s.previewColor, img, view, size, highlight, addRect, grab, addPts]);
+  }, [s.map, s.selectedFront, s.selectedLine, s.preview, s.previewColor, s.photo, img, view, size, highlight, addRect, grab, addPts, t]);
 
   const local = (e: React.PointerEvent): Pt => {
     const r = canvas.current!.getBoundingClientRect();
@@ -190,10 +210,11 @@ export default function EditorCanvas({ store, photoUrl, fitSignal }: { store: Ed
     } else if (g.kind === 'pending') {
       // a tap: join mode joins, otherwise select the front (or the line if outside every front)
       if (st.tool === 'join' && g.front) st.joinWith(g.front);
+      else if (st.tool === 'behind' && g.front) st.behindOf(g.front);
       else if (g.front) st.selectFront(g.front);
       else if (g.line) st.selectLine(g.line.name);
       else st.selectFront(null);
-      if (st.tool !== 'join' && g.line && g.front) st.selectLine(g.line.name);
+      if (st.tool === 'select' && g.line && g.front) st.selectLine(g.line.name);
     } else if (g.kind === 'add') {
       if (Math.hypot(g.last[0] - g.start[0], g.last[1] - g.start[1]) < TAP_SLOP) {
         // a tap = one corner; the 4th tap makes the front (corners near existing ones snap onto them)
