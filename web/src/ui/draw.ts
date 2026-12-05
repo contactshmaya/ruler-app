@@ -12,6 +12,7 @@ export const KIND_TINT: Record<FrontKind, string> = {
   panel: 'rgba(139,92,246,0.18)',
   glass: 'rgba(34,211,238,0.20)',
   plinth: 'rgba(16,185,129,0.20)',
+  opening: 'rgba(244,63,94,0.20)',
   other: 'rgba(148,163,184,0.22)',
 };
 

@@ -10,7 +10,7 @@ import { createApi, MAP_SOURCES, type MapSource } from '../core/api';
 import { createEditorStore, type Tool } from '../core/store';
 import { frontKind, SETTABLE_KINDS } from '../core/ops';
 import { inQuote, partsToCheck } from '../core/quote';
-import { isPlinth, pairOf, sizePairs } from '../core/rules';
+import { isPlinth, pairOf, sizePairs, towerGaps } from '../core/rules';
 import { KIND_TINT } from './draw';
 import { browserHttp } from '../adapters/http';
 import EditorCanvas from './EditorCanvas';
@@ -86,6 +86,8 @@ export default function App() {
   const tool = (x: Tool) => s.setTool(s.tool === x ? 'select' : x);
   const toCheck = useMemo(() => (s.map ? partsToCheck(s.map, s.photo) : []), [s.map, s.photo]);
   const frontCheck = front ? toCheck.find((x) => x.id === front.id) : undefined;
+  const gaps = useMemo(() => (s.map ? towerGaps(s.map).length : 0), [s.map]);
+  const undecided = !!front && front.quote === undefined && (isPlinth(front) || frontKind(front) === 'opening');
   const pair = useMemo(() => (s.map && front ? pairOf(sizePairs(s.map, true), front.id) : null), [s.map, front]);
   const hasPlinth = !!s.map?.fronts.some(isPlinth);
 
@@ -206,8 +208,8 @@ export default function App() {
                 <span className="inline-block h-4 w-4 rounded border border-slate-400" style={{ background: KIND_TINT[frontKind(front)].replace(/[\d.]+\)$/, '0.8)') }} />
                 {t('front.selected', { id: front.id })} · {t(`kind.${frontKind(front)}`)}
               </div>
-              <div className={`text-xs ${isPlinth(front) && front.quote === undefined ? 'text-amber-300' : inQuote(front) ? 'text-emerald-300' : 'text-slate-400'}`}>
-                {isPlinth(front) && front.quote === undefined ? t('check.plinth') : inQuote(front) ? t('front.isInQuote') : t('front.isOutOfQuote')}
+              <div className={`text-xs ${undecided ? 'text-amber-300' : inQuote(front) ? 'text-emerald-300' : 'text-slate-400'}`}>
+                {undecided ? t(isPlinth(front) ? 'check.plinth' : 'check.opening') : inQuote(front) ? t('front.isInQuote') : t('front.isOutOfQuote')}
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {SETTABLE_KINDS.map((k) => (
@@ -225,6 +227,11 @@ export default function App() {
                     <Btn on={front.quote === true} onClick={() => s.setQuote(true)} label={t('plinth.replace')} />
                     <Btn on={front.quote === false} onClick={() => s.setQuote(false)} label={t('plinth.keep')} />
                   </>
+                ) : frontKind(front) === 'opening' ? (
+                  <>
+                    <Btn onClick={() => s.setKind('door')} label={t('opening.paint')} />
+                    <Btn on={front.quote === false} onClick={() => s.setQuote(false)} label={t('opening.leave')} />
+                  </>
                 ) : (
                   <Btn on={inQuote(front)} onClick={() => s.setQuote(!inQuote(front))} label={t('front.inQuote')} />
                 )}
@@ -235,7 +242,7 @@ export default function App() {
               {pair && (
                 <div className="flex flex-col gap-1 text-xs">
                   <Btn on={!front.own_size} onClick={() => s.setSameSize(!!front.own_size)}
-                    label={t('front.sameSize', { id: pair.other, pct: Math.round(pair.diff * 100) })}><Equal size={18} /></Btn>
+                    label={t(pair.axis === 'w' ? 'front.sameWidth' : pair.sure ? 'front.sameSize' : 'front.sameSizeLikely', { id: pair.other, pct: Math.round(pair.diff * 100) })}><Equal size={18} /></Btn>
                 </div>
               )}
               {!!front.behind?.length && (
@@ -266,6 +273,8 @@ export default function App() {
                 </button>
               ))}
               {!hasPlinth && <Btn on={!!s.map.no_plinth} onClick={() => s.setNoPlinth(!s.map?.no_plinth)} label={t('plinth.none')} />}
+              {!hasPlinth && <Btn on={!!s.map.tile_plinth} onClick={() => s.setTilePlinth(!s.map?.tile_plinth)} label={t('plinth.tile')} />}
+              {gaps > 0 && <Btn onClick={s.closeGaps} label={t('tower.closeGaps', { n: gaps })} />}
               <Btn on={s.finished} onClick={finish} label={t('finish.button')}><Flag size={18} /></Btn>
             </section>
           )}
@@ -274,7 +283,7 @@ export default function App() {
             <section className="flex flex-col gap-1 text-xs text-slate-300">
               <div className="font-medium">{t('legend.title')}</div>
               <div className="flex flex-wrap gap-x-3 gap-y-1">
-                {(['door', 'drawer', 'panel', 'glass', 'plinth', 'other'] as const).map((k) => (
+                {(['door', 'drawer', 'panel', 'glass', 'plinth', 'opening', 'other'] as const).map((k) => (
                   <span key={k} className="flex items-center gap-1">
                     <span className="inline-block h-3 w-3 rounded-sm border border-slate-500" style={{ background: KIND_TINT[k].replace(/[\d.]+\)$/, '0.8)') }} />
                     {t(`kind.${k}`)}

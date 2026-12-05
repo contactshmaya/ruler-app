@@ -63,7 +63,9 @@
     "behindList": "Partly behind:",
     "checked": "Size confirmed",
     "underSink": "Under the sink",
-    "sameSize": "Same size as {{id}} in the quote (photo differs {{pct}}%)"
+    "sameSize": "Same size as {{id}} in the quote (photo differs {{pct}}%)",
+    "sameSizeLikely": "Probably the same height as {{id}} – check (photo differs {{pct}}%)",
+    "sameWidth": "Same width as {{id}} – symmetric pair (photo differs {{pct}}%)"
   },
   "kind": {
     "door": "Door",
@@ -71,7 +73,8 @@
     "panel": "Panel",
     "glass": "Glass (kept)",
     "other": "Other part",
-    "plinth": "Plinth"
+    "plinth": "Plinth",
+    "opening": "Opening"
   },
   "confirm": {
     "reset": "Go back to the original map? Your edits stay in the log.",
@@ -106,7 +109,8 @@
     "outside": "{{n}} corner(s) outside the photo: size estimated",
     "behind": "partly hidden: size estimated",
     "plinth": "Plinth: replace or keep?",
-    "noPlinth": "No plinth mapped: add a front and set it to Plinth (or \"No plinth\")"
+    "noPlinth": "No plinth mapped: add a front and set it to Plinth (or \"No plinth\")",
+    "opening": "Opening: missing front or space for an appliance?"
   },
   "finish": {
     "button": "Finish kitchen"
@@ -120,6 +124,14 @@
   "plinth": {
     "replace": "Plinth: replace",
     "keep": "Plinth: keep",
-    "none": "No plinth in this kitchen"
+    "none": "No plinth in this kitchen",
+    "tile": "Tile plinth (in line with the floor tiles, not replaced)"
+  },
+  "opening": {
+    "paint": "Missing front: paint it",
+    "leave": "Appliance space: leave it"
+  },
+  "tower": {
+    "closeGaps": "Close {{n}} gap(s) under fronts (the lower front moves up)"
   }
 }

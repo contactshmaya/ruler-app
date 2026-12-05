@@ -116,7 +116,7 @@ export default function EditorCanvas({ store, photoUrl, fitSignal }: { store: Ed
       photo: s.photo, toCheck: new Set(s.map ? partsToCheck(s.map, s.photo).map((x) => x.id) : []),
       label: (f) => {
         const p = pairOf(pairs, f.id);
-        return `${f.id} · ${t(`kind.${frontKind(f)}`)}${p ? ` =${p.other}` : ''}`;
+        return `${f.id} · ${t(`kind.${frontKind(f)}`)}${p ? ` ${p.sure ? '=' : '≈'}${p.other}` : ''}`;
       },
     });
   }, [s.map, s.selectedFront, s.selectedLine, s.preview, s.previewColor, s.photo, img, view, size, highlight, addRect, grab, addPts, t]);

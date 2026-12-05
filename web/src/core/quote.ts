@@ -5,7 +5,7 @@
 //   check   – parts not fully seen in the photo are listed until the carpenter confirms them (I9)
 import type { Front, Line, MapSpec, Pt } from './schema';
 import { lineUsers, quad, quads } from './geom';
-import { isPainted, uniqueName } from './ops';
+import { frontKind, isPainted, uniqueName } from './ops';
 import { round1 } from './rows';
 import { isPlinth, plinthMissing } from './rules';
 
@@ -83,13 +83,13 @@ export function toggleBehind(map: MapSpec, id: string, front: string): MapSpec |
   return setFront(map, id, { behind: [...cur, front], checked: false });
 }
 
-export type CheckReason = 'outside' | 'behind' | 'plinth' | 'noPlinth';
+export type CheckReason = 'outside' | 'behind' | 'plinth' | 'noPlinth' | 'opening';
 /** id '' = the whole kitchen (no plinth mapped). */
 export interface CheckItem { id: string; reasons: CheckReason[]; outside: number }
 
 /**
  * Parts in the quote that the photo doesn't fully show, and the carpenter hasn't confirmed yet; a plinth not yet
- * marked replace / keep; a kitchen with no plinth mapped (rule I11).
+ * marked replace / keep; a kitchen with no plinth mapped (rule I11); an opening not yet decided (I23).
  */
 export function partsToCheck(map: MapSpec, photo: PhotoSize | null): CheckItem[] {
   const qs = quads(map);
@@ -97,6 +97,7 @@ export function partsToCheck(map: MapSpec, photo: PhotoSize | null): CheckItem[]
   if (plinthMissing(map)) out.push({ id: '', reasons: ['noPlinth'], outside: 0 });
   for (const f of map.fronts) {
     if (isPlinth(f) && f.quote === undefined) { out.push({ id: f.id, reasons: ['plinth'], outside: 0 }); continue; }
+    if (frontKind(f) === 'opening' && f.quote === undefined) { out.push({ id: f.id, reasons: ['opening'], outside: 0 }); continue; }
     if (!inQuote(f) || f.checked) continue;
     const q = qs.get(f.id);
     const n = q && photo ? cornersOutside(q, photo) : 0;

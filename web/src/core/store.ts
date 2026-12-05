@@ -7,7 +7,7 @@ import { EditClock, type EditEvent, type EditOp } from './editlog';
 import { lineExtent, moveSize } from './geom';
 import { addFront, addFrontCorners, deleteFront, joinFronts, setFrontKind, splitFront, type FrontKind } from './ops';
 import { joinCollinear } from './rows';
-import { pairOf, sizePairs, underSink } from './rules';
+import { closeTowerGaps, pairOf, sizePairs, underSink } from './rules';
 import { cornersOutside, partsToCheck, setFront, squareFront, toggleBehind, type CheckItem, type PhotoSize } from './quote';
 import { quad } from './geom';
 import { parseMap, type Line, type MapSpec, type Pt } from './schema';
@@ -74,6 +74,10 @@ export interface EditorActions {
   setSameSize(on: boolean): void;
   /** Rule I11: the carpenter says this kitchen has no plinth to map. */
   setNoPlinth(on: boolean): void;
+  /** Rule I12: the plinth is cut in line with the floor tiles (tile plinth, not replaced). */
+  setTilePlinth(on: boolean): void;
+  /** Rule I16: close the shadow gaps in towers (the lower front's top moves up to the front above). */
+  closeGaps(): void;
   /** Parts still to check; with none (or force) the kitchen is marked finished and logged. */
   finish(force: boolean): CheckItem[];
 }
@@ -357,7 +361,7 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
         if (!p) return;
         let next = map;
         for (const id of [selectedFront, p.other]) next = setFront(next, id, { own_size: on ? undefined : true });
-        commit(next, 'size', { target: [selectedFront, p.other], detail: { same_size: on, photo_diff: p.diff } });
+        commit(next, 'size', { target: [selectedFront, p.other], detail: { same_size: on, photo_diff: p.diff, axis: p.axis, sure: p.sure } });
       },
 
       setNoPlinth(on) {
@@ -366,6 +370,21 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
         const next: MapSpec = { ...map };
         if (on) next.no_plinth = true; else delete next.no_plinth;
         commit(next, 'plinth', { detail: { no_plinth: on } });
+      },
+
+      setTilePlinth(on) {
+        const { map } = get();
+        if (!map) return;
+        const next: MapSpec = { ...map };
+        if (on) next.tile_plinth = true; else delete next.tile_plinth;
+        commit(next, 'plinth', { detail: { tile_plinth: on } });
+      },
+
+      closeGaps() {
+        const { map } = get();
+        if (!map) return;
+        const r = closeTowerGaps(map);
+        if (r.gaps.length) commit(r.map, 'gaps', { target: r.gaps.map((g) => g.lower), detail: { gaps: r.gaps } });
       },
 
       finish(force) {

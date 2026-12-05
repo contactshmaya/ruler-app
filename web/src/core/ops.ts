@@ -3,14 +3,17 @@ import type { Front, Line, MapSpec, Pt } from './schema';
 import { add, angleBetween, lineExtent, maxOffset, mul, polygonArea, quad, quads, signedDist, usedLines } from './geom';
 import { round1, seamPartners } from './rows';
 
-export type FrontKind = 'door' | 'drawer' | 'panel' | 'glass' | 'plinth' | 'other';
-export const SETTABLE_KINDS: Exclude<FrontKind, 'other'>[] = ['door', 'drawer', 'panel', 'glass', 'plinth'];
+// opening (I23, D-69): a hole in a run of fronts – a missing front or space for a future built-in appliance; the
+// carpenter decides before the render (door = paint it, left out of the quote = leave it)
+export type FrontKind = 'door' | 'drawer' | 'panel' | 'glass' | 'plinth' | 'opening' | 'other';
+export const SETTABLE_KINDS: Exclude<FrontKind, 'other'>[] = ['door', 'drawer', 'panel', 'glass', 'plinth', 'opening'];
 
 /** What the editor shows a front as. Glass doors stay as they are unless switched to a front (architecture §8). */
 export function frontKind(f: Front): FrontKind {
   const t = f.type ?? 'front';
   if (t === 'glass') return 'glass';
   if (t === 'plinth') return 'plinth';
+  if (t === 'opening') return 'opening';
   if (t === 'panel' || (t === 'front' && f.kind === 'panel')) return 'panel';
   if (t === 'front') return f.kind === 'drawer' ? 'drawer' : 'door';
   return 'other';   // appliance, frame, recess … shown, not changed here
@@ -25,6 +28,7 @@ export function setFrontKind(map: MapSpec, id: string, k: Exclude<FrontKind, 'ot
     if (k === 'glass') return { ...f, type: 'glass', kind: f.kind === 'drawer' ? 'drawer' : 'door' };
     if (k === 'panel') return { ...f, type: 'panel', kind: 'panel' };
     if (k === 'plinth') return { ...f, type: 'plinth', kind: 'plinth' };
+    if (k === 'opening') return { ...f, type: 'opening', kind: 'opening' };
     return { ...f, type: 'front', kind: k };
   });
   return { ...map, fronts };

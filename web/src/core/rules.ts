@@ -3,9 +3,10 @@
 //   I11 plinth     – every kitchen has one: map it and mark replace / keep (or say there is none)
 //   I13 under sink – a low horizontal part right under the sink is a fixed cover panel; the part(s) under it, or a
 //                    single part under the sink, are doors (no drawers there: pipes)
-//   I14 same size  – two doors / drawers in one column with a larger part (stacked on it, or with it between them)
-//                    are quoted the same size,
-//                    even when the photo makes them look different (the painting still follows the photo)
+//   I14 same size  – two doors side by side over / under a full-width part: same width; two doors / drawers in one
+//                    column with a larger part (stacked on it, or with it between them), or two very similar drawers
+//                    in a tower (less certain): same height. Quoted the same size even when the photo makes them look
+//                    different (the painting still follows the photo). D-67, D-68
 import type { Front, MapSpec, Pt } from './schema';
 import { quads } from './geom';
 import { frontKind, setFrontKind } from './ops';
@@ -46,7 +47,7 @@ export const isPlinth = (f: Front): boolean => frontKind(f) === 'plinth';
 
 /** No plinth mapped and the carpenter has not said the kitchen has none. */
 export const plinthMissing = (map: MapSpec): boolean =>
-  map.no_plinth !== true && map.fronts.length > 0 && !map.fronts.some(isPlinth);
+  map.no_plinth !== true && map.tile_plinth !== true && map.fronts.length > 0 && !map.fronts.some(isPlinth);
 
 // ---------------------------------------------------------------- I13 under the sink
 export interface KindChange { id: string; from: string; to: 'door' | 'panel' }
@@ -91,12 +92,23 @@ export function underSink(map: MapSpec, id: string): { map: MapSpec; changes: Ki
   return { map: m, changes };
 }
 
-// ---------------------------------------------------------------- I14 same size in one column
-export interface SizePair { a: string; b: string; diff: number }
+// ---------------------------------------------------------------- I14 same size in one tower
+// D-68 (owner): two doors side by side over / under one full-width part of the tower (80 cm drawer, oven, fridge) are
+// almost certainly symmetric → same width. Two drawers in a tower that look very similar are probably one height
+// (less certain: they can be built to different heights). Side-by-side half-width drawers do not exist.
+export const SIMILAR = 0.1;                 // "look very similar": drawers paired without a larger part
+
+/** axis 'h' = same height (stacked), 'w' = same width (side by side); sure = false for the less certain drawer case. */
+export interface SizePair { a: string; b: string; diff: number; axis: 'h' | 'w'; sure: boolean }
+
+const overlapY = (a: Box, b: Box) => Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0));
+const r2 = (x: number) => Math.round(x * 100) / 100;
 
 /**
- * Door / drawer pairs of one kind in one column with a larger part – touching each other, or with the larger part
- * between them – unless the carpenter gave them their own sizes.
+ * Same-size pairs, unless the carpenter gave the parts their own sizes:
+ *  - two doors side by side with one part right above or below spanning both → same width;
+ *  - two doors / drawers of one kind stacked in a column with a larger part (touching them, or between them) → same
+ *    height; two drawers touching each other that look very similar (≤ SIMILAR) → same height, less certain.
  */
 export function sizePairs(map: MapSpec, includeOwn = false): SizePair[] {
   const bs = boxes(map);
@@ -105,6 +117,31 @@ export function sizePairs(map: MapSpec, includeOwn = false): SizePair[] {
   const ids = map.fronts.filter(ok).map((f) => f.id).filter((x) => bs.has(x));
   const out: SizePair[] = [];
   const used = new Set<string>();
+  const others = (a: string, b: string) => [...bs].filter(([c]) => c !== a && c !== b);
+
+  // side by side: doors only
+  for (const a of ids)
+    for (const b of ids) {
+      if (a === b || used.has(a) || used.has(b)) continue;
+      const fa = byId.get(a)!, fb = byId.get(b)!;
+      if (frontKind(fa) !== 'door' || frontKind(fb) !== 'door') continue;
+      const A = bs.get(a)!, B = bs.get(b)!;
+      if (A.x0 > B.x0) continue;                                                     // a is the left one
+      if (overlapY(A, B) < PAIR_OVERLAP * (A.y1 - A.y0) || overlapY(A, B) < PAIR_OVERLAP * (B.y1 - B.y0)) continue;
+      const tol = STACK_GAP * Math.min(A.w, B.w);
+      if (Math.abs(B.x0 - A.x1) > tol) continue;                                     // touching each other
+      const diff = Math.abs(A.w - B.w) / Math.max(A.w, B.w);
+      if (diff > PAIR_MAX_DIFF) continue;
+      const vt = STACK_GAP * Math.min(A.h, B.h);
+      const spans = (C: Box) => C.x0 <= A.x0 + tol && C.x1 >= B.x1 - tol;
+      const full = others(a, b).some(([, C]) => spans(C) &&
+        ((Math.abs(C.y1 - Math.min(A.y0, B.y0)) <= vt) || Math.abs(C.y0 - Math.max(A.y1, B.y1)) <= vt));
+      if (!full) continue;
+      out.push({ a, b, diff: r2(diff), axis: 'w', sure: true });
+      used.add(a); used.add(b);
+    }
+
+  // stacked in one column
   for (const a of ids)
     for (const b of ids) {
       if (a === b || used.has(a) || used.has(b)) continue;
@@ -118,18 +155,64 @@ export function sizePairs(map: MapSpec, includeOwn = false): SizePair[] {
       const tall = LARGER * Math.max(A.h, B.h);
       // the larger part (oven, big drawer, sink door …) is in the same stack: right above, right below or between
       // them – a wall cabinet across the counter does not count
-      const big = [...bs].filter(([c, C]) => c !== a && c !== b && C.h > tall && (sameColumn(A, C) || sameColumn(B, C)));
+      const big = others(a, b).filter(([, C]) => C.h > tall && (sameColumn(A, C) || sameColumn(B, C)));
       const touching = Math.abs(B.y0 - A.y1) <= tol;
       const between = big.some(([, C]) => Math.abs(C.y0 - A.y1) <= tol && Math.abs(B.y0 - C.y1) <= tol);
       const onStack = big.some(([, C]) => Math.abs(C.y1 - A.y0) <= tol || Math.abs(C.y0 - B.y1) <= tol);
-      if (!between && !(touching && onStack)) continue;
-      out.push({ a, b, diff: Math.round(diff * 100) / 100 });
+      const sure = between || (touching && onStack);
+      const likely = !sure && touching && frontKind(fa) === 'drawer' && diff <= SIMILAR;
+      if (!sure && !likely) continue;
+      out.push({ a, b, diff: r2(diff), axis: 'h', sure });
       used.add(a); used.add(b);
     }
   return out;
 }
 
-export const pairOf = (pairs: SizePair[], id: string): { other: string; diff: number } | null => {
+export interface PairInfo { other: string; diff: number; axis: 'h' | 'w'; sure: boolean }
+export const pairOf = (pairs: SizePair[], id: string): PairInfo | null => {
   const p = pairs.find((x) => x.a === id || x.b === id);
-  return p ? { other: p.a === id ? p.b : p.a, diff: p.diff } : null;
+  return p ? { other: p.a === id ? p.b : p.a, diff: p.diff, axis: p.axis, sure: p.sure } : null;
 };
+
+// ---------------------------------------------------------------- I16 gaps in a tower (D-69)
+// In a tower of drawers or cabinets no front has a gap both above and below it. The top edge is right; the dark
+// shadowed band under a front belongs to the front below (its handle area), so the lower front's top moves up to meet
+// the front above.
+export const GAP_MIN_PX = 1.5;              // below this the two already touch
+export const GAP_MAX = 0.35;                // larger gaps (share of the smaller height) are real openings, not shadow
+
+export interface TowerGap { upper: string; lower: string; gap: number }
+
+export function towerGaps(map: MapSpec): TowerGap[] {
+  const bs = boxes(map);
+  const fronts = map.fronts.filter((f) => ['door', 'drawer', 'panel'].includes(frontKind(f)) && bs.has(f.id));
+  const out: TowerGap[] = [];
+  for (const lo of fronts) {
+    const L = bs.get(lo.id)!;
+    let best: TowerGap | null = null;
+    for (const up of fronts) {
+      if (up.id === lo.id || up.sides[2] === lo.sides[0]) continue;
+      const U = bs.get(up.id)!;
+      if (overlapX(U, L) < PAIR_OVERLAP * (U.x1 - U.x0) || overlapX(U, L) < PAIR_OVERLAP * (L.x1 - L.x0)) continue;
+      const gap = L.y0 - U.y1;
+      if (gap <= GAP_MIN_PX || gap > GAP_MAX * Math.min(U.h, L.h)) continue;
+      if (!best || gap < best.gap) best = { upper: up.id, lower: lo.id, gap: Math.round(gap * 10) / 10 };
+    }
+    if (best) out.push(best);
+  }
+  return out;
+}
+
+/** Close every tower gap: the lower front takes the upper front's bottom line as its top. */
+export function closeTowerGaps(map: MapSpec): { map: MapSpec; gaps: TowerGap[] } {
+  const gaps = towerGaps(map);
+  if (!gaps.length) return { map, gaps };
+  const top = new Map(gaps.map((g) => [g.lower, map.fronts.find((f) => f.id === g.upper)!.sides[2]] as const));
+  return {
+    map: {
+      ...map,
+      fronts: map.fronts.map((f) => (top.has(f.id) ? { ...f, sides: [top.get(f.id)!, f.sides[1], f.sides[2], f.sides[3]] } : f)),
+    },
+    gaps,
+  };
+}
