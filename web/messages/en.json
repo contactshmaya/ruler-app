@@ -38,7 +38,8 @@
     "redo": "Redo",
     "fit": "Fit",
     "reset": "Back to the original map",
-    "behind": "Behind…"
+    "behind": "Behind…",
+    "straighten": "Straighten to perspective (all lines)"
   },
   "opt": {
     "rowMode": "Move whole row",
@@ -97,7 +98,9 @@
     "finishedOpen": "Kitchen finished with {{n}} parts not confirmed (logged).",
     "reopened": "Kitchen open again – keep editing; press \"Finish kitchen\" when done.",
     "feedbackSent": "Note sent. Thank you.",
-    "uncheckedByEdit": "The map changed, so the \"checked\" mark was removed. Mark it again when it is right."
+    "uncheckedByEdit": "The map changed, so the \"checked\" mark was removed. Mark it again when it is right.",
+    "straightened": "{{n}} line(s) turned to the perspective; {{kept}} kept because the photo shows otherwise. Undo if wrong.",
+    "straightNone": "All lines already follow the perspective ({{kept}} kept where the photo shows otherwise)."
   },
   "error": {
     "engineDown": "The local engine server isn't answering. Start it by double-clicking start-editor.cmd in the ruler-app folder. Your saved edits are safe.",
@@ -109,7 +112,8 @@
     "notNeighbours": "These two fronts don't share a side, so they can't be joined.",
     "addShape": "Those 4 corners don't make a front (they cross or are too close). Tap the 4 corners again, going around the shape.",
     "behind": "Can't: that front already stands behind this one.",
-    "feedback": "The note could not be sent (the engine server isn't answering). Your text is still in the box – try Send again."
+    "feedback": "The note could not be sent (the engine server isn't answering). Your text is still in the box – try Send again.",
+    "straighten": "Straightening failed ({{reason}}); the map is unchanged."
   },
   "check": {
     "title": "To check before the quote ({{n}})",

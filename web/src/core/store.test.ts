@@ -25,6 +25,15 @@ function fakeApi() {
     saveMap: async (_k, _b, m) => { saved.push(m); },
     log: async (_k, _b, ev) => { logged.push(...ev); },
     history: async () => [],
+    // I18: the corrector turns V1 upright, keeps V2 (photo disagrees)
+    straighten: async () => ({
+      ms: 1, engine: 'T7',
+      lines: {
+        V1: { line: [[200, 0], [200, 400]], action: 'suggest_unconfirmed', apply: true, shift_px: 0 },
+        V2: { line: [[400, 0], [401, 400]], action: 'flag_photo_disagrees', apply: false, shift_px: null },
+        V0: { line: [[0, 0], [0, 400]], action: 'ok', apply: true, shift_px: null },
+      },
+    }),
     // the "photo" says the top edge is at y = 98
     snap: async (_k, _m, names) => ({
       ms: 1, engine: 'T7',
@@ -145,6 +154,20 @@ describe('editor store', () => {
     expect(s.getState().message?.code).toBe('info.uncheckedByEdit');
     await new Promise((r) => setTimeout(r, 0));
     expect(saved[saved.length - 1]!.owner_checked).toBeUndefined();
+  });
+
+  it('I18: straighten applies the turned lines in one undo step and says how many were kept', async () => {
+    const { api } = fakeApi();
+    const s = createEditorStore(api, () => 1000);
+    await s.getState().loadKitchens();
+    await s.getState().open('k1', 'agent');
+    const before = s.getState().map!;
+    await s.getState().straighten();
+    expect(s.getState().map!.lines.V1).toEqual([[200, 0], [200, 400]]);
+    expect(s.getState().map!.lines.V2).toEqual(before.lines.V2);
+    expect(s.getState().message).toEqual({ code: 'info.straightened', params: { n: 1, kept: 1 } });
+    s.getState().undo();
+    expect(s.getState().map).toEqual(before);
   });
 });
 

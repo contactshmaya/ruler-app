@@ -10,6 +10,9 @@ export const MAP_SOURCES: MapSource[] = ['hand', 'agent', 'best'];
 export interface KitchenInfo { id: string; maps: MapSource[]; edits: MapSource[]; checked?: MapSource[] }
 export interface SnapLine { line: Line; action: string | null; shift_px: [number, number] | null }
 export interface SnapResult { lines: Record<string, SnapLine>; ms: number; engine: string }
+/** I18: each line the vanishing-point corrector looked at; `apply` = turn it (the photo does not clearly disagree). */
+export interface StraightenLine { line: Line | null; action: string; apply: boolean; shift_px: number | null }
+export interface StraightenResult { lines: Record<string, StraightenLine>; ms: number; engine: string }
 
 export class ApiError extends Error {
   constructor(public code: string, public status: number) { super(code); }
@@ -24,6 +27,7 @@ export interface Api {
   /** Earlier saved versions of the edited map, oldest first (undo after a reload). */
   history(k: string, base: MapSource): Promise<unknown[]>;
   snap(k: string, map: MapSpec, names: string[], searchPx: number): Promise<SnapResult>;
+  straighten(k: string, map: MapSpec): Promise<StraightenResult>;
 }
 
 export function createApi(http: HttpFn, root = '/api/v1'): Api {
@@ -51,5 +55,6 @@ export function createApi(http: HttpFn, root = '/api/v1'): Api {
     log: async (k, base, events) => { await call(`/kitchens/${encodeURIComponent(k)}/log`, json('POST', { base, events })); },
     history: async (k, base) => (await call<{ versions: unknown[] }>(`/kitchens/${encodeURIComponent(k)}/history/${base}`)).versions,
     snap: (k, map, names, searchPx) => call('/snap', json('POST', { kitchen: k, map, names, search_px: searchPx })),
+    straighten: (k, map) => call('/straighten', json('POST', { kitchen: k, map })),
   };
 }

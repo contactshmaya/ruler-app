@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from 'zustand';
-import { CircleCheck, CircleHelp, Columns2, Combine, Droplet, Equal, Eye, EyeOff, Flag, Languages, Layers, Magnet, Maximize, MessageSquare, RectangleHorizontal, Redo2, RotateCcw, Rows2, Rows3, SquarePlus, Trash2, Undo2 } from 'lucide-react';
+import { CircleCheck, CircleHelp, Columns2, Combine, Droplet, Equal, Eye, EyeOff, Flag, Languages, Layers, Magnet, Maximize, MessageSquare, RectangleHorizontal, Redo2, RotateCcw, Rows2, Rows3, Ruler, SquarePlus, Trash2, Undo2 } from 'lucide-react';
 import { createApi, MAP_SOURCES, type MapSource } from '../core/api';
 import { createEditorStore, type Tool } from '../core/store';
 import { frontKind, SETTABLE_KINDS } from '../core/ops';
@@ -177,6 +177,7 @@ export default function App() {
           <section className="flex flex-col gap-1.5">
             <Btn on={s.rowMode} onClick={() => s.set({ rowMode: !s.rowMode })} label={t('opt.rowMode')}><Rows3 size={18} /></Btn>
             <Btn on={s.snapOn} onClick={() => s.set({ snapOn: !s.snapOn })} label={t('opt.snap')}><Magnet size={18} /></Btn>
+            <Btn disabled={!s.map || s.busy} onClick={() => void s.straighten()} label={t('tool.straighten')}><Ruler size={18} /></Btn>
             <label className="flex items-center gap-2 text-sm">
               {t('opt.snapRange', { n: s.snapPx })}
               <input type="range" min={3} max={30} step={1} value={s.snapPx} className="flex-1"

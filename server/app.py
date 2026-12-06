@@ -28,7 +28,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
-from engine import line_fit
+from engine import line_fit, vp_correct
 
 APP_DIR = Path(__file__).resolve().parent.parent
 RULER_DIR = Path(os.environ.get("RULER_DIR", APP_DIR.parent / "Ruler"))
@@ -230,6 +230,42 @@ def snap_lines(spec: dict, img, names: list[str], search_px: float) -> dict:
         out[n] = {"line": new["lines"].get(n, lines.get(n)), "action": e.get("action"),
                   "shift_px": e.get("shift_px"), "resp_now": e.get("resp_now"), "resp_new": e.get("resp_new")}
     return out
+
+
+class StraightenBody(BaseModel):
+    kitchen: str
+    map: dict
+
+
+# I18 (owner D-69: "yes, unless the picture is clearly different"): every line is turned to its vanishing point
+# (vp_correct, T7) unless the photo clearly shows the old line is right (flag_photo_disagrees), a handle would be
+# crossed (flag_handle), the line is far off (flag_too_far: likely another surface) or belongs to no wall.
+APPLY_STRAIGHTEN = {"fixed", "fixed_angle_only", "suggest_unconfirmed"}
+
+
+def straighten_lines(spec: dict, img) -> dict:
+    """name -> {line, action, apply, shift_px} for every line the corrector looked at."""
+    h, w = img.shape[:2]
+    new, rep = vp_correct.correct_map(spec, (w, h), img)
+    out = {}
+    for e in rep["lines"]:
+        n, a = e["name"], e.get("action", "")
+        line = e.get("suggested") if a == "suggest_unconfirmed" else new["lines"].get(n)
+        out[n] = {"line": line, "action": a, "apply": a in APPLY_STRAIGHTEN and line is not None,
+                  "shift_px": e.get("shift_px")}
+    return out
+
+
+@app.post("/api/v1/straighten")
+def straighten(body: StraightenBody):
+    _check_k(body.kitchen)
+    t0 = time.perf_counter()
+    try:
+        res = straighten_lines(body.map, _image(body.kitchen))
+    except Exception as e:
+        log_error(f"straighten {body.kitchen}", e)
+        raise HTTPException(422, f"STRAIGHTEN_FAILED:{type(e).__name__}")
+    return {"lines": res, "ms": round((time.perf_counter() - t0) * 1000), "engine": vp_correct.__version__}
 
 
 @app.post("/api/v1/snap")

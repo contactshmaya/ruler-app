@@ -85,6 +85,8 @@ export interface EditorActions {
   reopen(): void;
   /** D-77: the owner marks this map as checked and right (only checked maps count as reference, D-70). */
   setOwnerChecked(on: boolean): void;
+  /** I18: turn every line to its vanishing point, unless the photo clearly shows otherwise (one undo step). */
+  straighten(): Promise<void>;
   /** I26: add the appliances the agent map found (fronts they overlap are listed to check). */
   addAgentAppliances(): void;
 }
@@ -422,6 +424,31 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
         if (!map) return;
         const r = addAppliances(map, missingAppliances(map, agentMap));
         if (r.added.length) commit(r.map, 'appliances', { target: r.added, detail: { added: r.added } });
+      },
+
+      async straighten() {
+        const { map, kitchen } = get();
+        if (!map || !kitchen || get().busy) return;
+        set({ busy: true });
+        try {
+          const r = await api.straighten(kitchen, map);
+          const lines = { ...map.lines };
+          const turned: string[] = [];
+          const kept: string[] = [];
+          for (const [n, v] of Object.entries(r.lines)) {
+            if (!map.lines[n]) continue;
+            if (v.apply && v.line && v.action !== 'ok') { lines[n] = v.line; turned.push(n); }
+            else if (v.action.startsWith('flag_')) kept.push(n);
+          }
+          set({ busy: false });
+          if (!turned.length) { set({ message: { code: 'info.straightNone', params: { kept: kept.length } } }); return; }
+          commit({ ...map, lines }, 'straighten', {
+            target: turned, before: linesOf(map, turned), after: linesOf({ ...map, lines }, turned),
+            detail: { kept, engine: r.engine },
+          }, { message: { code: 'info.straightened', params: { n: turned.length, kept: kept.length } } });
+        } catch (e) {
+          set({ busy: false, message: { code: 'error.straighten', params: { reason: e instanceof ApiError ? e.code : 'ERROR' } } });
+        }
       },
 
       setOwnerChecked(on) {
