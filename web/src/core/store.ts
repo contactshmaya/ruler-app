@@ -83,6 +83,8 @@ export interface EditorActions {
   finish(force: boolean): CheckItem[];
   /** Undo "finish": the kitchen is open again (owner 2026-12-05). Editing never stopped; this only clears the mark. */
   reopen(): void;
+  /** D-77: the owner marks this map as checked and right (only checked maps count as reference, D-70). */
+  setOwnerChecked(on: boolean): void;
   /** I26: add the appliances the agent map found (fronts they overlap are listed to check). */
   addAgentAppliances(): void;
 }
@@ -135,6 +137,12 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
     function commit(next: MapSpec, op: EditOp, extra: Partial<EditEvent> = {}, patch: Partial<EditorState> = {}) {
       const { map, past, edits } = get();
       if (!map) return;
+      if (next.owner_checked && op !== 'owner_check') {
+        // D-77: a checked map that changes is no longer checked – the owner checks it again
+        next = { ...next };
+        delete next.owner_checked;
+        patch = { message: { code: 'info.uncheckedByEdit' }, ...patch };
+      }
       set({ map: next, past: [...past, map].slice(-UNDO_LIMIT), future: [], edits: edits + 1, ...patch });
       queueSave(next, event(op, extra));
     }
@@ -414,6 +422,14 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
         if (!map) return;
         const r = addAppliances(map, missingAppliances(map, agentMap));
         if (r.added.length) commit(r.map, 'appliances', { target: r.added, detail: { added: r.added } });
+      },
+
+      setOwnerChecked(on) {
+        const { map } = get();
+        if (!map) return;
+        const next: MapSpec = { ...map };
+        if (on) next.owner_checked = new Date(now()).toISOString(); else delete next.owner_checked;
+        commit(next, 'owner_check', { detail: { checked: on } });
       },
 
       reopen() {

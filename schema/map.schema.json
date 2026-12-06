@@ -35,6 +35,7 @@
     },
     "fixed_lines": { "type": "array", "items": { "type": "string" } },
     "no_plinth": { "type": "boolean", "description": "the carpenter says this kitchen has no plinth to map (rule I11)" },
+    "owner_checked": { "type": "string", "description": "ISO time the owner marked this map as checked and right (D-70, D-77); cleared by any later edit; only checked maps count as reference" },
     "tile_plinth": { "type": "boolean", "description": "the plinth is cut in line with the floor tiles: a tile plinth, not replaced and not mapped (rule I12)" },
     "seams": {
       "type": "array",

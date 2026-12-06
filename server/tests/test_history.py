@@ -39,6 +39,14 @@ class TestHistory(unittest.TestCase):
             self.save(n)
         self.assertEqual([x["n"] for x in app.get_history("k1", "agent", limit=3)["versions"]], [7, 8, 9])
 
+    def test_owner_checked_listed(self):
+        # D-77: the kitchen list says which edited maps the owner marked as checked
+        app.save_map("k1", "hand", app.SaveBody(map={"lines": {}, "fronts": [], "owner_checked": "2026-12-06T10:00:00Z"}))
+        self.save(1)                                                    # agent edit, not checked
+        k = app.list_kitchens()["kitchens"][0]
+        self.assertEqual(k["checked"], ["hand"])
+        self.assertEqual(sorted(k["edits"]), ["agent", "hand"])
+
     def test_no_history_yet(self):
         self.assertEqual(app.get_history("k1", "best")["versions"], [])
 

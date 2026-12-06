@@ -81,6 +81,14 @@ def _edit_paths(k: str, base: str) -> tuple[Path, Path]:
     return d / f"{base}.json", d / f"{base}.log.jsonl"
 
 
+def _owner_checked(p: Path) -> bool:
+    """The owner marked this edited map as checked (D-70 / D-77)."""
+    try:
+        return bool(json.loads(p.read_text(encoding="utf-8")).get("owner_checked"))
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def _history_path(k: str, base: str) -> Path:
     return DATA_DIR / "edits" / k / f"{base}.history.jsonl"
 
@@ -109,7 +117,8 @@ def list_kitchens():
     for k in kitchens():
         maps = [s for s in BASES if SOURCES[s](k).is_file()]
         edits = [s for s in BASES if _edit_paths(k, s)[0].is_file()]
-        out.append({"id": k, "maps": maps, "edits": edits})
+        checked = [s for s in edits if _owner_checked(_edit_paths(k, s)[0])]
+        out.append({"id": k, "maps": maps, "edits": edits, "checked": checked})
     return {"kitchens": out}
 
 

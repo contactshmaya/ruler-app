@@ -131,5 +131,20 @@ describe('editor store', () => {
     await new Promise((r) => setTimeout(r, 0));
     expect((logged as { op: string }[]).map((e) => e.op)).toContain('reopen');
   });
+
+  it('D-77: the owner check mark is saved with the map and removed by any later edit', async () => {
+    const { api, saved } = fakeApi();
+    const s = createEditorStore(api, () => Date.UTC(2026, 11, 6));
+    await s.getState().loadKitchens();
+    await s.getState().open('k1', 'agent');
+    s.getState().setOwnerChecked(true);
+    expect(s.getState().map!.owner_checked).toBe('2026-12-06T00:00:00.000Z');
+    s.getState().selectFront('U1');
+    s.getState().setKind('drawer');
+    expect(s.getState().map!.owner_checked).toBeUndefined();
+    expect(s.getState().message?.code).toBe('info.uncheckedByEdit');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(saved[saved.length - 1]!.owner_checked).toBeUndefined();
+  });
 });
 

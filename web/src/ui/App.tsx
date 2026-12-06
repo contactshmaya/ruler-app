@@ -126,7 +126,7 @@ export default function App() {
         >
           <option value="">{t('top.pickKitchen')}</option>
           {s.kitchens.map((k) => (
-            <option key={k.id} value={k.id}>{k.id}{k.edits.length ? ' ✎' : ''}</option>
+            <option key={k.id} value={k.id}>{k.id}{k.edits.length ? ' ✎' : ''}{k.checked?.length ? ' ✓' : ''}</option>
           ))}
         </select>
         <div className="flex gap-1" role="group" aria-label={t('top.map')}>
@@ -289,6 +289,8 @@ export default function App() {
               {gaps > 0 && <Btn onClick={s.closeGaps} label={t('tower.closeGaps', { n: gaps })} />}
               {appliances > 0 && <Btn onClick={s.addAgentAppliances} label={t('appliance.addFound', { n: appliances })} />}
               <Btn on={s.finished} onClick={finish} label={t(s.finished ? 'finish.reopen' : 'finish.button')}><Flag size={18} /></Btn>
+              <Btn on={!!s.map.owner_checked} onClick={() => s.setOwnerChecked(!s.map?.owner_checked)}
+                label={t(s.map.owner_checked ? 'ownerCheck.on' : 'ownerCheck.off')}><CircleCheck size={18} /></Btn>
             </section>
           )}
 

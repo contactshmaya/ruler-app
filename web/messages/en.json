@@ -96,7 +96,8 @@
     "finished": "Kitchen finished: every part is confirmed. You can still edit; press the button again to reopen.",
     "finishedOpen": "Kitchen finished with {{n}} parts not confirmed (logged).",
     "reopened": "Kitchen open again – keep editing; press \"Finish kitchen\" when done.",
-    "feedbackSent": "Note sent. Thank you."
+    "feedbackSent": "Note sent. Thank you.",
+    "uncheckedByEdit": "The map changed, so the \"checked\" mark was removed. Mark it again when it is right."
   },
   "error": {
     "engineDown": "The local engine server isn't answering. Start it by double-clicking start-editor.cmd in the ruler-app folder. Your saved edits are safe.",
@@ -146,5 +147,9 @@
   "appliance": {
     "addFound": "Add {{n}} appliance(s) the agent map found (fridge, oven …)",
     "behind": "Behind {{id}} (that part not painted)"
+  },
+  "ownerCheck": {
+    "off": "Mark as checked (the map is right)",
+    "on": "Checked by you ✓ – press to remove"
   }
 }

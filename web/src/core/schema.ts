@@ -36,6 +36,7 @@ export const MapSchema = z
     seams: z.array(SeamSchema).optional(),
     no_plinth: z.boolean().optional(),           // carpenter: this kitchen has no plinth to map (I11)
     tile_plinth: z.boolean().optional(),         // plinth cut in line with the floor tiles: not replaced, not mapped (I12)
+    owner_checked: z.string().optional(),        // ISO time the owner marked this map as checked (D-70, D-77); any edit clears it
   })
   .passthrough();
 

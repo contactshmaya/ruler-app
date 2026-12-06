@@ -7,7 +7,7 @@ export type HttpFn = (url: string, init?: { method?: string; body?: string; head
 export type MapSource = 'hand' | 'agent' | 'best';
 export const MAP_SOURCES: MapSource[] = ['hand', 'agent', 'best'];
 
-export interface KitchenInfo { id: string; maps: MapSource[]; edits: MapSource[] }
+export interface KitchenInfo { id: string; maps: MapSource[]; edits: MapSource[]; checked?: MapSource[] }
 export interface SnapLine { line: Line; action: string | null; shift_px: [number, number] | null }
 export interface SnapResult { lines: Record<string, SnapLine>; ms: number; engine: string }
 
