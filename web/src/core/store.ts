@@ -192,6 +192,8 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
       async open(k, base, preferEdit = true) {
         set({ busy: true, message: null });
         const info = get().kitchens.find((x) => x.id === k);
+        // a kitchen without the current kind of map (e.g. the owner's own kitchen: hand map only) opens one it has
+        if (info && !info.maps.includes(base) && info.maps.length) base = info.maps[0]!;
         const edited = preferEdit && !!info?.edits.includes(base);
         try {
           const parsed = parseMap(await api.getMap(k, base, edited));

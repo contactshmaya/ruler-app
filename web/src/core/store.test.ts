@@ -169,5 +169,17 @@ describe('editor store', () => {
     s.getState().undo();
     expect(s.getState().map).toEqual(before);
   });
-});
 
+  it('a kitchen with only a hand map opens it, even when the last kind used was agent', async () => {
+    const { api } = fakeApi();
+    const asked: string[] = [];
+    api.kitchens = async () => [{ id: 'own', maps: ['hand'], edits: [] }];
+    api.getMap = async (_k, b) => { asked.push(b); return { lines: {}, fronts: [] }; };
+    const s = createEditorStore(api, () => 0);
+    await s.getState().loadKitchens();
+    await s.getState().open('own', 'agent');
+    expect(asked).toEqual(['hand']);
+    expect(s.getState().base).toBe('hand');
+    expect(s.getState().map).toEqual({ lines: {}, fronts: [] });
+  });
+});
