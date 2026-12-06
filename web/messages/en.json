@@ -151,5 +151,30 @@
   "ownerCheck": {
     "off": "Mark as checked (the map is right)",
     "on": "Checked by you ✓ – press to remove"
+  },
+  "help": {
+    "button": "Help",
+    "title": "Good to know",
+    "close": "Close",
+    "stylus": {
+      "title": "Stylus or mouse for accurate work",
+      "text": "Fine corrections need a stylus or a mouse; a finger is not precise enough. Zoom in before moving a line."
+    },
+    "cornerPanels": {
+      "title": "Two panels in a corner can look like one",
+      "text": "Two panels meeting at 90° are very hard to see in a photo. If you price by cuts, not only by area, check corners on site; the exact measurement decides."
+    },
+    "recessed": {
+      "title": "Built-in fridge set back from the counter",
+      "text": "A front around a recessed fridge, or a whole unit set back from the counter line, can confuse the map. Check those fronts and their edges."
+    },
+    "shortTop": {
+      "title": "Wall units that stop short of the ceiling",
+      "text": "The map may stretch the doors up to the shadow line above the units, making them taller than the cabinet. Check the top edge of each wall unit."
+    },
+    "overhang": {
+      "title": "Counter overhang hides the real edge",
+      "text": "Where the worktop overhangs, the true top edge of the fronts below is hidden, mostly in angled photos. The painting stays right, but the size is an estimate: allow for it in the price."
+    }
   }
 }

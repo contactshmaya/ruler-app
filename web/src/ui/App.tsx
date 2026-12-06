@@ -2,10 +2,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from 'zustand';
-import {
-  Columns2, Combine, Eye, EyeOff, Languages, Magnet, Maximize, MessageSquare, Redo2, RotateCcw, Rows2, Rows3,
-  SquarePlus, Trash2, Undo2, Layers, RectangleHorizontal, CircleCheck, Flag, Droplet, Equal,
-} from 'lucide-react';
+import { CircleCheck, CircleHelp, Columns2, Combine, Droplet, Equal, Eye, EyeOff, Flag, Languages, Layers, Magnet, Maximize, MessageSquare, RectangleHorizontal, Redo2, RotateCcw, Rows2, Rows3, SquarePlus, Trash2, Undo2 } from 'lucide-react';
 import { createApi, MAP_SOURCES, type MapSource } from '../core/api';
 import { createEditorStore, type Tool } from '../core/store';
 import { frontKind, SETTABLE_KINDS } from '../core/ops';
@@ -43,6 +40,7 @@ export default function App() {
   const s = useStore(store);
   const [fit, setFit] = useState(0);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [help, setHelp] = useState(false);
 
   useEffect(() => { void store.getState().loadKitchens(); }, []);
 
@@ -144,6 +142,7 @@ export default function App() {
         <Btn onClick={() => setLang(lang === 'he' ? 'en' : 'he')} label={lang === 'he' ? 'English' : 'עברית'}>
           <Languages size={18} />
         </Btn>
+        <Btn onClick={() => setHelp(true)} label={t('help.button')}><CircleHelp size={18} /></Btn>
         <Btn onClick={() => setFeedback('')} label={t('feedback.button')}><MessageSquare size={18} /></Btn>
       </header>
 
@@ -319,6 +318,22 @@ export default function App() {
         </aside>
       </div>
 
+      {help && (
+        <div className="absolute inset-0 flex items-center justify-center bg-black/60" onClick={() => setHelp(false)}>
+          <div className="flex max-h-[85dvh] w-[34rem] max-w-[95vw] flex-col gap-2 overflow-y-auto rounded-xl bg-slate-800 p-4 text-sm"
+            onClick={(e) => e.stopPropagation()}>
+            <div className="text-base font-semibold">{t('help.title')}</div>
+            {HELP_ITEMS.map((k) => (
+              <div key={k} className="flex flex-col gap-0.5">
+                <div className="font-medium text-amber-300">{t(`help.${k}.title`)}</div>
+                <div className="text-slate-200">{t(`help.${k}.text`)}</div>
+              </div>
+            ))}
+            <div className="flex justify-end"><Btn onClick={() => setHelp(false)} label={t('help.close')} /></div>
+          </div>
+        </div>
+      )}
+
       {feedback !== null && (
         <div className="absolute inset-0 flex items-center justify-center bg-black/60">
           <div className="flex w-96 flex-col gap-2 rounded-xl bg-slate-800 p-4">
@@ -335,6 +350,9 @@ export default function App() {
     </div>
   );
 }
+
+// help notes approved by the owner (D-69: I10, I17, I20, I21, I25)
+const HELP_ITEMS = ['stylus', 'cornerPanels', 'recessed', 'shortTop', 'overhang'] as const;
 
 // @NATIVE_MIGRATION navigation: window.confirm; native: Alert.alert
 function confirmReset(text: string): boolean {
