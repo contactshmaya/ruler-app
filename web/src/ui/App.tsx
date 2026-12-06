@@ -7,7 +7,7 @@ import { createApi, MAP_SOURCES, type MapSource } from '../core/api';
 import { createEditorStore, type Tool } from '../core/store';
 import { frontKind, SETTABLE_KINDS } from '../core/ops';
 import { inQuote, partsToCheck } from '../core/quote';
-import { appliancesOver, isPlinth, missingAppliances, pairOf, sizePairs, towerGaps } from '../core/rules';
+import { appliancesOver, floorHints, isPlinth, missingAppliances, pairOf, sizePairs, towerGaps } from '../core/rules';
 import { KIND_TINT } from './draw';
 import { browserHttp } from '../adapters/http';
 import EditorCanvas from './EditorCanvas';
@@ -89,6 +89,7 @@ export default function App() {
   const undecided = !!front && front.quote === undefined && (isPlinth(front) || frontKind(front) === 'opening');
   const pair = useMemo(() => (s.map && front ? pairOf(sizePairs(s.map, true), front.id) : null), [s.map, front]);
   const hasPlinth = !!s.map?.fronts.some(isPlinth);
+  const floorHint = useMemo(() => (s.map && front ? floorHints(s.map, s.photo).find((x) => x.id === front.id) ?? null : null), [s.map, s.photo, front]);
 
   function finish() {
     // owner 2026-12-05: "after approving a kitchen, I can't go back" – a second press reopens it
@@ -248,6 +249,9 @@ export default function App() {
                 <Btn on={s.tool === 'behind'} onClick={() => tool('behind')} label={t('tool.behind')}><Layers size={18} /></Btn>
                 {!isPlinth(front) && <Btn on={!!front.sink} onClick={s.underSink} label={t('front.underSink')}><Droplet size={18} /></Btn>}
               </div>
+              {floorHint && (
+                <Btn onClick={() => s.reachFloorLike(floorHint.like)} label={t('front.reachFloor', { id: floorHint.like })}><Rows2 size={18} /></Btn>
+              )}
               {pair && (
                 <div className="flex flex-col gap-1 text-xs">
                   <Btn on={!front.own_size} onClick={() => s.setSameSize(!!front.own_size)}

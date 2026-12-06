@@ -275,3 +275,40 @@ export function appliancesOver(map: MapSpec, id: string): string[] {
     .filter((a) => { const A = bs.get(a.id); return !!A && overlapArea(F, A) > BEHIND_MIN * boxArea(F); })
     .map((a) => a.id);
 }
+
+// ---------------------------------------------------------------- I19 hidden side panel (D-69)
+// Owner: "go by the visible part and infer for the obscured". A tall side panel whose bottom is hidden (past the photo
+// edge or behind another front) probably reaches the floor like the tall side panel whose bottom is seen. Offered, not
+// applied: the carpenter decides.
+export const TALL = 1.5;                    // side panel: height at least this many times its width
+export const FLOOR_SHORT = 0.05;            // hidden panel ends at least this share of its height above the seen one
+
+export interface FloorHint { id: string; like: string }
+
+export function floorHints(map: MapSpec, photo: { w: number; h: number } | null): FloorHint[] {
+  const qs = quads(map);
+  const tall = map.fronts.filter((f) => frontKind(f) === 'panel' && qs.has(f.id)).map((f) => {
+    const q = qs.get(f.id)!;
+    const b = box(q);
+    // bottom corners (2, 3) outside the photo, or the panel stands behind another front
+    const out = (p: Pt) => !!photo && (p[0] < -1 || p[1] < -1 || p[0] > photo.w + 1 || p[1] > photo.h + 1);
+    const hidden = out(q[2]!) || out(q[3]!) || !!f.behind?.length;
+    return { f, b, hidden };
+  }).filter((x) => x.b.h >= TALL * x.b.w);
+  const out: FloorHint[] = [];
+  for (const x of tall) {
+    if (!x.hidden) continue;
+    const seen = tall.filter((y) => y !== x && !y.hidden && y.b.y1 > x.b.y1 + FLOOR_SHORT * x.b.h)
+      .sort((a, b) => Math.abs(a.b.y0 - x.b.y0) - Math.abs(b.b.y0 - x.b.y0))[0];
+    if (seen) out.push({ id: x.f.id, like: seen.f.id });
+  }
+  return out;
+}
+
+/** Give panel `id` the bottom line of panel `like` (so it reaches the same floor). */
+export function reachFloor(map: MapSpec, id: string, like: string): MapSpec | null {
+  const f = map.fronts.find((x) => x.id === id);
+  const g = map.fronts.find((x) => x.id === like);
+  if (!f || !g) return null;
+  return { ...map, fronts: map.fronts.map((x) => (x.id === id ? { ...x, sides: [x.sides[0], x.sides[1], g.sides[2], x.sides[3]] } : x)) };
+}

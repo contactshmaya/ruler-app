@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { MapSpec } from './schema';
 import { frontKind } from './ops';
 import { partsToCheck, setFront } from './quote';
-import { addAppliances, appliancesOver, closeTowerGaps, missingAppliances, pairOf, plinthMissing, sizePairs, towerGaps, underSink } from './rules';
+import { addAppliances, appliancesOver, closeTowerGaps, floorHints, missingAppliances, pairOf, reachFloor, plinthMissing, sizePairs, towerGaps, underSink } from './rules';
 import { quad } from './geom';
 import { setFrontKind } from './ops';
 
@@ -149,6 +149,21 @@ describe('kitchen rules (owner 2026-12-05, I11 / I13 / I14)', () => {
     expect(missingAppliances(r.map, agent)).toEqual([]);                      // not offered twice
     const marked = setFront(r.map, 'TD', { behind: ['FR1'] });
     expect(appliancesOver(marked, 'TD')).toEqual([]);
+  });
+
+  it('I19: a tall side panel whose bottom is past the photo edge is offered the floor of the one that is seen', () => {
+    // left panel PL reaches the floor (y 900) inside the photo; right panel PR runs past the right photo edge (x 1260)
+    const m: MapSpec = {
+      lines: { a: v(0), b: v(60), c: v(1150), d: v(1260), t: h(100), floor: h(900), cut: h(760) },
+      fronts: [
+        { id: 'PL', type: 'panel', kind: 'panel', sides: ['t', 'b', 'floor', 'a'] },
+        { id: 'PR', type: 'panel', kind: 'panel', sides: ['t', 'd', 'cut', 'c'] },
+      ],
+    };
+    expect(floorHints(m, { w: 1200, h: 1000 })).toEqual([{ id: 'PR', like: 'PL' }]);
+    expect(floorHints(m, { w: 1300, h: 1000 })).toEqual([]);                  // PR fully seen: its bottom is real
+    const r = reachFloor(m, 'PR', 'PL')!;
+    expect(r.fronts.find((f) => f.id === 'PR')!.sides[2]).toBe('floor');
   });
 });
 

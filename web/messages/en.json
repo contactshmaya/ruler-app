@@ -66,7 +66,8 @@
     "underSink": "Under the sink",
     "sameSize": "Same size as {{id}} in the quote (photo differs {{pct}}%)",
     "sameSizeLikely": "Probably the same height as {{id}} – check (photo differs {{pct}}%)",
-    "sameWidth": "Same width as {{id}} – symmetric pair (photo differs {{pct}}%)"
+    "sameWidth": "Same width as {{id}} – symmetric pair (photo differs {{pct}}%)",
+    "reachFloor": "Reaches the floor like {{id}} (its bottom is hidden here)"
   },
   "kind": {
     "door": "Door",

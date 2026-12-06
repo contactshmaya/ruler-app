@@ -7,7 +7,7 @@ import { EditClock, type EditEvent, type EditOp } from './editlog';
 import { lineExtent, moveSize } from './geom';
 import { addFront, addFrontCorners, deleteFront, joinFronts, setFrontKind, splitFront, type FrontKind } from './ops';
 import { joinCollinear } from './rows';
-import { addAppliances, closeTowerGaps, missingAppliances, pairOf, sizePairs, underSink } from './rules';
+import { addAppliances, closeTowerGaps, missingAppliances, pairOf, reachFloor, sizePairs, underSink } from './rules';
 import { cornersOutside, partsToCheck, setFront, squareFront, toggleBehind, type CheckItem, type PhotoSize } from './quote';
 import { quad } from './geom';
 import { parseMap, type Line, type MapSpec, type Pt } from './schema';
@@ -85,6 +85,8 @@ export interface EditorActions {
   reopen(): void;
   /** D-77: the owner marks this map as checked and right (only checked maps count as reference, D-70). */
   setOwnerChecked(on: boolean): void;
+  /** I19: the selected (hidden) side panel reaches the floor like panel `like`. */
+  reachFloorLike(like: string): void;
   /** I18: turn every line to its vanishing point, unless the photo clearly shows otherwise (one undo step). */
   straighten(): Promise<void>;
   /** I26: add the appliances the agent map found (fronts they overlap are listed to check). */
@@ -449,6 +451,13 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
         } catch (e) {
           set({ busy: false, message: { code: 'error.straighten', params: { reason: e instanceof ApiError ? e.code : 'ERROR' } } });
         }
+      },
+
+      reachFloorLike(like) {
+        const { map, selectedFront } = get();
+        if (!map || !selectedFront) return;
+        const next = reachFloor(map, selectedFront, like);
+        if (next) commit(next, 'floor', { target: [selectedFront], detail: { like } });
       },
 
       setOwnerChecked(on) {
