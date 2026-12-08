@@ -40,3 +40,20 @@ export function pinch(v: View, a0: Pt, b0: Pt, a1: Pt, b1: Pt, fitScale: number)
 
 /** Hit tolerance in image px for a touch target of `pt` screen points (app-CLAUDE §6a: targets ≥ 44 pt → 22 pt radius). */
 export const hitTolerance = (v: View, pt = 22): number => pt / v.scale;
+
+/** Inspect margins around a selected front, as a share of its longer side (D-80; cm once the map has a scale). */
+export const INSPECT_MARGINS = [0.1, 0.25, 0.5] as const;
+
+/**
+ * View that frames the points (a front's corners) plus `margin` × their longer side on every side, centred in the
+ * canvas. The zoom stays inside the usual limits (MIN_ZOOM … MAX_ZOOM of "fit").
+ */
+export function frameView(pts: Pt[], margin: number, cw: number, ch: number, fitScale: number): View {
+  const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const m = Math.max(x1 - x0, y1 - y0) * margin;
+  const w = Math.max(1, x1 - x0 + 2 * m), h = Math.max(1, y1 - y0 + 2 * m);
+  const scale = clampScale(Math.min(cw / w, ch / h), fitScale);
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+  return { scale, tx: cw / 2 - cx * scale, ty: ch / 2 - cy * scale };
+}

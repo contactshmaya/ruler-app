@@ -2,7 +2,8 @@
 import { createStore } from 'zustand/vanilla';
 import type { Api, KitchenInfo, MapSource } from './api';
 import { ApiError } from './api';
-import { applyDrag, applySnap, type DragStart } from './drag';
+import { applyDrag, applySnap, startDrag, type DragStart } from './drag';
+import { keepsSide, refreshSeamGaps, splitAllSeams, splitSeam } from './seams';
 import { EditClock, type EditEvent, type EditOp } from './editlog';
 import { lineExtent, moveSize } from './geom';
 import { addFront, addFrontCorners, deleteFront, joinFronts, setFrontKind, splitFront, type FrontKind } from './ops';
@@ -43,6 +44,8 @@ export interface EditorState {
   photo: PhotoSize | null;           // size of the photo shown (image px), set by the canvas
   finished: boolean;                 // the carpenter pressed "finish" on this kitchen
   agentMap: MapSpec | null;          // the kitchen's agent map (appliances to offer on hand / best maps, I26)
+  edgeOnly: boolean;                 // D-78: a seam edge moves alone (sets the gap); off = both edges move together
+  inspect: number | null;            // D-80: zoomed onto the selected front with this margin (share of its size)
 }
 
 export interface EditorActions {
@@ -50,7 +53,7 @@ export interface EditorActions {
   open(k: string, base: MapSource, preferEdit?: boolean): Promise<void>;
   resetToOriginal(): Promise<void>;
   setTool(t: Tool): void;
-  set(p: Partial<Pick<EditorState, 'rowMode' | 'snapOn' | 'snapPx' | 'preview' | 'previewColor'>>): void;
+  set(p: Partial<Pick<EditorState, 'rowMode' | 'snapOn' | 'snapPx' | 'preview' | 'previewColor' | 'edgeOnly' | 'inspect'>>): void;
   selectFront(id: string | null): void;
   selectLine(name: string | null): void;
   previewDrag(d: DragStart, delta: Pt): void;
@@ -91,6 +94,10 @@ export interface EditorActions {
   straighten(): Promise<void>;
   /** I26: add the appliances the agent map found (fronts they overlap are listed to check). */
   addAgentAppliances(): void;
+  /** D-78: turn the selected line (or every shared line) into a seam of two edges, then let the photo place each edge. */
+  splitSeam(all?: boolean): Promise<void>;
+  /** D-80: move the selected line by (dx, dy) image px across itself (no photo snap: a fine adjustment). */
+  nudge(dx: number, dy: number): void;
 }
 
 export type EditorStore = ReturnType<typeof createEditorStore>;
@@ -180,6 +187,8 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
       photo: null,
       finished: false,
       agentMap: null,
+      edgeOnly: false,
+      inspect: null,
 
       async loadKitchens() {
         try {
@@ -227,7 +236,7 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
           set({
             agentMap,
             kitchen: k, base, fromEdit: edited, map, past, future: [], edits: 0, selectedFront: null,
-            selectedLine: null, lastMove: null, busy: false, tool: 'select', finished: false,
+            selectedLine: null, lastMove: null, busy: false, tool: 'select', finished: false, inspect: null,
             message: joined ? { code: 'info.joined', params: { n: joined } } : null,
           });
           const ev = event('open', { detail: { from_edit: edited, joined_lines: joined, fronts: map.fronts.length } });
@@ -252,7 +261,7 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
 
       setTool: (tool) => set({ tool, message: null }),
       set: (p) => set(p),
-      selectFront: (id) => set({ selectedFront: id, selectedLine: null }),
+      selectFront: (id) => set({ selectedFront: id, selectedLine: null, ...(id ? {} : { inspect: null }) }),
       selectLine: (name) => set({ selectedLine: name }),
 
       previewDrag(d, delta) {
@@ -460,6 +469,40 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
         if (!map || !selectedFront) return;
         const next = reachFloor(map, selectedFront, like);
         if (next) commit(next, 'floor', { target: [selectedFront], detail: { like } });
+      },
+
+      async splitSeam(all = false) {
+        const { map, selectedLine, kitchen } = get();
+        if (!map || get().busy || (!all && !selectedLine)) return;
+        const r = all ? splitAllSeams(map) : splitSeam(map, selectedLine!);
+        if (!r || !r.edges.length) { set({ message: { code: 'info.seamNone' } }); return; }
+        let next = r.map;
+        let placed = 0;
+        if (get().snapOn && kitchen) {
+          set({ busy: true });
+          try {
+            // each edge on its own photo edge, searching only near the old line (the gap is a few px)
+            const s = await api.snap(kitchen, next, r.edges, Math.min(get().snapPx, 5));
+            const lines = { ...next.lines };
+            for (const [n, v] of Object.entries(s.lines)) if (v.action === 'moved' && v.line && n in lines && keepsSide(next, n, v.line)) { lines[n] = v.line; placed++; }
+            next = refreshSeamGaps({ ...next, lines });
+          } catch (e) {
+            set({ message: { code: 'error.snap', params: { reason: e instanceof ApiError ? e.code : 'ERROR' } } });
+          }
+          set({ busy: false });
+        }
+        commit(next, 'seam', { target: r.edges, detail: { all, placed } },
+          { selectedLine: all ? null : r.edges[0], message: { code: 'info.seamSplit', params: { n: r.edges.length / 2, placed } } });
+      },
+
+      nudge(dx, dy) {
+        const { map, selectedLine, rowMode, edgeOnly } = get();
+        if (!map || !selectedLine) return;
+        const d = startDrag(map, selectedLine, 0.5, rowMode, 'shift', undefined, edgeOnly);
+        if (!d) return;
+        const next = refreshSeamGaps(applyDrag(d, [dx, dy]));
+        const names = [...d.group.snap, ...d.group.follow];
+        commit(next, 'nudge', { target: names, before: linesOf(map, names), after: linesOf(next, names), detail: { dx, dy, edge_only: edgeOnly } });
       },
 
       setOwnerChecked(on) {

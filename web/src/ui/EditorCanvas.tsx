@@ -7,7 +7,9 @@ import type { EditorStore } from '../core/store';
 import type { Line, Pt } from '../core/schema';
 import { hitFront, hitLine } from '../core/geom';
 import { grabMode, startDrag, type DragMode, type DragStart } from '../core/drag';
-import { fitView, hitTolerance, panBy, pinch, toImage, zoomAt, type View } from '../core/view';
+import { fitView, frameView, hitTolerance, panBy, pinch, toImage, zoomAt, type View } from '../core/view';
+import { quads } from '../core/geom';
+import type { MapSpec } from '../core/schema';
 import { loadImage, type LoadedImage } from '../adapters/image';
 import { draw } from './draw';
 import { frontKind } from '../core/ops';
@@ -83,11 +85,21 @@ export default function EditorCanvas({ store, photoUrl, fitSignal }: { store: Ed
     setView(v);
   }, [img, size.w, size.h, fitSignal]);
 
+  // D-80 inspect: frame the selected front plus a margin (only when switched on or the selection changes, not on
+  // every edit, so a drag never moves the view)
+  useEffect(() => {
+    const st = store.getState();
+    if (!img || st.inspect === null || !st.selectedFront || !st.map) return;
+    const q = quads(st.map).get(st.selectedFront);
+    if (q) setView(frameView(q, st.inspect, size.w, size.h, fitScale.current));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [s.inspect, s.selectedFront, img, size.w, size.h]);
+
   // highlight: the selected line's move group
   function selectionHighlight() {
     const st = store.getState();
     if (st.selectedLine && st.map) {
-      const d = startDrag(st.map, st.selectedLine, 0.5, st.rowMode);
+      const d = startDrag(st.map, st.selectedLine, 0.5, st.rowMode, undefined, undefined, st.edgeOnly);
       setHighlight(new Set(d ? [...d.group.snap, ...d.group.follow] : [st.selectedLine]));
     } else setHighlight(new Set());
   }
@@ -113,13 +125,14 @@ export default function EditorCanvas({ store, photoUrl, fitSignal }: { store: Ed
       map: s.map, image: img?.source ?? null, view, selectedFront: s.selectedFront, highlight,
       active: grab?.name ?? s.selectedLine, grab, addPts,
       preview: s.preview, previewColor: s.previewColor, showLabels: !s.preview, addRect,
+      focus: s.inspect !== null ? s.selectedFront : null,
       photo: s.photo, toCheck: new Set(s.map ? partsToCheck(s.map, s.photo).map((x) => x.id) : []),
       label: (f) => {
         const p = pairOf(pairs, f.id);
         return `${f.id} · ${t(`kind.${frontKind(f)}`)}${p ? ` ${p.sure ? '=' : '≈'}${p.other}` : ''}`;
       },
     });
-  }, [s.map, s.selectedFront, s.selectedLine, s.preview, s.previewColor, s.photo, img, view, size, highlight, addRect, grab, addPts, t]);
+  }, [s.map, s.selectedFront, s.selectedLine, s.preview, s.previewColor, s.photo, s.inspect, img, view, size, highlight, addRect, grab, addPts, t]);
 
   const local = (e: React.PointerEvent): Pt => {
     const r = canvas.current!.getBoundingClientRect();
@@ -139,14 +152,17 @@ export default function EditorCanvas({ store, photoUrl, fitSignal }: { store: Ed
     }
     if (pointers.current.size > 2 || !st.map || st.busy) return;
     const ip = toImage(view, p);
+    // inspect: only the selected front's own lines can be grabbed (neighbours are shown, not touched)
+    const focused = st.inspect !== null && st.selectedFront ? st.map.fronts.find((f) => f.id === st.selectedFront) : null;
+    const hitMap: MapSpec = focused ? { ...st.map, fronts: [focused] } : st.map;
     if (st.tool === 'add') {
       gesture.current = { kind: 'add', p0: ip, p1: ip, start: p, last: p };
       return;
     }
-    const line = st.tool === 'select' ? hitLine(st.map, ip, hitTolerance(view)) : null;
-    const front = hitFront(st.map, ip);
+    const line = st.tool === 'select' ? hitLine(hitMap, ip, hitTolerance(view)) : null;
+    const front = hitFront(hitMap, ip);
     const tol = hitTolerance(view);
-    const d0 = line ? startDrag(st.map, line.name, line.t, st.rowMode, 'shift', { p: ip, tol }) : null;
+    const d0 = line ? startDrag(st.map, line.name, line.t, st.rowMode, 'shift', { p: ip, tol }, st.edgeOnly) : null;
     const d = d0 && { ...d0, mode: grabMode(d0.extent, ip, tol) };
     gesture.current = { kind: 'pending', start: p, line: line && d && { name: line.name, d }, front };
     if (line && d) {
@@ -218,7 +234,7 @@ export default function EditorCanvas({ store, photoUrl, fitSignal }: { store: Ed
       else if (st.tool === 'behind' && g.front) st.behindOf(g.front);
       else if (g.front) st.selectFront(g.front);
       else if (g.line) st.selectLine(g.line.name);
-      else st.selectFront(null);
+      else if (st.inspect === null) st.selectFront(null);   // inspect: a tap beside the front keeps it selected
       if (st.tool === 'select' && g.line && g.front) st.selectLine(g.line.name);
     } else if (g.kind === 'add') {
       if (Math.hypot(g.last[0] - g.start[0], g.last[1] - g.start[1]) < TAP_SLOP) {

@@ -1,15 +1,24 @@
-// @NATIVE_MIGRATION navigation: window keyboard shortcuts (undo / redo); native: on-screen buttons only (already present).
+// @NATIVE_MIGRATION navigation: window keyboard shortcuts (undo / redo / nudge); native: on-screen buttons only (already present).
+// Layout (D-80): top bar (kitchen, map, undo / redo, finish) · start-side tool rail · photo with a view bar under it ·
+// end-side inspector (only what fits the selection) · Advanced drawer for the precision tools.
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from 'zustand';
-import { CircleCheck, CircleHelp, Columns2, Combine, Droplet, Equal, Eye, EyeOff, Flag, Languages, Layers, Magnet, Maximize, MessageSquare, RectangleHorizontal, Redo2, RotateCcw, Rows2, Rows3, Ruler, SquarePlus, Trash2, Undo2 } from 'lucide-react';
+import {
+  ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CircleCheck, CircleHelp, Columns2, Combine, Droplet, Equal, Eye, EyeOff, Flag,
+  Languages, Layers, Magnet, Maximize, MessageSquare, MousePointer2, RectangleHorizontal, Redo2, RotateCcw, Rows2, Rows3,
+  Ruler, SlidersHorizontal, Split, SquarePlus, Trash2, Undo2, X, ZoomIn,
+} from 'lucide-react';
 import { createApi, MAP_SOURCES, type MapSource } from '../core/api';
 import { createEditorStore, type Tool } from '../core/store';
 import { frontKind, SETTABLE_KINDS } from '../core/ops';
 import { inQuote, partsToCheck } from '../core/quote';
 import { appliancesOver, floorHints, isPlinth, missingAppliances, pairOf, sizePairs, towerGaps } from '../core/rules';
+import { canSplitSeam, nudgeAxis, seamGap, seamOf, splittableSeams } from '../core/seams';
+import { INSPECT_MARGINS } from '../core/view';
 import { KIND_TINT } from './draw';
 import { browserHttp } from '../adapters/http';
+import { blockPageZoom } from '../adapters/pagezoom';
 import EditorCanvas from './EditorCanvas';
 import { setLang, type Lang } from './i18n';
 
@@ -18,7 +27,7 @@ const store = createEditorStore(api);
 // neutral swatches only (no supplier catalogue colours without permission)
 const SWATCHES = ['#4f7a6a', '#2f3e4e', '#e8e4da', '#8a6f55', '#b85c4a', '#7d8590'];
 
-function Btn(p: { on?: boolean; disabled?: boolean; onClick: () => void; label: string; children?: React.ReactNode }) {
+function Btn(p: { on?: boolean; disabled?: boolean; onClick: () => void; label: string; children?: React.ReactNode; small?: boolean }) {
   return (
     <button
       type="button"
@@ -26,11 +35,23 @@ function Btn(p: { on?: boolean; disabled?: boolean; onClick: () => void; label: 
       disabled={p.disabled}
       onClick={p.onClick}
       title={p.label}
-      className={`flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-lg px-3 text-sm font-medium
-        ${p.on ? 'bg-amber-400 text-slate-900' : 'bg-slate-700 text-slate-100'} disabled:opacity-40`}
+      className={`flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-lg px-3 font-medium
+        ${p.small ? 'text-xs' : 'text-sm'} ${p.on ? 'bg-amber-400 text-slate-900' : 'bg-slate-700 text-slate-100'} disabled:opacity-40`}
     >
       {p.children}
       <span>{p.label}</span>
+    </button>
+  );
+}
+
+/** Tool rail button: icon with a short label under it (44 pt target). */
+function RailBtn(p: { on?: boolean; disabled?: boolean; onClick: () => void; label: string; children: React.ReactNode }) {
+  return (
+    <button type="button" aria-pressed={p.on} disabled={p.disabled} onClick={p.onClick} title={p.label}
+      className={`flex min-h-14 w-full flex-col items-center justify-center gap-0.5 rounded-lg px-1 text-[11px] leading-tight font-medium
+        ${p.on ? 'bg-amber-400 text-slate-900' : 'bg-slate-700 text-slate-100'} disabled:opacity-40`}>
+      {p.children}
+      <span className="text-center">{p.label}</span>
     </button>
   );
 }
@@ -41,8 +62,10 @@ export default function App() {
   const [fit, setFit] = useState(0);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [help, setHelp] = useState(false);
+  const [advanced, setAdvanced] = useState(false);
 
   useEffect(() => { void store.getState().loadKitchens(); }, []);
+  useEffect(() => blockPageZoom(), []);
 
   // server not answering: keep trying every 3 s, so waiting edits are sent as soon as it is back
   useEffect(() => {
@@ -66,10 +89,12 @@ export default function App() {
       if (st.busy) return;
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.toLowerCase();
+      const arrow = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key] as [number, number] | undefined;
       if (mod && key === 'z' && !e.shiftKey) st.undo();
       else if (mod && (key === 'y' || (key === 'z' && e.shiftKey))) st.redo();
+      else if (!mod && arrow && st.selectedLine) st.nudge(arrow[0], arrow[1]);   // D-80: ±1 px
       else if (!mod && (e.key === 'Delete' || e.key === 'Backspace') && st.selectedFront) st.remove();
-      else if (e.key === 'Escape') st.setTool('select');
+      else if (e.key === 'Escape') { st.setTool('select'); st.set({ inspect: null }); }
       else return;
       e.preventDefault();
     };
@@ -90,6 +115,12 @@ export default function App() {
   const pair = useMemo(() => (s.map && front ? pairOf(sizePairs(s.map, true), front.id) : null), [s.map, front]);
   const hasPlinth = !!s.map?.fronts.some(isPlinth);
   const floorHint = useMemo(() => (s.map && front ? floorHints(s.map, s.photo).find((x) => x.id === front.id) ?? null : null), [s.map, s.photo, front]);
+  const line = s.map && s.selectedLine && s.map.lines[s.selectedLine] ? s.selectedLine : null;
+  const seam = s.map && line ? seamOf(s.map, line) : null;
+  const gap = s.map && seam ? seamGap(s.map, seam.line) : null;
+  const splittable = !!s.map && !!line && canSplitSeam(s.map, line);
+  const allSeams = useMemo(() => (s.map ? splittableSeams(s.map).length : 0), [s.map]);
+  const axis = s.map && line ? nudgeAxis(s.map, line) : null;
 
   function finish() {
     // owner 2026-12-05: "after approving a kitchen, I can't go back" – a second press reopens it
@@ -113,10 +144,10 @@ export default function App() {
   }
 
   return (
-    <div className="flex h-full flex-col bg-slate-900 text-slate-100">
-      {/* top bar: kitchen, map, status */}
+    <div className="flex h-full flex-col overflow-hidden bg-slate-900 text-slate-100">
+      {/* ---- top bar: kitchen, map, status, undo / redo, the forward steps ---- */}
       <header className="no-select flex flex-wrap items-center gap-2 border-b border-slate-700 px-3 py-2">
-        <span className="me-2 font-semibold">{t('app.title')}</span>
+        <span className="me-1 font-semibold">{t('app.title')}</span>
         <select
           className="min-h-11 rounded-lg bg-slate-700 px-2"
           value={s.kitchen ?? ''}
@@ -135,101 +166,172 @@ export default function App() {
           ))}
         </div>
         <span className="text-xs text-slate-300">
-          {s.kitchen ? (s.fromEdit || s.edits ? t('top.editedCopy') : t('top.original')) : ''}
+          {s.kitchen ? `${s.fromEdit || s.edits ? t('top.editedCopy') : t('top.original')} · ${t('top.edits', { n: s.edits })} · ${t(`save.${s.saveState}`)}` : ''}
         </span>
-        <span className="ms-auto text-xs text-slate-300">
-          {s.kitchen ? `${t('top.edits', { n: s.edits })} · ${t(`save.${s.saveState}`)}` : ''}
-        </span>
-        <Btn onClick={() => setLang(lang === 'he' ? 'en' : 'he')} label={lang === 'he' ? 'English' : 'עברית'}>
-          <Languages size={18} />
-        </Btn>
-        <Btn onClick={() => setHelp(true)} label={t('help.button')}><CircleHelp size={18} /></Btn>
-        <Btn onClick={() => setFeedback('')} label={t('feedback.button')}><MessageSquare size={18} /></Btn>
+        <div className="ms-auto flex flex-wrap items-center gap-1.5">
+          <Btn disabled={!s.past.length} onClick={s.undo} label={t('tool.undo')}><Undo2 size={18} /></Btn>
+          <Btn disabled={!s.future.length} onClick={s.redo} label={t('tool.redo')}><Redo2 size={18} /></Btn>
+          {s.map && (
+            <>
+              <Btn on={s.finished} onClick={finish} label={t(s.finished ? 'finish.reopen' : 'finish.button')}><Flag size={18} /></Btn>
+              <Btn on={!!s.map.owner_checked} onClick={() => s.setOwnerChecked(!s.map?.owner_checked)}
+                label={t(s.map.owner_checked ? 'ownerCheck.on' : 'ownerCheck.off')}><CircleCheck size={18} /></Btn>
+            </>
+          )}
+          <Btn onClick={() => setLang(lang === 'he' ? 'en' : 'he')} label={lang === 'he' ? 'English' : 'עברית'}><Languages size={18} /></Btn>
+          <Btn onClick={() => setHelp(true)} label={t('help.button')}><CircleHelp size={18} /></Btn>
+          <Btn onClick={() => setFeedback('')} label={t('feedback.button')}><MessageSquare size={18} /></Btn>
+        </div>
       </header>
 
       <div className="flex min-h-0 flex-1">
-        <main className="relative min-w-0 flex-1">
-          <EditorCanvas store={store} photoUrl={photoUrl} fitSignal={fit} />
-          {!s.kitchen && <p className="absolute inset-0 flex items-center justify-center text-slate-400">{t('hint.pick')}</p>}
-          <div className="pointer-events-none absolute start-2 top-2 rounded bg-black/60 px-2 py-1 text-xs">
-            {t('label.preview')}
-          </div>
-          {s.message && (
-            <div role="status"
-              className={`absolute bottom-2 start-2 end-2 rounded-lg px-3 py-2 text-sm ${s.message.code.startsWith('info.') ? 'bg-slate-700/90' : 'bg-rose-900/90'}`}>
-              {t(s.message.code, s.message.params)}
+        {/* ---- tool rail (start side): the quick tools ---- */}
+        <nav className="no-select flex w-20 shrink-0 flex-col gap-1.5 border-e border-slate-700 p-1.5" aria-label={t('rail.title')}>
+          <RailBtn on={s.tool === 'select'} disabled={!s.map} onClick={() => s.setTool('select')} label={t('rail.select')}><MousePointer2 size={20} /></RailBtn>
+          <RailBtn on={s.tool === 'add'} disabled={!s.map} onClick={() => tool('add')} label={t('tool.add')}><SquarePlus size={20} /></RailBtn>
+          <RailBtn on={s.tool === 'join'} disabled={!front} onClick={() => tool('join')} label={t('tool.join')}><Combine size={20} /></RailBtn>
+          <RailBtn on={s.tool === 'behind'} disabled={!front} onClick={() => tool('behind')} label={t('tool.behind')}><Layers size={20} /></RailBtn>
+          <RailBtn disabled={!front} onClick={s.remove} label={t('front.delete')}><Trash2 size={20} /></RailBtn>
+          <div className="mt-auto" />
+          <RailBtn on={advanced} onClick={() => setAdvanced((x) => !x)} label={t('adv.button')}><SlidersHorizontal size={20} /></RailBtn>
+        </nav>
+
+        {/* ---- photo + view bar ---- */}
+        <main className="relative flex min-w-0 flex-1 flex-col">
+          <div className="relative min-h-0 flex-1">
+            <EditorCanvas store={store} photoUrl={photoUrl} fitSignal={fit} />
+            {!s.kitchen && <p className="absolute inset-0 flex items-center justify-center text-slate-400">{t('hint.pick')}</p>}
+            <div className="pointer-events-none absolute start-2 top-2 rounded bg-black/60 px-2 py-1 text-xs">
+              {t('label.preview')}{s.inspect !== null ? ` · ${t('view.inspecting', { id: s.selectedFront ?? '' })}` : ''}
             </div>
-          )}
-        </main>
-
-        {/* side panel (end side: right in English, left in Hebrew) */}
-        <aside className="no-select flex w-72 flex-col gap-3 overflow-y-auto border-s border-slate-700 p-3">
-          <section className="flex flex-wrap gap-1.5">
-            <Btn on={s.tool === 'add'} disabled={!s.map} onClick={() => tool('add')} label={t('tool.add')}><SquarePlus size={18} /></Btn>
-            <Btn on={s.tool === 'join'} disabled={!front} onClick={() => tool('join')} label={t('tool.join')}><Combine size={18} /></Btn>
-            <Btn disabled={!s.past.length} onClick={s.undo} label={t('tool.undo')}><Undo2 size={18} /></Btn>
-            <Btn disabled={!s.future.length} onClick={s.redo} label={t('tool.redo')}><Redo2 size={18} /></Btn>
-            <Btn disabled={!s.map} onClick={() => setFit((x) => x + 1)} label={t('tool.fit')}><Maximize size={18} /></Btn>
-          </section>
-          {s.map && <p className="text-xs text-slate-400">{t('undoSteps', { n: s.past.length })}</p>}
-          {s.tool !== 'select' && <p className="text-xs text-amber-300">{t(`hint.${s.tool}`)}</p>}
-          {s.tool === 'select' && s.selectedLine && <p className="text-xs text-cyan-300">{t('hint.line')}</p>}
-
-          <section className="flex flex-col gap-1.5">
-            <Btn on={s.rowMode} onClick={() => s.set({ rowMode: !s.rowMode })} label={t('opt.rowMode')}><Rows3 size={18} /></Btn>
-            <Btn on={s.snapOn} onClick={() => s.set({ snapOn: !s.snapOn })} label={t('opt.snap')}><Magnet size={18} /></Btn>
-            <Btn disabled={!s.map || s.busy} onClick={() => void s.straighten()} label={t('tool.straighten')}><Ruler size={18} /></Btn>
-            <label className="flex items-center gap-2 text-sm">
-              {t('opt.snapRange', { n: s.snapPx })}
-              <input type="range" min={3} max={30} step={1} value={s.snapPx} className="flex-1"
-                onChange={(e) => s.set({ snapPx: Number(e.target.value) })} />
-            </label>
-            <Btn on={s.preview} onClick={() => s.set({ preview: !s.preview })} label={t('opt.preview')}>
-              {s.preview ? <Eye size={18} /> : <EyeOff size={18} />}
-            </Btn>
-            {s.preview && (
-              <div className="flex gap-1.5">
-                {SWATCHES.map((c) => (
-                  <button key={c} type="button" aria-label={c} onClick={() => s.set({ previewColor: c })}
-                    className={`h-11 w-11 rounded-lg border-2 ${s.previewColor === c ? 'border-amber-400' : 'border-slate-600'}`}
-                    style={{ background: c }} />
-                ))}
+            {s.tool !== 'select' && (
+              <div className="pointer-events-none absolute end-2 top-2 rounded bg-black/70 px-2 py-1 text-xs text-amber-300">{t(`hint.${s.tool}`)}</div>
+            )}
+            {s.message && (
+              <div role="status"
+                className={`absolute bottom-2 start-2 end-2 rounded-lg px-3 py-2 text-sm ${s.message.code.startsWith('info.') ? 'bg-slate-700/90' : 'bg-rose-900/90'}`}>
+                {t(s.message.code, s.message.params)}
               </div>
             )}
-          </section>
-
-          {s.lastMove && (
-            <section className="rounded-lg bg-slate-800 p-2 text-sm">
-              <div className="font-medium">{t('move.title')}</div>
-              {Object.entries(s.lastMove.lines).map(([n, px]) => (
-                <div key={n} className="flex justify-between gap-2">
-                  <span dir="ltr">{n}</span><span dir="ltr">{px.toFixed(1)} px</span>
-                </div>
+          </div>
+          <footer className="no-select flex flex-wrap items-center gap-1.5 border-t border-slate-700 px-2 py-1.5">
+            <Btn small disabled={!s.map} onClick={() => { s.set({ inspect: null }); setFit((x) => x + 1); }} label={t('tool.fit')}><Maximize size={16} /></Btn>
+            <span className="flex items-center gap-1" role="group" aria-label={t('view.inspect')}>
+              <ZoomIn size={16} className="text-slate-400" />
+              {INSPECT_MARGINS.map((m) => (
+                <Btn small key={m} on={s.inspect === m} disabled={!front}
+                  onClick={() => s.set({ inspect: s.inspect === m ? null : m })} label={t('view.margin', { pct: Math.round(m * 100) })} />
               ))}
-              <div className="text-xs text-slate-400">
-                {s.lastMove.snapped ? t('move.snapped') : t('move.notSnapped', { why: s.lastMove.snapAction ?? '-' })}
+            </span>
+            <Btn small on={s.snapOn} onClick={() => s.set({ snapOn: !s.snapOn })} label={t('opt.snap')}><Magnet size={16} /></Btn>
+            <Btn small on={s.rowMode} onClick={() => s.set({ rowMode: !s.rowMode })} label={t('opt.rowMode')}><Rows3 size={16} /></Btn>
+            <Btn small on={s.preview} onClick={() => s.set({ preview: !s.preview })} label={t('opt.preview')}>
+              {s.preview ? <Eye size={16} /> : <EyeOff size={16} />}
+            </Btn>
+            {s.preview && SWATCHES.map((c) => (
+              <button key={c} type="button" aria-label={c} onClick={() => s.set({ previewColor: c })}
+                className={`h-11 w-11 rounded-lg border-2 ${s.previewColor === c ? 'border-amber-400' : 'border-slate-600'}`}
+                style={{ background: c }} />
+            ))}
+          </footer>
+        </main>
+
+        {/* ---- inspector (end side): Advanced drawer, then what fits the selection ---- */}
+        <aside className="no-select flex w-72 shrink-0 flex-col gap-3 overflow-y-auto border-s border-slate-700 p-3">
+          {advanced && (
+            <section className="flex flex-col gap-1.5 rounded-lg border border-slate-600 p-2">
+              <div className="flex items-center justify-between font-medium">
+                {t('adv.title')}
+                <button type="button" className="min-h-11 min-w-11" onClick={() => setAdvanced(false)} aria-label={t('help.close')}><X size={18} /></button>
               </div>
+              <label className="flex items-center gap-2 text-sm">
+                {t('opt.snapRange', { n: s.snapPx })}
+                <input type="range" min={3} max={30} step={1} value={s.snapPx} className="flex-1"
+                  onChange={(e) => s.set({ snapPx: Number(e.target.value) })} />
+              </label>
+              <Btn disabled={!s.map || s.busy} onClick={() => void s.straighten()} label={t('tool.straighten')}><Ruler size={18} /></Btn>
+              <Btn on={s.edgeOnly} onClick={() => s.set({ edgeOnly: !s.edgeOnly })} label={t('seam.edgeOnly')}><Split size={18} /></Btn>
+              <Btn disabled={!s.map || s.busy || !allSeams} onClick={() => void s.splitSeam(true)} label={t('seam.splitAll', { n: allSeams })}><Split size={18} /></Btn>
+              {s.map && (
+                <div className="flex flex-col gap-1 text-xs text-slate-300">
+                  <div className="font-medium">{t('legend.title')}</div>
+                  <div className="flex flex-wrap gap-x-3 gap-y-1">
+                    {(['door', 'drawer', 'panel', 'glass', 'plinth', 'opening', 'appliance', 'other'] as const).map((k) => (
+                      <span key={k} className="flex items-center gap-1">
+                        <span className="inline-block h-3 w-3 rounded-sm border border-slate-500" style={{ background: KIND_TINT[k].replace(/[\d.]+\)$/, '0.8)') }} />
+                        {t(`kind.${k}`)}
+                      </span>
+                    ))}
+                  </div>
+                  <span>{t('legend.out')}</span>
+                  <span>{t('legend.outside')}</span>
+                  <span>{t('legend.behind')}</span>
+                </div>
+              )}
+              <Btn disabled={!s.kitchen} onClick={() => { if (confirmReset(t('confirm.reset'))) void s.resetToOriginal(); }} label={t('tool.reset')}>
+                <RotateCcw size={18} />
+              </Btn>
             </section>
           )}
 
-          {front && (
+          {s.map && <p className="text-xs text-slate-400">{t('undoSteps', { n: s.past.length })}</p>}
+
+          {/* selected line: seam (two edges), nudge, last move */}
+          {line && s.tool === 'select' && (
+            <section className="flex flex-col gap-1.5 rounded-lg bg-slate-800 p-2 text-sm">
+              <div className="font-semibold">{t('line.title')} <span dir="ltr">{line}</span></div>
+              <p className="text-xs text-cyan-300">{t('hint.line')}</p>
+              {seam && gap !== null && <p className="text-xs text-slate-300">{t('seam.info', { gap })}</p>}
+              {splittable && <Btn disabled={s.busy} onClick={() => void s.splitSeam(false)} label={t('seam.split')}><Split size={18} /></Btn>}
+              {seam && <Btn on={s.edgeOnly} onClick={() => s.set({ edgeOnly: !s.edgeOnly })} label={t('seam.edgeOnly')}><Split size={18} /></Btn>}
+              {axis && (
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs text-slate-400">{t('nudge.title')}</span>
+                  {axis === 'y' ? (
+                    <>
+                      <Btn onClick={() => s.nudge(0, -1)} label={t('nudge.up')}><ArrowUp size={18} /></Btn>
+                      <Btn onClick={() => s.nudge(0, 1)} label={t('nudge.down')}><ArrowDown size={18} /></Btn>
+                    </>
+                  ) : (
+                    <>
+                      <Btn onClick={() => s.nudge(-1, 0)} label={t('nudge.left')}><ArrowLeft size={18} /></Btn>
+                      <Btn onClick={() => s.nudge(1, 0)} label={t('nudge.right')}><ArrowRight size={18} /></Btn>
+                    </>
+                  )}
+                </div>
+              )}
+              {s.lastMove && (
+                <div className="rounded bg-slate-900/60 p-1.5 text-xs">
+                  <div className="font-medium">{t('move.title')}</div>
+                  {Object.entries(s.lastMove.lines).map(([n, px]) => (
+                    <div key={n} className="flex justify-between gap-2"><span dir="ltr">{n}</span><span dir="ltr">{px.toFixed(1)} px</span></div>
+                  ))}
+                  <div className="text-slate-400">
+                    {s.lastMove.snapped ? t('move.snapped') : t('move.notSnapped', { why: s.lastMove.snapAction ?? '-' })}
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
+
+          {front ? (
             <section className="flex flex-col gap-1.5 rounded-lg bg-slate-800 p-2">
               <div className="flex items-center gap-2 text-base font-semibold">
                 <span className="inline-block h-4 w-4 rounded border border-slate-400" style={{ background: KIND_TINT[frontKind(front)].replace(/[\d.]+\)$/, '0.8)') }} />
                 {t('front.selected', { id: front.id })} · {t(`kind.${frontKind(front)}`)}
+                <button type="button" className="ms-auto min-h-11 min-w-11" onClick={() => s.selectFront(null)} aria-label={t('front.deselect')}><X size={18} /></button>
               </div>
               <div className={`text-xs ${undecided ? 'text-amber-300' : inQuote(front) ? 'text-emerald-300' : 'text-slate-400'}`}>
                 {undecided ? t(isPlinth(front) ? 'check.plinth' : 'check.opening') : inQuote(front) ? t('front.isInQuote') : t('front.isOutOfQuote')}
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {SETTABLE_KINDS.map((k) => (
-                  <Btn key={k} on={frontKind(front) === k} onClick={() => s.setKind(k)} label={t(`kind.${k}`)} />
+                  <Btn small key={k} on={frontKind(front) === k} onClick={() => s.setKind(k)} label={t(`kind.${k}`)} />
                 ))}
               </div>
               <div className="flex flex-wrap gap-1.5">
                 <Btn onClick={() => s.split('v')} label={t('front.splitV')}><Columns2 size={18} /></Btn>
                 <Btn onClick={() => s.split('h')} label={t('front.splitH')}><Rows2 size={18} /></Btn>
-                <Btn onClick={s.remove} label={t('front.delete')}><Trash2 size={18} /></Btn>
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {isPlinth(front) ? (
@@ -246,17 +348,14 @@ export default function App() {
                   <Btn on={inQuote(front)} onClick={() => s.setQuote(!inQuote(front))} label={t('front.inQuote')} />
                 )}
                 <Btn onClick={s.square} label={t('front.square')}><RectangleHorizontal size={18} /></Btn>
-                <Btn on={s.tool === 'behind'} onClick={() => tool('behind')} label={t('tool.behind')}><Layers size={18} /></Btn>
                 {!isPlinth(front) && <Btn on={!!front.sink} onClick={s.underSink} label={t('front.underSink')}><Droplet size={18} /></Btn>}
               </div>
               {floorHint && (
                 <Btn onClick={() => s.reachFloorLike(floorHint.like)} label={t('front.reachFloor', { id: floorHint.like })}><Rows2 size={18} /></Btn>
               )}
               {pair && (
-                <div className="flex flex-col gap-1 text-xs">
-                  <Btn on={!front.own_size} onClick={() => s.setSameSize(!!front.own_size)}
-                    label={t(pair.axis === 'w' ? 'front.sameWidth' : pair.sure ? 'front.sameSize' : 'front.sameSizeLikely', { id: pair.other, pct: Math.round(pair.diff * 100) })}><Equal size={18} /></Btn>
-                </div>
+                <Btn on={!front.own_size} onClick={() => s.setSameSize(!!front.own_size)}
+                  label={t(pair.axis === 'w' ? 'front.sameWidth' : pair.sure ? 'front.sameSize' : 'front.sameSizeLikely', { id: pair.other, pct: Math.round(pair.diff * 100) })}><Equal size={18} /></Btn>
               )}
               {!!front.behind?.length && (
                 <div className="flex flex-wrap items-center gap-1.5 text-xs">
@@ -276,50 +375,22 @@ export default function App() {
                 </div>
               )}
             </section>
-          )}
-
-          {s.map && (
+          ) : s.map && (
             <section className="flex flex-col gap-1 rounded-lg bg-slate-800 p-2 text-xs">
               <div className="font-medium">{t('check.title', { n: toCheck.length })}</div>
               {toCheck.length === 0 && <span className="text-slate-400">{t('check.none')}</span>}
               {toCheck.map((x) => (
                 <button key={x.id || 'kitchen'} type="button" onClick={() => { if (x.id) s.selectFront(x.id); }}
-                  className={`min-h-11 rounded px-2 text-start ${s.selectedFront === x.id ? 'bg-amber-400 text-slate-900' : 'bg-amber-900/50'}`}>
+                  className="min-h-11 rounded bg-amber-900/50 px-2 text-start">
                   {x.id && <><span dir="ltr">{x.id}</span>: </>}{x.reasons.map((r) => t(`check.${r}`, { n: x.outside })).join(' · ')}
                 </button>
               ))}
-              {!hasPlinth && <Btn on={!!s.map.no_plinth} onClick={() => s.setNoPlinth(!s.map?.no_plinth)} label={t('plinth.none')} />}
-              {!hasPlinth && <Btn on={!!s.map.tile_plinth} onClick={() => s.setTilePlinth(!s.map?.tile_plinth)} label={t('plinth.tile')} />}
-              {gaps > 0 && <Btn onClick={s.closeGaps} label={t('tower.closeGaps', { n: gaps })} />}
-              {appliances > 0 && <Btn onClick={s.addAgentAppliances} label={t('appliance.addFound', { n: appliances })} />}
-              <Btn on={s.finished} onClick={finish} label={t(s.finished ? 'finish.reopen' : 'finish.button')}><Flag size={18} /></Btn>
-              <Btn on={!!s.map.owner_checked} onClick={() => s.setOwnerChecked(!s.map?.owner_checked)}
-                label={t(s.map.owner_checked ? 'ownerCheck.on' : 'ownerCheck.off')}><CircleCheck size={18} /></Btn>
+              {!hasPlinth && <Btn small on={!!s.map.no_plinth} onClick={() => s.setNoPlinth(!s.map?.no_plinth)} label={t('plinth.none')} />}
+              {!hasPlinth && <Btn small on={!!s.map.tile_plinth} onClick={() => s.setTilePlinth(!s.map?.tile_plinth)} label={t('plinth.tile')} />}
+              {gaps > 0 && <Btn small onClick={s.closeGaps} label={t('tower.closeGaps', { n: gaps })} />}
+              {appliances > 0 && <Btn small onClick={s.addAgentAppliances} label={t('appliance.addFound', { n: appliances })} />}
             </section>
           )}
-
-          {s.map && (
-            <section className="flex flex-col gap-1 text-xs text-slate-300">
-              <div className="font-medium">{t('legend.title')}</div>
-              <div className="flex flex-wrap gap-x-3 gap-y-1">
-                {(['door', 'drawer', 'panel', 'glass', 'plinth', 'opening', 'appliance', 'other'] as const).map((k) => (
-                  <span key={k} className="flex items-center gap-1">
-                    <span className="inline-block h-3 w-3 rounded-sm border border-slate-500" style={{ background: KIND_TINT[k].replace(/[\d.]+\)$/, '0.8)') }} />
-                    {t(`kind.${k}`)}
-                  </span>
-                ))}
-              </div>
-              <span>{t('legend.out')}</span>
-              <span>{t('legend.outside')}</span>
-              <span>{t('legend.behind')}</span>
-            </section>
-          )}
-
-          <section className="mt-auto">
-            <Btn disabled={!s.kitchen} onClick={() => { if (confirmReset(t('confirm.reset'))) void s.resetToOriginal(); }} label={t('tool.reset')}>
-              <RotateCcw size={18} />
-            </Btn>
-          </section>
         </aside>
       </div>
 

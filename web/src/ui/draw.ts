@@ -32,6 +32,7 @@ export interface DrawInput {
   addPts: Pt[];               // corners tapped so far for a new front (image px)
   photo: PhotoSize | null;    // parts beyond it are drawn dashed (estimated, not seen)
   toCheck: Set<string>;       // parts the carpenter still has to confirm (shown with "?")
+  focus?: string | null;      // D-80 inspect: only this front is drawn in full; neighbours dashed and faint
   label: (f: Front) => string;
 }
 
@@ -82,6 +83,13 @@ export function draw(ctx: CanvasRenderingContext2D, w: number, h: number, dpr: n
       ctx.fillStyle = d.previewColor;
       ctx.fillRect(0, 0, w, h);
       ctx.restore();
+    } else if (d.focus && f.id !== d.focus) {
+      path(q);
+      ctx.setLineDash([5, 5]);
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+      ctx.stroke();
+      ctx.setLineDash([]);
     } else {
       path(q);
       ctx.fillStyle = inQuote(f) ? KIND_TINT[frontKind(f)] : 'rgba(100,116,139,0.10)';
@@ -121,7 +129,9 @@ export function draw(ctx: CanvasRenderingContext2D, w: number, h: number, dpr: n
 
   // lines (visible extents)
   const fixed = new Set(map.fixed_lines ?? []);
+  const own = d.focus ? new Set(map.fronts.find((f) => f.id === d.focus)?.sides ?? []) : null;
   for (const n of usedLines(map)) {
+    if (own && !own.has(n)) continue;   // inspect: neighbours' lines are only the dashed outlines above
     const e = lineExtent(map, n, qs);
     if (!e) continue;
     const a = toScreen(v, e[0]);
@@ -202,7 +212,7 @@ export function draw(ctx: CanvasRenderingContext2D, w: number, h: number, dpr: n
     ctx.textBaseline = 'middle';
     for (const f of map.fronts) {
       const q = qs.get(f.id);
-      if (!q) continue;
+      if (!q || (d.focus && f.id !== d.focus)) continue;
       const s = toScreen(v, centroid(q));
       const check = d.toCheck.has(f.id);
       const text = (check ? '? ' : '') + d.label(f);

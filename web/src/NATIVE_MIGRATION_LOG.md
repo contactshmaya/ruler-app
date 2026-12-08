@@ -4,8 +4,9 @@
 |---|---|
 | `adapters/http.ts` | network: uses the browser's fetch (same-origin /api via the Vite proxy); native: React Native's fetch with the engine's full URL. |
 | `adapters/image.ts` | photo: decodes the work image with the browser's Image element; native: expo-image / Skia image loader. |
+| `adapters/pagezoom.ts` | zoom: window wheel / Safari gesture events (block browser page zoom outside the photo, D-80); native: not needed (no page zoom in a native app) |
 | `main.tsx` | navigation: mounts into the DOM with react-dom; native: AppRegistry / Expo root component. |
-| `ui/App.tsx` | navigation: window keyboard shortcuts (undo / redo); native: on-screen buttons only (already present). |
+| `ui/App.tsx` | navigation: window keyboard shortcuts (undo / redo / nudge); native: on-screen buttons only (already present). |
 | `ui/App.tsx` | navigation: window beforeunload (warn before closing with unsent edits); native: app-state listener |
 | `ui/App.tsx` | keyboard: window keydown shortcuts (owner feedback hp03); native: hardware-keyboard commands (UIKeyCommand / onKeyDown) |
 | `ui/App.tsx` | navigation: window.confirm; native: Alert.alert |

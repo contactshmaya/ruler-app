@@ -41,25 +41,30 @@ export interface MoveGroup {
   follow: string[];
 }
 
-/** The lines a drag of `name` moves. rowMode adds every line in line with it (same row, end to end). */
-export function moveGroup(map: MapSpec, name: string, rowMode: boolean): MoveGroup {
+/**
+ * The lines a drag of `name` moves. rowMode adds every line in line with it (same row, end to end).
+ * edgeOnly (D-78): a seam edge moves alone, without its partner edge and centre line (to set the gap).
+ */
+export function moveGroup(map: MapSpec, name: string, rowMode: boolean, edgeOnly = false): MoveGroup {
   const qs = quads(map);
-  const follow = new Set(seamPartners(map, name));
+  const partners = seamPartners(map, name);
+  const alone = edgeOnly && partners.length > 0 && !(map.seams ?? []).some((s) => s.line === name);
+  const follow = new Set(alone ? [] : partners);
   const snap = [name];
   const base = map.lines[name];
   const eb = lineExtent(map, name, qs);
   if (!base || !eb) return { snap, follow: [...follow] };
   const u = dir(base);
   for (const n of usedLines(map)) {
-    if (n === name || follow.has(n)) continue;
+    if (n === name || follow.has(n) || (alone && partners.includes(n))) continue;
     if (!near(map, name, n, ROW_ANGLE_DEG, ROW_DIST_PX, qs)) continue;
     const en = lineExtent(map, n, qs)!;
     if (along(eb, en, u).overlap > 0.3) {
       follow.add(n);                                      // side by side: one edge pair, keeps its gap
-      for (const p of seamPartners(map, n)) follow.add(p);
+      for (const p of seamPartners(map, n)) if (!(alone && partners.includes(p)) && p !== name) follow.add(p);
     } else if (rowMode) {
       snap.push(n);                                       // end to end: same row
-      for (const p of seamPartners(map, n)) follow.add(p);
+      for (const p of seamPartners(map, n)) if (!(alone && partners.includes(p)) && p !== name) follow.add(p);
     }
   }
   return { snap, follow: [...follow].filter((n) => !snap.includes(n)) };

@@ -67,7 +67,8 @@
     "sameSize": "Same size as {{id}} in the quote (photo differs {{pct}}%)",
     "sameSizeLikely": "Probably the same height as {{id}} – check (photo differs {{pct}}%)",
     "sameWidth": "Same width as {{id}} – symmetric pair (photo differs {{pct}}%)",
-    "reachFloor": "Reaches the floor like {{id}} (its bottom is hidden here)"
+    "reachFloor": "Reaches the floor like {{id}} (its bottom is hidden here)",
+    "deselect": "Close (back to the list)"
   },
   "kind": {
     "door": "Door",
@@ -101,7 +102,9 @@
     "feedbackSent": "Note sent. Thank you.",
     "uncheckedByEdit": "The map changed, so the \"checked\" mark was removed. Mark it again when it is right.",
     "straightened": "{{n}} line(s) turned to the perspective; {{kept}} kept because the photo shows otherwise. Undo if wrong.",
-    "straightNone": "All lines already follow the perspective ({{kept}} kept where the photo shows otherwise)."
+    "straightNone": "All lines already follow the perspective ({{kept}} kept where the photo shows otherwise).",
+    "seamSplit": "{{n}} seam(s) now have two edges, one per front; {{placed}} edge(s) placed on the photo edge. Check them; undo if wrong.",
+    "seamNone": "Nothing to split: this line has fronts on one side only, or is already a seam."
   },
   "error": {
     "engineDown": "The local engine server isn't answering. Start it by double-clicking start-editor.cmd in the ruler-app folder. Your saved edits are safe.",
@@ -181,5 +184,34 @@
       "title": "Counter overhang hides the real edge",
       "text": "Where the worktop overhangs, the true top edge of the fronts below is hidden, mostly in angled photos. The painting stays right, but the size is an estimate: allow for it in the price."
     }
+  },
+  "rail": {
+    "title": "Tools",
+    "select": "Select"
+  },
+  "adv": {
+    "button": "Advanced",
+    "title": "Advanced (precision)"
+  },
+  "view": {
+    "inspect": "Zoom to the selected front",
+    "inspecting": "zoomed on {{id}}",
+    "margin": "+{{pct}}%"
+  },
+  "line": {
+    "title": "Line"
+  },
+  "seam": {
+    "info": "Seam with two edges, gap {{gap}} px",
+    "split": "Two edges here (seam)",
+    "splitAll": "Two edges at every seam ({{n}})",
+    "edgeOnly": "Move one edge only"
+  },
+  "nudge": {
+    "title": "1 px:",
+    "up": "Up",
+    "down": "Down",
+    "left": "Left",
+    "right": "Right"
   }
 }

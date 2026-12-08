@@ -21,7 +21,7 @@ export type DragMode = 'shift' | 'tilt-start' | 'tilt-end';
 export const dragMode = (t: number): DragMode => (t < END_ZONE ? 'tilt-start' : t > 1 - END_ZONE ? 'tilt-end' : 'shift');
 
 export function startDrag(
-  map: MapSpec, name: string, t: number, rowMode: boolean, mode?: DragMode, at?: { p: Pt; tol: number },
+  map: MapSpec, name: string, t: number, rowMode: boolean, mode?: DragMode, at?: { p: Pt; tol: number }, edgeOnly = false,
 ): DragStart | null {
   const orig = map;
   let detachedFrom: string | null = null;
@@ -33,7 +33,7 @@ export function startDrag(
   }
   const extent = lineExtent(map, name);
   if (!extent) return null;
-  return { map, orig, detachedFrom, name, t, extent, group: moveGroup(map, name, rowMode), mode: mode ?? dragMode(t) };
+  return { map, orig, detachedFrom, name, t, extent, group: moveGroup(map, name, rowMode, edgeOnly), mode: mode ?? dragMode(t) };
 }
 
 /**
