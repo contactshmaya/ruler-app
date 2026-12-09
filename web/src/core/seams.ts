@@ -3,7 +3,7 @@
 // (map format d42-1: seams[] = { line, edges: { '1': '<line>~p', '-1': '<line>~m' }, gap_px }). The two edges move
 // together by default; "one edge only" moves just the grabbed edge. No DOM.
 import type { Line, MapSpec, Pt } from './schema';
-import { add, centroid, dot, mul, normal, quads, sub } from './geom';
+import { add, angleBetween, centroid, dir, dot, lineExtent, maxOffset, mul, normal, quads, sub } from './geom';
 import { round1, seamPartners } from './rows';
 
 /** Starting gap between the two edges of a new seam (image px). The photo snap then places each edge. */
@@ -37,16 +37,92 @@ function usersBySide(map: MapSpec, name: string): { plus: string[]; minus: strin
   return out;
 }
 
-/** A line can become a seam when fronts use it from both sides and it is not part of a seam yet. */
-export function canSplitSeam(map: MapSpec, name: string): boolean {
-  if (!map.lines[name] || seamPartners(map, name).length) return false;
+/** Twin lines: two lines this close (and this parallel) count as one boundary (same as ops "same boundary"). */
+export const TWIN_DIST_PX = 6;
+export const TWIN_ANGLE_DEG = 3;
+
+function shared(map: MapSpec, name: string): boolean {
   const u = usersBySide(map, name);
   return u.plus.length > 0 && u.minus.length > 0;
 }
 
-/** Every line that can become a seam. */
+/**
+ * The twin of line `name`: another line lying on top of it (≤ 6 px, ≤ 3°, overlapping along it) whose fronts are on
+ * the other side. E.g. bs05: T3's right edge VMR and T5's left edge VR3 – one boundary drawn as two lines.
+ */
+export function twinOf(map: MapSpec, name: string): string | null {
+  const l = map.lines[name];
+  if (!l || seamPartners(map, name).length) return null;
+  const me = usersBySide(map, name);
+  const mySide = me.plus.length && !me.minus.length ? 1 : me.minus.length && !me.plus.length ? -1 : 0;
+  if (!mySide) return null;
+  const qs = quads(map);
+  const el = lineExtent(map, name, qs);
+  if (!el) return null;
+  const u = dir(l);
+  const span = (e: Line) => [dot(e[0], u), dot(e[1], u)].sort((a, b) => a - b) as [number, number];
+  const [a0, a1] = span(el);
+  for (const n of Object.keys(map.lines)) {
+    if (n === name || seamPartners(map, n).length) continue;
+    const ln = map.lines[n]!;
+    const en = lineExtent(map, n, qs);
+    if (!en || angleBetween(l, ln) > TWIN_ANGLE_DEG) continue;
+    if (maxOffset(en, l) > TWIN_DIST_PX || maxOffset(el, ln) > TWIN_DIST_PX) continue;
+    const [b0, b1] = span(en);
+    if (Math.min(a1, b1) - Math.max(a0, b0) <= 0) continue;          // end to end, not side by side
+    // its fronts, seen from `name`, are all on the other side
+    const other = map.fronts.filter((f) => f.sides.includes(n)).map((f) => qs.get(f.id)).filter((q): q is Pt[] => !!q);
+    if (other.length && other.every((q) => side(l, centroid(q)) === -mySide)) return n;
+  }
+  return null;
+}
+
+/** A line can become a seam when fronts use it from both sides, or it has a twin; and it is not part of a seam yet. */
+export function canSplitSeam(map: MapSpec, name: string): boolean {
+  if (!map.lines[name] || seamPartners(map, name).length) return false;
+  return shared(map, name) || twinOf(map, name) !== null;
+}
+
+/** Every line that can become a seam (a twin pair counted once). */
 export function splittableSeams(map: MapSpec): string[] {
-  return Object.keys(map.lines).filter((n) => canSplitSeam(map, n));
+  const out: string[] = [];
+  const taken = new Set<string>();
+  for (const n of Object.keys(map.lines)) {
+    if (taken.has(n) || !canSplitSeam(map, n)) continue;
+    out.push(n);
+    const t = shared(map, n) ? null : twinOf(map, n);
+    if (t) taken.add(t);
+  }
+  return out;
+}
+
+/** Make a seam of two twin lines: a centre line between them; each keeps its fronts (pushed apart if they touch). */
+function twinSeam(map: MapSpec, a: string, b: string, gap: number): { map: MapSpec; edges: [string, string] } {
+  const la = map.lines[a]!;
+  let lb = map.lines[b]!;
+  if (dot(dir(la), dir(lb)) < 0) lb = [lb[1], lb[0]];
+  const mid = (p: Pt, q: Pt): Pt => [round1((p[0] + q[0]) / 2), round1((p[1] + q[1]) / 2)];
+  const c: Line = [mid(la[0], lb[0]), mid(la[1], lb[1])];
+  const cName = freeName(map, `${a}~c`);
+  // which line is on the + side of the centre: the one whose fronts are there
+  const qs = quads(map);
+  const fa = map.fronts.find((f) => f.sides.includes(a));
+  const aPlus = fa && qs.get(fa.id) ? side(c, centroid(qs.get(fa.id)!)) > 0 : true;
+  const [plus, minus] = aPlus ? [a, b] : [b, a];
+  const lines = { ...map.lines, [cName]: c };
+  const n = normal(c);
+  const off = (l: Line) => dot(sub([(l[0][0] + l[1][0]) / 2, (l[0][1] + l[1][1]) / 2], c[0]), n);
+  if (off(lines[plus]!) - off(lines[minus]!) < 1) {
+    // touching or crossed: start them `gap` apart around the centre, so each can be seen and placed
+    const put = (l: Line, d: number): Line => l.map((p) => {
+      const q = add(p, mul(n, d - dot(sub(p, c[0]), n)));
+      return [round1(q[0]), round1(q[1])] as Pt;
+    }) as Line;
+    lines[plus] = put(lines[plus]!, gap / 2);
+    lines[minus] = put(lines[minus]!, -gap / 2);
+  }
+  const next: MapSpec = { ...map, lines, seams: [...(map.seams ?? []), { line: cName, edges: { '1': plus, '-1': minus }, gap_px: gap }] };
+  return { map: refreshSeamGaps(next), edges: [plus, minus] };
 }
 
 function freeName(map: MapSpec, base: string): string {
@@ -62,6 +138,7 @@ function freeName(map: MapSpec, base: string): string {
  */
 export function splitSeam(map: MapSpec, name: string, gap = SEAM_GAP_PX): { map: MapSpec; edges: [string, string] } | null {
   if (!canSplitSeam(map, name)) return null;
+  if (!shared(map, name)) return twinSeam(map, name, twinOf(map, name)!, gap);
   const l = map.lines[name]!;
   const u = usersBySide(map, name);
   const n = normal(l);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Api } from './api';
 import type { MapSpec } from './schema';
-import { canSplitSeam, keepsSide, seamGap, splitAllSeams, splitSeam, splittableSeams } from './seams';
+import { canSplitSeam, keepsSide, seamGap, twinOf, splitAllSeams, splitSeam, splittableSeams } from './seams';
 import { moveGroup } from './rows';
 import { frameView } from './view';
 import { createEditorStore } from './store';
@@ -96,6 +96,25 @@ describe('seam pairs (D-78)', () => {
     expect(keepsSide(r.map, p, h(200))).toBe(false);   // on the centre line: gap gone
     expect(keepsSide(r.map, m, h(201.5))).toBe(false); // crossed over
     expect(keepsSide(r.map, m, h(197))).toBe(true);
+  });
+
+  it('two lines on top of each other, one per front (bs05 T3 / T5), become a seam too', () => {
+    const m: MapSpec = {
+      lines: { T: h(100), B: h(400), L: v(0), R: v(600), VA: [[300, 100], [301, 400]], VB: [[300.5, 100], [300, 250]], B2: h(250) },
+      fronts: [
+        { id: 'T3', type: 'front', kind: 'door', sides: ['T', 'VA', 'B', 'L'] },
+        { id: 'T5', type: 'front', kind: 'door', sides: ['T', 'R', 'B2', 'VB'] },
+      ],
+    };
+    expect(twinOf(m, 'VA')).toBe('VB');
+    expect(canSplitSeam(m, 'VA')).toBe(true);
+    expect(splittableSeams(m)).toEqual(['VA']);                 // the pair once
+    const r = splitSeam(m, 'VA')!;
+    expect(r.map.fronts).toEqual(m.fronts);                    // each front keeps its own line
+    expect(seamGap(r.map, r.map.seams![0]!.line)).toBeGreaterThanOrEqual(1);   // touching lines pushed apart
+    const left = r.map.seams![0]!.edges;
+    expect(Object.values(left).sort()).toEqual(['VA', 'VB']);
+    expect(moveGroup(r.map, 'VA', false, true).follow).toEqual([]);           // now one edge can move alone
   });
 });
 
