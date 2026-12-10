@@ -48,7 +48,10 @@ export interface MoveGroup {
 export function moveGroup(map: MapSpec, name: string, rowMode: boolean, edgeOnly = false): MoveGroup {
   const qs = quads(map);
   const partners = seamPartners(map, name);
-  const alone = edgeOnly && partners.length > 0 && !(map.seams ?? []).some((s) => s.line === name);
+  const centre = (map.seams ?? []).some((s) => s.line === name);
+  // edge only (owner 12-10, I29): just this line - no row, no line beside it; a seam centre still carries its edges
+  if (edgeOnly) return { snap: [name], follow: centre ? partners : [] };
+  const alone = false;
   const follow = new Set(alone ? [] : partners);
   const snap = [name];
   const base = map.lines[name];
@@ -159,7 +162,13 @@ export function carry(p: Pt, from: Line, to: Line): Pt {
  * to end along it (one above the other) is split there, and the pressed fronts get their own copy. Fronts side by side
  * on the line (its two neighbours) are both at the spot, so they still move together. Seam lines are never split.
  */
-export function detachAt(map: MapSpec, name: string, p: Pt, tol: number): { map: MapSpec; name: string; from: string | null } {
+type Detached = { map: MapSpec; name: string; from: string | null };
+
+/**
+ * Split the fronts pressed at p off a shared line. edgeOnly (I29): also split by side - when fronts on both sides of
+ * the line use it, only the side of `prefer` (the selected front) or, without one, the side the finger is on moves.
+ */
+export function detachAt(map: MapSpec, name: string, p: Pt, tol: number, edgeOnly = false, prefer?: string | null): Detached {
   const l = map.lines[name];
   const same = { map, name, from: null };
   if (!l || seamPartners(map, name).length) return same;
@@ -167,14 +176,44 @@ export function detachAt(map: MapSpec, name: string, p: Pt, tol: number): { map:
   const u = dir(l);
   const tp = dot(sub(p, l[0]), u);
   const users = map.fronts.flatMap((f) => f.sides.flatMap((s, i) => (s === name ? [{ f, i }] : [])));
-  const at = new Set<string>();
+  let at = new Set<string>();
   for (const { f, i } of users) {
     const q = qs.get(f.id);
     if (!q) continue;
     const ts = [q[i]!, q[(i + 1) % 4]!].map((c) => dot(sub(c, l[0]), u));
     if (tp >= Math.min(...ts) - tol && tp <= Math.max(...ts) + tol) at.add(f.id);
   }
-  if (!at.size || at.size === new Set(users.map((x) => x.f.id)).size) return same;
+  if (edgeOnly) {
+    const side = sideOf(map, name, qs);
+    const mine = prefer && side.has(prefer) ? side.get(prefer)! : Math.sign(dot(sub(p, l[0]), normal(l)));
+    const signs = new Set([...at].map((id) => side.get(id)));
+    if (signs.size > 1) at = mine ? new Set([...at].filter((id) => side.get(id) === mine)) : new Set();
+  }
+  return detachFronts(map, name, at);
+}
+
+/** Side (+1 / -1 along the line's normal) of every front that uses the line, by its centre. */
+function sideOf(map: MapSpec, name: string, qs = quads(map)): Map<string, number> {
+  const l = map.lines[name]!;
+  const n = normal(l);
+  const out = new Map<string, number>();
+  for (const f of map.fronts) {
+    const q = qs.get(f.id);
+    if (!q || !f.sides.includes(name)) continue;
+    const c: Pt = [q.reduce((a, v) => a + v[0], 0) / 4, q.reduce((a, v) => a + v[1], 0) / 4];
+    out.set(f.id, Math.sign(dot(sub(c, l[0]), n)) || 1);
+  }
+  return out;
+}
+
+/** Give the fronts `ids` their own copy of a shared line (no change when none or all of its fronts are named). */
+export function detachFronts(map: MapSpec, name: string, ids: Set<string>): Detached {
+  const l = map.lines[name];
+  const same = { map, name, from: null };
+  if (!l || seamPartners(map, name).length) return same;
+  const users = new Set(map.fronts.filter((f) => f.sides.includes(name)).map((f) => f.id));
+  const at = new Set([...ids].filter((id) => users.has(id)));
+  if (!at.size || at.size === users.size) return same;
   let k = 1;
   while (`${name}.d${k}` in map.lines) k++;
   const nn = `${name}.d${k}`;

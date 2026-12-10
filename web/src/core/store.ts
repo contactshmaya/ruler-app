@@ -496,13 +496,14 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
       },
 
       nudge(dx, dy) {
-        const { map, selectedLine, rowMode, edgeOnly } = get();
+        const { map, selectedLine, selectedFront, rowMode, edgeOnly } = get();
         if (!map || !selectedLine) return;
-        const d = startDrag(map, selectedLine, 0.5, rowMode, 'shift', undefined, edgeOnly);
+        const d = startDrag(map, selectedLine, 0.5, rowMode, 'shift', undefined, edgeOnly, selectedFront);
         if (!d) return;
         const next = refreshSeamGaps(applyDrag(d, [dx, dy]));
         const names = [...d.group.snap, ...d.group.follow];
-        commit(next, 'nudge', { target: names, before: linesOf(map, names), after: linesOf(next, names), detail: { dx, dy, edge_only: edgeOnly } });
+        commit(next, 'nudge', { target: names, before: linesOf(map, names), after: linesOf(next, names),
+          detail: { dx, dy, edge_only: edgeOnly, split_from: d.detachedFrom } }, { selectedLine: d.name });
       },
 
       setOwnerChecked(on) {

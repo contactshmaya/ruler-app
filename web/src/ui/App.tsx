@@ -250,7 +250,6 @@ export default function App() {
                   onChange={(e) => s.set({ snapPx: Number(e.target.value) })} />
               </label>
               <Btn disabled={!s.map || s.busy} onClick={() => void s.straighten()} label={t('tool.straighten')}><Ruler size={18} /></Btn>
-              <Btn on={s.edgeOnly} onClick={() => s.set({ edgeOnly: !s.edgeOnly })} label={t('seam.edgeOnly')}><Split size={18} /></Btn>
               <Btn disabled={!s.map || s.busy || !allSeams} onClick={() => void s.splitSeam(true)} label={t('seam.splitAll', { n: allSeams })}><Split size={18} /></Btn>
               {s.map && (
                 <div className="flex flex-col gap-1 text-xs text-slate-300">
@@ -283,7 +282,7 @@ export default function App() {
               <p className="text-xs text-cyan-300">{t('hint.line')}</p>
               {seam && gap !== null && <p className="text-xs text-slate-300">{t('seam.info', { gap })}</p>}
               {splittable && <Btn disabled={s.busy} onClick={() => void s.splitSeam(false)} label={t('seam.split')}><Split size={18} /></Btn>}
-              {seam && <Btn on={s.edgeOnly} onClick={() => s.set({ edgeOnly: !s.edgeOnly })} label={t('seam.edgeOnly')}><Split size={18} /></Btn>}
+              {<Btn on={s.edgeOnly} onClick={() => s.set({ edgeOnly: !s.edgeOnly })} label={t('seam.edgeOnly')}><Split size={18} /></Btn>}
               {axis && (
                 <div className="flex items-center gap-1.5">
                   <span className="text-xs text-slate-400">{t('nudge.title')}</span>

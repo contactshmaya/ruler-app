@@ -162,7 +162,7 @@ export default function EditorCanvas({ store, photoUrl, fitSignal }: { store: Ed
     const line = st.tool === 'select' ? hitLine(hitMap, ip, hitTolerance(view)) : null;
     const front = hitFront(hitMap, ip);
     const tol = hitTolerance(view);
-    const d0 = line ? startDrag(st.map, line.name, line.t, st.rowMode, 'shift', { p: ip, tol }, st.edgeOnly) : null;
+    const d0 = line ? startDrag(st.map, line.name, line.t, st.rowMode, 'shift', { p: ip, tol }, st.edgeOnly, st.selectedFront) : null;
     const d = d0 && { ...d0, mode: grabMode(d0.extent, ip, tol) };
     gesture.current = { kind: 'pending', start: p, line: line && d && { name: line.name, d }, front };
     if (line && d) {

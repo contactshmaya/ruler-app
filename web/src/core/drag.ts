@@ -1,7 +1,7 @@
 // Line drag maths. A drag is always computed from the map as it was when the finger went down (no drift).
 import type { Line, MapSpec, Pt } from './schema';
 import { add, dir, dot, lineExtent, mul, normal, quads, sub } from './geom';
-import { carry, detachAt, moveGroup, round1, type MoveGroup } from './rows';
+import { carry, detachAt, detachFronts, moveGroup, round1, type MoveGroup } from './rows';
 
 /** Old grab rule, kept only when no mode is given: the outer 10 % at each end tilts, the middle shifts. */
 export const END_ZONE = 0.1;
@@ -22,12 +22,19 @@ export const dragMode = (t: number): DragMode => (t < END_ZONE ? 'tilt-start' : 
 
 export function startDrag(
   map: MapSpec, name: string, t: number, rowMode: boolean, mode?: DragMode, at?: { p: Pt; tol: number }, edgeOnly = false,
+  prefer?: string | null,
 ): DragStart | null {
   const orig = map;
   let detachedFrom: string | null = null;
-  if (!rowMode && at) {
-    // "move whole row" off: only the fronts at the pressed spot move, not others further along the same line
-    const d = detachAt(map, name, at.p, at.tol);
+  if ((!rowMode || edgeOnly) && at) {
+    // "move whole row" off: only the fronts at the pressed spot move, not others further along the same line;
+    // edge only: also only the fronts on one side of it (the selected front's side, else the finger's)
+    const d = detachAt(map, name, at.p, at.tol, edgeOnly, prefer);
+    ({ map, name } = d);
+    detachedFrom = d.from;
+  } else if (edgeOnly && prefer) {
+    // nudge (no finger): the selected front gets its own copy of the line
+    const d = detachFronts(map, name, new Set([prefer]));
     ({ map, name } = d);
     detachedFrom = d.from;
   }
