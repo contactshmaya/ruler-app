@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from 'zustand';
 import {
-  ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CircleCheck, CircleHelp, Columns2, Combine, Droplet, Equal, Eye, EyeOff, Flag,
+  FolderOpen, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CircleCheck, CircleHelp, Columns2, Combine, Droplet, Equal, Eye, EyeOff, Flag,
   Languages, Layers, Magnet, Maximize, MessageSquare, MousePointer2, RectangleHorizontal, Redo2, RotateCcw, Rows2, Rows3,
   Ruler, SlidersHorizontal, Split, SquarePlus, Trash2, Undo2, X, ZoomIn,
 } from 'lucide-react';
@@ -20,6 +20,7 @@ import { KIND_TINT } from './draw';
 import { browserHttp } from '../adapters/http';
 import { blockPageZoom } from '../adapters/pagezoom';
 import EditorCanvas from './EditorCanvas';
+import SetDialog from './SetDialog';
 import { setLang, type Lang } from './i18n';
 
 const api = createApi(browserHttp);
@@ -63,6 +64,7 @@ export default function App() {
   const [feedback, setFeedback] = useState<string | null>(null);
   const [help, setHelp] = useState(false);
   const [advanced, setAdvanced] = useState(false);
+  const [folders, setFolders] = useState(false);
 
   useEffect(() => { void store.getState().loadKitchens(); }, []);
   useEffect(() => blockPageZoom(), []);
@@ -148,6 +150,10 @@ export default function App() {
       {/* ---- top bar: kitchen, map, status, undo / redo, the forward steps ---- */}
       <header className="no-select flex flex-wrap items-center gap-2 border-b border-slate-700 px-3 py-2">
         <span className="me-1 font-semibold">{t('app.title')}</span>
+        <button type="button" className="flex min-h-11 max-w-56 items-center gap-1 rounded-lg bg-slate-700 px-2"
+          disabled={s.busy} onClick={() => setFolders(true)} aria-label={t('set.button')} title={s.setInfo?.path}>
+          <FolderOpen size={18} /><span className="truncate">{s.setInfo?.name ?? t('set.button')}</span>
+        </button>
         <select
           className="min-h-11 rounded-lg bg-slate-700 px-2"
           value={s.kitchen ?? ''}
@@ -407,6 +413,11 @@ export default function App() {
             <div className="flex justify-end"><Btn onClick={() => setHelp(false)} label={t('help.close')} /></div>
           </div>
         </div>
+      )}
+
+      {folders && (
+        <SetDialog api={api} current={s.setInfo?.path ?? null} recent={s.setInfo?.recent ?? []}
+          onOpen={(p) => s.openSet(p)} onClose={() => setFolders(false)} />
       )}
 
       {feedback !== null && (

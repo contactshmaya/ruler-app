@@ -1,6 +1,6 @@
 // Editor state (Zustand vanilla store: no React here, the UI subscribes with zustand's hook).
 import { createStore } from 'zustand/vanilla';
-import type { Api, KitchenInfo, MapSource } from './api';
+import type { Api, KitchenInfo, MapSource, SetInfo } from './api';
 import { ApiError } from './api';
 import { applyDrag, applySnap, startDrag, type DragStart } from './drag';
 import { keepsSide, refreshSeamGaps, splitAllSeams, splitSeam } from './seams';
@@ -20,6 +20,7 @@ export const UNDO_LIMIT = 500;   // undo steps kept (also loaded back from the s
 export interface LastMove { lines: Record<string, number>; snapped: boolean; snapAction?: string | null }
 
 export interface EditorState {
+  setInfo: SetInfo | null;           // D-84: the open folder
   kitchens: KitchenInfo[];
   kitchen: string | null;
   base: MapSource;
@@ -50,6 +51,8 @@ export interface EditorState {
 
 export interface EditorActions {
   loadKitchens(): Promise<void>;
+  /** D-84: open another folder (set). Refused while edits are still waiting for the server. */
+  openSet(path: string): Promise<boolean>;
   open(k: string, base: MapSource, preferEdit?: boolean): Promise<void>;
   resetToOriginal(): Promise<void>;
   setTool(t: Tool): void;
@@ -163,6 +166,7 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
     }
 
     return {
+      setInfo: null,
       kitchens: [],
       kitchen: null,
       base: 'agent',
@@ -192,9 +196,33 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
 
       async loadKitchens() {
         try {
-          set({ kitchens: await api.kitchens() });
+          const setInfo = await api.getSet().catch(() => get().setInfo);
+          set({ kitchens: await api.kitchens(), setInfo });
         } catch (e) {
           set({ message: { code: e instanceof ApiError && e.code === 'ENGINE_DOWN' ? 'error.engineDown' : 'error.load' } });
+        }
+      },
+
+      async openSet(path) {
+        await saveChain;
+        if (outbox.length) {
+          set({ message: { code: 'error.setUnsaved', params: { n: outbox.length } } });
+          return false;
+        }
+        set({ busy: true, message: null });
+        try {
+          const info = await api.openSet(path);
+          set({
+            setInfo: info, kitchens: await api.kitchens(), kitchen: null, map: null, past: [], future: [], edits: 0,
+            selectedFront: null, selectedLine: null, lastMove: null, finished: false, agentMap: null, inspect: null,
+            busy: false,
+            message: { code: 'info.setOpened', params: { name: info.name, n: info.kitchens, made: info.made_maps ?? 0 } },
+          });
+          return true;
+        } catch (e) {
+          const code = e instanceof ApiError ? e.code : '';
+          set({ busy: false, message: { code: code === 'ENGINE_DOWN' ? 'error.engineDown' : code === 'FOLDER_MISSING' ? 'error.folderMissing' : 'error.setOpen' } });
+          return false;
         }
       },
 

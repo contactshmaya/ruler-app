@@ -13,6 +13,15 @@ API (v1):
   POST /api/v1/kitchens/{k}/log                 -> append edit events (one JSON line each, with timestamps)
   GET  /api/v1/kitchens/{k}/history/{base}      -> earlier saved versions of the edited map (undo after a reload)
   POST /api/v1/snap                             -> photo snap of the given lines (engine/line_fit.fit_lines)
+  GET  /api/v1/set                              -> the open folder (set) and recent ones
+  POST /api/v1/set                              -> open another folder (D-84): {path}
+  GET  /api/v1/browse?path=                     -> sub-folders of a folder, with photo / map counts (local only)
+
+Sets (D-84, owner 2026-12-11): one editor opens any folder. A set is a folder with maps; photos without a map get an
+empty one. Edits are saved in the same place as the source (<folder>/edits/). Layout of a plain folder: photos in
+images/ (or the folder itself), hand maps in bench_d42/ (or maps/, created when missing). A folder may instead hold a
+set.json naming where its photos, maps (per source) and edits are - the bench set uses that to read photos and maps
+in place from the Ruler repo (never written) and keep its edits in data/edits.
 Errors are written to data/server-errors.log (time, request, error; never image bytes).
 """
 import json
@@ -24,6 +33,7 @@ from pathlib import Path
 from typing import Any
 
 import cv2
+import numpy as np
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
@@ -34,12 +44,75 @@ APP_DIR = Path(__file__).resolve().parent.parent
 RULER_DIR = Path(os.environ.get("RULER_DIR", APP_DIR.parent / "Ruler"))
 DATA_DIR = Path(os.environ.get("RULER_APP_DATA", APP_DIR / "data"))
 
-SOURCES = {
-    "hand": lambda k: RULER_DIR / "bench_d42" / f"{k}.json",
-    "agent": lambda k: RULER_DIR / "output" / "T7_agent_maps" / f"{k}.json",
-    "best": lambda k: RULER_DIR / "output" / "T7_render_truth" / "maps" / f"{k}_best.json",
-}
-BASES = tuple(SOURCES)
+BASES = ("hand", "agent", "best")
+PHOTO_EXT = (".jpg", ".jpeg", ".png")
+EMPTY_MAP = {"lines": {}, "fronts": []}
+
+
+class Set:
+    """Where one set's photos, maps (pattern per source, `{k}` = photo name) and edits are."""
+
+    def __init__(self, folder: Path, images: Path, maps: dict[str, str], edits: Path, writable_maps: bool):
+        self.folder, self.images, self.maps, self.edits, self.writable_maps = folder, images, maps, edits, writable_maps
+
+    def map_path(self, base: str, k: str) -> Path | None:
+        pat = self.maps.get(base)
+        return Path(pat.replace("{k}", k)) if pat else None
+
+    def photo(self, k: str) -> Path | None:
+        for ext in PHOTO_EXT:
+            for e in (ext, ext.upper()):
+                p = self.images / f"{k}{e}"
+                if p.is_file():
+                    return p
+        return None
+
+
+def legacy_set() -> Set:
+    """The layout from RULER_DIR / RULER_APP_DATA (bench in place, edits in data/edits)."""
+    return Set(RULER_DIR, RULER_DIR / "images", {
+        "hand": str(RULER_DIR / "bench_d42" / "{k}.json"),
+        "agent": str(RULER_DIR / "output" / "T7_agent_maps" / "{k}.json"),
+        "best": str(RULER_DIR / "output" / "T7_render_truth" / "maps" / "{k}_best.json"),
+    }, DATA_DIR / "edits", writable_maps=False)
+
+
+def load_set(folder: Path) -> Set:
+    folder = folder.resolve()
+    if not folder.is_dir():
+        raise HTTPException(404, "FOLDER_MISSING")
+    cfg = folder / "set.json"
+    if cfg.is_file():
+        c = json.loads(cfg.read_text(encoding="utf-8"))
+        rel = lambda x: (folder / x).resolve()
+        return Set(folder, rel(c["images"]), {b: str(rel(v)) for b, v in c.get("maps", {}).items() if b in BASES},
+                   rel(c.get("edits", "edits")), writable_maps=bool(c.get("writable_maps", False)))
+    images = folder / "images" if (folder / "images").is_dir() else folder
+    maps = next((folder / d for d in ("bench_d42", "maps") if (folder / d).is_dir()), folder / "maps")
+    return Set(folder, images, {"hand": str(maps / "{k}.json")}, folder / "edits", writable_maps=True)
+
+
+_set: Set | None = None          # None = the legacy layout (RULER_DIR / RULER_APP_DATA at call time)
+
+
+def cur() -> Set:
+    return _set or legacy_set()
+
+
+def ensure_maps(s: Set) -> int:
+    """A plain folder: every photo without a hand map gets an empty one (owner 12-11). Returns how many were made."""
+    if not s.writable_maps or not s.images.is_dir():
+        return 0
+    made = 0
+    for p in sorted(s.images.iterdir()):
+        if p.suffix.lower() not in PHOTO_EXT or not p.is_file():
+            continue
+        m = s.map_path("hand", p.stem)
+        if m and not m.exists():
+            m.parent.mkdir(parents=True, exist_ok=True)
+            m.write_text(json.dumps(EMPTY_MAP), encoding="utf-8")
+            made += 1
+    return made
 SNAP_DEFAULT_PX = 10.0
 SNAP_MAX_PX = 30.0
 
@@ -66,8 +139,14 @@ async def _unhandled(request: Request, e: Exception):
 
 
 def kitchens() -> list[str]:
-    d = RULER_DIR / "bench_d42"
-    return sorted(p.stem for p in d.glob("*.json")) if d.is_dir() else []
+    hp = cur().map_path("hand", "\0")
+    if not hp:
+        return []
+    d, pat = hp.parent, hp.name.split("\0")
+    if not d.is_dir():
+        return []
+    return sorted(p.name[len(pat[0]):len(p.name) - len(pat[1])] for p in d.iterdir()
+                  if p.is_file() and p.name.startswith(pat[0]) and p.name.endswith(pat[1]))
 
 
 def _check_k(k: str) -> str:
@@ -77,7 +156,7 @@ def _check_k(k: str) -> str:
 
 
 def _edit_paths(k: str, base: str) -> tuple[Path, Path]:
-    d = DATA_DIR / "edits" / k
+    d = cur().edits / k
     return d / f"{base}.json", d / f"{base}.log.jsonl"
 
 
@@ -90,20 +169,22 @@ def _owner_checked(p: Path) -> bool:
 
 
 def _history_path(k: str, base: str) -> Path:
-    return DATA_DIR / "edits" / k / f"{base}.history.jsonl"
+    return cur().edits / k / f"{base}.history.jsonl"
 
 
 def _photo_path(k: str) -> Path:
-    return RULER_DIR / "images" / f"{k}.jpg"
+    return cur().photo(k) or cur().images / f"{k}.jpg"
 
 
 def _image(k: str):
-    if k not in _img_cache:
-        img = cv2.imread(str(_photo_path(k)), cv2.IMREAD_COLOR)
+    p = _photo_path(k)
+    key = str(p)
+    if key not in _img_cache:
+        img = cv2.imdecode(np.fromfile(str(p), np.uint8), cv2.IMREAD_COLOR) if p.is_file() else None   # any path
         if img is None:
             raise HTTPException(404, "PHOTO_MISSING")
-        _img_cache[k] = img
-    return _img_cache[k]
+        _img_cache[key] = img
+    return _img_cache[key]
 
 
 @app.get("/api/v1/health")
@@ -115,7 +196,7 @@ def health():
 def list_kitchens():
     out = []
     for k in kitchens():
-        maps = [s for s in BASES if SOURCES[s](k).is_file()]
+        maps = [s for s in BASES if (lambda m: m is not None and m.is_file())(cur().map_path(s, k))]
         edits = [s for s in BASES if _edit_paths(k, s)[0].is_file()]
         checked = [s for s in edits if _owner_checked(_edit_paths(k, s)[0])]
         out.append({"id": k, "maps": maps, "edits": edits, "checked": checked})
@@ -127,14 +208,17 @@ def photo(k: str):
     p = _photo_path(_check_k(k))
     if not p.is_file():
         raise HTTPException(404, "PHOTO_MISSING")
-    return FileResponse(p, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+    media = "image/png" if p.suffix.lower() == ".png" else "image/jpeg"
+    return FileResponse(p, media_type=media, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/v1/kitchens/{k}/maps/{source}")
 def get_map(k: str, source: str):
     _check_k(k)
-    if source in SOURCES:
-        p = SOURCES[source](k)
+    if source in BASES:
+        p = cur().map_path(source, k)
+        if p is None:
+            raise HTTPException(404, "MAP_MISSING")
     elif source.startswith("edit-") and source[5:] in BASES:
         p = _edit_paths(k, source[5:])[0]
     else:
@@ -280,3 +364,96 @@ def snap(body: SnapBody):
         log_error(f"snap {body.kitchen} {body.names}", e)
         raise HTTPException(422, f"SNAP_FAILED:{type(e).__name__}")
     return {"lines": res, "ms": round((time.perf_counter() - t0) * 1000), "engine": line_fit.__version__}
+
+
+# --- sets: one editor, any folder (D-84) ------------------------------------------------------------------------
+RECENT_MAX = 8
+
+
+def _recent_file() -> Path:
+    return DATA_DIR / "recent-sets.json"
+
+
+def _recent() -> list[str]:
+    try:
+        r = json.loads(_recent_file().read_text(encoding="utf-8"))
+        return [x for x in r if isinstance(x, str)][:RECENT_MAX]
+    except (OSError, ValueError):
+        return []
+
+
+def _set_info() -> dict:
+    s = cur()
+    known = [str(p) for p in (APP_DIR / "data" / "bench", APP_DIR / "data" / "own-kitchen") if p.is_dir()]
+    recent = [r for r in dict.fromkeys(_recent() + known) if Path(r).is_dir()]
+    return {"path": str(s.folder), "name": s.folder.name, "kitchens": len(kitchens()), "recent": recent}
+
+
+@app.get("/api/v1/set")
+def get_set():
+    return _set_info()
+
+
+class SetBody(BaseModel):
+    path: str = Field(min_length=1, max_length=1000)
+
+
+@app.post("/api/v1/set")
+def open_set(body: SetBody):
+    global _set
+    s = load_set(Path(body.path))
+    made = ensure_maps(s)
+    _set = s
+    _img_cache.clear()
+    r = [str(s.folder)] + [x for x in _recent() if x != str(s.folder)]
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        _recent_file().write_text(json.dumps(r[:RECENT_MAX], ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+    return {**_set_info(), "made_maps": made}
+
+
+def _counts(d: Path) -> tuple[int, int]:
+    """Photos and maps directly in a folder or its images/ and map folders (a quick look, capped)."""
+    photos = maps = 0
+    for sub in (d, d / "images", d / "bench_d42", d / "maps"):
+        try:
+            for i, p in enumerate(sub.iterdir()):
+                if i > 2000:
+                    break
+                ext = p.suffix.lower()
+                photos += ext in PHOTO_EXT
+                maps += ext == ".json" and sub.name in ("bench_d42", "maps")
+        except OSError:
+            continue
+    return photos, maps + (1 if (d / "set.json").is_file() else 0)
+
+
+@app.get("/api/v1/browse")
+def browse(path: str = ""):
+    """Folder list for the Browse dialog. Names only - nothing is read inside the files."""
+    if not path:
+        drives = [f"{c}:\\" for c in "CDEFGHIJKLMNOPQRSTUVWXYZ" if Path(f"{c}:\\").exists()]
+        return {"path": "", "parent": None, "dirs": [{"name": d, "path": d, "photos": 0, "maps": 0} for d in drives]}
+    d = Path(path).resolve()
+    if not d.is_dir():
+        raise HTTPException(404, "FOLDER_MISSING")
+    dirs = []
+    try:
+        for p in sorted(d.iterdir(), key=lambda x: x.name.lower()):
+            if not p.is_dir() or p.name.startswith((".", "$")) or p.name in ("node_modules", "__pycache__"):
+                continue
+            ph, mp = _counts(p)
+            dirs.append({"name": p.name, "path": str(p), "photos": ph, "maps": mp})
+    except OSError:
+        raise HTTPException(403, "FOLDER_LOCKED")
+    ph, mp = _counts(d)
+    parent = str(d.parent) if d.parent != d else ""
+    return {"path": str(d), "parent": parent, "dirs": dirs, "photos": ph, "maps": mp}
+
+
+_start = os.environ.get("RULER_SET") or next((r for r in _recent() if Path(r).is_dir()), None)
+if _start:                       # no RULER_SET: the folder used last (none yet: the bench in place, as before)
+    _set = load_set(Path(_start))
+    ensure_maps(_set)

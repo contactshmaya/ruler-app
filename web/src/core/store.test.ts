@@ -25,6 +25,9 @@ function fakeApi() {
     saveMap: async (_k, _b, m) => { saved.push(m); },
     log: async (_k, _b, ev) => { logged.push(...ev); },
     history: async () => [],
+    getSet: async () => ({ path: 'C:/a', name: 'a', kitchens: 1, recent: [] }),
+    openSet: async (path: string) => ({ path, name: 'b', kitchens: 1, recent: [path], made_maps: 2 }),
+    browse: async (path: string) => ({ path, parent: null, dirs: [] }),
     // I18: the corrector turns V1 upright, keeps V2 (photo disagrees)
     straighten: async () => ({
       ms: 1, engine: 'T7',
@@ -181,5 +184,33 @@ describe('editor store', () => {
     expect(asked).toEqual(['hand']);
     expect(s.getState().base).toBe('hand');
     expect(s.getState().map).toEqual({ lines: {}, fronts: [] });
+  });
+});
+
+describe('open another folder (D-84)', () => {
+  it('opens, closes the map and says how many empty maps were made', async () => {
+    const { api } = fakeApi();
+    const s = createEditorStore(api, () => 0);
+    await s.getState().loadKitchens();
+    expect(s.getState().setInfo?.name).toBe('a');
+    await s.getState().open('k1', 'agent');
+    expect(await s.getState().openSet('C:/b')).toBe(true);
+    expect(s.getState().map).toBeNull();
+    expect(s.getState().setInfo?.path).toBe('C:/b');
+    expect(s.getState().message).toEqual({ code: 'info.setOpened', params: { name: 'b', n: 1, made: 2 } });
+  });
+
+  it('refuses while edits are not saved', async () => {
+    const { api } = fakeApi();
+    api.saveMap = async () => { throw new Error('down'); };
+    const s = createEditorStore(api, () => 0);
+    await s.getState().loadKitchens();
+    await s.getState().open('k1', 'agent');
+    s.getState().setKind('drawer');
+    s.getState().selectFront('U1');
+    s.getState().setKind('drawer');
+    expect(await s.getState().openSet('C:/b')).toBe(false);
+    expect(s.getState().message?.code).toBe('error.setUnsaved');
+    expect(s.getState().setInfo?.path).toBe('C:/a');
   });
 });

@@ -14,6 +14,12 @@ export interface SnapResult { lines: Record<string, SnapLine>; ms: number; engin
 export interface StraightenLine { line: Line | null; action: string; apply: boolean; shift_px: number | null }
 export interface StraightenResult { lines: Record<string, StraightenLine>; ms: number; engine: string }
 
+/** D-84: the open folder (set) of photos and maps, and the folders opened before. */
+export interface SetInfo { path: string; name: string; kitchens: number; recent: string[]; made_maps?: number }
+export interface FolderEntry { name: string; path: string; photos: number; maps: number }
+/** One folder in the Browse dialog ('' = the list of drives). */
+export interface FolderList { path: string; parent: string | null; dirs: FolderEntry[]; photos?: number; maps?: number }
+
 export class ApiError extends Error {
   constructor(public code: string, public status: number) { super(code); }
 }
@@ -28,6 +34,9 @@ export interface Api {
   history(k: string, base: MapSource): Promise<unknown[]>;
   snap(k: string, map: MapSpec, names: string[], searchPx: number): Promise<SnapResult>;
   straighten(k: string, map: MapSpec): Promise<StraightenResult>;
+  getSet(): Promise<SetInfo>;
+  openSet(path: string): Promise<SetInfo>;
+  browse(path: string): Promise<FolderList>;
 }
 
 export function createApi(http: HttpFn, root = '/api/v1'): Api {
@@ -56,5 +65,8 @@ export function createApi(http: HttpFn, root = '/api/v1'): Api {
     history: async (k, base) => (await call<{ versions: unknown[] }>(`/kitchens/${encodeURIComponent(k)}/history/${base}`)).versions,
     snap: (k, map, names, searchPx) => call('/snap', json('POST', { kitchen: k, map, names, search_px: searchPx })),
     straighten: (k, map) => call('/straighten', json('POST', { kitchen: k, map })),
+    getSet: () => call('/set'),
+    openSet: (path) => call('/set', json('POST', { path })),
+    browse: (path) => call(`/browse?path=${encodeURIComponent(path)}`),
   };
 }
