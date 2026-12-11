@@ -141,8 +141,9 @@ export function addFrontCorners(map: MapSpec, taps: Pt[], tol: number): { map: M
       .filter((x) => x.d <= tol && !sides.includes(x.n))
       .sort((x, y) => x.d - y.d)[0];
     if (hit) {
-      sides.push(hit.n);
-      reused.push(hit.n);
+      const n = seamEdgeFor(map, hit.n, q);
+      sides.push(n);
+      reused.push(n);
     } else {
       const n = uniqueName([...taken, ...sides], 'E');
       lines[n] = [a, b];
@@ -155,6 +156,25 @@ export function addFrontCorners(map: MapSpec, taps: Pt[], tol: number): { map: M
   const qq = quad(next, front);
   if (!qq || polygonArea(qq) < MIN_FRONT_AREA || !isConvex(qq)) return null;
   return { map: { ...next, fronts: [...map.fronts, front] }, id, reused };
+}
+
+/**
+ * A new front that reuses a line of a seam (owner 12-11, own_075318 N6) takes the seam edge on its own side, never
+ * the edge of the front across the seam (that left two fronts on one edge line: no gap, nothing to split).
+ */
+function seamEdgeFor(map: MapSpec, name: string, q: Pt[]): string {
+  const s = (map.seams ?? []).find((x) => x.line === name || Object.values(x.edges).includes(name));
+  const c = map.lines[s?.line ?? ''];
+  if (!s || !c) return name;
+  const mid: Pt = [q.reduce((a, v) => a + v[0], 0) / q.length, q.reduce((a, v) => a + v[1], 0) / q.length];
+  const mine = Math.sign(signedDist(mid, c));
+  for (const e of Object.values(s.edges)) {
+    const l = map.lines[e];
+    if (!l) continue;
+    const off = (signedDist(l[0], c) + signedDist(l[1], c)) / 2;
+    if (Math.abs(off) >= 0.25 && Math.sign(off) === mine) return e;
+  }
+  return name;
 }
 
 /** 4 points → [top-left, top-right, bottom-right, bottom-left] (image y points down); null if not convex. */

@@ -49,3 +49,42 @@ describe('move one edge only (I29)', () => {
     expect(applyDrag(d, [0, 5]).lines.G![0][1]).toBe(205);
   });
 });
+
+describe('add a front next to a seam (owner 12-11, own_075318 N6)', () => {
+  it('the new front takes the seam edge on its own side', async () => {
+    const { addFrontCorners } = await import('./ops');
+    // seam S between an upper door (above, edge S~m at y 198.5) and a lower door (below, edge S~p at y 201.5)
+    const map: MapSpec = {
+      lines: { T: h(100), S: h(200), 'S~m': h(198.5), 'S~p': h(201.5), B: h(400), L: v(0), M: v(300), R: v(600) },
+      fronts: [
+        { id: 'UP', type: 'front', kind: 'door', sides: ['T', 'M', 'S~m', 'L'] },
+        { id: 'LO', type: 'front', kind: 'door', sides: ['S~p', 'R', 'B', 'L'] },
+      ],
+      seams: [{ line: 'S', edges: { '1': 'S~p', '-1': 'S~m' }, gap_px: 3 }],
+    };
+    // tap a new upper door right of UP, its bottom corners on the lower door's edge S~p
+    const r = addFrontCorners(map, [[300, 100], [600, 100], [600, 201.5], [300, 201.5]], 4)!;
+    const f = r.map.fronts.find((x) => x.id === r.id)!;
+    expect(f.sides[2]).toBe('S~m');
+  });
+});
+
+describe('repair: a seam edge used from both sides (own_075318 N6)', () => {
+  it('Split moves the front across the seam to its own edge', async () => {
+    const { canSplitSeam, splitSeam } = await import('./seams');
+    const map: MapSpec = {
+      lines: { T: h(100), S: h(200), 'S~m': h(198.5), 'S~p': h(201.5), B: h(400), L: v(0), M: v(300), R: v(600) },
+      fronts: [
+        { id: 'UP', type: 'front', kind: 'door', sides: ['T', 'M', 'S~m', 'L'] },
+        { id: 'LO', type: 'front', kind: 'door', sides: ['S~p', 'R', 'B', 'L'] },
+        { id: 'N6', type: 'front', kind: 'door', sides: ['T', 'R', 'S~p', 'M'] },     // wrong edge: LO's
+      ],
+      seams: [{ line: 'S', edges: { '1': 'S~p', '-1': 'S~m' }, gap_px: 3 }],
+    };
+    expect(canSplitSeam(map, 'S~p')).toBe(true);
+    expect(canSplitSeam(map, 'S~m')).toBe(false);
+    const r = splitSeam(map, 'S~p')!;
+    expect(r.map.fronts.find((f) => f.id === 'N6')!.sides[2]).toBe('S~m');
+    expect(r.map.fronts.find((f) => f.id === 'LO')!.sides[0]).toBe('S~p');
+  });
+});

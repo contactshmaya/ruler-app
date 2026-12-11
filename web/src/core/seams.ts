@@ -77,8 +77,30 @@ export function twinOf(map: MapSpec, name: string): string | null {
   return null;
 }
 
+/**
+ * A seam edge that fronts on BOTH sides use (owner 12-11, own_075318: N6 was added on the edge of the doors below it).
+ * Returns the partner edge and the fronts that belong on it, or null.
+ */
+function crossed(map: MapSpec, name: string): { partner: string; movers: string[] } | null {
+  const s = seamOf(map, name);
+  const c = s && map.lines[s.line];
+  const l = map.lines[name];
+  if (!s || !c || !l || s.line === name) return null;
+  const partner = Object.values(s.edges).find((e) => e !== name);
+  if (!partner || !map.lines[partner]) return null;
+  const off = (dot(sub(l[0], c[0]), normal(c)) + dot(sub(l[1], c[0]), normal(c))) / 2;
+  const mine = off > 0 ? 1 : off < 0 ? -1 : s.edges['1'] === name ? 1 : -1;
+  const qs = quads(map);
+  const movers = map.fronts.filter((f) => {
+    const q = f.sides.includes(name) ? qs.get(f.id) : undefined;
+    return q ? side(c, centroid(q)) === -mine : false;
+  }).map((f) => f.id);
+  return movers.length ? { partner, movers } : null;
+}
+
 /** A line can become a seam when fronts use it from both sides, or it has a twin; and it is not part of a seam yet. */
 export function canSplitSeam(map: MapSpec, name: string): boolean {
+  if (crossed(map, name)) return true;
   if (!map.lines[name] || seamPartners(map, name).length) return false;
   return shared(map, name) || twinOf(map, name) !== null;
 }
@@ -138,6 +160,13 @@ function freeName(map: MapSpec, base: string): string {
  */
 export function splitSeam(map: MapSpec, name: string, gap = SEAM_GAP_PX): { map: MapSpec; edges: [string, string] } | null {
   if (!canSplitSeam(map, name)) return null;
+  const x = crossed(map, name);
+  if (x) {
+    // repair: the fronts across the seam go to the partner edge (theirs), so the two sides are apart again
+    const fronts = map.fronts.map((f) => x.movers.includes(f.id)
+      ? { ...f, sides: f.sides.map((n) => (n === name ? x.partner : n)) as typeof f.sides } : f);
+    return { map: refreshSeamGaps({ ...map, fronts }), edges: [name, x.partner] };
+  }
   if (!shared(map, name)) return twinSeam(map, name, twinOf(map, name)!, gap);
   const l = map.lines[name]!;
   const u = usersBySide(map, name);
