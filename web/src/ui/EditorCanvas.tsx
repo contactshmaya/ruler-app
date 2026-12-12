@@ -232,6 +232,8 @@ export default function EditorCanvas({ store, photoUrl, fitSignal }: { store: Ed
       // a tap: join mode joins, otherwise select the front (or the line if outside every front)
       if (st.tool === 'join' && g.front) st.joinWith(g.front);
       else if (st.tool === 'behind' && g.front) st.behindOf(g.front);
+      else if (st.tool === 'copy') st.copyTo(toImage(view, g.start), hitTolerance(view, 12));   // each tap places one more copy
+      else if (st.tool === 'like' && g.front) st.sizeLike(g.front);
       else if (g.front) st.selectFront(g.front);
       else if (g.line) st.selectLine(g.line.name);
       else if (st.inspect === null) st.selectFront(null);   // inspect: a tap beside the front keeps it selected
@@ -265,7 +267,7 @@ export default function EditorCanvas({ store, photoUrl, fitSignal }: { store: Ed
       <canvas
         ref={canvas}
         className="editor-canvas"
-        style={{ width: size.w, height: size.h, cursor: s.tool === 'add' ? 'crosshair' : 'default' }}
+        style={{ width: size.w, height: size.h, cursor: s.tool === 'add' || s.tool === 'copy' ? 'crosshair' : 'default' }}
         onPointerDown={onDown}
         onPointerMove={onMove}
         onPointerUp={onUp}

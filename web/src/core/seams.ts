@@ -250,3 +250,42 @@ export function keepsSide(map: MapSpec, edgeName: string, snapped: Line, minPx =
   const mid: Pt = [(snapped[0][0] + snapped[1][0]) / 2, (snapped[0][1] + snapped[1][1]) / 2];
   return dot(sub(mid, c[0]), normal(c)) * sign >= minPx;
 }
+
+/**
+ * Precise mapping (owner 12-12): a new front drawn against an existing line gets its own edge line `edge`, and the two
+ * become a seam. The existing line never moves: if the new edge lies on it (or across it), only the new edge is put
+ * `gap` px away on its own front's side. The centre line sits half way between them.
+ */
+export function pairWithEdge(map: MapSpec, old: string, edge: string, frontId: string, gap = SEAM_GAP_PX): MapSpec {
+  const lo = map.lines[old];
+  let le = map.lines[edge];
+  const f = map.fronts.find((x) => x.id === frontId);
+  const q = f && quads(map).get(frontId);
+  if (!lo || !le || !q) return map;
+  const n = normal(lo);
+  const mine = side(lo, centroid(q)) || 1;
+  if (dot(dir(lo), dir(le)) < 0) le = [le[1], le[0]];
+  const off = (p: Pt) => dot(sub(p, lo[0]), n) * mine;            // > 0 = on the new front's side
+  if (Math.min(off(le[0]), off(le[1])) < 1) {
+    le = le.map((p) => {
+      const r = add(p, mul(n, mine * (gap - off(p))));
+      return [round1(r[0]), round1(r[1])] as Pt;
+    }) as Line;
+  }
+  const c: Line = [0, 1].map((i) => [round1((lo[i]![0] + le![i]![0]) / 2), round1((lo[i]![1] + le![i]![1]) / 2)] as Pt) as Line;
+  const cName = freeName({ ...map, lines: { ...map.lines, [edge]: le } }, `${old}~c`);
+  const edges = mine > 0 ? { '1': edge, '-1': old } : { '1': old, '-1': edge };
+  // the centre line's normal follows the old line (same direction), so its sides match
+  const next: MapSpec = { ...map, lines: { ...map.lines, [edge]: le, [cName]: c }, seams: [...(map.seams ?? []), { line: cName, edges, gap_px: gap }] };
+  return refreshSeamGaps(next);
+}
+
+/** True if every front using line `name` lies on the other side of it from point `p` (a new front across the line). */
+export function acrossFrom(map: MapSpec, name: string, p: Pt): boolean {
+  const l = map.lines[name];
+  if (!l) return false;
+  const u = usersBySide(map, name);
+  const me = side(l, p);
+  if (!me) return false;
+  return me > 0 ? u.minus.length > 0 && !u.plus.length : u.plus.length > 0 && !u.minus.length;
+}

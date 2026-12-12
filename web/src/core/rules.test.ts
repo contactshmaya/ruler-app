@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { MapSpec } from './schema';
 import { frontKind } from './ops';
-import { partsToCheck, setFront } from './quote';
+import { inQuote, partsToCheck, setFront } from './quote';
 import { addAppliances, appliancesOver, closeTowerGaps, floorHints, missingAppliances, pairOf, reachFloor, plinthMissing, sizePairs, towerGaps, underSink } from './rules';
 import { quad } from './geom';
 import { setFrontKind } from './ops';
@@ -92,13 +92,14 @@ describe('kitchen rules (owner 2026-12-05, I11 / I13 / I14)', () => {
     expect(sizePairs(drawers)).toEqual([]);                                         // no side-by-side half drawers
   });
 
-  it('I11: no plinth is listed until mapped or "no plinth"; a plinth waits for replace / keep', () => {
+  it('I11: no plinth is listed until mapped or "no plinth"; a mapped plinth is replaced by default (owner 12-12)', () => {
     expect(plinthMissing(MAP)).toBe(true);
     expect(partsToCheck(MAP, null)[0]).toEqual({ id: '', reasons: ['noPlinth'], outside: 0 });
     expect(partsToCheck({ ...MAP, no_plinth: true }, null)).toEqual([]);
     const withP: MapSpec = { ...MAP, fronts: [...MAP.fronts, { id: 'P', type: 'plinth', kind: 'plinth', sides: ['y850', 'b', 'y850', 'a'] }] };
-    expect(partsToCheck(withP, null)).toEqual([{ id: 'P', reasons: ['plinth'], outside: 0 }]);
-    expect(partsToCheck(setFront(withP, 'P', { quote: false }), null)).toEqual([]);
+    expect(partsToCheck(withP, null)).toEqual([]);
+    expect(inQuote(withP.fronts.find((f) => f.id === 'P')!)).toBe(true);
+    expect(inQuote(setFront(withP, 'P', { quote: false }).fronts.find((f) => f.id === 'P')!)).toBe(false);
   });
 
   it('I12: a tile plinth (in line with the floor tiles) clears "no plinth mapped"', () => {

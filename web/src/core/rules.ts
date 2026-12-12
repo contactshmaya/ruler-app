@@ -312,3 +312,40 @@ export function reachFloor(map: MapSpec, id: string, like: string): MapSpec | nu
   if (!f || !g) return null;
   return { ...map, fronts: map.fronts.map((x) => (x.id === id ? { ...x, sides: [x.sides[0], x.sides[1], g.sides[2], x.sides[3]] } : x)) };
 }
+
+// ---------------------------------------------------------------- plinth behind (owner 12-12)
+// "A plinth is always recessed, or at most flush with the fronts, so it is always behind the fronts and appliances."
+export const PLINTH_COVER_MIN = 0.02;       // share of the plinth's box another part must cover to count as in front
+
+/**
+ * Every plinth stands behind each front / appliance overlapping it (never the other way round). Only adds marks;
+ * returns the same map object when nothing changes.
+ */
+export function plinthsBehind(map: MapSpec): { map: MapSpec; added: string[] } {
+  const bs = boxes(map);
+  const add = new Map<string, string[]>();        // plinth id -> fronts to add to its `behind`
+  const drop = new Map<string, string[]>();       // front id -> plinths to remove from its `behind`
+  const added: string[] = [];
+  for (const p of map.fronts) {
+    if (!isPlinth(p)) continue;
+    const P = bs.get(p.id);
+    if (!P) continue;
+    for (const f of map.fronts) {
+      if (f.id === p.id || isPlinth(f)) continue;
+      const F = bs.get(f.id);
+      if (!F || overlapArea(P, F) <= PLINTH_COVER_MIN * boxArea(P)) continue;
+      if (!(p.behind ?? []).includes(f.id)) { add.set(p.id, [...(add.get(p.id) ?? []), f.id]); added.push(`${p.id}<${f.id}`); }
+      if ((f.behind ?? []).includes(p.id)) drop.set(f.id, [...(drop.get(f.id) ?? []), p.id]);
+    }
+  }
+  if (!add.size && !drop.size) return { map, added };
+  const fronts = map.fronts.map((f) => {
+    const a = add.get(f.id), d = drop.get(f.id);
+    if (!a && !d) return f;
+    const behind = [...(f.behind ?? []).filter((x) => !d?.includes(x)), ...(a ?? [])];
+    const out: Front = { ...f, behind };
+    if (!behind.length) delete out.behind;
+    return out;
+  });
+  return { map: { ...map, fronts }, added };
+}

@@ -5,14 +5,14 @@ import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from 'zustand';
 import {
-  FolderOpen, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CircleCheck, CircleHelp, Columns2, Combine, Droplet, Equal, Eye, EyeOff, Flag,
+  FolderOpen, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CircleCheck, CircleHelp, Columns2, Combine, Copy, Crosshair, Droplet, Equal, Eye, EyeOff, Flag,
   Languages, Layers, Magnet, Maximize, MessageSquare, MousePointer2, RectangleHorizontal, Redo2, RotateCcw, Rows2, Rows3,
-  Ruler, SlidersHorizontal, Split, SquarePlus, Trash2, Undo2, X, ZoomIn,
+  Ruler, Scaling, SlidersHorizontal, Split, SquarePlus, Trash2, Undo2, X, ZoomIn,
 } from 'lucide-react';
 import { createApi, MAP_SOURCES, type MapSource } from '../core/api';
 import { createEditorStore, type Tool } from '../core/store';
 import { frontKind, SETTABLE_KINDS } from '../core/ops';
-import { inQuote, partsToCheck } from '../core/quote';
+import { inQuote, partsToCheck, sizeSettled } from '../core/quote';
 import { appliancesOver, floorHints, isPlinth, missingAppliances, pairOf, sizePairs, towerGaps } from '../core/rules';
 import { canSplitSeam, nudgeAxis, seamGap, seamOf, splittableSeams } from '../core/seams';
 import { INSPECT_MARGINS } from '../core/view';
@@ -111,9 +111,12 @@ export default function App() {
   const tool = (x: Tool) => s.setTool(s.tool === x ? 'select' : x);
   const toCheck = useMemo(() => (s.map ? partsToCheck(s.map, s.photo) : []), [s.map, s.photo]);
   const frontCheck = front ? toCheck.find((x) => x.id === front.id) : undefined;
+  // a part whose size the photo can't fully show (listed to check, or already settled by the carpenter)
+  const estimated = !!s.map && !!front && inQuote(front) && (!!frontCheck?.reasons.some((r) => r === 'outside' || r === 'behind' || r === 'appliance')
+    || (sizeSettled(front) && partsToCheck({ ...s.map, fronts: s.map.fronts.map((f) => (f.id === front.id ? { ...f, checked: false, size_like: undefined } : f)) }, s.photo).some((x) => x.id === front.id)));
   const gaps = useMemo(() => (s.map ? towerGaps(s.map).length : 0), [s.map]);
   const appliances = useMemo(() => (s.map ? missingAppliances(s.map, s.agentMap).length : 0), [s.map, s.agentMap]);
-  const undecided = !!front && front.quote === undefined && (isPlinth(front) || frontKind(front) === 'opening');
+  const undecided = !!front && front.quote === undefined && frontKind(front) === 'opening';
   const pair = useMemo(() => (s.map && front ? pairOf(sizePairs(s.map, true), front.id) : null), [s.map, front]);
   const hasPlinth = !!s.map?.fronts.some(isPlinth);
   const floorHint = useMemo(() => (s.map && front ? floorHints(s.map, s.photo).find((x) => x.id === front.id) ?? null : null), [s.map, s.photo, front]);
@@ -197,6 +200,8 @@ export default function App() {
           <RailBtn on={s.tool === 'add'} disabled={!s.map} onClick={() => tool('add')} label={t('tool.add')}><SquarePlus size={20} /></RailBtn>
           <RailBtn on={s.tool === 'join'} disabled={!front} onClick={() => tool('join')} label={t('tool.join')}><Combine size={20} /></RailBtn>
           <RailBtn on={s.tool === 'behind'} disabled={!front} onClick={() => tool('behind')} label={t('tool.behind')}><Layers size={20} /></RailBtn>
+          <RailBtn on={s.tool === 'copy'} disabled={!front} onClick={() => tool('copy')} label={t('tool.copy')}><Copy size={20} /></RailBtn>
+          <RailBtn on={s.tool === 'like'} disabled={!front} onClick={() => tool('like')} label={t('tool.like')}><Scaling size={20} /></RailBtn>
           <RailBtn disabled={!front} onClick={s.remove} label={t('front.delete')}><Trash2 size={20} /></RailBtn>
           <div className="mt-auto" />
           <RailBtn on={advanced} onClick={() => setAdvanced((x) => !x)} label={t('adv.button')}><SlidersHorizontal size={20} /></RailBtn>
@@ -231,6 +236,7 @@ export default function App() {
             </span>
             <Btn small on={s.snapOn} onClick={() => s.set({ snapOn: !s.snapOn })} label={t('opt.snap')}><Magnet size={16} /></Btn>
             <Btn small on={s.rowMode} onClick={() => s.set({ rowMode: !s.rowMode })} label={t('opt.rowMode')}><Rows3 size={16} /></Btn>
+            <Btn small on={s.precise} disabled={!s.map} onClick={() => s.setPrecise(!s.precise)} label={t('opt.precise')}><Crosshair size={16} /></Btn>
             <Btn small on={s.preview} onClick={() => s.set({ preview: !s.preview })} label={t('opt.preview')}>
               {s.preview ? <Eye size={16} /> : <EyeOff size={16} />}
             </Btn>
@@ -329,21 +335,39 @@ export default function App() {
               <div className={`text-xs ${undecided ? 'text-amber-300' : inQuote(front) ? 'text-emerald-300' : 'text-slate-400'}`}>
                 {undecided ? t(isPlinth(front) ? 'check.plinth' : 'check.opening') : inQuote(front) ? t('front.isInQuote') : t('front.isOutOfQuote')}
               </div>
-              <div className="flex flex-wrap gap-1.5">
+              {(estimated || front.checked || front.size_like) && (
+                <div className="flex flex-col gap-1 rounded bg-amber-900/40 p-1.5 text-xs">
+                  {frontCheck && <span>{frontCheck.reasons.map((r) => t(`check.${r}`, { n: frontCheck.outside })).join(' · ')}</span>}
+                  {estimated && !sizeSettled(front) && <span className="text-slate-200">{t('front.estimated')}</span>}
+                  {s.map && appliancesOver(s.map, front.id).map((a) => (
+                    <Btn key={a} onClick={() => s.behindOf(a)} label={t('appliance.behind', { id: a })}><Layers size={18} /></Btn>
+                  ))}
+                  {front.size_like ? (
+                    <Btn on onClick={() => s.sizeLike(null)} label={`${t('front.sizeLike', { id: front.size_like })} ✕`}><Scaling size={18} /></Btn>
+                  ) : (
+                    <>
+                      <Btn on={!!front.checked} onClick={() => s.setChecked(!front.checked)} label={t(front.checked ? 'front.checked' : 'front.sizeOpen')}>
+                        {front.checked ? <CircleCheck size={18} /> : <X size={18} />}
+                      </Btn>
+                      {!front.checked && <Btn on={s.tool === 'like'} onClick={() => tool('like')} label={t('tool.like')}><Scaling size={18} /></Btn>}
+                    </>
+                  )}
+                </div>
+              )}
+              {/* compact: the inspector must fit the tablet screen without scrolling (D-80; owner 12-12) */}
+              <div className="grid grid-cols-4 gap-1">
                 {SETTABLE_KINDS.map((k) => (
                   <Btn small key={k} on={frontKind(front) === k} onClick={() => s.setKind(k)} label={t(`kind.${k}`)} />
                 ))}
               </div>
               <div className="flex flex-wrap gap-1.5">
-                <Btn onClick={() => s.split('v')} label={t('front.splitV')}><Columns2 size={18} /></Btn>
-                <Btn onClick={() => s.split('h')} label={t('front.splitH')}><Rows2 size={18} /></Btn>
+                <Btn small onClick={() => s.split('v')} label={t('front.splitV')}><Columns2 size={16} /></Btn>
+                <Btn small onClick={() => s.split('h')} label={t('front.splitH')}><Rows2 size={16} /></Btn>
+                <Btn small onClick={s.square} label={t('front.square')}><RectangleHorizontal size={16} /></Btn>
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {isPlinth(front) ? (
-                  <>
-                    <Btn on={front.quote === true} onClick={() => s.setQuote(true)} label={t('plinth.replace')} />
-                    <Btn on={front.quote === false} onClick={() => s.setQuote(false)} label={t('plinth.keep')} />
-                  </>
+                  <Btn on={inQuote(front)} onClick={() => s.setQuote(!inQuote(front))} label={t(inQuote(front) ? 'plinth.replace' : 'plinth.keep')} />
                 ) : frontKind(front) === 'opening' ? (
                   <>
                     <Btn onClick={() => s.setKind('door')} label={t('opening.paint')} />
@@ -352,9 +376,9 @@ export default function App() {
                 ) : (
                   <Btn on={inQuote(front)} onClick={() => s.setQuote(!inQuote(front))} label={t('front.inQuote')} />
                 )}
-                <Btn onClick={s.square} label={t('front.square')}><RectangleHorizontal size={18} /></Btn>
-                {!isPlinth(front) && <Btn on={!!front.sink} onClick={s.underSink} label={t('front.underSink')}><Droplet size={18} /></Btn>}
+                {!isPlinth(front) && <Btn small on={!!front.sink} onClick={s.underSink} label={t('front.underSink')}><Droplet size={16} /></Btn>}
               </div>
+              {isPlinth(front) && <p className="text-xs text-slate-400">{t('plinth.hint')}</p>}
               {floorHint && (
                 <Btn onClick={() => s.reachFloorLike(floorHint.like)} label={t('front.reachFloor', { id: floorHint.like })}><Rows2 size={18} /></Btn>
               )}
@@ -368,15 +392,6 @@ export default function App() {
                   {front.behind.map((id) => (
                     <Btn key={id} onClick={() => s.behindOf(id)} label={`${id} ✕`} />
                   ))}
-                </div>
-              )}
-              {(frontCheck?.reasons.some((r) => r === 'outside' || r === 'behind' || r === 'appliance') || front.checked) && (
-                <div className="flex flex-col gap-1 rounded bg-amber-900/40 p-1.5 text-xs">
-                  {frontCheck && <span>{frontCheck.reasons.map((r) => t(`check.${r}`, { n: frontCheck.outside })).join(' · ')}</span>}
-                  {s.map && appliancesOver(s.map, front.id).map((a) => (
-                    <Btn key={a} onClick={() => s.behindOf(a)} label={t('appliance.behind', { id: a })}><Layers size={18} /></Btn>
-                  ))}
-                  <Btn on={!!front.checked} onClick={() => s.setChecked(!front.checked)} label={t('front.checked')}><CircleCheck size={18} /></Btn>
                 </div>
               )}
             </section>

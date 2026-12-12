@@ -29,7 +29,8 @@
           "behind": { "type": "array", "items": { "type": "string" }, "description": "ids of fronts standing in front of this one: the covered part is estimated and never painted (I8)" },
           "checked": { "type": "boolean", "description": "the carpenter confirmed a part not fully seen in the photo (outside it or behind another front) (I9)" },
           "sink": { "type": "boolean", "description": "the part right under the sink (rule I13: fixed cover panel / doors by default)" },
-          "own_size": { "type": "boolean", "description": "quoted at its own size, not the same size as its column partner (rule I14)" }
+          "own_size": { "type": "boolean", "description": "quoted at its own size, not the same size as its column partner (rule I14)" },
+          "size_like": { "type": "string", "description": "id of another front: this one is quoted at that front's size (owner 2026-12-12, e.g. a part partly hidden)" }
         }
       }
     },

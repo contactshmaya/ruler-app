@@ -6,14 +6,14 @@ import { applyDrag, applySnap, startDrag, type DragStart } from './drag';
 import { keepsSide, refreshSeamGaps, splitAllSeams, splitSeam } from './seams';
 import { EditClock, type EditEvent, type EditOp } from './editlog';
 import { lineExtent, moveSize } from './geom';
-import { addFront, addFrontCorners, deleteFront, joinFronts, setFrontKind, splitFront, type FrontKind } from './ops';
+import { addFront, addFrontCorners, copyFront, deleteFront, joinFronts, setFrontKind, splitFront, type FrontKind } from './ops';
 import { joinCollinear } from './rows';
-import { addAppliances, closeTowerGaps, missingAppliances, pairOf, reachFloor, sizePairs, underSink } from './rules';
-import { cornersOutside, partsToCheck, setFront, squareFront, toggleBehind, type CheckItem, type PhotoSize } from './quote';
+import { addAppliances, closeTowerGaps, isPlinth, missingAppliances, pairOf, plinthsBehind, reachFloor, sizePairs, underSink } from './rules';
+import { cornersOutside, partsToCheck, setFront, setSizeLike, squareFront, toggleBehind, type CheckItem, type PhotoSize } from './quote';
 import { quad } from './geom';
 import { parseMap, type Line, type MapSpec, type Pt } from './schema';
 
-export type Tool = 'select' | 'add' | 'join' | 'behind';
+export type Tool = 'select' | 'add' | 'join' | 'behind' | 'copy' | 'like';
 export const SNAP_PX_DEFAULT = 10;
 export const UNDO_LIMIT = 500;   // undo steps kept (also loaded back from the server after a reload)
 
@@ -47,6 +47,12 @@ export interface EditorState {
   agentMap: MapSpec | null;          // the kitchen's agent map (appliances to offer on hand / best maps, I26)
   edgeOnly: boolean;                 // D-78: a seam edge moves alone (sets the gap); off = both edges move together
   inspect: number | null;            // D-80: zoomed onto the selected front with this margin (share of its size)
+  /**
+   * Precise mapping (owner 12-12): a new front drawn against an existing one gets its own edge (two edges per seam) and
+   * one edge moves alone. Default on for hand maps (mapping from scratch); off for AI maps (the carpenter's work, where
+   * edges moving together give the cleanest painted result).
+   */
+  precise: boolean;
 }
 
 export interface EditorActions {
@@ -57,6 +63,12 @@ export interface EditorActions {
   resetToOriginal(): Promise<void>;
   setTool(t: Tool): void;
   set(p: Partial<Pick<EditorState, 'rowMode' | 'snapOn' | 'snapPx' | 'preview' | 'previewColor' | 'edgeOnly' | 'inspect'>>): void;
+  /** Precise mapping on / off (also sets "one edge only" to match). */
+  setPrecise(on: boolean): void;
+  /** Copy the selected front so its centre lands on `at` (owner 12-12). */
+  copyTo(at: Pt, tol: number): boolean;
+  /** Quote the selected front at the size of front `like` (null = its own size again). */
+  sizeLike(like: string | null): void;
   selectFront(id: string | null): void;
   selectLine(name: string | null): void;
   previewDrag(d: DragStart, delta: Pt): void;
@@ -157,6 +169,9 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
         delete next.owner_checked;
         patch = { message: { code: 'info.uncheckedByEdit' }, ...patch };
       }
+      // owner 12-12: a plinth is always behind the fronts and appliances over it
+      const pb = plinthsBehind(next);
+      if (pb.added.length) { next = pb.map; extra = { ...extra, detail: { ...(extra.detail ?? {}), plinth_behind: pb.added } }; }
       set({ map: next, past: [...past, map].slice(-UNDO_LIMIT), future: [], edits: edits + 1, ...patch });
       queueSave(next, event(op, extra));
     }
@@ -193,6 +208,7 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
       agentMap: null,
       edgeOnly: false,
       inspect: null,
+      precise: false,
 
       async loadKitchens() {
         try {
@@ -265,6 +281,7 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
             agentMap,
             kitchen: k, base, fromEdit: edited, map, past, future: [], edits: 0, selectedFront: null,
             selectedLine: null, lastMove: null, busy: false, tool: 'select', finished: false, inspect: null,
+            precise: base === 'hand', edgeOnly: base === 'hand',
             message: joined ? { code: 'info.joined', params: { n: joined } } : null,
           });
           const ev = event('open', { detail: { from_edit: edited, joined_lines: joined, fronts: map.fronts.length } });
@@ -289,6 +306,26 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
 
       setTool: (tool) => set({ tool, message: null }),
       set: (p) => set(p),
+      setPrecise: (on) => set({ precise: on, edgeOnly: on }),
+
+      copyTo(at, tol) {
+        const { map, selectedFront, precise } = get();
+        if (!map || !selectedFront) return false;
+        const r = copyFront(map, selectedFront, at, tol, precise);
+        if (!r) { set({ message: { code: 'error.addShape' } }); return false; }
+        commit(r.map, 'add', { target: [r.id], detail: { how: 'copy', from: selectedFront, precise } },
+          { selectedFront: r.id, tool: 'copy', message: null });
+        return true;
+      },
+
+      sizeLike(like) {
+        const { map, selectedFront } = get();
+        if (!map || !selectedFront) return;
+        const next = setSizeLike(map, selectedFront, like);
+        if (!next) { set({ message: { code: 'error.sizeLike' }, tool: 'select' }); return; }
+        commit(next, 'size', { target: like ? [selectedFront, like] : [selectedFront], detail: { size_like: like } },
+          { tool: 'select', message: null });
+      },
       selectFront: (id) => set({ selectedFront: id, selectedLine: null, ...(id ? {} : { inspect: null }) }),
       selectLine: (name) => set({ selectedLine: name }),
 
@@ -362,7 +399,7 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
       addCorners(taps, tol) {
         const { map } = get();
         if (!map) return false;
-        const r = addFrontCorners(map, taps, tol);
+        const r = addFrontCorners(map, taps, tol, get().precise);
         if (!r) {
           set({ message: { code: 'error.addShape' } });
           return false;
@@ -373,7 +410,7 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
         const q = quad(r.map, f);
         const outside = q && photo ? cornersOutside(q, photo) : 0;
         if (outside) r.map = squareFront(r.map, r.id, photo) ?? r.map;
-        commit(r.map, 'add', { target: [r.id], detail: { how: 'corners', reused_lines: r.reused, squared: outside > 0 } },
+        commit(r.map, 'add', { target: [r.id], detail: { how: 'corners', reused_lines: r.reused, squared: outside > 0, precise: get().precise } },
           { selectedFront: r.id, tool: 'select', message: null });
         return true;
       },
@@ -383,7 +420,12 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
       setQuote(on) {
         const { map, selectedFront } = get();
         if (!map || !selectedFront) return;
-        commit(setFront(map, selectedFront, { quote: on }), 'quote', { target: [selectedFront], detail: { quote: on } });
+        // owner 12-12: replacing or keeping the plinth applies to every plinth part (the mark is still stored per part)
+        const sel = map.fronts.find((f) => f.id === selectedFront);
+        const ids = sel && isPlinth(sel) ? map.fronts.filter(isPlinth).map((f) => f.id) : [selectedFront];
+        let next = map;
+        for (const id of ids) next = setFront(next, id, { quote: on });
+        commit(next, 'quote', { target: ids, detail: { quote: on } });
       },
 
       setChecked(on) {

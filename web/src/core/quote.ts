@@ -11,10 +11,16 @@ import { appliancesOver, isPlinth, plinthMissing } from './rules';
 
 export interface PhotoSize { w: number; h: number }
 
-/** In the quote: the carpenter's mark, else every door, drawer and panel. */
-export const inQuote = (f: Front): boolean => f.quote ?? isPainted(f);
+/**
+ * In the quote: the carpenter's mark, else every door, drawer and panel – and the plinth (owner 12-12: replacing it is
+ * the default; a tile plinth is never mapped, I12).
+ */
+export const inQuote = (f: Front): boolean => f.quote ?? (isPainted(f) || isPlinth(f));
 
-export function setFront(map: MapSpec, id: string, patch: Partial<Pick<Front, 'quote' | 'checked' | 'behind' | 'own_size'>>): MapSpec {
+/** Owner 12-12: a size the carpenter has settled – confirmed, or quoted the same as another front. */
+export const sizeSettled = (f: Front): boolean => !!f.checked || !!f.size_like;
+
+export function setFront(map: MapSpec, id: string, patch: Partial<Pick<Front, 'quote' | 'checked' | 'behind' | 'own_size' | 'size_like'>>): MapSpec {
   return {
     ...map,
     fronts: map.fronts.map((f) => {
@@ -83,22 +89,22 @@ export function toggleBehind(map: MapSpec, id: string, front: string): MapSpec |
   return setFront(map, id, { behind: [...cur, front], checked: false });
 }
 
-export type CheckReason = 'outside' | 'behind' | 'plinth' | 'noPlinth' | 'opening' | 'appliance';
+export type CheckReason = 'outside' | 'behind' | 'noPlinth' | 'opening' | 'appliance';
 /** id '' = the whole kitchen (no plinth mapped). */
 export interface CheckItem { id: string; reasons: CheckReason[]; outside: number }
 
 /**
- * Parts in the quote that the photo doesn't fully show, and the carpenter hasn't confirmed yet; a plinth not yet
- * marked replace / keep; a kitchen with no plinth mapped (rule I11); an opening not yet decided (I23).
+ * Parts in the quote that the photo doesn't fully show, and whose size the carpenter hasn't settled yet (confirmed or
+ * "same size as"); a kitchen with no plinth mapped (rule I11); an opening not yet decided (I23). The plinth is
+ * replaced by default (owner 12-12), so it is listed only when its size is estimated.
  */
 export function partsToCheck(map: MapSpec, photo: PhotoSize | null): CheckItem[] {
   const qs = quads(map);
   const out: CheckItem[] = [];
   if (plinthMissing(map)) out.push({ id: '', reasons: ['noPlinth'], outside: 0 });
   for (const f of map.fronts) {
-    if (isPlinth(f) && f.quote === undefined) { out.push({ id: f.id, reasons: ['plinth'], outside: 0 }); continue; }
     if (frontKind(f) === 'opening' && f.quote === undefined) { out.push({ id: f.id, reasons: ['opening'], outside: 0 }); continue; }
-    if (!inQuote(f) || f.checked) continue;
+    if (!inQuote(f) || sizeSettled(f)) continue;
     const q = qs.get(f.id);
     const n = q && photo ? cornersOutside(q, photo) : 0;
     const reasons: CheckReason[] = [];
@@ -108,4 +114,18 @@ export function partsToCheck(map: MapSpec, photo: PhotoSize | null): CheckItem[]
     if (reasons.length) out.push({ id: f.id, reasons, outside: n });
   }
   return out;
+}
+
+/**
+ * Quote front `id` at the size of front `like` (owner 12-12: "N20 is the same size as N19", hidden parts of a tower).
+ * `like` null clears it. Refused for itself, an unknown front, or a loop (like → … → id).
+ */
+export function setSizeLike(map: MapSpec, id: string, like: string | null): MapSpec | null {
+  if (like === null) return setFront(map, id, { size_like: undefined });
+  const byId = new Map(map.fronts.map((f) => [f.id, f] as const));
+  if (like === id || !byId.has(id) || !byId.has(like)) return null;
+  for (let cur: string | undefined = like, n = 0; cur && n <= map.fronts.length; cur = byId.get(cur)?.size_like, n++) {
+    if (cur === id) return null;
+  }
+  return setFront(map, id, { size_like: like });
 }

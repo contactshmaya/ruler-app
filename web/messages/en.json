@@ -29,7 +29,9 @@
     "add": "Tap the 4 corners of the new front, in any order (good for slanted parts like side panels). Or drag a box for a straight one.",
     "join": "Tap the neighbouring front to join it with the selected one.",
     "line": "Round handle at a line end: moves only that end (the other end stays). Anywhere else on the line: moves the whole line.",
-    "behind": "Tap the front that stands in front of the selected one (it hides part of it). Tap it again later to undo."
+    "behind": "Tap the front that stands in front of the selected one (it hides part of it). Tap it again later to undo.",
+    "copy": "Tap where another front like the selected one should go. Each tap adds a copy. To stop: \"Select\" or Esc.",
+    "like": "Tap the front that is the same size as the selected one. The quote will use its size."
   },
   "tool": {
     "add": "Add front",
@@ -39,13 +41,16 @@
     "fit": "Fit",
     "reset": "Back to the original map",
     "behind": "Behind…",
-    "straighten": "Straighten to perspective (all lines)"
+    "straighten": "Straighten to perspective (all lines)",
+    "copy": "Copy front",
+    "like": "Same size as…"
   },
   "opt": {
     "rowMode": "Move whole row",
     "snap": "Snap to photo",
     "snapRange": "Snap range {{n}} px",
-    "preview": "Colour preview"
+    "preview": "Colour preview",
+    "precise": "Precise mapping: two edges at every seam"
   },
   "move": {
     "title": "Last move",
@@ -68,7 +73,10 @@
     "sameSizeLikely": "Probably the same height as {{id}} – check (photo differs {{pct}}%)",
     "sameWidth": "Same width as {{id}} – symmetric pair (photo differs {{pct}}%)",
     "reachFloor": "Reaches the floor like {{id}} (its bottom is hidden here)",
-    "deselect": "Close (back to the list)"
+    "deselect": "Close (back to the list)",
+    "sizeOpen": "Size not confirmed yet",
+    "estimated": "The size is an estimate, because the photo does not show the whole part. Tapping \"Size not confirmed yet\" confirms the estimated size. Instead you can choose \"Same size as…\" and tap another front, or leave the part out of the quote.",
+    "sizeLike": "In the quote: same size as {{id}}"
   },
   "kind": {
     "door": "Door",
@@ -121,14 +129,14 @@
     "straighten": "Straightening failed ({{reason}}); the map is unchanged.",
     "setUnsaved": "{{n}} edits are not saved yet – the folder can't change until they are. The server retries by itself; editing still works.",
     "setOpen": "Couldn't open the folder. The previous folder is still open.",
-    "folderMissing": "Folder not found. The previous folder is still open."
+    "folderMissing": "Folder not found. The previous folder is still open.",
+    "sizeLike": "Not possible: it is the same front, or that front already takes its size from this one."
   },
   "check": {
     "title": "To check before the quote ({{n}})",
     "none": "Nothing to check.",
     "outside": "{{n}} corner(s) outside the photo: size estimated",
     "behind": "partly hidden: size estimated",
-    "plinth": "Plinth: replace or keep?",
     "noPlinth": "No plinth mapped: add a front and set it to Plinth (or \"No plinth\")",
     "opening": "Opening: missing front or space for an appliance?",
     "appliance": "overlaps an appliance: is it behind it?"
@@ -147,7 +155,8 @@
     "replace": "Plinth: replace",
     "keep": "Plinth: keep",
     "none": "No plinth in this kitchen",
-    "tile": "Tile plinth (in line with the floor tiles, not replaced)"
+    "tile": "Tile plinth (in line with the floor tiles, not replaced)",
+    "hint": "Tapping switches between \"replace\" and \"keep\" for every plinth part."
   },
   "opening": {
     "paint": "Missing front: paint it",

@@ -17,6 +17,7 @@ export const FrontSchema = z
     checked: z.boolean().optional(),             // carpenter confirmed a part not fully seen in the photo
     sink: z.boolean().optional(),                // the part right under the sink (rule I13)
     own_size: z.boolean().optional(),            // quoted at its own size, not the same as its column partner (I14)
+    size_like: z.string().optional(),            // quoted at the size of this other front (owner 12-12)
   })
   .passthrough();
 

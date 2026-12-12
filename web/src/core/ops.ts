@@ -2,6 +2,7 @@
 import type { Front, Line, MapSpec, Pt } from './schema';
 import { add, angleBetween, lineExtent, maxOffset, mul, polygonArea, quad, quads, signedDist, usedLines } from './geom';
 import { round1, seamPartners } from './rows';
+import { acrossFrom, pairWithEdge, seamOf } from './seams';
 
 // opening (I23, D-69): a hole in a run of fronts – a missing front or space for a future built-in appliance; the
 // carpenter decides before the render (door = paint it, left out of the quote = leave it)
@@ -115,8 +116,10 @@ export const MIN_FRONT_AREA = 64;   // image px²: smaller is a mis-tap
  * Each tap within `tol` of an existing front corner lands exactly on it; a side whose two corners both lie
  * within `tol` of a line already in use reuses that line (so it moves with its neighbours). Null if the
  * 4 points don't make a convex shape.
+ * `ownEdges` (precise mapping, owner 12-12): such a side gets its own edge line instead, paired with the existing line
+ * as a seam; the existing line and its fronts never move.
  */
-export function addFrontCorners(map: MapSpec, taps: Pt[], tol: number): { map: MapSpec; id: string; reused: string[] } | null {
+export function addFrontCorners(map: MapSpec, taps: Pt[], tol: number, ownEdges = false): { map: MapSpec; id: string; reused: string[] } | null {
   if (taps.length !== 4) return null;
   const corners = [...quads(map).values()].flat();
   const pts = taps.map((p) => {
@@ -134,13 +137,20 @@ export function addFrontCorners(map: MapSpec, taps: Pt[], tol: number): { map: M
   const sides: string[] = [];
   const reused: string[] = [];
   const used = usedLines(map);
+  const pairs: [string, string][] = [];   // [existing line, new own edge]
+  const mid: Pt = [q.reduce((s, p) => s + p[0], 0) / 4, q.reduce((s, p) => s + p[1], 0) / 4];
   for (let i = 0; i < 4; i++) {
     const a = q[i]!, b = q[(i + 1) % 4]!;
     const hit = used
       .map((n) => ({ n, d: Math.max(Math.abs(signedDist(a, map.lines[n]!)), Math.abs(signedDist(b, map.lines[n]!))) }))
       .filter((x) => x.d <= tol && !sides.includes(x.n))
       .sort((x, y) => x.d - y.d)[0];
-    if (hit) {
+    if (hit && ownEdges && !seamOf(map, hit.n) && acrossFrom(map, hit.n, mid)) {
+      const n = uniqueName([...taken, ...sides], 'E');
+      lines[n] = [a, b];
+      sides.push(n);
+      pairs.push([hit.n, n]);
+    } else if (hit) {
       const n = seamEdgeFor(map, hit.n, q);
       sides.push(n);
       reused.push(n);
@@ -155,7 +165,9 @@ export function addFrontCorners(map: MapSpec, taps: Pt[], tol: number): { map: M
   const front: Front = { id, type: 'front', kind: 'door', sides: sides as [string, string, string, string] };
   const qq = quad(next, front);
   if (!qq || polygonArea(qq) < MIN_FRONT_AREA || !isConvex(qq)) return null;
-  return { map: { ...next, fronts: [...map.fronts, front] }, id, reused };
+  let out: MapSpec = { ...next, fronts: [...map.fronts, front] };
+  for (const [old, edge] of pairs) out = pairWithEdge(out, old, edge, id);
+  return { map: out, id, reused };
 }
 
 /**
@@ -207,4 +219,20 @@ function isConvex(q: Pt[]): boolean {
 /** Delete a front. Its lines stay in the map (other fronts or seams may use them; unused lines are not drawn). */
 export function deleteFront(map: MapSpec, id: string): MapSpec {
   return { ...map, fronts: map.fronts.filter((f) => f.id !== id) };
+}
+
+/**
+ * Copy front `id` so its centre lands on `at` (owner 12-12: "mark a front and copy it – faster than marking each one").
+ * Same shape, type, kind and group; corners and sides near existing ones join them exactly as when tapping corners.
+ */
+export function copyFront(map: MapSpec, id: string, at: Pt, tol: number, ownEdges = false): { map: MapSpec; id: string } | null {
+  const src = map.fronts.find((f) => f.id === id);
+  const q = src && quad(map, src);
+  if (!src || !q) return null;
+  const c: Pt = [q.reduce((s, p) => s + p[0], 0) / 4, q.reduce((s, p) => s + p[1], 0) / 4];
+  const r = addFrontCorners(map, q.map((p) => [p[0] + at[0] - c[0], p[1] + at[1] - c[1]] as Pt), tol, ownEdges);
+  if (!r) return null;
+  const keep: Partial<Front> = {};
+  for (const k of ['type', 'kind', 'group'] as const) if (src[k] !== undefined) keep[k] = src[k];
+  return { map: { ...r.map, fronts: r.map.fronts.map((f) => (f.id === r.id ? { ...f, ...keep } : f)) }, id: r.id };
 }
