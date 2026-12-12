@@ -358,6 +358,10 @@ export default function App() {
                   )}
                 </div>
               )}
+              {/* owner 12-12 (I43): "same size as…" also for a fully visible front, e.g. one seen at an angle */}
+              {!estimated && !front.checked && !front.size_like && inQuote(front) && (
+                <Btn small on={s.tool === 'like'} onClick={() => tool('like')} label={t('tool.like')}><Scaling size={16} /></Btn>
+              )}
               {frontFills.length > 0 && (
                 <div className="flex flex-col gap-1 rounded bg-yellow-900/40 p-1.5 text-xs">
                   <span>{t('front.fillCount', { n: frontFills.length })}</span>

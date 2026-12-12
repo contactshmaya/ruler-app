@@ -30,7 +30,7 @@
     "join": "Tap the neighbouring front to join it with the selected one.",
     "line": "Round handle at a line end: moves only that end (the other end stays). Anywhere else on the line: moves the whole line.",
     "behind": "Tap the front that stands in front of the selected one (it hides part of it). Tap it again later to undo.",
-    "copy": "Tap where another front like the selected one should go. Each tap adds a copy. To stop: \"Select\" or Esc.",
+    "copy": "Tap where another front like the selected one should go. The copy has exactly its shape, centred on the tap. Hold Ctrl or Shift while tapping to make another copy.",
     "like": "Tap the front that is the same size as the selected one. The quote will use its size.",
     "fill": "Tap the object in front of the door (for example a chair back you can see through). Pixels of a similar colour stay as in the photo; the rest of the door is painted. Esc to finish."
   },
@@ -115,6 +115,7 @@
     "reopened": "Kitchen open again – keep editing; press \"Finish kitchen\" when done.",
     "feedbackSent": "Note sent. Thank you.",
     "uncheckedByEdit": "The map changed, so the \"checked\" mark was removed. Mark it again when it is right.",
+    "copyMove": "Copy added. Drag it from inside to move it as a whole, or drag a line to fix a side.",
     "straightened": "{{n}} line(s) turned to the perspective; {{kept}} kept because the photo shows otherwise. Undo if wrong.",
     "straightNone": "All lines already follow the perspective ({{kept}} kept where the photo shows otherwise).",
     "seamSplit": "{{n}} seam(s) now have two edges, one per front; {{placed}} edge(s) placed on the photo edge. Check them; undo if wrong.",

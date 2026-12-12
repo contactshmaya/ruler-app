@@ -3,6 +3,7 @@ import type { Front, Line, MapSpec, Pt } from './schema';
 import { add, angleBetween, lineExtent, maxOffset, mul, polygonArea, quad, quads, signedDist, usedLines } from './geom';
 import { round1, seamPartners } from './rows';
 import { acrossFrom, pairWithEdge, seamOf } from './seams';
+import { fillsOf } from './fill';
 
 // opening (I23, D-69): a hole in a run of fronts – a missing front or space for a future built-in appliance; the
 // carpenter decides before the render (door = paint it, left out of the quote = leave it)
@@ -225,14 +226,38 @@ export function deleteFront(map: MapSpec, id: string): MapSpec {
  * Copy front `id` so its centre lands on `at` (owner 12-12: "mark a front and copy it – faster than marking each one").
  * Same shape, type, kind and group; corners and sides near existing ones join them exactly as when tapping corners.
  */
-export function copyFront(map: MapSpec, id: string, at: Pt, tol: number, ownEdges = false): { map: MapSpec; id: string } | null {
+/** Copy front `id`, centred on `at`, exactly as it is now (owner 12-12, I42): no corner or line snap, so the copy
+ *  keeps the edited shape; it gets its own four lines and can then be moved as a whole (moveFront). */
+export function copyFront(map: MapSpec, id: string, at: Pt): { map: MapSpec; id: string } | null {
   const src = map.fronts.find((f) => f.id === id);
   const q = src && quad(map, src);
   if (!src || !q) return null;
   const c: Pt = [q.reduce((s, p) => s + p[0], 0) / 4, q.reduce((s, p) => s + p[1], 0) / 4];
-  const r = addFrontCorners(map, q.map((p) => [p[0] + at[0] - c[0], p[1] + at[1] - c[1]] as Pt), tol, ownEdges);
+  // tolerance −1: nothing snaps and no existing line is reused, even one lying exactly on a side
+  const r = addFrontCorners(map, q.map((p) => [p[0] + at[0] - c[0], p[1] + at[1] - c[1]] as Pt), -1);
   if (!r) return null;
   const keep: Partial<Front> = {};
   for (const k of ['type', 'kind', 'group'] as const) if (src[k] !== undefined) keep[k] = src[k];
   return { map: { ...r.map, fronts: r.map.fronts.map((f) => (f.id === r.id ? { ...f, ...keep } : f)) }, id: r.id };
+}
+
+/** A front can move as a whole when its four lines are its own: no other front uses them, no seam holds them and
+ *  no "keep from photo" fill sits on it (I42 – e.g. a fresh copy). */
+export function movableFront(map: MapSpec, id: string): boolean {
+  const f = map.fronts.find((x) => x.id === id);
+  if (!f || !f.sides.every((n) => map.lines[n])) return false;
+  if (fillsOf(map).some((x) => x.front === id)) return false;
+  return f.sides.every((n) => !seamOf(map, n) && map.fronts.every((o) => o.id === id || !o.sides.includes(n)));
+}
+
+/** Move front `id` as a whole by `delta` (only when movableFront). */
+export function moveFront(map: MapSpec, id: string, delta: Pt): MapSpec | null {
+  if (!movableFront(map, id)) return null;
+  const f = map.fronts.find((x) => x.id === id)!;
+  const lines = { ...map.lines };
+  for (const n of new Set(f.sides)) {
+    const [a, b] = lines[n]!;
+    lines[n] = [[round1(a[0] + delta[0]), round1(a[1] + delta[1])], [round1(b[0] + delta[0]), round1(b[1] + delta[1])]];
+  }
+  return { ...map, lines };
 }

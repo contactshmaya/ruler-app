@@ -13,7 +13,7 @@ import type { MapSpec } from '../core/schema';
 import { loadImage, type LoadedImage } from '../adapters/image';
 import { pixelsFor } from './pixels';
 import { draw } from './draw';
-import { frontKind } from '../core/ops';
+import { frontKind, movableFront } from '../core/ops';
 import { partsToCheck } from '../core/quote';
 import { pairOf, sizePairs } from '../core/rules';
 
@@ -23,6 +23,7 @@ type Gesture =
   | { kind: 'none' }
   | { kind: 'pending'; start: Pt; line: { name: string; d: DragStart } | null; front: string | null }
   | { kind: 'drag'; d: DragStart; startImg: Pt; last: Pt }
+  | { kind: 'move'; id: string; orig: MapSpec; startImg: Pt; last: Pt }   // a whole front with its own lines (I42)
   | { kind: 'pan'; last: Pt }
   | { kind: 'pinch'; a: Pt; b: Pt }
   | { kind: 'add'; p0: Pt; p1: Pt; start: Pt; last: Pt };
@@ -191,6 +192,12 @@ export default function EditorCanvas({ store, photoUrl, fitSignal }: { store: Ed
         onMove(e);
         return;
       }
+      if (!g.line && g.front && st.tool === 'select' && st.map && g.front === st.selectedFront && movableFront(st.map, g.front)) {
+        gesture.current = { kind: 'move', id: g.front, orig: st.map, startImg: toImage(view, g.start), last: p };
+        setGrab(null);
+        onMove(e);
+        return;
+      }
       gesture.current = { kind: 'pan', last: g.start };
       setGrab(null);
       selectionHighlight();
@@ -200,6 +207,10 @@ export default function EditorCanvas({ store, photoUrl, fitSignal }: { store: Ed
       st.previewDrag(g.d, [ip[0] - g.startImg[0], ip[1] - g.startImg[1]]);
       gesture.current = { ...g, last: p };
       setGrab((x) => x && { ...x, at: ip, ext: null });
+    } else if (g.kind === 'move') {
+      const ip = toImage(view, p);
+      st.previewMove(g.id, g.orig, [ip[0] - g.startImg[0], ip[1] - g.startImg[1]]);
+      gesture.current = { ...g, last: p };
     } else if (g.kind === 'pan') {
       setView((v) => panBy(v, p[0] - g.last[0], p[1] - g.last[1]));
       gesture.current = { kind: 'pan', last: p };
@@ -213,6 +224,7 @@ export default function EditorCanvas({ store, photoUrl, fitSignal }: { store: Ed
   function cancelDrag() {
     const g = gesture.current;
     if (g.kind === 'drag') store.setState({ map: g.d.orig });
+    if (g.kind === 'move') store.setState({ map: g.orig });
     setAddRect(null);
     setGrab(null);
     gesture.current = { kind: 'none' };
@@ -229,11 +241,14 @@ export default function EditorCanvas({ store, photoUrl, fitSignal }: { store: Ed
     if (g.kind === 'drag') {
       const ip = toImage(view, g.last);
       void st.finishDrag(g.d, [ip[0] - g.startImg[0], ip[1] - g.startImg[1]]);
+    } else if (g.kind === 'move') {
+      const ip = toImage(view, g.last);
+      st.finishMove(g.id, g.orig, [ip[0] - g.startImg[0], ip[1] - g.startImg[1]]);
     } else if (g.kind === 'pending') {
       // a tap: join mode joins, otherwise select the front (or the line if outside every front)
       if (st.tool === 'join' && g.front) st.joinWith(g.front);
       else if (st.tool === 'behind' && g.front) st.behindOf(g.front);
-      else if (st.tool === 'copy') st.copyTo(toImage(view, g.start), hitTolerance(view, 12));   // each tap places one more copy
+      else if (st.tool === 'copy') st.copyTo(toImage(view, g.start), e.ctrlKey || e.shiftKey);   // one copy; Ctrl / Shift: keep copying
       else if (st.tool === 'like' && g.front) st.sizeLike(g.front);
       else if (st.tool === 'fill' && img) { const px = pixelsFor(img); if (px) st.fillAt(px, toImage(view, g.start)); }
       else if (g.front) st.selectFront(g.front);

@@ -6,7 +6,7 @@ import { applyDrag, applySnap, startDrag, type DragStart } from './drag';
 import { keepsSide, refreshSeamGaps, splitAllSeams, splitSeam } from './seams';
 import { EditClock, type EditEvent, type EditOp } from './editlog';
 import { lineExtent, moveSize } from './geom';
-import { addFront, addFrontCorners, copyFront, deleteFront, joinFronts, setFrontKind, splitFront, type FrontKind } from './ops';
+import { addFront, addFrontCorners, copyFront, deleteFront, joinFronts, moveFront, setFrontKind, splitFront, type FrontKind } from './ops';
 import { joinCollinear } from './rows';
 import { addAppliances, closeTowerGaps, isPlinth, missingAppliances, pairOf, plinthsBehind, reachFloor, sizePairs, underSink } from './rules';
 import { cornersOutside, partsToCheck, setFront, setSizeLike, squareFront, toggleBehind, type CheckItem, type PhotoSize } from './quote';
@@ -70,7 +70,11 @@ export interface EditorActions {
   /** Precise mapping on / off (also sets "one edge only" to match). */
   setPrecise(on: boolean): void;
   /** Copy the selected front so its centre lands on `at` (owner 12-12). */
-  copyTo(at: Pt, tol: number): boolean;
+  /** One copy of the selected front at `at`; `again` (Ctrl / Shift held) keeps the copy tool for one more. */
+  copyTo(at: Pt, again?: boolean): boolean;
+  /** Move a front whose lines are its own as a whole (I42): live preview from `orig`, then one undo step. */
+  previewMove(id: string, orig: MapSpec, delta: Pt): void;
+  finishMove(id: string, orig: MapSpec, delta: Pt): void;
   /** Quote the selected front at the size of front `like` (null = its own size again). */
   sizeLike(like: string | null): void;
   /** Keep-from-photo fill at `at` (image px) on the front under it; `px` = the work image's pixels. */
@@ -320,14 +324,25 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
       set: (p) => set(p),
       setPrecise: (on) => set({ precise: on, edgeOnly: on }),
 
-      copyTo(at, tol) {
+      copyTo(at, again = false) {
         const { map, selectedFront, precise } = get();
         if (!map || !selectedFront) return false;
-        const r = copyFront(map, selectedFront, at, tol, precise);
+        const r = copyFront(map, selectedFront, at);
         if (!r) { set({ message: { code: 'error.addShape' } }); return false; }
-        commit(r.map, 'add', { target: [r.id], detail: { how: 'copy', from: selectedFront, precise } },
-          { selectedFront: r.id, tool: 'copy', message: null });
+        // owner 12-12 (I42): one tap = one copy, then back to select so the copy can be edited or moved
+        commit(r.map, 'add', { target: [r.id], detail: { how: 'copy', from: selectedFront, precise, again } },
+          { selectedFront: r.id, tool: again ? 'copy' : 'select', message: again ? null : { code: 'info.copyMove' } });
         return true;
+      },
+
+      previewMove(id, orig, delta) {
+        set({ map: moveFront(orig, id, delta) ?? orig });
+      },
+
+      finishMove(id, orig, delta) {
+        const moved = Math.hypot(delta[0], delta[1]) >= 0.5 ? moveFront(orig, id, delta) : null;
+        set({ map: orig });
+        if (moved) commit(moved, 'move', { target: [id], detail: { dx: round2(delta[0]), dy: round2(delta[1]) } });
       },
 
       sizeLike(like) {

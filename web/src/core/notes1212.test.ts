@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { Api, MapSource } from './api';
 import type { MapSpec } from './schema';
 import { quad } from './geom';
-import { addFrontCorners, copyFront } from './ops';
+import { addFrontCorners, copyFront, movableFront, moveFront } from './ops';
 import { inQuote, partsToCheck, setSizeLike } from './quote';
 import { plinthsBehind } from './rules';
 import { seamGap } from './seams';
@@ -76,12 +76,67 @@ describe('same size as (owner 12-12)', () => {
 
 describe('copy a front (owner 12-12)', () => {
   it('same shape and kind, centred on the tap', () => {
-    const r = copyFront(MAP, 'D1', [800, 600], 0)!;
+    const r = copyFront(MAP, 'D1', [800, 600])!;
     const f = r.map.fronts.find((x) => x.id === r.id)!;
     expect(f.kind).toBe('door');
     const q = quad(r.map, f)!;
     expect(q[0]).toEqual([700, 500]);
     expect(q[2]).toEqual([900, 700]);
+  });
+});
+
+describe('copy keeps the edited shape and moves as a whole (I42)', () => {
+  // a slanted door; the copy lands next to D2, where a snap would have bent it onto V2 / T / B
+  const slant: MapSpec = {
+    ...MAP,
+    lines: { ...MAP.lines, ST: [[600, 120], [800, 110]], SR: [[800, 110], [790, 320]], SB: [[790, 320], [610, 300]], SL: [[610, 300], [600, 120]] },
+    fronts: [...MAP.fronts, { id: 'S', type: 'front', kind: 'drawer', sides: ['ST', 'SR', 'SB', 'SL'] }],
+  };
+  it('copy = the same corners, shifted; own lines; kind kept', () => {
+    const src = quad(slant, slant.fronts.find((f) => f.id === 'S')!)!;
+    const cx = src.reduce((a, p) => a + p[0], 0) / 4, cy = src.reduce((a, p) => a + p[1], 0) / 4;
+    const at: [number, number] = [cx - 95, cy - 5];   // left side lands about 5 px from V2 and T
+    const r = copyFront(slant, 'S', at)!;
+    const f = r.map.fronts.find((x) => x.id === r.id)!;
+    expect(f.kind).toBe('drawer');
+    const q = quad(r.map, f)!;
+    q.forEach((p, i) => { expect(p[0]).toBeCloseTo(src[i]![0] - 95, 0); expect(p[1]).toBeCloseTo(src[i]![1] - 5, 0); });
+    expect(f.sides.some((n) => ['T', 'B', 'V2', 'ST', 'SR', 'SB', 'SL'].includes(n))).toBe(false);
+    expect(movableFront(r.map, r.id)).toBe(true);
+  });
+  it('moveFront shifts only that front; shared or seam fronts do not move as a whole', () => {
+    const m = moveFront(slant, 'S', [10, -4])!;
+    expect(quad(m, m.fronts.find((f) => f.id === 'S')!)![0]).toEqual([610, 116]);
+    expect(quad(m, m.fronts.find((f) => f.id === 'D1')!)).toEqual(quad(slant, slant.fronts.find((f) => f.id === 'D1')!));
+    expect(movableFront(slant, 'D1')).toBe(false);    // shares T / B / V1 with D2
+    expect(moveFront(slant, 'D1', [5, 5])).toBeNull();
+  });
+});
+
+describe('copy tool in the store (I42)', () => {
+  it('one tap = one copy, then select; Ctrl keeps copying; a move is one undo step', async () => {
+    const api = {
+      kitchens: async () => [{ id: 'k', maps: ['hand'] as MapSource[], edits: [] }],
+      getMap: async () => structuredClone(MAP),
+      saveMap: async () => {}, log: async () => {}, history: async () => [], getSet: async () => null,
+    } as unknown as Api;
+    const s = createEditorStore(api, () => 0);
+    await s.getState().loadKitchens();
+    await s.getState().open('k', 'hand');
+    s.getState().selectFront('D1');
+    s.getState().setTool('copy');
+    expect(s.getState().copyTo([800, 600], true)).toBe(true);
+    expect(s.getState().tool).toBe('copy');
+    expect(s.getState().copyTo([400, 600])).toBe(true);
+    expect(s.getState().tool).toBe('select');
+    const id = s.getState().selectedFront!;
+    const before = s.getState().map!;
+    s.getState().previewMove(id, before, [20, 0]);
+    s.getState().finishMove(id, before, [20, 0]);
+    const f = s.getState().map!.fronts.find((x) => x.id === id)!;
+    expect(quad(s.getState().map!, f)![0]).toEqual([320, 500]);
+    s.getState().undo();
+    expect(s.getState().map).toBe(before);
   });
 });
 
