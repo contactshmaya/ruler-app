@@ -171,7 +171,8 @@ type Detached = { map: MapSpec; name: string; from: string | null };
 export function detachAt(map: MapSpec, name: string, p: Pt, tol: number, edgeOnly = false, prefer?: string | null): Detached {
   const l = map.lines[name];
   const same = { map, name, from: null };
-  if (!l || seamPartners(map, name).length) return same;
+  const seam = seamPartners(map, name).length > 0;
+  if (!l || (seam && !edgeOnly)) return same;
   const qs = quads(map);
   const u = dir(l);
   const tp = dot(sub(p, l[0]), u);
@@ -189,7 +190,7 @@ export function detachAt(map: MapSpec, name: string, p: Pt, tol: number, edgeOnl
     const signs = new Set([...at].map((id) => side.get(id)));
     if (signs.size > 1) at = mine ? new Set([...at].filter((id) => side.get(id) === mine)) : new Set();
   }
-  return detachFronts(map, name, at);
+  return seam ? detachSeamEdge(map, name, at) : detachFronts(map, name, at);
 }
 
 /** Side (+1 / -1 along the line's normal) of every front that uses the line, by its centre. */
@@ -204,6 +205,66 @@ function sideOf(map: MapSpec, name: string, qs = quads(map)): Map<string, number
     out.set(f.id, Math.sign(dot(sub(c, l[0]), n)) || 1);
   }
   return out;
+}
+
+/**
+ * One edge only on a seam edge (owner 12-12, own_075318: N1's bottom moved N6's too). The fronts `ids` get their own
+ * copy of the edge; the fronts facing them across the seam get their own copy of the other edge, and the two copies
+ * become a seam of their own (copy of the centre line). The rest of the seam is unchanged. When the fronts across also
+ * face the fronts left behind, the copy is a plain line (no seam). A centre line or a non-seam line: no change.
+ */
+export function detachSeamEdge(map: MapSpec, name: string, ids: Set<string>): Detached {
+  const same = { map, name, from: null };
+  const s = (map.seams ?? []).find((x) => Object.values(x.edges).includes(name));
+  const l = map.lines[name];
+  if (!s || !l) return same;
+  const key = Object.keys(s.edges).find((k) => s.edges[k] === name)!;
+  const oKey = Object.keys(s.edges).find((k) => k !== key);
+  const o = oKey ? s.edges[oKey] : undefined;
+  const users = map.fronts.filter((f) => f.sides.includes(name)).map((f) => f.id);
+  const at = new Set([...ids].filter((id) => users.includes(id)));
+  if (!at.size || at.size === users.length) return same;
+  const qs = quads(map);
+  const u = dir(l);
+  const span = (f: MapSpec['fronts'][number], line: string): [number, number] | null => {
+    const i = f.sides.indexOf(line);
+    const q = qs.get(f.id);
+    if (i < 0 || !q) return null;
+    const ts = [q[i]!, q[(i + 1) % 4]!].map((c) => dot(sub(c, l[0]), u));
+    return [Math.min(...ts), Math.max(...ts)];
+  };
+  const spans = map.fronts.filter((f) => at.has(f.id)).map((f) => span(f, name)).filter((x): x is [number, number] => !!x);
+  const oUsers = o ? map.fronts.filter((f) => f.sides.includes(o)) : [];
+  const across = new Set(oUsers.filter((f) => {
+    const sp = span(f, o!);
+    return !!sp && spans.some(([a, b]) => Math.min(b, sp[1]) - Math.max(a, sp[0]) > 1);
+  }).map((f) => f.id));
+  const lines = { ...map.lines };
+  const free = (base: string) => {
+    let k = 1;
+    while (`${base}.d${k}` in lines) k++;
+    return `${base}.d${k}`;
+  };
+  const swap = (f: MapSpec['fronts'][number], from: string, to: string) =>
+    ({ ...f, sides: f.sides.map((x) => (x === from ? to : x)) as [string, string, string, string] });
+  const nn = free(name);
+  lines[nn] = l;
+  let fronts = map.fronts.map((f) => (at.has(f.id) ? swap(f, name, nn) : f));
+  let seams = map.seams;
+  if (o && oKey && across.size && across.size < oUsers.length && map.lines[o] && map.lines[s.line]) {
+    const no = free(o);
+    lines[no] = map.lines[o]!;
+    const nc = free(s.line);
+    lines[nc] = map.lines[s.line]!;
+    fronts = fronts.map((f) => (across.has(f.id) ? swap(f, o, no) : f));
+    seams = [...(map.seams ?? []), { ...s, line: nc, edges: { [key]: nn, [oKey]: no } }];
+  }
+  const fixed = map.fixed_lines;
+  return {
+    map: { ...map, lines, fronts, ...(seams ? { seams } : {}), ...(fixed?.includes(name) ? { fixed_lines: [...fixed, nn] } : {}) },
+    name: nn,
+    from: name,
+  };
 }
 
 /** Give the fronts `ids` their own copy of a shared line (no change when none or all of its fronts are named). */

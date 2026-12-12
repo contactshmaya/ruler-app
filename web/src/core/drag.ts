@@ -1,7 +1,7 @@
 // Line drag maths. A drag is always computed from the map as it was when the finger went down (no drift).
 import type { Line, MapSpec, Pt } from './schema';
 import { add, dir, dot, lineExtent, mul, normal, quads, sub } from './geom';
-import { carry, detachAt, detachFronts, moveGroup, round1, type MoveGroup } from './rows';
+import { carry, detachAt, detachFronts, detachSeamEdge, moveGroup, round1, seamPartners, type MoveGroup } from './rows';
 
 /** Old grab rule, kept only when no mode is given: the outer 10 % at each end tilts, the middle shifts. */
 export const END_ZONE = 0.1;
@@ -34,7 +34,8 @@ export function startDrag(
     detachedFrom = d.from;
   } else if (edgeOnly && prefer) {
     // nudge (no finger): the selected front gets its own copy of the line
-    const d = detachFronts(map, name, new Set([prefer]));
+    const ids = new Set([prefer]);
+    const d = seamPartners(map, name).length ? detachSeamEdge(map, name, ids) : detachFronts(map, name, ids);
     ({ map, name } = d);
     detachedFrom = d.from;
   }
