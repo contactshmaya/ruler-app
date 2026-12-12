@@ -8,6 +8,10 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+# never open the folder used last on this PC (it may be the owner's own data): an empty app-data folder, no RULER_SET
+os.environ.pop("RULER_SET", None)
+os.environ["RULER_APP_DATA"] = tempfile.mkdtemp(prefix="ruler-app-test-")
+
 import app  # noqa: E402
 
 
@@ -17,11 +21,11 @@ class TestHistory(unittest.TestCase):
         root = Path(self.tmp.name)
         (root / "ruler" / "bench_d42").mkdir(parents=True)
         (root / "ruler" / "bench_d42" / "k1.json").write_text("{}", encoding="utf-8")
-        self.old = (app.RULER_DIR, app.DATA_DIR)
-        app.RULER_DIR, app.DATA_DIR = root / "ruler", root / "data"
+        self.old = (app.RULER_DIR, app.DATA_DIR, app._set)
+        app.RULER_DIR, app.DATA_DIR, app._set = root / "ruler", root / "data", None
 
     def tearDown(self):
-        app.RULER_DIR, app.DATA_DIR = self.old
+        app.RULER_DIR, app.DATA_DIR, app._set = self.old
         self.tmp.cleanup()
 
     def save(self, n):

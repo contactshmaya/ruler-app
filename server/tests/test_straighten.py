@@ -7,6 +7,11 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import tempfile
+# never open the folder used last on this PC (it may be the owner's own data): an empty app-data folder, no RULER_SET
+os.environ.pop("RULER_SET", None)
+os.environ["RULER_APP_DATA"] = tempfile.mkdtemp(prefix="ruler-app-test-")
+
 from app import straighten_lines  # noqa: E402
 
 
