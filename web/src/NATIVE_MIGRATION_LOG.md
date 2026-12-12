@@ -4,6 +4,7 @@
 |---|---|
 | `adapters/http.ts` | network: uses the browser's fetch (same-origin /api via the Vite proxy); native: React Native's fetch with the engine's full URL. |
 | `adapters/image.ts` | photo: decodes the work image with the browser's Image element; native: expo-image / Skia image loader. |
+| `adapters/image.ts` | photo: reads the work image's pixels through a 2D canvas (keep-from-photo fill); native: Skia readPixels. |
 | `adapters/pagezoom.ts` | zoom: window wheel / Safari gesture events (block browser page zoom outside the photo, D-80); native: not needed (no page zoom in a native app) |
 | `main.tsx` | navigation: mounts into the DOM with react-dom; native: AppRegistry / Expo root component. |
 | `ui/App.tsx` | navigation: window keyboard shortcuts (undo / redo / nudge); native: on-screen buttons only (already present). |

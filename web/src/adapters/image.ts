@@ -10,3 +10,14 @@ export function loadImage(url: string): Promise<LoadedImage> {
     img.src = url;
   });
 }
+
+// @NATIVE_MIGRATION photo: reads the work image's pixels through a 2D canvas (keep-from-photo fill); native: Skia readPixels.
+export function imagePixels(img: LoadedImage): { width: number; height: number; data: Uint8ClampedArray } | null {
+  const c = document.createElement('canvas');
+  c.width = img.width;
+  c.height = img.height;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return null;
+  ctx.drawImage(img.source, 0, 0);
+  return ctx.getImageData(0, 0, img.width, img.height);
+}

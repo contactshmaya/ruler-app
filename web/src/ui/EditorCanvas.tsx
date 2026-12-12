@@ -11,6 +11,7 @@ import { fitView, frameView, hitTolerance, panBy, pinch, toImage, zoomAt, type V
 import { quads } from '../core/geom';
 import type { MapSpec } from '../core/schema';
 import { loadImage, type LoadedImage } from '../adapters/image';
+import { pixelsFor } from './pixels';
 import { draw } from './draw';
 import { frontKind } from '../core/ops';
 import { partsToCheck } from '../core/quote';
@@ -234,6 +235,7 @@ export default function EditorCanvas({ store, photoUrl, fitSignal }: { store: Ed
       else if (st.tool === 'behind' && g.front) st.behindOf(g.front);
       else if (st.tool === 'copy') st.copyTo(toImage(view, g.start), hitTolerance(view, 12));   // each tap places one more copy
       else if (st.tool === 'like' && g.front) st.sizeLike(g.front);
+      else if (st.tool === 'fill' && img) { const px = pixelsFor(img); if (px) st.fillAt(px, toImage(view, g.start)); }
       else if (g.front) st.selectFront(g.front);
       else if (g.line) st.selectLine(g.line.name);
       else if (st.inspect === null) st.selectFront(null);   // inspect: a tap beside the front keeps it selected
@@ -267,7 +269,7 @@ export default function EditorCanvas({ store, photoUrl, fitSignal }: { store: Ed
       <canvas
         ref={canvas}
         className="editor-canvas"
-        style={{ width: size.w, height: size.h, cursor: s.tool === 'add' || s.tool === 'copy' ? 'crosshair' : 'default' }}
+        style={{ width: size.w, height: size.h, cursor: s.tool === 'add' || s.tool === 'copy' || s.tool === 'fill' ? 'crosshair' : 'default' }}
         onPointerDown={onDown}
         onPointerMove={onMove}
         onPointerUp={onUp}

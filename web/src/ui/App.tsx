@@ -1,13 +1,15 @@
 // @NATIVE_MIGRATION navigation: window keyboard shortcuts (undo / redo / nudge); native: on-screen buttons only (already present).
 // Layout (D-80): top bar (kitchen, map, undo / redo, finish) · start-side tool rail · photo with a view bar under it ·
 // end-side inspector (only what fits the selection) · Advanced drawer for the precision tools.
+import { fillsOf } from '../core/fill';
+import { currentPixels } from './pixels';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from 'zustand';
 import {
   FolderOpen, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CircleCheck, CircleHelp, Columns2, Combine, Copy, Crosshair, Droplet, Equal, Eye, EyeOff, Flag,
   Languages, Layers, Magnet, Maximize, MessageSquare, MousePointer2, RectangleHorizontal, Redo2, RotateCcw, Rows2, Rows3,
-  Ruler, Scaling, SlidersHorizontal, Split, SquarePlus, Trash2, Undo2, X, ZoomIn,
+  PaintBucket, Ruler, Scaling, SlidersHorizontal, Split, SquarePlus, Trash2, Undo2, X, ZoomIn,
 } from 'lucide-react';
 import { createApi, MAP_SOURCES, type MapSource } from '../core/api';
 import { createEditorStore, type Tool } from '../core/store';
@@ -106,6 +108,7 @@ export default function App() {
 
   const info = s.kitchens.find((k) => k.id === s.kitchen);
   const front = s.map?.fronts.find((f) => f.id === s.selectedFront) ?? null;
+  const frontFills = s.map && front ? fillsOf(s.map).filter((f) => f.front === front.id) : [];
   const photoUrl = useMemo(() => (s.kitchen ? api.photoUrl(s.kitchen) : null), [s.kitchen]);
   const lang = i18n.language as Lang;
   const tool = (x: Tool) => s.setTool(s.tool === x ? 'select' : x);
@@ -202,6 +205,7 @@ export default function App() {
           <RailBtn on={s.tool === 'behind'} disabled={!front} onClick={() => tool('behind')} label={t('tool.behind')}><Layers size={20} /></RailBtn>
           <RailBtn on={s.tool === 'copy'} disabled={!front} onClick={() => tool('copy')} label={t('tool.copy')}><Copy size={20} /></RailBtn>
           <RailBtn on={s.tool === 'like'} disabled={!front} onClick={() => tool('like')} label={t('tool.like')}><Scaling size={20} /></RailBtn>
+          <RailBtn on={s.tool === 'fill'} onClick={() => tool('fill')} label={t('tool.fill')}><PaintBucket size={20} /></RailBtn>
           <RailBtn disabled={!front} onClick={s.remove} label={t('front.delete')}><Trash2 size={20} /></RailBtn>
           <div className="mt-auto" />
           <RailBtn on={advanced} onClick={() => setAdvanced((x) => !x)} label={t('adv.button')}><SlidersHorizontal size={20} /></RailBtn>
@@ -352,6 +356,20 @@ export default function App() {
                       {!front.checked && <Btn on={s.tool === 'like'} onClick={() => tool('like')} label={t('tool.like')}><Scaling size={18} /></Btn>}
                     </>
                   )}
+                </div>
+              )}
+              {frontFills.length > 0 && (
+                <div className="flex flex-col gap-1 rounded bg-yellow-900/40 p-1.5 text-xs">
+                  <span>{t('front.fillCount', { n: frontFills.length })}</span>
+                  <div className="flex flex-wrap gap-1">
+                    {frontFills.some((f) => f.id === s.lastFill) && (
+                      <>
+                        <Btn small onClick={() => { const px = currentPixels(); if (px) s.fillMore(px, 1); }} label={t('front.fillMore')} />
+                        <Btn small onClick={() => { const px = currentPixels(); if (px) s.fillMore(px, -1); }} label={t('front.fillLess')} />
+                      </>
+                    )}
+                    <Btn small onClick={() => s.clearFrontFills()} label={t('front.fillClear')} />
+                  </div>
                 </div>
               )}
               {/* compact: the inspector must fit the tablet screen without scrolling (D-80; owner 12-12) */}

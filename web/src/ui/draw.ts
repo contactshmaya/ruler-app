@@ -106,6 +106,27 @@ export function draw(ctx: CanvasRenderingContext2D, w: number, h: number, dpr: n
     }
   }
 
+  // occluders (I35 keep-from-photo fills and drawn ones): the engine never paints there.
+  // Preview: the photo is drawn again over them; edit view: a yellow veil shows what stays as in the photo.
+  const occ = ((map as unknown as { occluders?: unknown[] }).occluders ?? [])
+    .map((o) => (Array.isArray(o) ? o : (o as { polygon?: unknown; poly?: unknown })?.polygon ?? (o as { poly?: unknown })?.poly))
+    .filter((o): o is Pt[] => Array.isArray(o) && o.length >= 3);
+  if (occ.length) {
+    ctx.save();
+    ctx.beginPath();
+    for (const o of occ) o.forEach((p, i) => { const s = toScreen(v, p); if (i) ctx.lineTo(s[0], s[1]); else ctx.moveTo(s[0], s[1]); });
+    if (d.preview && d.image) {
+      ctx.clip();
+      const iw = (d.image as { width: number }).width;
+      const ih = (d.image as { height: number }).height;
+      ctx.drawImage(d.image, v.tx, v.ty, iw * v.scale, ih * v.scale);
+    } else if (!d.preview) {
+      ctx.fillStyle = 'rgba(250,204,21,0.45)';
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
   // beyond the photo edge: parts are estimated, drawn dashed (I7)
   if (d.photo) {
     const o = toScreen(v, [0, 0]);

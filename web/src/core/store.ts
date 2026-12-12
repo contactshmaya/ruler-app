@@ -11,9 +11,10 @@ import { joinCollinear } from './rows';
 import { addAppliances, closeTowerGaps, isPlinth, missingAppliances, pairOf, plinthsBehind, reachFloor, sizePairs, underSink } from './rules';
 import { cornersOutside, partsToCheck, setFront, setSizeLike, squareFront, toggleBehind, type CheckItem, type PhotoSize } from './quote';
 import { quad } from './geom';
+import { addFill, clearFills, FILL_TOL_DEFAULT, FILL_TOL_MAX, FILL_TOL_MIN, FILL_TOL_STEP, refill, type Pixels } from './fill';
 import { parseMap, type Line, type MapSpec, type Pt } from './schema';
 
-export type Tool = 'select' | 'add' | 'join' | 'behind' | 'copy' | 'like';
+export type Tool = 'select' | 'add' | 'join' | 'behind' | 'copy' | 'like' | 'fill';
 export const SNAP_PX_DEFAULT = 10;
 export const UNDO_LIMIT = 500;   // undo steps kept (also loaded back from the server after a reload)
 
@@ -53,6 +54,9 @@ export interface EditorState {
    * edges moving together give the cleanest painted result).
    */
   precise: boolean;
+  /** Last keep-from-photo fill (I35): more / less redo this one. */
+  lastFill: string | null;
+  fillTol: number;
 }
 
 export interface EditorActions {
@@ -69,6 +73,12 @@ export interface EditorActions {
   copyTo(at: Pt, tol: number): boolean;
   /** Quote the selected front at the size of front `like` (null = its own size again). */
   sizeLike(like: string | null): void;
+  /** Keep-from-photo fill at `at` (image px) on the front under it; `px` = the work image's pixels. */
+  fillAt(px: Pixels, at: Pt): void;
+  /** Redo the last fill keeping more (+1) or less (-1) of the object. */
+  fillMore(px: Pixels, dir: 1 | -1): void;
+  /** Remove the selected front's fills. */
+  clearFrontFills(): void;
   selectFront(id: string | null): void;
   selectLine(name: string | null): void;
   previewDrag(d: DragStart, delta: Pt): void;
@@ -209,6 +219,8 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
       edgeOnly: false,
       inspect: null,
       precise: false,
+      lastFill: null,
+      fillTol: FILL_TOL_DEFAULT,
 
       async loadKitchens() {
         try {
@@ -325,6 +337,31 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
         if (!next) { set({ message: { code: 'error.sizeLike' }, tool: 'select' }); return; }
         commit(next, 'size', { target: like ? [selectedFront, like] : [selectedFront], detail: { size_like: like } },
           { tool: 'select', message: null });
+      },
+      fillAt(px, at) {
+        const { map, fillTol } = get();
+        if (!map) return;
+        const r = addFill(map, px, at, fillTol);
+        if ('error' in r) { set({ message: { code: `error.fill.${r.error}` } }); return; }
+        commit(r.map, 'fill', { target: [r.front], detail: { fill: r.id, seed: at, tol: fillTol, px: r.n } },
+          { selectedFront: r.front, lastFill: r.id, tool: 'fill', message: null });
+      },
+
+      fillMore(px, dir) {
+        const { map, lastFill, fillTol } = get();
+        if (!map || !lastFill) return;
+        const tol = Math.min(FILL_TOL_MAX, Math.max(FILL_TOL_MIN, fillTol + dir * FILL_TOL_STEP));
+        if (tol === fillTol) return;
+        const r = refill(map, px, lastFill, tol);
+        if ('error' in r) { set({ message: { code: `error.fill.${r.error}` } }); return; }
+        commit(r.map, 'fill', { target: [r.front], detail: { fill: r.id, tol, px: r.n } }, { fillTol: tol, message: null });
+      },
+
+      clearFrontFills() {
+        const { map, selectedFront } = get();
+        if (!map || !selectedFront) return;
+        const next = clearFills(map, selectedFront);
+        if (next !== map) commit(next, 'fill', { target: [selectedFront], detail: { cleared: true } }, { lastFill: null });
       },
       selectFront: (id) => set({ selectedFront: id, selectedLine: null, ...(id ? {} : { inspect: null }) }),
       selectLine: (name) => set({ selectedLine: name }),
@@ -594,7 +631,7 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
         const { map, selectedFront } = get();
         if (!map || !selectedFront) return;
         const f = map.fronts.find((x) => x.id === selectedFront);
-        commit(deleteFront(map, selectedFront), 'delete', { target: [selectedFront], detail: { front: f } }, { selectedFront: null });
+        commit(clearFills(deleteFront(map, selectedFront), selectedFront), 'delete', { target: [selectedFront], detail: { front: f } }, { selectedFront: null });
       },
 
       setKind(k) {
