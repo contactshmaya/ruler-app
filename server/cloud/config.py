@@ -68,6 +68,7 @@ class Settings:
     default_user_tz: str = "Asia/Jerusalem"
     auto_map_provider: str = "off"          # off | fake | agent
     render_engine: str = "off"              # off | fake | yuval
+    render_assets_dir: str = ""             # yuval: colours + textures folder (never in git); dev falls back to Ruler
     cors_origins: tuple = ()
     max_photos_per_project: int = 5         # architecture §2
     max_upload_mb: float = 25.0
@@ -98,6 +99,7 @@ class Settings:
             default_user_tz=_get(env, "DEFAULT_USER_TZ", "Asia/Jerusalem"),
             auto_map_provider=_choice(env, "AUTO_MAP_PROVIDER", ("off", "fake", "agent"), "off"),
             render_engine=_choice(env, "RENDER_ENGINE", ("off", "fake", "yuval"), "off"),
+            render_assets_dir=_get(env, "RENDER_ASSETS_DIR", ""),
             cors_origins=tuple(o.strip() for o in _get(env, "CORS_ORIGINS", "").split(",") if o.strip()),
             max_photos_per_project=_num(env, "MAX_PHOTOS_PER_PROJECT", 5, int),
             max_upload_mb=_num(env, "MAX_UPLOAD_MB", 25.0),
@@ -122,6 +124,8 @@ class Settings:
                                    ("RENDER_ENGINE", self.render_engine, "fake")):
                 if val == bad:
                     raise ConfigError(f"{name}={bad} is not allowed when RULER_ENV=production")
+            if self.render_engine == "yuval" and not self.render_assets_dir:
+                raise ConfigError("RENDER_ENGINE=yuval in production needs RENDER_ASSETS_DIR")
         if min(self.cap_daily_usd, self.cap_monthly_usd, self.auto_map_est_usd) < 0 or self.cap_user_daily_maps < 0:
             raise ConfigError("caps and AUTO_MAP_EST_USD must be >= 0")
         resolve_tz(self.app_tz)

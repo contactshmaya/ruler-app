@@ -9,13 +9,21 @@ Automatic map
   photo (works on the synthetic kitchen) and returns them as a map. A recorded-response stand-in, not an engine.
 
 Render
-- `YuvalRenderEngine` – TODO(render-yuval): Yuval's `render_one` (D-18; our copy must go under server/vendor/yuval/
-  with SOURCES.md) changed to also return its paint mask, so the server can run assert_no_bleed on the array before
-  encoding. Glass not recoloured (owner 2026-11-29). Until then NotConfigured → reason RENDER_OFF.
+- `YuvalRenderEngine` – Yuval's renderer (D-18, D-105): our copy of `export_web.render_job` under
+  server/vendor/yuval/agent/ (SOURCES.md), changed to also return the final array and its paint mask, so the job
+  runner runs assert_no_bleed on the array before encoding. Rendered at the photo's own size (no resize), slab,
+  default handles. Glass and fronts left out of the quote are taken out of the map first (owner 2026-11-29, I6).
+  Textures / colour library from RENDER_ASSETS_DIR (never in git). One render at a time (the engine keeps
+  module-level caches and switches).
 - `FakeRenderEngine` – $0 flat recolour inside the front quads (keeps the photo's light), for tests and staging.
 Every engine returns (out_bgr, paint_mask, info); the job runner refuses the render if any pixel outside the mask
 changed (engine/qa.assert_no_bleed, app-CLAUDE §0).
 """
+import json
+import os
+import sys
+import tempfile
+import threading
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -137,11 +145,49 @@ class OffRenderEngine:
         raise NotConfigured("RENDER_ENGINE=off")
 
 
+YUVAL_AGENT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "vendor", "yuval", "agent")
+_YUVAL_LOCK = threading.Lock()
+
+
+def _yuval_engine():
+    if YUVAL_AGENT not in sys.path:
+        sys.path.insert(0, YUVAL_AGENT)                  # Yuval's modules import each other by plain name
+    import export_web                                    # noqa: E402 – our copy (vendor/yuval/agent)
+    return export_web
+
+
+def engine_map(map_doc: dict) -> dict:
+    """The map as the renderer gets it: fronts that must not be painted (glass, out of the quote) are left out."""
+    keep = [f for f in map_doc["fronts"] if "glass" not in (f.get("type"), f.get("kind")) and f.get("quote", True) is not False]
+    return {**map_doc, "fronts": keep}
+
+
 class YuvalRenderEngine:
-    name, ready = "yuval", False
+    name, ready = "yuval", True
+    style, quality, grow, margin = "slab", 95, 3, 16    # grow 3 px = D-47 (fronts + named extra areas + 3 px)
 
     def render(self, image_bgr, map_doc, color_hex):
-        raise NotConfigured("RENDER_ENGINE=yuval is not wired yet")
+        H, W = image_bgr.shape[:2]
+        with tempfile.TemporaryDirectory(prefix="render_") as tmp:
+            ok, buf = cv2.imencode(".png", image_bgr)    # lossless; the engine decodes by content, not by name
+            if not ok:
+                raise RuntimeError("photo encode failed")
+            with open(os.path.join(tmp, "work.jpg"), "wb") as fh:
+                fh.write(buf.tobytes())
+            with open(os.path.join(tmp, "map_final.json"), "w", encoding="utf-8") as fh:
+                json.dump(engine_map(map_doc), fh)
+            with _YUVAL_LOCK:
+                E = _yuval_engine()
+                r = E.render_job((tmp, color_hex, self.style, W, self.quality, self.grow, self.margin,
+                                  "map_final.json", None))
+        out, mask = r.get("after_raw"), r.get("paint_mask")
+        if r.get("error") or out is None or mask is None:
+            raise RuntimeError("render failed")
+        if out.shape != image_bgr.shape or mask.shape != (H, W):
+            raise RuntimeError("render size changed")
+        info = {k: r.get(k) for k in ("engine", "handles", "seconds", "raw_diff_outside", "warning")}
+        info["painted_px"] = int(mask.sum())
+        return out, mask.astype(bool), info
 
 
 def make_map_provider(kind: str) -> MapProvider:

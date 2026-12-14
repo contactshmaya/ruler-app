@@ -1,0 +1,110 @@
+{
+  "_note": "קטלוג ידיות (מנוע 10, 20.11.2026). כל ידית = רשומה: id, ספק+מק״ט, type, finishes, lengths, fits, placement, mount. המנוע קורא את המידות מ-mount ואת כללי המיקום מ-planner (מתכנן ידיות 1: kitchen\\bench-מחקר-10\\ידיות\\מתכנן-ידיות-כללים.md §7). לשנות כלל = לשנות מספר כאן, לא בקוד.",
+  "default_bar": "bar391",
+  "planner": {
+    "max_bars_per_front": 1,
+    "drawer_center_from_top_mm": 60,
+    "door_bar_end_from_edge_mm": 60,
+    "door_bar_center_from_side_mm": 40,
+    "tall_min_h_mm": 1200,
+    "tall_center_from_floor_mm": 1000,
+    "tall_center_above_bottom_if_no_floor_mm": 900,
+    "min_margin_mm": 16,
+    "min_drawer_w_mm": 240,
+    "min_drawer_h_mm": 90,
+    "min_front_w_mm": 120,
+    "narrow_door_center_w_mm": 200,
+    "narrow_row_all_below_mm": 360,
+    "klafa_w_over_h": 0.95,
+    "pair_width_tol": 0.15,
+    "pair_max_w_mm": 650,
+    "false_front_h_tol": 0.3,
+    "top_row_max_frac": 0.4,
+    "long_bar_from_w_mm": 700,
+    "long_bar_hole_mm": 292,
+    "old_handle_max_w_frac": 0.35,
+    "old_handle_max_h_frac": 0.45,
+    "wall_doors_handle": false
+  },
+  "handles": [
+    {
+      "id": "integrated",
+      "name": "ידית אינטגרלית",
+      "supplier": "ריזוטו (כרסום בחזית)",
+      "sku": null,
+      "type": "integrated",
+      "finishes": [
+        "כמו החזית"
+      ],
+      "lengths": [
+        "לכל רוחב החזית"
+      ],
+      "fits": [
+        "slab"
+      ],
+      "placement": "מגירה ודלת תחתון – קצה עליון; דלת קיר – קצה תחתון; קלפה – בלי",
+      "mount": {
+        "edge": "top|bottom"
+      }
+    },
+    {
+      "id": "bar391",
+      "name": "ידית מוט 391",
+      "supplier": "יעד פרזול",
+      "sku": "391",
+      "type": "bar",
+      "finishes": [
+        "שחור מט",
+        "ניקל מוברש"
+      ],
+      "lengths": [
+        {
+          "hole_mm": 192,
+          "len_mm": 208
+        },
+        {
+          "hole_mm": 292,
+          "len_mm": 308,
+          "for": "מגירה ברוחב 700 מ״מ ומעלה (לפי עמודה)"
+        }
+      ],
+      "fits": [
+        "slab"
+      ],
+      "placement": "מגירה – אופקי, ממורכז, מוט אחד (מ־700 מ״מ: 292); דלת – אנכי בצד הפתיחה, 192 תמיד; קלפה וארון קיר – בלי",
+      "mount": {
+        "hole_mm": 192,
+        "len_mm": 208,
+        "bar_w_mm": 12,
+        "bar_d_mm": 10,
+        "gap_mm": 24
+      }
+    },
+    {
+      "id": "knob_shaker",
+      "name": "כפתור לשייקר (שלב 2 – רשום בלבד, לא מצויר)",
+      "supplier": "יעד פרזול",
+      "sku": null,
+      "type": "knob",
+      "finishes": [
+        "שחור מט",
+        "ניקל מוברש"
+      ],
+      "lengths": [],
+      "fits": [
+        "shaker"
+      ],
+      "placement": "חור אחד על המסגרת",
+      "mount": {
+        "holes": 1,
+        "on": "frame"
+      },
+      "active": false
+    }
+  ],
+  "_note_wall": "יובל 20.11 23:47: ארונות קיר (כולל קלפות) – בלי ידיות בכלל, במוט ובאינטגרלית. ידיות רק לארונות בסיס ולארונות גבוהים. wall_doors_handle true = להחזיר.",
+  "_note_one_bar": "יובל 21.11 00:59, 10:48: אין שתי ידיות על חזית – ידית אחת, במרכז המגירה (max_bars_per_front 1).",
+  "_note_top_row": "יובל 21.11 10:00: השורה העליונה מעל מקרר / ארון גבוה (קבוצה T במפה) = ארון קיר – בלי ידית, במוט ובאינטגרלית. planner.top_row_max_frac (ברירת מחדל 0.40) = החלק העליון של הארון הגבוה שנחשב שורה עליונה.",
+  "_note_v2": "מנוע 15, 21.11.2026 – כללי מתכנן 2.1 (§7): קלפה = lift במפה, אחרת רוחב/גובה ≥ 0.95 · דלת גבוהה (מעל 1200): מרכז המוט 1000 מהרצפה, אין רצפה – 900 מעל תחתית הדלת · צד הידית הישנה בצילום = שלב 1 · שורת מגירות צרות – רק כשכל המגירות בשורה צרות מ־360 · יובל 10:47 / 10:59: מוט 292 (אורך כולל ~308 – לאמת מול המוט) במגירה מ־700 מ״מ, לפי עמודה; דלתות 192 תמיד. long_bar_from_w_mm 0 = לבטל את המוט הארוך.",
+  "_note_old_handle": "מנוע 15: הידית הישנה בצילום קובעת צד פתיחה (שלב 1) רק כשהיא קומפקטית – רוחב עד 35% מהדלת וגובה עד 45% ממנה (old_handle_max_w_frac / old_handle_max_h_frac). מוט אופקי ארוך, צל של מסגרת שייקר או קצה כהה – לא עדות לציר. דלת צרה מ־200 נשארת במרכז. מדיח משולב – 192 תמיד."
+}
