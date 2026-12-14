@@ -395,7 +395,7 @@ class TestAutoMapJobs(ApiCase):
 
     def test_auto_map_off(self):
         from cloud.providers import AgentMapProvider
-        self.make(provider=AgentMapProvider())
+        self.make(provider=AgentMapProvider(env={}))          # no ANTHROPIC_API_KEY → not ready
         r = self.auto_map(self.photo()["photo_id"])
         self.assertEqual((r.status_code, r.json()["reason"]), (503, "AUTO_MAP_OFF"))
         self.assertEqual(self.guard.rows(), [])

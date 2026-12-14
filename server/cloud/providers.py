@@ -1,10 +1,8 @@
 """Engines behind adapters: the automatic map (paid) and the recolour render ($0).
 
 Automatic map
-- `AgentMapProvider` – TODO(auto-map-agent): the Claude agent maps of `Ruler/tests/run_t7_agent_maps.py` through
-  `ai_provider.py`. Needs: the engine files copied in (agent + ai_provider + line_fit post-steps), the `anthropic`
-  package (awaiting the owner), the ruler-app Anthropic key in Railway (owner), and the owner's go for any paid run.
-  Until then it raises NotConfigured → reason AUTO_MAP_OFF.
+- `AgentMapProvider` (in `ai_provider.py`, T-011): the Claude agent maps of `Ruler/tests/run_t7_agent_maps.py`
+  (our copy of Yuval's agent in `vendor/yuval/agent/`). Not ready (→ AUTO_MAP_OFF) until ANTHROPIC_API_KEY is set.
 - `FakeMapProvider` – $0, development / tests / staging only (refused in production): finds light rectangles in the
   photo (works on the synthetic kitchen) and returns them as a map. A recorded-response stand-in, not an engine.
 
@@ -55,13 +53,6 @@ class RenderEngine(Protocol):
     name: str
     ready: bool
     def render(self, image_bgr: np.ndarray, map_doc: dict, color_hex: str) -> tuple[np.ndarray, np.ndarray, dict]: ...
-
-
-class AgentMapProvider:
-    name, service, ready = "agent", "anthropic_haiku", False
-
-    def auto_map(self, image_bgr):
-        raise NotConfigured("AUTO_MAP_PROVIDER=agent is not wired yet")
 
 
 class OffMapProvider:
@@ -144,9 +135,19 @@ class YuvalRenderEngine:
         raise NotConfigured("RENDER_ENGINE=yuval is not wired yet")
 
 
-def make_map_provider(kind: str) -> MapProvider:
-    return {"off": OffMapProvider, "fake": FakeMapProvider, "agent": AgentMapProvider}[kind]()
+def make_map_provider(kind: str, settings=None) -> MapProvider:
+    if kind == "agent":
+        from .ai_provider import AgentMapProvider
+        return AgentMapProvider.from_settings(settings) if settings is not None else AgentMapProvider()
+    return {"off": OffMapProvider, "fake": FakeMapProvider}[kind]()
 
 
 def make_render_engine(kind: str) -> RenderEngine:
     return {"off": OffRenderEngine, "fake": FakeRenderEngine, "yuval": YuvalRenderEngine}[kind]()
+
+
+def __getattr__(name):                     # `providers.AgentMapProvider` without a circular import
+    if name == "AgentMapProvider":
+        from .ai_provider import AgentMapProvider
+        return AgentMapProvider
+    raise AttributeError(name)
