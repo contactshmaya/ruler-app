@@ -22,5 +22,5 @@ httpx2 2.16.0 + httpcore2 2.16.0 (pydantic, BSD-3-Clause; anthropic 2.x uses the
 ## Not installed – held for the owner
 | Package | Why held |
 |---|---|
-| python-bidi 0.6.12 | **LGPL** licence, not permissive (app-CLAUDE §8 requires permissive), even though it was on the approved list. Only needed for Hebrew in the elevation PDF (Yuval's `draw.py`). Options: (a) owner accepts LGPL for this one server-side library (used unmodified, as a separate package); (b) do the right-to-left reordering ourselves for the short labels the PDF prints; (c) render Hebrew text through Pillow (already installed; needs the raqm layout library in the image). |
+| python-bidi 0.6.12 | **LGPL** licence, not permissive (app-CLAUDE §8 requires permissive), even though it was on the approved list. Only needed for Hebrew in the elevation PDF (Yuval's `draw.py`). Options: (a) owner accepts LGPL for this one server-side library (used unmodified, as a separate package); (b) do the right-to-left reordering ourselves for the short labels the PDF prints; (c) render Hebrew text through Pillow (already installed; needs the raqm layout library in the image). **Decided 2026-12-14 (D-103): (a), LGPL accepted; installed and pinned. Before any sale or handover, see `docs/licences.md`.** |
 | supabase (supabase-py) | not needed: httpx alone covers REST, Storage and RPC |

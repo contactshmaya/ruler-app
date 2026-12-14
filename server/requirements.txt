@@ -12,3 +12,5 @@ anthropic==2.8.0
 pillow-heif==1.8.1
 reportlab==5.1.0
 tzdata==2026.6
+# LGPL-3.0 – the one licence exception (owner D-103, 2026-12-14). Unmodified, server-side only. See docs/licences.md.
+python-bidi==0.6.12
