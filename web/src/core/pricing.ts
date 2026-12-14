@@ -116,21 +116,26 @@ export type FrontsResult = { ok: true; fronts: QuotedFront[]; mmPerPx: number } 
  * front's size. Photo perspective is not corrected: figures are an estimate (CLAUDE §6).
  */
 export function frontsFromMap(map: MapSpec, scale: Scale, classOf: (f: Front) => QuoteClass = defaultClass): FrontsResult {
-  const ref = map.fronts.find((f) => f.id === scale.frontId);
+  const byId = new Map(map.fronts.map((f) => [f.id, f] as const));
+  // a front "same size as" another is drawn at that other's size, so the typed width belongs to the one it copies
+  const sizeSource = (f: Front): Front => {
+    let src = f;
+    for (let n = 0; src.size_like && byId.has(src.size_like) && n < map.fronts.length; n++) src = byId.get(src.size_like)!;
+    return src;
+  };
+  const typed = byId.get(scale.frontId);
+  const ref = typed && sizeSource(typed);
   const rq = ref && quad(map, ref);
   if (!ref || !rq) return { ok: false, errors: ['SCALE_FRONT_MISSING'] };
   if (!(scale.widthMm > 0)) return { ok: false, errors: ['SCALE_WIDTH_INVALID'] };
   const rw = pixelSize(rq).w;
   if (!(rw > 0)) return { ok: false, errors: ['SCALE_FRONT_EMPTY'] };
   const mmPerPx = scale.widthMm / rw;
-  const byId = new Map(map.fronts.map((f) => [f.id, f] as const));
   const errors: string[] = [];
   const fronts: QuotedFront[] = [];
   for (const f of map.fronts) {
     const cls = classOf(f);
-    let src: Front = f;
-    for (let n = 0; src.size_like && byId.has(src.size_like) && n < map.fronts.length; n++) src = byId.get(src.size_like)!;
-    const q = quad(map, src);
+    const q = quad(map, sizeSource(f));
     if (!q) { if (cls === 'quoted') errors.push(`FRONT_SHAPE:${f.id}`); continue; }
     const s = pixelSize(q);
     fronts.push({ id: f.id, kind: pricedKind(f), widthMm: s.w * mmPerPx, heightMm: s.h * mmPerPx, cls });
@@ -225,9 +230,20 @@ export type QuoteResult = { ok: true; internal: InternalBreakdown; customer: Cus
 
 // ---------- maths ----------
 
-/** Money to 2 decimals (cents / agorot), no -0. */
-export const money = (x: number): number => Math.round((x + Number.EPSILON * Math.sign(x)) * 100) / 100 || 0;
-export const roundTo = (x: number, unit: number): number => (unit > 0 ? Math.round(x / unit) * unit : money(x));
+/**
+ * Money to 2 decimals (cents / agorot), exact decimal half-up (away from zero), no -0. Binary floats store 2.385 as
+ * 2.38499…; reading the value back at 15 significant digits (all a double holds exactly) gives the decimal the sum
+ * meant, and shifting by the exponent in the string avoids a second float multiply.
+ */
+export function money(x: number): number {
+  if (!Number.isFinite(x)) return x;
+  const a = Math.abs(x);
+  const r = Number(`${Math.round(Number(`${Number(a.toPrecision(15))}e2`))}e-2`);
+  return (x < 0 ? -r : r) || 0;
+}
+const exact = (x: number): number => Number(x.toPrecision(15));
+/** Nearest multiple of `unit` (half up); unit 0 = to the cent. */
+export const roundTo = (x: number, unit: number): number => (unit > 0 ? Math.round(exact(x / unit)) * unit : money(x));
 const pct = (x: number, p: number) => money((x * p) / 100);
 
 function checkSettings(s: PricingSettings, p: ProjectQuote): string[] {
@@ -296,6 +312,10 @@ export function computeQuote(defaults: PricingSettings, fronts: QuotedFront[], p
     lines.push({ kind: 'package', amount: pkg });
   } else {
     pkg = roundTo(packageRaw, s.roundTo);
+    // rounding must not take the profit under the floor it was lifted to (or just cleared): round up instead
+    if (s.roundTo > 0 && money(pkg - base - buffer) < s.minProfit && profitRaw >= s.minProfit) {
+      pkg = Math.ceil(exact(packageRaw / s.roundTo)) * s.roundTo;
+    }
     const d = project.discount;
     if (d) discount = d.kind === 'amount' ? money(d.value) : pct(pkg, d.value);
     if (discount > pkg) { discount = pkg; warnings.push('discountOverPackage'); }

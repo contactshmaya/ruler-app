@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { MapSpec } from './schema';
 import {
-  computeQuote, frontsFromMap, QUOTE_METHODS, withinAllowance,
+  computeQuote, frontsFromMap, money, QUOTE_METHODS, withinAllowance,
   type PricingSettings, type QuotedFront, type QuoteResult,
 } from './pricing';
 
@@ -253,6 +253,15 @@ describe('frontsFromMap – scale from one front (D-111) and classes (D-96)', ()
     expect(r.fronts.find((f) => f.id === 'D2')!.cls).toBe('paintOnly');
   });
 
+  it('the typed width of a "same size as" front sets the scale through the front it copies', () => {
+    // D2 is drawn 200 px wide but quoted at D1's 300 px: typing 600 mm on D2 means 2 mm / px
+    const r = frontsFromMap(MAP, { frontId: 'D2', widthMm: 600 });
+    if (!r.ok) throw new Error(r.errors.join(','));
+    expect(r.mmPerPx).toBe(2);
+    const d2 = r.fronts.find((f) => f.id === 'D2')!;
+    expect([d2.widthMm, d2.heightMm]).toEqual([600, 700]);
+  });
+
   it('bad scale input is refused with a code', () => {
     expect(frontsFromMap(MAP, { frontId: 'ZZ', widthMm: 600 })).toEqual({ ok: false, errors: ['SCALE_FRONT_MISSING'] });
     expect(frontsFromMap(MAP, { frontId: 'D1', widthMm: 0 })).toEqual({ ok: false, errors: ['SCALE_WIDTH_INVALID'] });
@@ -264,5 +273,59 @@ describe('frontsFromMap – scale from one front (D-111) and classes (D-96)', ()
     const q = ok(computeQuote({ ...S, perFrontFee: null, hardware: { hingesPerDoor: null, handlePerFront: null } }, r.fronts));
     expect(q.internal.area).toBeCloseTo(0.42 * 2 + 0.12, 9);
     expect(q.internal.material.byArea).toBe(480);
+  });
+});
+
+describe('money rounding: exact half-agora, half up (QA T-014)', () => {
+  it('money() rounds decimal halves up, away from zero', () => {
+    expect([money(2.385), money(1.005), money(0.015), money(1.115), money(-2.385), money(2.3849), money(-0)]).toEqual(
+      [2.39, 1.01, 0.02, 1.12, -2.39, 2.38, 0]);
+    expect(money(13.25 * 18 / 100)).toBe(2.39);
+  });
+
+  it('VAT added on 13.25 at 18 % is 2.39', () => {
+    const c = ok(computeQuote(S, FRONTS, { mode: 'oneNumber', oneNumber: 13.25 })).customer;
+    expect([c.tax.amount, c.total]).toEqual([2.39, 15.64]);
+  });
+
+  it('VAT included: a half-agora tax share rounds up', () => {
+    // synthetic 100 % rate so the tax share is exactly half the price: 0.03 → 0.015 → 0.02
+    const c = ok(computeQuote(S, FRONTS, { mode: 'oneNumber', oneNumber: 0.03, override: { tax: { label: 'T', ratePct: 100, mode: 'included' } } })).customer;
+    expect([c.total, c.tax.amount]).toEqual([0.03, 0.02]);
+    const v = ok(computeQuote(S, FRONTS, { mode: 'oneNumber', oneNumber: 15.64, override: { tax: { label: 'VAT', ratePct: 18, mode: 'included' } } })).customer;
+    expect(v.tax.amount).toBe(2.39);             // 15.64 − 13.254… = 2.3857
+  });
+
+  it('a percent discount of an exact half agora rounds up', () => {
+    const i = ok(computeQuote(S, FRONTS, { override: { roundTo: 0 }, discount: { kind: 'percent', value: 18 } })).internal;
+    expect([i.package, i.discount]).toEqual([5222.25, 940.01]);   // 940.005
+  });
+
+  it('the payment schedule adds up to the agora on half-agora splits', () => {
+    const c = ok(computeQuote(S, FRONTS, { mode: 'oneNumber', oneNumber: 13.25, override: {
+      tax: { label: 'Tax', ratePct: 0, mode: 'none' }, payments: [{ label: 'a', pct: 50 }, { label: 'b', pct: 50 }],
+    } })).customer;
+    expect(c.payments.map((p) => p.amount)).toEqual([6.63, 6.62]);
+    const t = ok(computeQuote(S, FRONTS, { mode: 'oneNumber', oneNumber: 13.25 })).customer;   // 15.64 at 30/40/30
+    expect(t.payments.map((p) => p.amount)).toEqual([4.69, 6.26, 4.69]);
+    expect(money(t.payments.reduce((a, p) => a + p.amount, 0))).toBe(t.total);
+  });
+});
+
+describe('package rounding never drops profit under the floor (QA T-014)', () => {
+  it('floor applied: rounds up instead of down', () => {
+    const i = ok(computeQuote(S, FRONTS, { override: { minProfit: 1996 } })).internal;
+    // 3798 + 379.8 + 1996 = 6173.8 → nearest 6170 would leave 1992.2; rounded up to 6180
+    expect([i.floorApplied, i.package, i.profit, i.warnings]).toEqual([true, 6180, 2002.2, []]);
+  });
+
+  it('profit by % just over the floor: rounds up too, no false warning', () => {
+    const i = ok(computeQuote(S, FRONTS, { override: { minProfit: 1043 } })).internal;
+    // profit by % 1044.45 ≥ 1043; 5222.25 → 5220 would leave 1042.2
+    expect([i.floorApplied, i.package, i.warnings]).toEqual([false, 5230, []]);
+  });
+
+  it('otherwise the nearest 10 still applies', () => {
+    expect(ok(computeQuote(S, FRONTS, { override: { minProfit: 1040 } })).internal.package).toBe(5220);
   });
 });
