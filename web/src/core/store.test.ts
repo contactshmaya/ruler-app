@@ -24,6 +24,7 @@ function fakeApi() {
     getMap: async () => structuredClone(MAP),
     saveMap: async (_k, _b, m) => { saved.push(m); },
     log: async (_k, _b, ev) => { logged.push(...ev); },
+    feedback: async (n) => { logged.push(n); },
     history: async () => [],
     getSet: async () => ({ path: 'C:/a', name: 'a', kitchens: 1, recent: [] }),
     openSet: async (path: string) => ({ path, name: 'b', kitchens: 1, recent: [path], made_maps: 2 }),

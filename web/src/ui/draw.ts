@@ -2,9 +2,10 @@
 // Drawing only: every position comes from core/ (quads, extents, view maths).
 import type { Front, Line, MapSpec, Pt } from '../core/schema';
 import { centroid, lineExtent, quads, usedLines } from '../core/geom';
-import { frontKind, isPainted, type FrontKind } from '../core/ops';
+import { frontKind, type FrontKind } from '../core/ops';
 import { toScreen, type View } from '../core/view';
 import { inQuote, type PhotoSize } from '../core/quote';
+import { paintsFront } from '../core/classes';
 
 export const KIND_TINT: Record<FrontKind, string> = {
   door: 'rgba(59,130,246,0.16)',
@@ -67,7 +68,7 @@ export function draw(ctx: CanvasRenderingContext2D, w: number, h: number, dpr: n
     const q = qs.get(f.id);
     if (!q) continue;
     if (d.preview) {
-      if (!isPainted(f) || !inQuote(f)) continue;
+      if (!paintsFront(f)) continue;   // D-96: quoted, or "paint, don't quote"
       ctx.save();
       path(q);
       ctx.clip();
@@ -92,7 +93,8 @@ export function draw(ctx: CanvasRenderingContext2D, w: number, h: number, dpr: n
       ctx.setLineDash([]);
     } else {
       path(q);
-      ctx.fillStyle = inQuote(f) ? KIND_TINT[frontKind(f)] : 'rgba(100,116,139,0.10)';
+      // D-96: "paint, don't quote" keeps its kind tint (hatched); "client keeps it" is grey (hatched)
+      ctx.fillStyle = inQuote(f) || paintsFront(f) ? KIND_TINT[frontKind(f)] : 'rgba(100,116,139,0.10)';
       ctx.fill();
       if (!inQuote(f)) hatch(ctx, q.map((p) => toScreen(v, p)));
       if (f.behind?.length) {

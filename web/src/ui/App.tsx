@@ -1,4 +1,5 @@
 // @NATIVE_MIGRATION navigation: window keyboard shortcuts (undo / redo / nudge); native: on-screen buttons only (already present).
+// @NATIVE_MIGRATION navigation: window.location.search picks the editor version (D-97, ?edition=); native: build-time app config.
 // Layout (D-80): top bar (kitchen, map, undo / redo, finish) · start-side tool rail · photo with a view bar under it ·
 // end-side inspector (only what fits the selection) · Advanced drawer for the precision tools.
 import { fillsOf } from '../core/fill';
@@ -15,6 +16,8 @@ import { createApi, MAP_SOURCES, type MapSource } from '../core/api';
 import { createEditorStore, type Tool } from '../core/store';
 import { frontKind, SETTABLE_KINDS } from '../core/ops';
 import { inQuote, partsToCheck, sizeSettled } from '../core/quote';
+import { classChoices, quoteClass } from '../core/classes';
+import { editionFrom, featuresOf, messageFor } from '../core/edition';
 import { appliancesOver, floorHints, isPlinth, missingAppliances, pairOf, sizePairs, towerGaps } from '../core/rules';
 import { canSplitSeam, nudgeAxis, seamGap, seamOf, splittableSeams } from '../core/seams';
 import { INSPECT_MARGINS } from '../core/view';
@@ -26,7 +29,10 @@ import SetDialog from './SetDialog';
 import { setLang, type Lang } from './i18n';
 
 const api = createApi(browserHttp);
-const store = createEditorStore(api);
+// D-97: internal (every development option) or carpenter (only the carpenter's flow)
+const edition = editionFrom(window.location.search);
+const feat = featuresOf(edition);
+const store = createEditorStore(api, undefined, { preciseFor: feat.preciseFor });
 // neutral swatches only (no supplier catalogue colours without permission)
 const SWATCHES = ['#4f7a6a', '#2f3e4e', '#e8e4da', '#8a6f55', '#b85c4a', '#7d8590'];
 
@@ -120,6 +126,7 @@ export default function App() {
   const gaps = useMemo(() => (s.map ? towerGaps(s.map).length : 0), [s.map]);
   const appliances = useMemo(() => (s.map ? missingAppliances(s.map, s.agentMap).length : 0), [s.map, s.agentMap]);
   const undecided = !!front && front.quote === undefined && frontKind(front) === 'opening';
+  const cls = front ? quoteClass(front) : null;
   const pair = useMemo(() => (s.map && front ? pairOf(sizePairs(s.map, true), front.id) : null), [s.map, front]);
   const hasPlinth = !!s.map?.fronts.some(isPlinth);
   const floorHint = useMemo(() => (s.map && front ? floorHints(s.map, s.photo).find((x) => x.id === front.id) ?? null : null), [s.map, s.photo, front]);
@@ -141,9 +148,10 @@ export default function App() {
   }
 
   async function sendFeedback() {
-    if (!feedback?.trim() || !s.kitchen) return;
+    if (!feedback?.trim()) return;
     try {
-      await api.log(s.kitchen, s.base, [{ t: new Date().toISOString(), k: s.kitchen, base: s.base, op: 'feedback', screen: 'editor', text: feedback }]);
+      // D-101: the open kitchen is attached when there is one, never required
+      await api.feedback({ screen: 'editor', text: feedback, t: new Date().toISOString(), ...(s.kitchen ? { kitchen: s.kitchen, base: s.base } : {}) });
       setFeedback(null);
       store.setState({ message: { code: 'info.feedbackSent' } });
     } catch {
@@ -156,10 +164,11 @@ export default function App() {
       {/* ---- top bar: kitchen, map, status, undo / redo, the forward steps ---- */}
       <header className="no-select flex flex-wrap items-center gap-2 border-b border-slate-700 px-3 py-2">
         <span className="me-1 font-semibold">{t('app.title')}</span>
-        <button type="button" className="flex min-h-11 max-w-56 items-center gap-1 rounded-lg bg-slate-700 px-2"
+        {edition === 'internal' && <span className="rounded bg-indigo-900 px-1.5 py-0.5 text-xs">{t('edition.internal')}</span>}
+        {feat.folders && <button type="button" className="flex min-h-11 max-w-56 items-center gap-1 rounded-lg bg-slate-700 px-2"
           disabled={s.busy} onClick={() => setFolders(true)} aria-label={t('set.button')} title={s.setInfo?.path}>
           <FolderOpen size={18} /><span className="truncate">{s.setInfo?.name ?? t('set.button')}</span>
-        </button>
+        </button>}
         <select
           className="min-h-11 rounded-lg bg-slate-700 px-2"
           value={s.kitchen ?? ''}
@@ -171,12 +180,12 @@ export default function App() {
             <option key={k.id} value={k.id}>{k.id}{k.edits.length ? ' ✎' : ''}{k.checked?.length ? ' ✓' : ''}</option>
           ))}
         </select>
-        <div className="flex gap-1" role="group" aria-label={t('top.map')}>
+        {feat.mapSource && <div className="flex gap-1" role="group" aria-label={t('top.map')}>
           {MAP_SOURCES.map((m: MapSource) => (
             <Btn key={m} on={s.base === m} disabled={!s.kitchen || !info?.maps.includes(m)}
               onClick={() => s.kitchen && void s.open(s.kitchen, m)} label={t(`map.${m}`)} />
           ))}
-        </div>
+        </div>}
         <span className="text-xs text-slate-300">
           {s.kitchen ? `${s.fromEdit || s.edits ? t('top.editedCopy') : t('top.original')} · ${t('top.edits', { n: s.edits })} · ${t(`save.${s.saveState}`)}` : ''}
         </span>
@@ -186,8 +195,8 @@ export default function App() {
           {s.map && (
             <>
               <Btn on={s.finished} onClick={finish} label={t(s.finished ? 'finish.reopen' : 'finish.button')}><Flag size={18} /></Btn>
-              <Btn on={!!s.map.owner_checked} onClick={() => s.setOwnerChecked(!s.map?.owner_checked)}
-                label={t(s.map.owner_checked ? 'ownerCheck.on' : 'ownerCheck.off')}><CircleCheck size={18} /></Btn>
+              {feat.ownerCheck && <Btn on={!!s.map.owner_checked} onClick={() => s.setOwnerChecked(!s.map?.owner_checked)}
+                label={t(s.map.owner_checked ? 'ownerCheck.on' : 'ownerCheck.off')}><CircleCheck size={18} /></Btn>}
             </>
           )}
           <Btn onClick={() => setLang(lang === 'he' ? 'en' : 'he')} label={lang === 'he' ? 'English' : 'עברית'}><Languages size={18} /></Btn>
@@ -225,7 +234,7 @@ export default function App() {
             {s.message && (
               <div role="status"
                 className={`absolute bottom-2 start-2 end-2 rounded-lg px-3 py-2 text-sm ${s.message.code.startsWith('info.') ? 'bg-slate-700/90' : 'bg-rose-900/90'}`}>
-                {t(s.message.code, s.message.params)}
+                {t(messageFor(s.message.code, edition), s.message.params)}
               </div>
             )}
           </div>
@@ -265,7 +274,7 @@ export default function App() {
                 <input type="range" min={3} max={30} step={1} value={s.snapPx} className="flex-1"
                   onChange={(e) => s.set({ snapPx: Number(e.target.value) })} />
               </label>
-              <Btn disabled={!s.map || s.busy} onClick={() => void s.straighten()} label={t('tool.straighten')}><Ruler size={18} /></Btn>
+              {feat.straighten && <Btn disabled={!s.map || s.busy} onClick={() => void s.straighten()} label={t('tool.straighten')}><Ruler size={18} /></Btn>}
               <Btn disabled={!s.map || s.busy || !allSeams} onClick={() => void s.splitSeam(true)} label={t('seam.splitAll', { n: allSeams })}><Split size={18} /></Btn>
               {s.map && (
                 <div className="flex flex-col gap-1 text-xs text-slate-300">
@@ -337,7 +346,8 @@ export default function App() {
                 <button type="button" className="ms-auto min-h-11 min-w-11" onClick={() => s.selectFront(null)} aria-label={t('front.deselect')}><X size={18} /></button>
               </div>
               <div className={`text-xs ${undecided ? 'text-amber-300' : inQuote(front) ? 'text-emerald-300' : 'text-slate-400'}`}>
-                {undecided ? t(isPlinth(front) ? 'check.plinth' : 'check.opening') : inQuote(front) ? t('front.isInQuote') : t('front.isOutOfQuote')}
+                {undecided ? t(isPlinth(front) ? 'check.plinth' : 'check.opening') : inQuote(front) ? t('front.isInQuote')
+                  : cls === 'paintOnly' ? t('front.isPaintOnly') : cls === 'notReplaced' && classChoices(front).length ? t('front.isNotReplaced') : t('front.isOutOfQuote')}
               </div>
               {(estimated || front.checked || front.size_like) && (
                 <div className="flex flex-col gap-1 rounded bg-amber-900/40 p-1.5 text-xs">
@@ -395,11 +405,22 @@ export default function App() {
                     <Btn onClick={() => s.setKind('door')} label={t('opening.paint')} />
                     <Btn on={front.quote === false} onClick={() => s.setQuote(false)} label={t('opening.leave')} />
                   </>
-                ) : (
+                ) : classChoices(front).length ? null : (
                   <Btn on={inQuote(front)} onClick={() => s.setQuote(!inQuote(front))} label={t('front.inQuote')} />
                 )}
                 {!isPlinth(front) && <Btn small on={!!front.sink} onClick={s.underSink} label={t('front.underSink')}><Droplet size={16} /></Btn>}
               </div>
+              {/* D-96: door / drawer / panel – quoted, paint don't quote, client keeps it, not a front */}
+              {classChoices(front).length > 0 && (
+                <div className="flex flex-col gap-1" role="group" aria-label={t('quoteClass.title')}>
+                  <div className="grid grid-cols-2 gap-1">
+                    {classChoices(front).map((c) => (
+                      <Btn small key={c} on={cls === c} onClick={() => s.setClass(c)} label={t(`quoteClass.${c}`)} />
+                    ))}
+                  </div>
+                  <p className="text-xs text-slate-400">{t('quoteClass.hint')}</p>
+                </div>
+              )}
               {isPlinth(front) && <p className="text-xs text-slate-400">{t('plinth.hint')}</p>}
               {floorHint && (
                 <Btn onClick={() => s.reachFloorLike(floorHint.like)} label={t('front.reachFloor', { id: floorHint.like })}><Rows2 size={18} /></Btn>
@@ -430,7 +451,7 @@ export default function App() {
               {!hasPlinth && <Btn small on={!!s.map.no_plinth} onClick={() => s.setNoPlinth(!s.map?.no_plinth)} label={t('plinth.none')} />}
               {!hasPlinth && <Btn small on={!!s.map.tile_plinth} onClick={() => s.setTilePlinth(!s.map?.tile_plinth)} label={t('plinth.tile')} />}
               {gaps > 0 && <Btn small onClick={s.closeGaps} label={t('tower.closeGaps', { n: gaps })} />}
-              {appliances > 0 && <Btn small onClick={s.addAgentAppliances} label={t('appliance.addFound', { n: appliances })} />}
+              {feat.agentAppliances && appliances > 0 && <Btn small onClick={s.addAgentAppliances} label={t('appliance.addFound', { n: appliances })} />}
             </section>
           )}
         </aside>
@@ -462,10 +483,12 @@ export default function App() {
           <div className="flex w-96 flex-col gap-2 rounded-xl bg-slate-800 p-4">
             <div className="font-medium">{t('feedback.title')}</div>
             <textarea autoFocus className="min-h-28 rounded bg-slate-900 p-2" value={feedback} onChange={(e) => setFeedback(e.target.value)} />
-            <span className="text-xs text-slate-300">{t(!s.kitchen ? 'feedback.needKitchen' : feedback.trim() ? 'feedback.ready' : 'feedback.hint')}</span>
+            <span className="text-xs text-slate-300">
+              {s.kitchen ? t('feedback.withKitchen', { id: s.kitchen }) : t('feedback.noKitchen')} {feedback.trim() ? t('feedback.ready') : t('feedback.hint')}
+            </span>
             <div className="flex justify-end gap-2">
               <Btn onClick={() => setFeedback(null)} label={t('feedback.cancel')} />
-              <Btn on disabled={!s.kitchen || !feedback.trim()} onClick={() => void sendFeedback()} label={t('feedback.send')} />
+              <Btn on disabled={!feedback.trim()} onClick={() => void sendFeedback()} label={t('feedback.send')} />
             </div>
           </div>
         </div>

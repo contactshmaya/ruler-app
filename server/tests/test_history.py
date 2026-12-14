@@ -68,6 +68,20 @@ class TestHistory(unittest.TestCase):
             app.snap(body)          # no photo for k1 -> PHOTO_MISSING (404), server stays up
         self.assertIn(cm.exception.status_code, (404, 422))
 
+    def test_feedback_without_kitchen(self):
+        # D-101: feedback works with no kitchen open; with one it also lands in that kitchen's edit log
+        app.feedback(app.FeedbackBody(screen="editor", text="no kitchen yet"))
+        app.feedback(app.FeedbackBody(screen="editor", text="on k1", kitchen="k1", base="agent"))
+        rows = [json.loads(x) for x in (app.DATA_DIR / "feedback.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([r["text"] for r in rows], ["no kitchen yet", "on k1"])
+        self.assertNotIn("k", rows[0])
+        self.assertEqual(rows[1]["k"], "k1")
+        log = app._edit_paths("k1", "agent")[1].read_text(encoding="utf-8")
+        self.assertIn("on k1", log)
+        self.assertNotIn("no kitchen yet", log)
+        with self.assertRaises(app.HTTPException):
+            app.feedback(app.FeedbackBody(screen="editor", text="x", kitchen="nope", base="agent"))
+
 
 if __name__ == "__main__":
     unittest.main()
