@@ -1,0 +1,184 @@
+"""Server spend guard (design `product-governance/design/2026-11-28_server-spend-guard.md`, caps D-11).
+
+Every paid call: `reserve` → call → `settle`. Checks in order: kill switch · user's automatic maps today (20, user's
+own midnight) · app spend today ($10, Israel day) · app spend this month ($200, Israel month). Any "no" raises
+ApiError with the reason code and when the limit ends. A repeated (user, request id) returns the first reservation
+(a double tap or a retry is charged once). Anything unexpected → the caller fails closed (ENGINE_DOWN, no call).
+
+`InMemorySpendGuard` implements the design exactly, with one lock serialising reservations (the Postgres version uses
+pg_advisory_xact_lock). It forgets everything on restart, so config.py refuses it in production.
+TODO(spend-supabase): `SupabaseSpendGuard` calling billing.reserve / billing.settle (SQL in the design) – needs an
+HTTP client package, awaiting the owner.
+
+One deliberate difference from the design text, on the safe side: money actually charged on a *failed* call
+(`actual_usd > 0`) also counts toward the app caps (the design sums reserved + settled only).
+"""
+import threading
+from dataclasses import dataclass
+from datetime import datetime, time, timedelta, tzinfo
+from typing import Protocol
+
+from .errors import ApiError
+from .repo import new_id
+
+ALERT_STEP_USD = 100.0
+
+
+@dataclass
+class LedgerRow:
+    id: str
+    user_id: str
+    job_id: str
+    request_id: str
+    service: str
+    kind: str
+    est_usd: float
+    created_at: datetime
+    actual_usd: float | None = None
+    status: str = "reserved"          # reserved | settled | failed
+    settled_at: datetime | None = None
+
+    def cost(self) -> float:
+        if self.status == "failed":
+            return self.actual_usd or 0.0
+        return self.est_usd if self.actual_usd is None else self.actual_usd
+
+
+@dataclass
+class Reservation:
+    ledger_id: str
+    maps_left_today: int
+    user_resets_at: datetime
+    repeated: bool
+
+
+@dataclass
+class Limits:
+    kill_switch: bool
+    per_user_daily_maps: int
+    daily_usd: float
+    monthly_usd: float
+
+
+class SpendGuard(Protocol):
+    def reserve(self, *, user_id: str, job_id: str, request_id: str, service: str, kind: str, est_usd: float,
+                user_tz: tzinfo, now: datetime) -> Reservation: ...
+    def settle(self, ledger_id: str, actual_usd: float, ok: bool, now: datetime) -> None: ...
+    def status(self, *, user_id: str | None, user_tz: tzinfo, now: datetime) -> dict: ...
+
+
+def next_midnight(now: datetime, tz: tzinfo) -> datetime:
+    local = now.astimezone(tz)
+    nxt = datetime.combine(local.date() + timedelta(days=1), time(0), tz)
+    return nxt
+
+
+def next_month_start(now: datetime, tz: tzinfo) -> datetime:
+    local = now.astimezone(tz)
+    y, m = (local.year + 1, 1) if local.month == 12 else (local.year, local.month + 1)
+    return datetime(y, m, 1, tzinfo=tz)
+
+
+class InMemorySpendGuard:
+    def __init__(self, limits: Limits, app_tz: tzinfo):
+        self.limits, self.app_tz = limits, app_tz
+        self._rows: dict[str, LedgerRow] = {}
+        self._by_req: dict[tuple[str, str], str] = {}
+        self._lock = threading.Lock()
+        self.alerts: list[dict] = []
+        self._alerted: set = set()
+
+    # -- helpers (call with the lock held)
+    def _user_maps_today(self, user_id, user_tz, now) -> int:
+        day = now.astimezone(user_tz).date()
+        return sum(1 for r in self._rows.values() if r.user_id == user_id and r.kind == "map"
+                   and r.status != "failed" and r.created_at.astimezone(user_tz).date() == day)
+
+    def _spend(self, now, monthly: bool) -> float:
+        loc = now.astimezone(self.app_tz)
+        def same(r):
+            c = r.created_at.astimezone(self.app_tz)
+            return (c.year, c.month) == (loc.year, loc.month) if monthly else c.date() == loc.date()
+        return sum(r.cost() for r in self._rows.values() if same(r))
+
+    def _refusal(self, *, user_id, user_tz, now, est_usd) -> ApiError | None:
+        L = self.limits
+        if L.kill_switch:
+            return ApiError("KILL")
+        if user_id is not None and self._user_maps_today(user_id, user_tz, now) >= L.per_user_daily_maps:
+            return ApiError("USER_DAILY", next_midnight(now, user_tz), limit=L.per_user_daily_maps)
+        if self._spend(now, False) + est_usd > L.daily_usd:
+            return ApiError("APP_DAILY", next_midnight(now, self.app_tz))
+        if self._spend(now, True) + est_usd > L.monthly_usd:
+            return ApiError("APP_MONTHLY", next_month_start(now, self.app_tz))
+        return None
+
+    # -- API
+    def reserve(self, *, user_id, job_id, request_id, service, kind, est_usd, user_tz, now) -> Reservation:
+        with self._lock:
+            key = (user_id, request_id)
+            if key in self._by_req:
+                left = self.limits.per_user_daily_maps - self._user_maps_today(user_id, user_tz, now)
+                return Reservation(self._by_req[key], max(0, left), next_midnight(now, user_tz), True)
+            stop = self._refusal(user_id=user_id if kind == "map" else None, user_tz=user_tz, now=now, est_usd=est_usd)
+            if stop:
+                raise stop
+            row = LedgerRow(new_id(), user_id, job_id, request_id, service, kind, float(est_usd), now)
+            self._rows[row.id] = row
+            self._by_req[key] = row.id
+            left = self.limits.per_user_daily_maps - self._user_maps_today(user_id, user_tz, now)
+            return Reservation(row.id, max(0, left), next_midnight(now, user_tz), False)
+
+    def settle(self, ledger_id, actual_usd, ok, now) -> None:
+        with self._lock:
+            r = self._rows.get(ledger_id)
+            if r is None or r.status != "reserved":
+                return
+            before = self._spend(now, True) - r.cost()           # the month without this call
+            r.actual_usd, r.status, r.settled_at = float(actual_usd), ("settled" if ok else "failed"), now
+            after = before + r.cost()                            # ... with its real cost
+            loc = now.astimezone(self.app_tz)
+            month = (loc.year, loc.month)
+            for step in range(int(before // ALERT_STEP_USD) + 1, int(after // ALERT_STEP_USD) + 1):
+                self._alert(month, "usage_100", step * ALERT_STEP_USD, now)
+            if after >= self.limits.monthly_usd:
+                self._alert(month, "monthly_cap", round(after, 2), now)
+
+    def _alert(self, month, level, amount, now) -> None:
+        """One alert per (month, level, step) – never a repeat (lock held)."""
+        key = (month, level, amount if level == "usage_100" else None)
+        if key not in self._alerted:
+            self._alerted.add(key)
+            self.alerts.append({"level": level, "amount_usd": amount, "created_at": now})
+
+    def expire_stale(self, now: datetime, max_age: timedelta = timedelta(hours=1)) -> int:
+        """Nightly job: reservations older than max_age (engine died mid-call) → failed at est_usd (fail closed)."""
+        n = 0
+        with self._lock:
+            for r in self._rows.values():
+                if r.status == "reserved" and now - r.created_at > max_age:
+                    r.status, r.actual_usd, r.settled_at = "failed", r.est_usd, now
+                    n += 1
+        return n
+
+    def status(self, *, user_id, user_tz, now) -> dict:
+        """For the banner (architecture §4): paused reason + until when; the user's maps left today."""
+        with self._lock:
+            stop = self._refusal(user_id=None, user_tz=user_tz, now=now, est_usd=0.0)
+            if stop is None and self._spend(now, False) >= self.limits.daily_usd:
+                stop = ApiError("APP_DAILY", next_midnight(now, self.app_tz))
+            if stop is None and self._spend(now, True) >= self.limits.monthly_usd:
+                stop = ApiError("APP_MONTHLY", next_month_start(now, self.app_tz))
+            out = {"paused": stop.reason if stop else None,
+                   "paused_until": stop.resets_at.isoformat() if stop and stop.resets_at else None}
+            if user_id is not None:
+                used = self._user_maps_today(user_id, user_tz, now)
+                out["maps_left_today"] = max(0, self.limits.per_user_daily_maps - used)
+                out["maps_per_day"] = self.limits.per_user_daily_maps
+                out["maps_reset_at"] = next_midnight(now, user_tz).isoformat()
+            return out
+
+    # test / admin view
+    def rows(self) -> list[LedgerRow]:
+        with self._lock:
+            return list(self._rows.values())

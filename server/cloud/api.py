@@ -1,0 +1,550 @@
+"""Ruler cloud engine API v1 (architecture §1a: the product boundary for the web app and the later native app).
+
+Breaking changes go to /api/v2; /api/v1 keeps working while any app in the field uses it. The committed OpenAPI file
+`server/openapi/v1.json` must equal this app's schema (test + scripts/export_openapi.py).
+Every route except /health needs `Authorization: Bearer <Supabase access token>`; every row and file is the caller's.
+"""
+import logging
+import re
+import threading
+import time
+import uuid
+from datetime import datetime, timezone
+from typing import Any, Literal
+
+from fastapi import Depends, FastAPI, Header, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
+
+from .auth import FakeVerifier, Identity, SupabaseHS256Verifier, Verifier
+from .config import ConfigError, Settings, resolve_tz
+from .elevation import ElevationError, elevation_json
+from .errors import ApiError, pick_lang
+from .jobs import JobRunner, photo_path, render_path
+from .mapdoc import MapInvalid, validate_map
+from .photos import clean_photo
+from .providers import make_map_provider, make_render_engine
+from .repo import InMemoryRepo, Job, Photo, Profile, Project, MapConflict, new_id, now_utc
+from .spend import InMemorySpendGuard, Limits
+from .storage import LocalDiskStorage
+
+API_VERSION = "1.0.0"
+log = logging.getLogger("ruler.engine.api")
+COLOR = re.compile(r"^#[0-9A-Fa-f]{6}$")
+JPEG_HEADERS = {"Cache-Control": "private, no-store"}
+
+
+# ---------------------------------------------------------------- response / request models (→ OpenAPI)
+class ErrorBody(BaseModel):
+    reason: str = Field(description="Reason code; the app shows its own he/en text for it (D-13)")
+    message: str = Field(description="The server's text for the reason, in the caller's language (fallback)")
+    resets_at: str | None = Field(None, description="When the limit ends (ISO time), where known")
+    params: dict[str, Any] | None = None
+
+
+ERRORS = {s: {"model": ErrorBody} for s in (401, 404, 409, 413, 415, 422, 429, 500, 502, 503, 504)}
+
+
+class ServiceState(BaseModel):
+    available: bool
+    reason: str | None = None
+    paused_until: str | None = None
+
+
+class Health(BaseModel):
+    ok: bool
+    api: str
+    env: str
+    auto_map: ServiceState
+    render: ServiceState
+
+
+class Limit(BaseModel):
+    maps_left_today: int
+    maps_per_day: int
+    maps_reset_at: str
+    paused: str | None = None
+    paused_until: str | None = None
+
+
+class Me(BaseModel):
+    user_id: str
+    tz: str
+    lang: Literal["he", "en"]
+    limits: Limit
+
+
+class MeUpdate(BaseModel):
+    tz: str | None = Field(None, max_length=64, description="IANA time zone; the daily map quota resets at its midnight")
+    lang: Literal["he", "en"] | None = None
+
+
+class ProjectIn(BaseModel):
+    title: str = Field("", max_length=120, description="Carpenter's own label; never logged")
+    training_consent: bool = Field(False, description="Photos may also be used to improve the system (off by default)")
+
+
+class PhotoOut(BaseModel):
+    photo_id: str
+    project_id: str
+    width: int
+    height: int
+    small_override: bool
+    created_at: str
+
+
+class ProjectOut(BaseModel):
+    project_id: str
+    title: str
+    training_consent: bool
+    created_at: str
+    photos: list[PhotoOut] = []
+
+
+class MapIn(BaseModel):
+    map: dict[str, Any]
+    base_version: int | None = Field(None, description="Version this edit started from; another version now → 409 MAP_CONFLICT")
+
+
+class MapOut(BaseModel):
+    photo_id: str
+    version: int
+    source: Literal["auto", "edit"]
+    saved_at: str
+    map: dict[str, Any] | None = None
+
+
+class AutoMapIn(BaseModel):
+    photo_id: str
+    request_id: str = Field(description="Client UUID; a repeat returns the same job and is charged once")
+
+
+class RenderIn(BaseModel):
+    photo_id: str
+    request_id: str
+    color: str = Field(description="#RRGGBB")
+    map_version: int | None = Field(None, description="Default: the latest map")
+
+
+class ElevationIn(BaseModel):
+    map_version: int | None = None
+
+
+class ElevationFront(BaseModel):
+    id: str
+    label: str | None
+    category: str = Field(description="B base · W wall · T tall · P panel · G glass")
+    box: list[float] = Field(description="[x0, y0, x1, y1], relative (not mm, not to scale)")
+
+
+class ElevationHole(BaseModel):
+    name: str
+    box: list[float]
+
+
+class ElevationUnits(BaseModel):
+    low: int
+    high: int
+
+
+class ElevationWall(BaseModel):
+    drawn: bool = Field(description="False = seen at too sharp an angle; needs one more photo facing it")
+    view_deg: float | None
+    fronts: list[ElevationFront]
+    holes: list[ElevationHole]
+    base: dict[str, float | None] | None
+    counts: dict[str, int]
+    units: ElevationUnits
+
+
+class ElevationOut(BaseModel):
+    photo_id: str
+    map_version: int
+    measurements: bool = Field(description="Always false: elevation without mm (D-91)")
+    to_scale: bool
+    walls: list[ElevationWall]
+    seconds: float
+
+
+class JobError(BaseModel):
+    reason: str
+    message: str
+    resets_at: str | None = None
+    params: dict[str, Any] | None = None
+
+
+class JobOut(BaseModel):
+    job_id: str
+    kind: Literal["auto_map", "render"]
+    status: Literal["queued", "running", "done", "failed"]
+    request_id: str
+    photo_id: str
+    attempts: int
+    created_at: str
+    started_at: str | None = None
+    finished_at: str | None = None
+    result: dict[str, Any] | None = None
+    error: JobError | None = None
+    maps_left_today: int | None = Field(None, description="On auto-map submit: automatic maps left today")
+
+
+# ---------------------------------------------------------------- app factory
+def _iso(d: datetime | None) -> str | None:
+    return d.isoformat() if d else None
+
+
+def _uuid_or(reason: str, s: str) -> str:
+    try:
+        return str(uuid.UUID(s))
+    except (ValueError, TypeError, AttributeError):
+        raise ApiError(reason)
+
+
+def create_app(settings: Settings | None = None, *, repo=None, storage=None, spend=None, map_provider=None,
+               render_engine=None, verifier: Verifier | None = None, clock=None, sleep=time.sleep) -> FastAPI:
+    s = settings or Settings.from_env()
+    clock = clock or (lambda: datetime.now(timezone.utc))
+    if repo is None and s.data_mode != "memory":
+        raise ConfigError("DATA_MODE=supabase is not built yet")
+    if storage is None and s.storage_mode != "local":
+        raise ConfigError("STORAGE_MODE=supabase is not built yet")
+    repo = repo or InMemoryRepo()
+    storage = storage or LocalDiskStorage(s.local_storage_dir)
+    if spend is None:
+        if s.spend_mode != "memory":
+            raise ConfigError("SPEND_MODE=supabase is not built yet")
+        spend = InMemorySpendGuard(Limits(s.kill_switch, s.cap_user_daily_maps, s.cap_daily_usd, s.cap_monthly_usd),
+                                   resolve_tz(s.app_tz))
+    map_provider = map_provider or make_map_provider(s.auto_map_provider)
+    render_engine = render_engine or make_render_engine(s.render_engine)
+    if verifier is None:
+        verifier = SupabaseHS256Verifier(s.supabase_jwt_secret) if s.auth_mode == "supabase" else FakeVerifier()
+    runner = JobRunner(repo=repo, storage=storage, spend=spend, map_provider=map_provider,
+                       render_engine=render_engine, settings=s, clock=clock, sleep=sleep)
+    submit_lock = threading.Lock()
+
+    app = FastAPI(title="Ruler engine API", version=API_VERSION,
+                  description="Cloud engine for the Ruler carpenter app (architecture §1a). Errors carry a reason "
+                              "code and, where known, when the limit ends (D-13).")
+    app.state.runner, app.state.repo, app.state.spend, app.state.storage = runner, repo, spend, storage
+    if s.cors_origins:
+        app.add_middleware(CORSMiddleware, allow_origins=list(s.cors_origins), allow_credentials=False,
+                           allow_methods=["GET", "POST", "PUT", "DELETE"],
+                           allow_headers=["Authorization", "Content-Type", "Accept-Language"])
+
+    # -- errors (reason code + message in the caller's language)
+    def _lang(request: Request) -> str:
+        return getattr(request.state, "lang", None) or pick_lang(request.headers.get("accept-language"))
+
+    @app.exception_handler(ApiError)
+    async def _api_error(request: Request, e: ApiError):
+        return JSONResponse(status_code=e.status, content=e.body(_lang(request), clock()))
+
+    @app.exception_handler(RequestValidationError)
+    async def _bad_request(request: Request, e: RequestValidationError):
+        first = (e.errors() or [{}])[0]
+        detail = ".".join(str(x) for x in first.get("loc", ())[1:]) or "body"
+        err = ApiError("REQUEST_INVALID", detail=detail)
+        return JSONResponse(status_code=err.status, content=err.body(_lang(request), clock()))
+
+    @app.exception_handler(Exception)
+    async def _unexpected(request: Request, e: Exception):
+        log.error("%s %s unexpected %s", request.method, request.url.path, type(e).__name__)
+        err = ApiError("SERVER_ERROR")
+        return JSONResponse(status_code=500, content=err.body(_lang(request), clock()))
+
+    @app.middleware("http")
+    async def _access_log(request: Request, call_next):
+        t0 = time.time()
+        response = await call_next(request)
+        route = request.scope.get("route")
+        log.info("%s %s %d ms=%d", request.method, getattr(route, "path", "-"), response.status_code,
+                 int(1000 * (time.time() - t0)))                     # route template only: no ids, no query
+        return response
+
+    # -- login
+    def current_user(request: Request, authorization: str | None = Header(None)) -> Profile:
+        if not authorization or not authorization.lower().startswith("bearer "):
+            raise ApiError("AUTH_REQUIRED")
+        ident: Identity = verifier.verify(authorization[7:].strip())
+        prof = repo.get_profile(ident.user_id)
+        if prof is None:
+            prof = Profile(ident.user_id, s.default_user_tz, pick_lang(request.headers.get("accept-language")))
+            repo.put_profile(prof)
+        request.state.lang = prof.lang if "accept-language" not in request.headers else \
+            pick_lang(request.headers.get("accept-language"))
+        return prof
+
+    def user_tz(p: Profile):
+        try:
+            return resolve_tz(p.tz)
+        except ConfigError:
+            return resolve_tz(s.default_user_tz)
+
+    def own_photo(p: Profile, photo_id: str) -> Photo:
+        ph = repo.get_photo(p.user_id, photo_id)
+        if ph is None:
+            raise ApiError("NOT_FOUND")
+        return ph
+
+    def guard_status(user_id, tz):
+        try:
+            return spend.status(user_id=user_id, user_tz=tz, now=clock())
+        except Exception as e:                                        # noqa: BLE001 – fail closed
+            log.error("spend status failed %s", type(e).__name__)
+            raise ApiError("ENGINE_DOWN")
+
+    # ---------------------------------------------------------------- routes
+    @app.get("/api/v1/health", response_model=Health, tags=["status"],
+             summary="Engine health + paused flags (the app reads it on load and every minute; no login)")
+    def health():
+        try:
+            st = spend.status(user_id=None, user_tz=resolve_tz(s.app_tz), now=clock())
+            guard_ok = True
+        except Exception:                                             # noqa: BLE001
+            st, guard_ok = {"paused": "ENGINE_DOWN", "paused_until": None}, False
+        if not map_provider.ready:
+            am = ServiceState(available=False, reason="AUTO_MAP_OFF")
+        elif st["paused"]:
+            am = ServiceState(available=False, reason=st["paused"], paused_until=st["paused_until"])
+        else:
+            am = ServiceState(available=True)
+        rd = ServiceState(available=render_engine.ready, reason=None if render_engine.ready else "RENDER_OFF")
+        return Health(ok=guard_ok, api=API_VERSION, env=s.env, auto_map=am, render=rd)
+
+    @app.get("/api/v1/me", response_model=Me, responses=ERRORS, tags=["account"],
+             summary="My profile and automatic maps left today")
+    def get_me(p: Profile = Depends(current_user)):
+        return Me(user_id=p.user_id, tz=p.tz, lang=p.lang, limits=Limit(**guard_status(p.user_id, user_tz(p))))
+
+    @app.put("/api/v1/me", response_model=Me, responses=ERRORS, tags=["account"],
+             summary="Set my time zone (quota resets at its midnight) and language")
+    def put_me(body: MeUpdate, p: Profile = Depends(current_user)):
+        if body.tz is not None:
+            try:
+                resolve_tz(body.tz)
+            except ConfigError:
+                raise ApiError("TZ_INVALID")
+            p.tz = body.tz
+        if body.lang is not None:
+            p.lang = body.lang
+        repo.put_profile(p)
+        return get_me(p)
+
+    @app.delete("/api/v1/me", status_code=204, responses=ERRORS, tags=["account"],
+                summary="Delete my account data: projects, photos, maps, renders, jobs (training copies: TODO)")
+    def delete_me(p: Profile = Depends(current_user)):
+        storage.delete_owner(p.user_id)
+        repo.delete_user(p.user_id)
+        return Response(status_code=204)
+
+    def _project_out(pr: Project, photos=()) -> ProjectOut:
+        return ProjectOut(project_id=pr.id, title=pr.title, training_consent=pr.training_consent,
+                          created_at=_iso(pr.created_at), photos=[_photo_out(x) for x in photos])
+
+    def _photo_out(ph: Photo) -> PhotoOut:
+        return PhotoOut(photo_id=ph.id, project_id=ph.project_id, width=ph.width, height=ph.height,
+                        small_override=ph.small_override, created_at=_iso(ph.created_at))
+
+    @app.post("/api/v1/projects", response_model=ProjectOut, status_code=201, responses=ERRORS, tags=["projects"],
+              summary="Start a kitchen job")
+    def create_project(body: ProjectIn, p: Profile = Depends(current_user)):
+        pr = Project(new_id(), p.user_id, body.title, body.training_consent, clock())
+        repo.add_project(pr)
+        return _project_out(pr)
+
+    @app.get("/api/v1/projects", response_model=list[ProjectOut], responses=ERRORS, tags=["projects"])
+    def list_projects(p: Profile = Depends(current_user)):
+        return [_project_out(pr) for pr in sorted(repo.list_projects(p.user_id), key=lambda x: x.created_at)]
+
+    @app.get("/api/v1/projects/{project_id}", response_model=ProjectOut, responses=ERRORS, tags=["projects"])
+    def get_project(project_id: str, p: Profile = Depends(current_user)):
+        pr = repo.get_project(p.user_id, project_id)
+        if pr is None:
+            raise ApiError("NOT_FOUND")
+        return _project_out(pr, repo.list_photos(p.user_id, pr.id))
+
+    @app.post("/api/v1/projects/{project_id}/photos", response_model=PhotoOut, status_code=201, responses=ERRORS,
+              tags=["photos"], summary="Upload the work image (raw JPEG / PNG body); cleaned on the server",
+              openapi_extra={"requestBody": {"required": True, "content": {
+                  "image/jpeg": {"schema": {"type": "string", "format": "binary"}},
+                  "image/png": {"schema": {"type": "string", "format": "binary"}}}}})
+    async def upload_photo(request: Request, response: Response, project_id: str,
+                           request_id: str = Query(..., description="Client UUID; a repeat returns the same photo"),
+                           homeowner_consent: bool = Query(False, description="The homeowner agreed to this photo (required)"),
+                           allow_small: bool = Query(False, description="Use a < 1600 px photo anyway (D-37; logged)"),
+                           p: Profile = Depends(current_user)):
+        rid = _uuid_or("REQUEST_ID_INVALID", request_id)
+        if not homeowner_consent:
+            raise ApiError("CONSENT_REQUIRED")
+        pr = repo.get_project(p.user_id, project_id)
+        if pr is None:
+            raise ApiError("NOT_FOUND")
+        again = repo.photo_by_request(p.user_id, rid)
+        if again is not None:
+            response.status_code = 200
+            return _photo_out(again)
+        if len(repo.list_photos(p.user_id, pr.id)) >= s.max_photos_per_project:
+            raise ApiError("PHOTO_LIMIT", max=s.max_photos_per_project)
+        limit = int(s.max_upload_mb * 1024 * 1024)
+        chunks, size = [], 0
+        async for chunk in request.stream():
+            size += len(chunk)
+            if size > limit:
+                raise ApiError("PHOTO_TOO_LARGE", max_mb=int(s.max_upload_mb))
+            chunks.append(chunk)
+        jpeg, w, h, small = await run_in_threadpool(clean_photo, b"".join(chunks), allow_small, s.max_upload_mb)
+        ph = Photo(new_id(), p.user_id, pr.id, w, h, small, rid, clock())
+        await run_in_threadpool(storage.put, "photos", p.user_id, photo_path(pr.id, ph.id), jpeg)
+        repo.add_photo(ph)
+        log.info("photo %s stored %dx%d small_override=%s", ph.id, w, h, small)
+        return _photo_out(ph)
+
+    @app.get("/api/v1/photos/{photo_id}", response_model=PhotoOut, responses=ERRORS, tags=["photos"])
+    def get_photo(photo_id: str, p: Profile = Depends(current_user)):
+        return _photo_out(own_photo(p, photo_id))
+
+    @app.get("/api/v1/photos/{photo_id}/image", responses={**ERRORS, 200: {"content": {"image/jpeg": {}}}},
+             response_class=Response, tags=["photos"],
+             summary="The cleaned work image (owner only; later a signed URL ≤ 10 min from Supabase Storage)")
+    def get_photo_image(photo_id: str, p: Profile = Depends(current_user)):
+        ph = own_photo(p, photo_id)
+        data = storage.get("photos", p.user_id, photo_path(ph.project_id, ph.id))
+        if data is None:
+            raise ApiError("NOT_FOUND")
+        return Response(data, media_type="image/jpeg", headers=JPEG_HEADERS)
+
+    def _map_out(mv, with_map=True) -> MapOut:
+        return MapOut(photo_id=mv.photo_id, version=mv.version, source=mv.source, saved_at=_iso(mv.saved_at),
+                      map=mv.map if with_map else None)
+
+    @app.get("/api/v1/photos/{photo_id}/map", response_model=MapOut, responses=ERRORS, tags=["maps"],
+             summary="The photo's map (latest, or ?version=n)")
+    def get_map(photo_id: str, version: int | None = Query(None, ge=1), p: Profile = Depends(current_user)):
+        ph = own_photo(p, photo_id)
+        mv = repo.get_map(p.user_id, ph.id, version) if version else repo.latest_map(p.user_id, ph.id)
+        if mv is None:
+            raise ApiError("NOT_FOUND")
+        return _map_out(mv)
+
+    @app.put("/api/v1/photos/{photo_id}/map", response_model=MapOut, responses=ERRORS, tags=["maps"],
+             summary="Save the carpenter's map (new version; checked against schema/map.schema.json)")
+    def put_map(photo_id: str, body: MapIn, p: Profile = Depends(current_user)):
+        ph = own_photo(p, photo_id)
+        try:
+            doc = validate_map(body.map)
+        except MapInvalid as e:
+            raise ApiError("MAP_INVALID", detail=str(e))
+        try:
+            mv = repo.save_map(p.user_id, ph.id, "edit", doc, body.base_version)
+        except MapConflict as e:
+            raise ApiError("MAP_CONFLICT", current=e.current)
+        return _map_out(mv, with_map=False)
+
+    @app.post("/api/v1/photos/{photo_id}/elevation", response_model=ElevationOut, responses=ERRORS,
+              tags=["elevation"], summary="Elevation without measurements (D-91), from Yuval's שרטוט-2 analysis ($0)")
+    def elevation(photo_id: str, body: ElevationIn | None = None, p: Profile = Depends(current_user)):
+        ph = own_photo(p, photo_id)
+        ver = body.map_version if body else None
+        mv = repo.get_map(p.user_id, ph.id, ver) if ver else repo.latest_map(p.user_id, ph.id)
+        if mv is None:
+            raise ApiError("NOT_FOUND")
+        try:
+            e = elevation_json(mv.map, ph.width, ph.height)
+        except ElevationError as err:
+            raise ApiError("ELEVATION_TOO_FEW" if str(err) == "TOO_FEW_FRONTS" else "ELEVATION_FAILED")
+        return ElevationOut(photo_id=ph.id, map_version=mv.version, **e)
+
+    def _job_out(j: Job, lang: str, maps_left=None) -> JobOut:
+        err = None
+        if j.error:
+            e = ApiError(j.error["reason"], datetime.fromisoformat(j.error["resets_at"]) if j.error.get("resets_at")
+                         else None, **(j.error.get("params") or {}))
+            err = JobError(**e.body(lang, clock()))
+        return JobOut(job_id=j.id, kind=j.kind, status=j.status, request_id=j.request_id, photo_id=j.photo_id,
+                      attempts=j.attempts, created_at=_iso(j.created_at), started_at=_iso(j.started_at),
+                      finished_at=_iso(j.finished_at), result=j.result, error=err, maps_left_today=maps_left)
+
+    def _existing(p: Profile, kind: str, rid: str, fingerprint: str) -> Job | None:
+        j = repo.job_by_request(p.user_id, kind, rid)
+        if j is not None and j.fingerprint != fingerprint:
+            raise ApiError("REQUEST_ID_REUSED")
+        return j
+
+    @app.post("/api/v1/jobs/auto-map", response_model=JobOut, status_code=202, responses=ERRORS, tags=["jobs"],
+              summary="Start an automatic map for a photo (paid: spend guard D-11; 429 = limit, with reason + reset)")
+    def submit_auto_map(request: Request, response: Response, body: AutoMapIn, p: Profile = Depends(current_user)):
+        rid = _uuid_or("REQUEST_ID_INVALID", body.request_id)
+        ph = own_photo(p, body.photo_id)
+        tz = user_tz(p)
+        with submit_lock:
+            j = _existing(p, "auto_map", rid, ph.id)
+            if j is not None:
+                response.status_code = 200
+                return _job_out(j, request.state.lang)
+            if not map_provider.ready:
+                raise ApiError("AUTO_MAP_OFF")
+            job_id = new_id()
+            try:
+                res = spend.reserve(user_id=p.user_id, job_id=job_id, request_id=rid, service=map_provider.service,
+                                    kind="map", est_usd=s.auto_map_est_usd, user_tz=tz, now=clock())
+            except ApiError:
+                raise
+            except Exception as e:                                    # noqa: BLE001 – fail closed, no call
+                log.error("spend reserve failed %s", type(e).__name__)
+                raise ApiError("ENGINE_DOWN")
+            job = Job(job_id, p.user_id, "auto_map", rid, ph.id, ph.id,
+                      {"est_usd": s.auto_map_est_usd, "small_override": ph.small_override},
+                      ledger_id=res.ledger_id, created_at=clock())
+            job, _ = repo.add_job_or_existing(job)
+        runner.submit(job)
+        return _job_out(job, request.state.lang, res.maps_left_today)
+
+    @app.post("/api/v1/jobs/render", response_model=JobOut, status_code=202, responses=ERRORS, tags=["jobs"],
+              summary="Start a recolour render (photo + map + colour; $0; refused if any pixel outside the fronts changes)")
+    def submit_render(request: Request, response: Response, body: RenderIn, p: Profile = Depends(current_user)):
+        rid = _uuid_or("REQUEST_ID_INVALID", body.request_id)
+        if not COLOR.match(body.color):
+            raise ApiError("COLOR_INVALID")
+        ph = own_photo(p, body.photo_id)
+        color = body.color.upper()
+        with submit_lock:
+            j = _existing(p, "render", rid, f"{ph.id}|{color}|{body.map_version}")
+            if j is not None:
+                response.status_code = 200
+                return _job_out(j, request.state.lang)
+            if not render_engine.ready:
+                raise ApiError("RENDER_OFF")
+            mv = repo.get_map(p.user_id, ph.id, body.map_version) if body.map_version else repo.latest_map(p.user_id, ph.id)
+            if mv is None:
+                raise ApiError("NOT_FOUND")
+            job = Job(new_id(), p.user_id, "render", rid, f"{ph.id}|{color}|{body.map_version}", ph.id,
+                      {"color": color, "map_version": mv.version}, created_at=clock())
+            job, _ = repo.add_job_or_existing(job)
+        runner.submit(job)
+        return _job_out(job, request.state.lang)
+
+    @app.get("/api/v1/jobs/{job_id}", response_model=JobOut, responses=ERRORS, tags=["jobs"],
+             summary="Job status (poll until done / failed; a failure carries the exact reason)")
+    def get_job(request: Request, job_id: str, p: Profile = Depends(current_user)):
+        j = repo.get_job(p.user_id, job_id)
+        if j is None:
+            raise ApiError("NOT_FOUND")
+        return _job_out(j, request.state.lang)
+
+    @app.get("/api/v1/jobs/{job_id}/image", responses={**ERRORS, 200: {"content": {"image/jpeg": {}}}},
+             response_class=Response, tags=["jobs"], summary="A finished render (owner only)")
+    def get_job_image(job_id: str, p: Profile = Depends(current_user)):
+        j = repo.get_job(p.user_id, job_id)
+        if j is None or j.kind != "render" or j.status != "done":
+            raise ApiError("NOT_FOUND")
+        ph = own_photo(p, j.photo_id)
+        data = storage.get("renders", p.user_id, render_path(ph.project_id, ph.id, j.id))
+        if data is None:
+            raise ApiError("NOT_FOUND")
+        return Response(data, media_type="image/jpeg", headers=JPEG_HEADERS)
+
+    return app

@@ -1,0 +1,123 @@
+"""Cloud engine settings, read from environment variables (set by the owner in Railway; app-CLAUDE §2).
+
+Only variable NAMES appear in code, logs and errors – never values. Production refuses to start with a fake or
+in-memory adapter (fail closed): those exist for local development, tests and staging demos only.
+"""
+import os
+from dataclasses import dataclass, field
+from datetime import timedelta, timezone, tzinfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+ENVS = ("development", "staging", "production")
+
+
+class ConfigError(RuntimeError):
+    """Startup refused. The message names the variable, never its value."""
+
+
+def resolve_tz(name: str) -> tzinfo:
+    """IANA name (needs a tz database: the OS one in Docker, the `tzdata` package on Windows), or `UTC`, or a fixed
+    offset `+HH:MM` / `-HH:MM` (no daylight saving – for tests and development only)."""
+    if name == "UTC":
+        return timezone.utc
+    if len(name) == 6 and name[0] in "+-" and name[3] == ":" and name[1:3].isdigit() and name[4:].isdigit():
+        sign = 1 if name[0] == "+" else -1
+        return timezone(sign * timedelta(hours=int(name[1:3]), minutes=int(name[4:])))
+    try:
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError) as e:
+        raise ConfigError(f"unknown time zone in a setting or profile (no tz database? see handover): {type(e).__name__}") from e
+
+
+def _get(env, name, default=None):
+    v = env.get(name)
+    return default if v is None or v == "" else v
+
+
+def _choice(env, name, options, default):
+    v = _get(env, name, default)
+    if v not in options:
+        raise ConfigError(f"{name} must be one of {', '.join(options)}")
+    return v
+
+
+def _num(env, name, default, cast=float):
+    try:
+        return cast(_get(env, name, default))
+    except (TypeError, ValueError) as e:
+        raise ConfigError(f"{name} must be a number") from e
+
+
+@dataclass
+class Settings:
+    env: str = "development"
+    auth_mode: str = "fake"                 # supabase | fake
+    supabase_url: str | None = None
+    supabase_jwt_secret: str | None = field(default=None, repr=False)
+    storage_mode: str = "local"             # local | supabase
+    local_storage_dir: str = "data/cloud-storage"
+    data_mode: str = "memory"               # memory | supabase
+    spend_mode: str = "memory"              # memory | supabase
+    kill_switch: bool = False
+    cap_daily_usd: float = 10.0             # D-11
+    cap_monthly_usd: float = 200.0          # D-11
+    cap_user_daily_maps: int = 20           # D-11
+    auto_map_est_usd: float = 1.0           # agent map $0.17–0.51 measured × 2 margin (spend-guard design)
+    app_tz: str = "Asia/Jerusalem"          # app-wide caps use Israel time (spend-guard design)
+    default_user_tz: str = "Asia/Jerusalem"
+    auto_map_provider: str = "off"          # off | fake | agent
+    render_engine: str = "off"              # off | fake | yuval
+    cors_origins: tuple = ()
+    max_photos_per_project: int = 5         # architecture §2
+    max_upload_mb: float = 25.0
+    job_workers: int = 2
+    map_timeout_s: float = 180.0
+    render_timeout_s: float = 90.0
+    job_retries: int = 2                    # $0 steps only; a paid call is never retried (app-CLAUDE §5)
+
+    @classmethod
+    def from_env(cls, env=None) -> "Settings":
+        env = os.environ if env is None else env
+        s = cls(
+            env=_choice(env, "RULER_ENV", ENVS, "development"),
+            auth_mode=_choice(env, "AUTH_MODE", ("supabase", "fake"), "fake"),
+            supabase_url=_get(env, "SUPABASE_URL"),
+            supabase_jwt_secret=_get(env, "SUPABASE_JWT_SECRET"),
+            storage_mode=_choice(env, "STORAGE_MODE", ("local", "supabase"), "local"),
+            local_storage_dir=_get(env, "LOCAL_STORAGE_DIR", "data/cloud-storage"),
+            data_mode=_choice(env, "DATA_MODE", ("memory", "supabase"), "memory"),
+            spend_mode=_choice(env, "SPEND_MODE", ("memory", "supabase"), "memory"),
+            kill_switch=_choice(env, "SPEND_KILL_SWITCH", ("on", "off"), "off") == "on",
+            cap_daily_usd=_num(env, "CAP_DAILY_USD", 10.0),
+            cap_monthly_usd=_num(env, "CAP_MONTHLY_USD", 200.0),
+            cap_user_daily_maps=_num(env, "CAP_USER_DAILY_MAPS", 20, int),
+            auto_map_est_usd=_num(env, "AUTO_MAP_EST_USD", 1.0),
+            app_tz=_get(env, "APP_TZ", "Asia/Jerusalem"),
+            default_user_tz=_get(env, "DEFAULT_USER_TZ", "Asia/Jerusalem"),
+            auto_map_provider=_choice(env, "AUTO_MAP_PROVIDER", ("off", "fake", "agent"), "off"),
+            render_engine=_choice(env, "RENDER_ENGINE", ("off", "fake", "yuval"), "off"),
+            cors_origins=tuple(o.strip() for o in _get(env, "CORS_ORIGINS", "").split(",") if o.strip()),
+            max_photos_per_project=_num(env, "MAX_PHOTOS_PER_PROJECT", 5, int),
+            max_upload_mb=_num(env, "MAX_UPLOAD_MB", 25.0),
+            job_workers=_num(env, "JOB_WORKERS", 2, int),
+            map_timeout_s=_num(env, "MAP_TIMEOUT_S", 180.0),
+            render_timeout_s=_num(env, "RENDER_TIMEOUT_S", 90.0),
+            job_retries=_num(env, "JOB_RETRIES", 2, int),
+        )
+        s.validate()
+        return s
+
+    def validate(self) -> None:
+        if self.auth_mode == "supabase" and not self.supabase_jwt_secret:
+            raise ConfigError("AUTH_MODE=supabase needs SUPABASE_JWT_SECRET")
+        if self.env == "production":
+            for name, val, bad in (("AUTH_MODE", self.auth_mode, "fake"), ("DATA_MODE", self.data_mode, "memory"),
+                                   ("SPEND_MODE", self.spend_mode, "memory"), ("STORAGE_MODE", self.storage_mode, "local"),
+                                   ("AUTO_MAP_PROVIDER", self.auto_map_provider, "fake"),
+                                   ("RENDER_ENGINE", self.render_engine, "fake")):
+                if val == bad:
+                    raise ConfigError(f"{name}={bad} is not allowed when RULER_ENV=production")
+        if min(self.cap_daily_usd, self.cap_monthly_usd, self.auto_map_est_usd) < 0 or self.cap_user_daily_maps < 0:
+            raise ConfigError("caps and AUTO_MAP_EST_USD must be >= 0")
+        resolve_tz(self.app_tz)
+        resolve_tz(self.default_user_tz)

@@ -1,0 +1,24 @@
+# Ruler cloud engine (Railway). Build context = the repo root (needs schema/):
+#   docker build -f server/Dockerfile -t ruler-engine .
+# Settings come from Railway variables (names in product-governance/handover/2026-12-13_engine-api-v1.md); no secret
+# is baked into the image. One process, one worker: jobs and the in-memory adapters live in that process.
+FROM python:3.13.1-slim-bookworm
+
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    LOCAL_STORAGE_DIR=/data/cloud-storage
+
+# OS time-zone database (Israel day for the app caps, each user's own midnight for the daily map quota)
+RUN apt-get update && apt-get install -y --no-install-recommends tzdata && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app/server
+COPY server/requirements.lock.txt ./
+RUN pip install --no-deps -r requirements.lock.txt
+
+COPY schema/ /app/schema/
+COPY server/ /app/server/
+
+RUN useradd --system --uid 10001 --home /app ruler && mkdir -p /data && chown ruler /data
+USER ruler
+
+EXPOSE 8080
+CMD ["sh", "-c", "exec uvicorn cloud_app:app --host 0.0.0.0 --port ${PORT:-8080} --workers 1 --proxy-headers --no-server-header"]

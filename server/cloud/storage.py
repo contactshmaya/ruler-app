@@ -1,0 +1,66 @@
+"""File storage behind an adapter (architecture §2): local disk now, Supabase Storage (private buckets) later.
+
+Every object lives under `<bucket>/<user_id>/...`: the owner id is a separate argument and always the first folder,
+so one user's call can never name another user's file. Paths are checked (no `..`, no absolute paths).
+TODO(storage-supabase): `SupabaseStorage` (private buckets `photos/`, `training/`, signed URLs ≤ 10 min) needs an
+HTTP client package (httpx or supabase-py) – in the package list awaiting the owner.
+"""
+import re
+import uuid
+from pathlib import Path
+from typing import Protocol
+
+BUCKETS = ("photos", "renders", "training")
+_SEG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+
+
+class Storage(Protocol):
+    def put(self, bucket: str, owner: str, path: str, data: bytes) -> None: ...
+    def get(self, bucket: str, owner: str, path: str) -> bytes | None: ...
+    def delete_owner(self, owner: str) -> int: ...
+
+
+def _check(bucket: str, owner: str, path: str) -> list[str]:
+    if bucket not in BUCKETS:
+        raise ValueError("unknown bucket")
+    uuid.UUID(owner)                                    # owner must be a user id
+    segs = path.split("/")
+    if not segs or not all(_SEG.match(s) and s not in (".", "..") for s in segs):
+        raise ValueError("bad storage path")
+    return segs
+
+
+class LocalDiskStorage:
+    def __init__(self, root: str | Path):
+        self.root = Path(root).resolve()
+
+    def _p(self, bucket, owner, path) -> Path:
+        p = self.root.joinpath(bucket, owner, *_check(bucket, owner, path)).resolve()
+        if self.root not in p.parents:
+            raise ValueError("bad storage path")
+        return p
+
+    def put(self, bucket, owner, path, data: bytes) -> None:
+        p = self._p(bucket, owner, path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_name(p.name + ".part")
+        tmp.write_bytes(data)
+        tmp.replace(p)                                  # whole file or nothing
+
+    def get(self, bucket, owner, path) -> bytes | None:
+        p = self._p(bucket, owner, path)
+        return p.read_bytes() if p.is_file() else None
+
+    def delete_owner(self, owner: str) -> int:
+        uuid.UUID(owner)
+        n = 0
+        for bucket in BUCKETS:
+            d = self.root / bucket / owner
+            if d.is_dir():
+                for f in sorted(d.rglob("*"), reverse=True):
+                    if f.is_file():
+                        f.unlink(); n += 1
+                    else:
+                        f.rmdir()
+                d.rmdir()
+        return n

@@ -17,6 +17,14 @@ Start: `.\start-editor.ps1` (or `-Synthetic` for a generated fake kitchen). Open
 
 Photos are read in place from the Ruler repo's photo folder and are never copied, committed or sent anywhere.
 
+## Cloud engine API v1 (branch `api-v1`, not deployed)
+Separate server from the local editor: `server/cloud_app.py` (FastAPI, `server/cloud/`). Endpoints, setup and the
+Railway variable names: `product-governance/handover/2026-12-13_engine-api-v1.md`. OpenAPI file: `server/openapi/v1.json`
+(after any API change: `cd server; .\.venv\Scripts\python scripts\export_openapi.py`; a test fails if it is stale).
+Local run (fake login, fake map, fake render, UTC; tokens are `fake:<uuid>`):
+`cd server; $env:APP_TZ="UTC"; $env:DEFAULT_USER_TZ="UTC"; $env:AUTO_MAP_PROVIDER="fake"; $env:RENDER_ENGINE="fake"; .\.venv\Scripts\python -m uvicorn cloud_app:app --port 8790`
+Docker (repo root): `docker build -f server/Dockerfile -t ruler-engine .` – Railway config `server/railway.json`.
+
 ## Layout
 - `web/` Vite + React + TypeScript. `src/core/` pure TS (geometry, rows, drag, ops, view maths, store, API client;
   compiles without DOM types), `src/adapters/` browser APIs, `src/ui/` screens + canvas (drawing only).

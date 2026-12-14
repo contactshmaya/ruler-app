@@ -1,0 +1,215 @@
+"""Rows behind an adapter: in memory now, Supabase Postgres with RLS later (architecture §5, app-CLAUDE §4).
+
+Every row has `user_id`; every read takes the caller's user id and returns None for another user's row (the API
+answers 404, so it doesn't even tell whether the row exists). Mirrors the future RLS policies; the cross-user test
+(tests/test_cloud_api.py) covers every table here.
+TODO(data-supabase): `SupabaseRepo` (tables profiles, projects, photos, maps, jobs + RLS migration in
+supabase/migrations/) – needs an HTTP client package, awaiting the owner. The engine will use the secret key, which
+bypasses RLS, so these same per-user checks stay in the engine (architecture §3).
+"""
+import copy
+import threading
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Protocol
+
+
+def now_utc() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def new_id() -> str:
+    return str(uuid.uuid4())
+
+
+@dataclass
+class Profile:
+    user_id: str
+    tz: str
+    lang: str = "he"
+
+
+@dataclass
+class Project:
+    id: str
+    user_id: str
+    title: str
+    training_consent: bool
+    created_at: datetime
+
+
+@dataclass
+class Photo:
+    id: str
+    user_id: str
+    project_id: str
+    width: int
+    height: int
+    small_override: bool          # D-37: carpenter chose "use it anyway" on a < 1600 px photo (logged on the job)
+    request_id: str
+    created_at: datetime
+
+
+@dataclass
+class MapVersion:
+    photo_id: str
+    user_id: str
+    version: int
+    source: str                   # auto | edit
+    map: dict
+    saved_at: datetime
+
+
+@dataclass
+class Job:
+    id: str
+    user_id: str
+    kind: str                     # auto_map | render
+    request_id: str
+    fingerprint: str              # what was asked; a reused request id with another fingerprint is refused
+    photo_id: str
+    params: dict
+    status: str = "queued"        # queued | running | done | failed
+    attempts: int = 0
+    result: dict | None = None
+    error: dict | None = None     # {"reason", "params", "resets_at"}
+    ledger_id: str | None = None
+    created_at: datetime = field(default_factory=now_utc)
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+
+
+class Repo(Protocol):
+    def get_profile(self, user_id: str) -> Profile | None: ...
+    def put_profile(self, p: Profile) -> None: ...
+    def add_project(self, p: Project) -> None: ...
+    def get_project(self, user_id: str, project_id: str) -> Project | None: ...
+    def list_projects(self, user_id: str) -> list[Project]: ...
+    def add_photo(self, p: Photo) -> None: ...
+    def get_photo(self, user_id: str, photo_id: str) -> Photo | None: ...
+    def photo_by_request(self, user_id: str, request_id: str) -> Photo | None: ...
+    def list_photos(self, user_id: str, project_id: str) -> list[Photo]: ...
+    def latest_map(self, user_id: str, photo_id: str) -> MapVersion | None: ...
+    def get_map(self, user_id: str, photo_id: str, version: int) -> MapVersion | None: ...
+    def save_map(self, user_id: str, photo_id: str, source: str, map_doc: dict, base_version: int | None) -> MapVersion: ...
+    def add_job_or_existing(self, job: Job) -> tuple[Job, bool]: ...
+    def job_by_request(self, user_id: str, kind: str, request_id: str) -> Job | None: ...
+    def get_job(self, user_id: str, job_id: str) -> Job | None: ...
+    def update_job(self, job: Job) -> None: ...
+    def delete_user(self, user_id: str) -> None: ...
+
+
+class MapConflict(Exception):
+    def __init__(self, current: int):
+        super().__init__(current)
+        self.current = current
+
+
+class InMemoryRepo:
+    def __init__(self):
+        self._lock = threading.RLock()
+        self._profiles: dict[str, Profile] = {}
+        self._projects: dict[str, Project] = {}
+        self._photos: dict[str, Photo] = {}
+        self._maps: dict[str, list[MapVersion]] = {}
+        self._jobs: dict[str, Job] = {}
+
+    @staticmethod
+    def _own(row, user_id):
+        return copy.deepcopy(row) if row is not None and row.user_id == user_id else None
+
+    def get_profile(self, user_id):
+        with self._lock:
+            return copy.deepcopy(self._profiles.get(user_id))
+
+    def put_profile(self, p):
+        with self._lock:
+            self._profiles[p.user_id] = copy.deepcopy(p)
+
+    def add_project(self, p):
+        with self._lock:
+            self._projects[p.id] = copy.deepcopy(p)
+
+    def get_project(self, user_id, project_id):
+        with self._lock:
+            return self._own(self._projects.get(project_id), user_id)
+
+    def list_projects(self, user_id):
+        with self._lock:
+            return [copy.deepcopy(p) for p in self._projects.values() if p.user_id == user_id]
+
+    def add_photo(self, p):
+        with self._lock:
+            self._photos[p.id] = copy.deepcopy(p)
+
+    def get_photo(self, user_id, photo_id):
+        with self._lock:
+            return self._own(self._photos.get(photo_id), user_id)
+
+    def photo_by_request(self, user_id, request_id):
+        with self._lock:
+            return next((copy.deepcopy(p) for p in self._photos.values()
+                         if p.user_id == user_id and p.request_id == request_id), None)
+
+    def list_photos(self, user_id, project_id):
+        with self._lock:
+            return sorted((copy.deepcopy(p) for p in self._photos.values()
+                           if p.user_id == user_id and p.project_id == project_id), key=lambda p: p.created_at)
+
+    def latest_map(self, user_id, photo_id):
+        with self._lock:
+            vs = [v for v in self._maps.get(photo_id, []) if v.user_id == user_id]
+            return copy.deepcopy(vs[-1]) if vs else None
+
+    def get_map(self, user_id, photo_id, version):
+        with self._lock:
+            return next((copy.deepcopy(v) for v in self._maps.get(photo_id, [])
+                         if v.user_id == user_id and v.version == version), None)
+
+    def save_map(self, user_id, photo_id, source, map_doc, base_version):
+        with self._lock:
+            photo = self._photos.get(photo_id)
+            if photo is None or photo.user_id != user_id:
+                raise KeyError("photo")
+            vs = self._maps.setdefault(photo_id, [])
+            cur = vs[-1].version if vs else 0
+            if base_version is not None and base_version != cur:
+                raise MapConflict(cur)
+            v = MapVersion(photo_id, user_id, cur + 1, source, copy.deepcopy(map_doc), now_utc())
+            vs.append(v)
+            return copy.deepcopy(v)
+
+    def add_job_or_existing(self, job):
+        """Same user + kind + request id → the existing job (double tap / retry runs once, app-CLAUDE §5)."""
+        with self._lock:
+            for j in self._jobs.values():
+                if j.user_id == job.user_id and j.kind == job.kind and j.request_id == job.request_id:
+                    return copy.deepcopy(j), False
+            self._jobs[job.id] = copy.deepcopy(job)
+            return copy.deepcopy(job), True
+
+    def job_by_request(self, user_id, kind, request_id):
+        with self._lock:
+            return next((copy.deepcopy(j) for j in self._jobs.values()
+                         if j.user_id == user_id and j.kind == kind and j.request_id == request_id), None)
+
+    def get_job(self, user_id, job_id):
+        with self._lock:
+            return self._own(self._jobs.get(job_id), user_id)
+
+    def update_job(self, job):
+        with self._lock:
+            if job.id in self._jobs and self._jobs[job.id].user_id == job.user_id:
+                self._jobs[job.id] = copy.deepcopy(job)
+
+    def delete_user(self, user_id):
+        with self._lock:
+            self._profiles.pop(user_id, None)
+            for d in (self._projects, self._photos, self._jobs):
+                for k in [k for k, v in d.items() if v.user_id == user_id]:
+                    del d[k]
+            for pid in list(self._maps):
+                self._maps[pid] = [v for v in self._maps[pid] if v.user_id != user_id]
+                if not self._maps[pid]:
+                    del self._maps[pid]
