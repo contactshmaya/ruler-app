@@ -13,17 +13,22 @@ Render
   server/vendor/yuval/agent/ (SOURCES.md), changed to also return the final array and its paint mask, so the job
   runner runs assert_no_bleed on the array before encoding. Rendered at the photo's own size (no resize), slab,
   default handles. Glass and fronts left out of the quote are taken out of the map first (owner 2026-11-29, I6).
-  Textures / colour library from RENDER_ASSETS_DIR (never in git). One render at a time (the engine keeps
-  module-level caches and switches).
+  Textures / colour library from RENDER_ASSETS_DIR (never in git). One render at a time, each in its own process
+  (the engine keeps module-level caches and switches); a render past its time is stopped and the lock freed.
+  The engine gets an allow-listed map (`engine_map`), and its paint mask is cut to D-47 (fronts ∪ named extra
+  areas + 3 px) computed from that map.
+- Both engines: the part of a front hidden behind another front (`behind`, I8) is never painted (`keep_hidden`).
 - `FakeRenderEngine` – $0 flat recolour inside the front quads (keeps the photo's light), for tests and staging.
 Every engine returns (out_bgr, paint_mask, info); the job runner refuses the render if any pixel outside the mask
 changed (engine/qa.assert_no_bleed, app-CLAUDE §0).
 """
 import json
+import multiprocessing
 import os
 import sys
 import tempfile
 import threading
+import time
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -135,7 +140,8 @@ class FakeRenderEngine:
             rec[..., 1], rec[..., 2] = tgt[1], tgt[2]
             rec_bgr = cv2.cvtColor(rec.astype(np.uint8), cv2.COLOR_LAB2BGR)
             out[mask] = rec_bgr[mask]
-        return out, mask, {"painted_px": int(mask.sum()), "fronts": len(q)}
+        out, mask, hidden_px = keep_hidden(image_bgr, out, mask, map_doc)
+        return out, mask, {"painted_px": int(mask.sum()), "fronts": len(q), "hidden_px": hidden_px}
 
 
 class OffRenderEngine:
@@ -149,6 +155,10 @@ YUVAL_AGENT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__fil
 _YUVAL_LOCK = threading.Lock()
 
 
+class RenderTimeout(RuntimeError):
+    """The render did not finish in time; its process was stopped (the job runner answers TIMEOUT)."""
+
+
 def _yuval_engine():
     if YUVAL_AGENT not in sys.path:
         sys.path.insert(0, YUVAL_AGENT)                  # Yuval's modules import each other by plain name
@@ -156,17 +166,148 @@ def _yuval_engine():
     return export_web
 
 
+# The map as the renderer gets it is an ALLOW-LIST (qa-auditor T-010): only what the render needs and what D-47
+# names. Everything else a saved map may carry is dropped, because the engine widens its paint mask for it:
+# `repairs` (any polygon), `_leaves` / front `state` + `leaf` (open doors, unbounded polygon), `config.seams` (a seam
+# band of any width), `merge` (two fronts joined into one bigger one), `config` as a whole (the API renders slab with
+# default handles). Kept: lines; fronts (their geometry and the labels the look reads); `surfaces` (D-47's named
+# strips / plinths); `occluders` and `fixed_lines` (they only keep paint off / keep lines still).
+ENGINE_TOP_KEYS = ("lines", "fronts", "fixed_lines", "surfaces", "occluders")
+ENGINE_FRONT_KEYS = ("id", "type", "kind", "group", "sides", "quote", "facing", "finish", "plinth")
+ENGINE_SURFACE_KEYS = ("id", "type", "kind", "finish", "plinth", "poly", "holes")
+
+
 def engine_map(map_doc: dict) -> dict:
-    """The map as the renderer gets it: fronts that must not be painted (glass, out of the quote) are left out."""
-    keep = [f for f in map_doc["fronts"] if "glass" not in (f.get("type"), f.get("kind")) and f.get("quote", True) is not False]
-    return {**map_doc, "fronts": keep}
+    """The map as the renderer gets it (allow-list above). Fronts that must not be painted (glass, out of the quote)
+    are left out."""
+    fronts = [{k: f[k] for k in ENGINE_FRONT_KEYS if k in f} for f in map_doc["fronts"]
+              if "glass" not in (f.get("type"), f.get("kind")) and f.get("quote", True) is not False]
+    out = {k: map_doc[k] for k in ENGINE_TOP_KEYS if k in map_doc}
+    out["fronts"] = fronts
+    if isinstance(out.get("surfaces"), list):
+        out["surfaces"] = [{k: s[k] for k in ENGINE_SURFACE_KEYS if k in s} for s in out["surfaces"] if isinstance(s, dict)]
+    return out
+
+
+def _raster(shape, polys, s=4):
+    """Polygons -> boolean mask at s x the image size (for exact covered / visible maths before downsampling)."""
+    H, W = shape[:2]
+    m = np.zeros((H * s, W * s), np.uint8)
+    for p in polys:
+        cv2.fillPoly(m, [np.round(np.asarray(p, float) * s).astype(np.int32)], 1)
+    return m.astype(bool)
+
+
+def hidden_mask(map_doc: dict, shape, s: int = 4):
+    """I8: a painted front's part behind a front named in its `behind` list is never painted, and neither is the face
+    of that covering front (else the estimated, hidden edges of the front behind it would draw their 3 px band and
+    joint lines onto it). So: every covering front's quad, minus the visible part of the painted fronts. Any pixel
+    even partly in it counts. None when nothing is hidden."""
+    fronts = map_doc.get("fronts") or []
+    if not any(f.get("behind") for f in fronts if paints(f)):
+        return None
+    q = {}
+    for f in fronts:
+        try:
+            q[f["id"]] = quads({"lines": map_doc["lines"], "fronts": [f]})[f["id"]]
+        except (KeyError, TypeError, ValueError, np.linalg.LinAlgError):
+            continue
+    covered = np.zeros((shape[0] * s, shape[1] * s), bool)
+    visible = np.zeros_like(covered)
+    for f in fronts:
+        if not paints(f) or f.get("id") not in q:
+            continue
+        own = _raster(shape, [q[f["id"]]], s)
+        cov = _raster(shape, [q[g] for g in (f.get("behind") or []) if g in q and g != f["id"]], s)
+        covered |= cov
+        visible |= own & ~cov
+    hid = covered & ~visible
+    if not hid.any():
+        return None
+    return hid.reshape(shape[0], s, shape[1], s).any(axis=(1, 3))
+
+
+def keep_hidden(image_bgr, out, mask, map_doc):
+    """Puts the photo back on the hidden parts (I8) and takes them out of the paint mask. Returns (out, mask, px)."""
+    hid = hidden_mask(map_doc, image_bgr.shape)
+    if hid is None:
+        return out, mask, 0
+    out = out.copy()
+    out[hid] = image_bgr[hid]
+    return out, mask & ~hid, int(hid.sum())
+
+
+def _yuval_render_job(args):
+    return _yuval_engine().render_job(args)
+
+
+_CHILD_KEYS = ("after_raw", "paint_mask", "error", "engine", "handles", "seconds", "raw_diff_outside", "warning")
+
+
+def _yuval_child(conn, target, args):
+    """Runs in its own process, so a render that runs past its time can be stopped (and the lock freed)."""
+    try:
+        r = target(args)
+        conn.send(("ok", {k: r.get(k) for k in _CHILD_KEYS}))
+    except BaseException as e:                           # noqa: BLE001 – the parent gets the type name only
+        conn.send(("err", type(e).__name__))
+    finally:
+        conn.close()
+
+
+def _run_child(target, args, deadline: float) -> dict:
+    ctx = multiprocessing.get_context("spawn")
+    recv, send = ctx.Pipe(duplex=False)
+    p = ctx.Process(target=_yuval_child, args=(send, target, args), daemon=True, name="yuval-render")
+    p.start()
+    send.close()
+    try:
+        while not recv.poll(min(0.5, max(0.0, deadline - time.monotonic()))):
+            if time.monotonic() >= deadline:
+                raise RenderTimeout("render timed out")
+            if not p.is_alive() and not recv.poll(0.2):
+                raise RuntimeError(f"render process ended without an answer (exit {p.exitcode})")
+        try:
+            status, payload = recv.recv()
+        except EOFError:
+            raise RuntimeError("render process ended without an answer")
+        if status != "ok":
+            raise RuntimeError(f"render failed ({payload})")
+        return payload
+    finally:
+        if p.is_alive():
+            p.kill()                                     # a timed-out render is stopped, not left holding the lock
+        p.join(10)
+        recv.close()
 
 
 class YuvalRenderEngine:
     name, ready = "yuval", True
     style, quality, grow, margin = "slab", 95, 3, 16    # grow 3 px = D-47 (fronts + named extra areas + 3 px)
+    target = staticmethod(_yuval_render_job)            # tests swap in a stand-in
+
+    def __init__(self, timeout_s: float = 90.0):
+        self.timeout_s = float(timeout_s)
+
+    def d47_mask(self, shape, map_path):
+        """D-47 from the map we hand the engine: the fronts (every pixel the map's quad touches, no anti-alias spill)
+        ∪ the named extra areas of render.extra_mask (strips, plinths, surfaces), grown by 3 px."""
+        _yuval_engine()
+        from geom import load                            # noqa: E402 – our copy (vendor/yuval/agent)
+        from render import extra_mask                    # noqa: E402
+        spec = load(map_path)
+        spec.pop("config", None)                         # no seam band (allow-list drops it already)
+        s = 4
+        q = [f["quad"] for f in spec["fronts"] if f.get("type", "front") == "front" and f.get("quad") is not None]
+        m = _raster(shape, q, s).reshape(shape[0], s, shape[1], s).any(axis=(1, 3))
+        ex = extra_mask(shape, spec)
+        if ex is not None:
+            m |= ex
+        g = 2 * self.grow + 1
+        return cv2.dilate(m.astype(np.uint8), np.ones((g, g), np.uint8)) > 0
 
     def render(self, image_bgr, map_doc, color_hex):
+        deadline = time.monotonic() + self.timeout_s
         H, W = image_bgr.shape[:2]
         with tempfile.TemporaryDirectory(prefix="render_") as tmp:
             ok, buf = cv2.imencode(".png", image_bgr)    # lossless; the engine decodes by content, not by name
@@ -174,25 +315,39 @@ class YuvalRenderEngine:
                 raise RuntimeError("photo encode failed")
             with open(os.path.join(tmp, "work.jpg"), "wb") as fh:
                 fh.write(buf.tobytes())
-            with open(os.path.join(tmp, "map_final.json"), "w", encoding="utf-8") as fh:
+            mp = os.path.join(tmp, "map_final.json")
+            with open(mp, "w", encoding="utf-8") as fh:
                 json.dump(engine_map(map_doc), fh)
-            with _YUVAL_LOCK:
-                E = _yuval_engine()
-                r = E.render_job((tmp, color_hex, self.style, W, self.quality, self.grow, self.margin,
-                                  "map_final.json", None))
+            allowed = self.d47_mask(image_bgr.shape, mp)
+            if not _YUVAL_LOCK.acquire(timeout=max(0.0, deadline - time.monotonic())):
+                raise RenderTimeout("render queue")
+            try:
+                r = _run_child(self.target, (tmp, color_hex, self.style, W, self.quality, self.grow, self.margin,
+                                             "map_final.json", None), deadline)
+            finally:
+                _YUVAL_LOCK.release()
         out, mask = r.get("after_raw"), r.get("paint_mask")
         if r.get("error") or out is None or mask is None:
             raise RuntimeError("render failed")
         if out.shape != image_bgr.shape or mask.shape != (H, W):
             raise RuntimeError("render size changed")
+        mask = mask.astype(bool)
+        wide = mask & ~allowed                           # D-47: never wider than fronts ∪ named areas + 3 px
+        if wide.any():                                   # (e.g. the engine snapped a line past the map's line)
+            out = out.copy()
+            out[wide] = image_bgr[wide]
+            mask = mask & allowed
+        out, mask, hidden_px = keep_hidden(image_bgr, out, mask, map_doc)
         info = {k: r.get(k) for k in ("engine", "handles", "seconds", "raw_diff_outside", "warning")}
-        info["painted_px"] = int(mask.sum())
-        return out, mask.astype(bool), info
+        info.update(painted_px=int(mask.sum()), d47_clipped_px=int(wide.sum()), hidden_px=hidden_px)
+        return out, mask, info
 
 
 def make_map_provider(kind: str) -> MapProvider:
     return {"off": OffMapProvider, "fake": FakeMapProvider, "agent": AgentMapProvider}[kind]()
 
 
-def make_render_engine(kind: str) -> RenderEngine:
-    return {"off": OffRenderEngine, "fake": FakeRenderEngine, "yuval": YuvalRenderEngine}[kind]()
+def make_render_engine(kind: str, timeout_s: float = 90.0) -> RenderEngine:
+    if kind == "yuval":
+        return YuvalRenderEngine(timeout_s)
+    return {"off": OffRenderEngine, "fake": FakeRenderEngine}[kind]()
