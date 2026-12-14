@@ -24,6 +24,8 @@ Railway variable names: `product-governance/handover/2026-12-13_engine-api-v1.md
 Local run (fake login, fake map, fake render, UTC; tokens are `fake:<uuid>`):
 `cd server; $env:APP_TZ="UTC"; $env:DEFAULT_USER_TZ="UTC"; $env:AUTO_MAP_PROVIDER="fake"; $env:RENDER_ENGINE="fake"; .\.venv\Scripts\python -m uvicorn cloud_app:app --port 8790`
 Docker (repo root): `docker build -f server/Dockerfile -t ruler-engine .` – Railway config `server/railway.json`.
+Supabase: migrations in `supabase/migrations/` (owner applies; production needs the owner's tap, C3); after applying,
+`server/scripts/rls_check.py` checks from the browser side that no user reaches another user's rows or files.
 
 ## Layout
 - `web/` Vite + React + TypeScript. `src/core/` pure TS (geometry, rows, drag, ops, view maths, store, API client;

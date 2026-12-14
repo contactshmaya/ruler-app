@@ -3272,6 +3272,12 @@
         ],
         "requestBody": {
           "content": {
+            "image/heic": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            },
             "image/jpeg": {
               "schema": {
                 "format": "binary",
@@ -3409,7 +3415,7 @@
             "description": "Gateway Timeout"
           }
         },
-        "summary": "Upload the work image (raw JPEG / PNG body); cleaned on the server",
+        "summary": "Upload the work image (raw JPEG / PNG / HEIC body); cleaned on the server",
         "tags": [
           "photos"
         ]

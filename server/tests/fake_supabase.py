@@ -1,0 +1,189 @@
+"""A fake Supabase for tests: answers the HTTP calls the engine's adapters make (PostgREST, Storage, engine_* RPC).
+
+Not a database: just enough of PostgREST's contract (eq filters, order, limit, on_conflict + resolution, unique keys,
+cascading deletes) to run the whole API test suite through SupabaseRepo / SupabaseStorage / SupabaseSpendGuard.
+The engine_* functions follow the SQL contract (supabase/migrations/…02_billing_spend_guard.sql) by delegating to the
+tested InMemorySpendGuard. Every request is recorded, so tests can check that user tables are always filtered by user.
+"""
+import copy
+import json
+import re
+from urllib.parse import parse_qsl, unquote, urlsplit
+
+import httpx
+
+from cloud.config import resolve_tz
+from cloud.errors import ApiError
+
+UNIQUE = {"profiles": [("user_id",)], "projects": [("id",)], "photos": [("id",), ("user_id", "request_id")],
+          "map_versions": [("photo_id", "version")], "jobs": [("id",), ("user_id", "kind", "request_id")]}
+CASCADE = {"projects": [("photos", "project_id", "id")], "photos": [("map_versions", "photo_id", "id"),
+                                                                   ("jobs", "photo_id", "id")]}
+
+
+class FakeSupabase:
+    def __init__(self, guard, clock, key="sb_secret_test_only"):
+        self.guard, self.clock, self.key = guard, clock, key
+        self.tables = {t: [] for t in UNIQUE}
+        self.objects: dict[tuple[str, str], bytes] = {}
+        self.requests: list[tuple[str, str, dict]] = []
+        self.down = False
+
+    def transport(self):
+        return httpx.MockTransport(self.handle)
+
+    # -- helpers
+    @staticmethod
+    def _json(status, body):
+        return httpx.Response(status, json=body)
+
+    def _match(self, row, filters):
+        for k, v in filters.items():
+            if not v.startswith("eq."):
+                raise AssertionError(f"unsupported filter {k}={v}")
+            if str(row.get(k)) != v[3:]:
+                return False
+        return True
+
+    def _filters(self, q):
+        return {k: v for k, v in q.items() if k not in ("select", "order", "limit", "on_conflict", "offset")}
+
+    def _cascade(self, table, rows):
+        for child, col, parent_col in CASCADE.get(table, []):
+            ids = {str(r[parent_col]) for r in rows}
+            gone = [r for r in self.tables[child] if str(r[col]) in ids]
+            self.tables[child] = [r for r in self.tables[child] if str(r[col]) not in ids]
+            self._cascade(child, gone)
+
+    # -- entry
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        if self.down:
+            raise httpx.ConnectError("fake supabase down")
+        assert request.headers.get("apikey") == self.key, "apikey header missing"
+        assert "authorization" not in request.headers, "a non-JWT secret key must not go in Authorization"
+        url = urlsplit(str(request.url))
+        q = dict(parse_qsl(url.query))
+        body = json.loads(request.content) if request.content and request.headers.get("content-type", "").startswith(
+            "application/json") else None
+        self.requests.append((request.method, url.path, q))
+        path = url.path
+        if path.startswith("/rest/v1/rpc/"):
+            return self.rpc(path.rsplit("/", 1)[1], body)
+        if path.startswith("/rest/v1/"):
+            return self.rest(request, path[len("/rest/v1/"):], q, body)
+        if path.startswith("/storage/v1/"):
+            return self.storage(request, unquote(path[len("/storage/v1/"):]), body)
+        return self._json(404, {"message": "no route"})
+
+    # -- PostgREST
+    def rest(self, request, table, q, body):
+        rows = self.tables[table]
+        m = request.method
+        if m == "GET":
+            out = [r for r in rows if self._match(r, self._filters(q))]
+            if "order" in q:
+                col, _, d = q["order"].partition(".")
+                out.sort(key=lambda r: (r[col] is None, r[col]), reverse=(d == "desc"))
+            if "limit" in q:
+                out = out[:int(q["limit"])]
+            return self._json(200, copy.deepcopy(out))
+        if m == "POST":
+            new = body if isinstance(body, list) else [body]
+            prefer = request.headers.get("prefer", "")
+            made = []
+            for r in new:
+                clash = None
+                for key in UNIQUE[table]:
+                    clash = next((x for x in rows if all(str(x.get(k)) == str(r.get(k)) for k in key)), None)
+                    if clash:
+                        break
+                if clash:
+                    if "resolution=merge-duplicates" in prefer:
+                        clash.update(copy.deepcopy(r)); made.append(clash); continue
+                    if "resolution=ignore-duplicates" in prefer:
+                        continue
+                    return self._json(409, {"code": "23505", "message": "duplicate key"})
+                rows.append(copy.deepcopy(r)); made.append(r)
+            return self._json(201, copy.deepcopy(made))
+        if m == "PATCH":
+            hit = [r for r in rows if self._match(r, self._filters(q))]
+            for r in hit:
+                r.update(copy.deepcopy(body))
+            return self._json(200, copy.deepcopy(hit))
+        if m == "DELETE":
+            gone = [r for r in rows if self._match(r, self._filters(q))]
+            self.tables[table] = [r for r in rows if not self._match(r, self._filters(q))]
+            self._cascade(table, gone)
+            return httpx.Response(204)
+        return self._json(405, {})
+
+    # -- RPC (same contract as the SQL functions)
+    def rpc(self, fn, a):
+        now = self.clock()
+        if fn == "engine_save_map":
+            photo = next((p for p in self.tables["photos"] if p["id"] == a["p_photo"] and p["user_id"] == a["p_user"]), None)
+            if photo is None:
+                return self._json(400, {"code": "P0002", "message": "NOT_FOUND"})
+            cur = max((v["version"] for v in self.tables["map_versions"] if v["photo_id"] == a["p_photo"]), default=0)
+            if a["p_base"] is not None and a["p_base"] != cur:
+                return self._json(400, {"code": "P0001", "message": f"MAP_CONFLICT:{cur}"})
+            row = {"photo_id": a["p_photo"], "user_id": a["p_user"], "version": cur + 1, "source": a["p_source"],
+                   "map": copy.deepcopy(a["p_map"]), "saved_at": now.isoformat()}
+            self.tables["map_versions"].append(row)
+            return self._json(200, [{"version": row["version"], "saved_at": row["saved_at"]}])
+        if fn == "engine_reserve":
+            try:
+                r = self.guard.reserve(user_id=a["p_user"], job_id=a["p_job"], request_id=a["p_request"],
+                                       service=a["p_service"], kind=a["p_kind"], est_usd=a["p_est"],
+                                       user_tz=resolve_tz(a["p_user_tz"]), now=now)
+            except ApiError as e:
+                out = {"refused": e.reason}
+                if e.resets_at:
+                    out["resets_at"] = e.resets_at.isoformat()
+                if "limit" in e.params:
+                    out["limit"] = e.params["limit"]
+                return self._json(200, out)
+            return self._json(200, {"ledger_id": r.ledger_id, "repeated": r.repeated,
+                                    "user_resets_at": r.user_resets_at.isoformat(), "maps_left_today": r.maps_left_today})
+        if fn == "engine_settle":
+            self.guard.settle(a["p_ledger"], a["p_actual"], a["p_ok"], now)
+            return httpx.Response(204)
+        if fn == "engine_spend_status":
+            return self._json(200, self.guard.status(user_id=a["p_user"], user_tz=resolve_tz(a["p_user_tz"]), now=now))
+        return self._json(404, {"message": f"no function {fn}"})
+
+    # -- Storage
+    def storage(self, request, path, body):
+        m = request.method
+        if path.startswith("object/list/"):
+            bucket = path[len("object/list/"):]
+            prefix = body["prefix"]
+            names = sorted(k for (b, k) in self.objects if b == bucket and k.startswith(prefix))
+            seen, out = set(), []
+            for k in names:
+                head, sep, _ = k[len(prefix):].partition("/")
+                if sep:
+                    if head not in seen:
+                        seen.add(head); out.append({"name": head, "id": None})
+                else:
+                    out.append({"name": head, "id": "obj"})
+            return self._json(200, out[body.get("offset", 0):body.get("offset", 0) + body["limit"]])
+        if path.startswith("object/sign/"):
+            bucket, _, key = path[len("object/sign/"):].partition("/")
+            assert body["expiresIn"] <= 600
+            return self._json(200, {"signedURL": f"/object/sign/{bucket}/{key}?token=t"})
+        mm = re.match(r"object/([^/]+)(?:/(.*))?$", path)
+        bucket, key = mm.group(1), mm.group(2)
+        if m == "POST":
+            assert request.headers.get("x-upsert") == "true"
+            self.objects[(bucket, key)] = request.content
+            return self._json(200, {"Key": f"{bucket}/{key}"})
+        if m == "GET":
+            if (bucket, key) not in self.objects:
+                return self._json(400, {"statusCode": "404", "error": "not_found", "message": "Object not found"})
+            return httpx.Response(200, content=self.objects[(bucket, key)])
+        if m == "DELETE":
+            for k in body["prefixes"]:
+                self.objects.pop((bucket, k), None)
+            return self._json(200, [])
+        return self._json(405, {})

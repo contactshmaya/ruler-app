@@ -11,6 +11,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import Depends, FastAPI, Header, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -19,7 +20,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from .auth import FakeVerifier, Identity, SupabaseHS256Verifier, Verifier
+from .auth import FakeVerifier, Identity, SupabaseVerifier, Verifier
 from .config import ConfigError, Settings, resolve_tz
 from .elevation import ElevationError, elevation_json
 from .errors import ApiError, pick_lang
@@ -30,6 +31,7 @@ from .providers import make_map_provider, make_render_engine
 from .repo import InMemoryRepo, Job, Photo, Profile, Project, MapConflict, new_id, now_utc
 from .spend import InMemorySpendGuard, Limits
 from .storage import LocalDiskStorage
+from .supabase import SupabaseClient, SupabaseError, SupabaseRepo, SupabaseSpendGuard, SupabaseStorage, SupabaseUnavailable
 
 API_VERSION = "1.0.0"
 log = logging.getLogger("ruler.engine.api")
@@ -204,24 +206,25 @@ def _uuid_or(reason: str, s: str) -> str:
 
 
 def create_app(settings: Settings | None = None, *, repo=None, storage=None, spend=None, map_provider=None,
-               render_engine=None, verifier: Verifier | None = None, clock=None, sleep=time.sleep) -> FastAPI:
+               render_engine=None, verifier: Verifier | None = None, clock=None, sleep=time.sleep,
+               supabase_transport=None, jwk_client=None) -> FastAPI:
     s = settings or Settings.from_env()
     clock = clock or (lambda: datetime.now(timezone.utc))
-    if repo is None and s.data_mode != "memory":
-        raise ConfigError("DATA_MODE=supabase is not built yet")
-    if storage is None and s.storage_mode != "local":
-        raise ConfigError("STORAGE_MODE=supabase is not built yet")
-    repo = repo or InMemoryRepo()
-    storage = storage or LocalDiskStorage(s.local_storage_dir)
+    sb = None
+    if "supabase" in (s.data_mode, s.spend_mode, s.storage_mode) and None in (repo, storage, spend):
+        sb = SupabaseClient(s.supabase_url, s.supabase_secret_key, transport=supabase_transport)
+    if repo is None:
+        repo = SupabaseRepo(sb) if s.data_mode == "supabase" else InMemoryRepo()
+    if storage is None:
+        storage = SupabaseStorage(sb) if s.storage_mode == "supabase" else LocalDiskStorage(s.local_storage_dir)
     if spend is None:
-        if s.spend_mode != "memory":
-            raise ConfigError("SPEND_MODE=supabase is not built yet")
-        spend = InMemorySpendGuard(Limits(s.kill_switch, s.cap_user_daily_maps, s.cap_daily_usd, s.cap_monthly_usd),
-                                   resolve_tz(s.app_tz))
+        spend = SupabaseSpendGuard(sb) if s.spend_mode == "supabase" else InMemorySpendGuard(
+            Limits(s.kill_switch, s.cap_user_daily_maps, s.cap_daily_usd, s.cap_monthly_usd), resolve_tz(s.app_tz))
     map_provider = map_provider or make_map_provider(s.auto_map_provider)
     render_engine = render_engine or make_render_engine(s.render_engine)
     if verifier is None:
-        verifier = SupabaseHS256Verifier(s.supabase_jwt_secret) if s.auth_mode == "supabase" else FakeVerifier()
+        verifier = (SupabaseVerifier(s.supabase_url, s.supabase_jwt_secret, jwk_client=jwk_client)
+                    if s.auth_mode == "supabase" else FakeVerifier())
     runner = JobRunner(repo=repo, storage=storage, spend=spend, map_provider=map_provider,
                        render_engine=render_engine, settings=s, clock=clock, sleep=sleep)
     submit_lock = threading.Lock()
@@ -249,6 +252,18 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
         detail = ".".join(str(x) for x in first.get("loc", ())[1:]) or "body"
         err = ApiError("REQUEST_INVALID", detail=detail)
         return JSONResponse(status_code=err.status, content=err.body(_lang(request), clock()))
+
+    @app.exception_handler(SupabaseUnavailable)
+    async def _db_down(request: Request, e: SupabaseUnavailable):
+        log.error("%s %s database / storage not answering", request.method, request.url.path)
+        err = ApiError("ENGINE_DOWN")
+        return JSONResponse(status_code=err.status, content=err.body(_lang(request), clock()))
+
+    @app.exception_handler(SupabaseError)
+    async def _db_error(request: Request, e: SupabaseError):
+        log.error("%s %s supabase %s %s", request.method, request.url.path, e.status, e.code)
+        err = ApiError("SERVER_ERROR")
+        return JSONResponse(status_code=500, content=err.body(_lang(request), clock()))
 
     @app.exception_handler(Exception)
     async def _unexpected(request: Request, e: Exception):
@@ -324,9 +339,9 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
              summary="Set my time zone (quota resets at its midnight) and language")
     def put_me(body: MeUpdate, p: Profile = Depends(current_user)):
         if body.tz is not None:
-            try:
-                resolve_tz(body.tz)
-            except ConfigError:
+            try:                                   # a real IANA name only (fixed offsets are for tests / development)
+                ZoneInfo(body.tz)
+            except (ZoneInfoNotFoundError, ValueError):
                 raise ApiError("TZ_INVALID")
             p.tz = body.tz
         if body.lang is not None:
@@ -368,10 +383,11 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
         return _project_out(pr, repo.list_photos(p.user_id, pr.id))
 
     @app.post("/api/v1/projects/{project_id}/photos", response_model=PhotoOut, status_code=201, responses=ERRORS,
-              tags=["photos"], summary="Upload the work image (raw JPEG / PNG body); cleaned on the server",
+              tags=["photos"], summary="Upload the work image (raw JPEG / PNG / HEIC body); cleaned on the server",
               openapi_extra={"requestBody": {"required": True, "content": {
                   "image/jpeg": {"schema": {"type": "string", "format": "binary"}},
-                  "image/png": {"schema": {"type": "string", "format": "binary"}}}}})
+                  "image/png": {"schema": {"type": "string", "format": "binary"}},
+                  "image/heic": {"schema": {"type": "string", "format": "binary"}}}}})
     async def upload_photo(request: Request, response: Response, project_id: str,
                            request_id: str = Query(..., description="Client UUID; a repeat returns the same photo"),
                            homeowner_consent: bool = Query(False, description="The homeowner agreed to this photo (required)"),

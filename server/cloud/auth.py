@@ -2,8 +2,9 @@
 
 - `SupabaseHS256Verifier`: checks a Supabase access token signed with the project's JWT secret (HS256), with the
   standard library only (hmac + hashlib). Checks signature, `exp`, `aud == "authenticated"`, `sub`.
-  TODO(auth-jwks): projects that switched to asymmetric signing keys (ES256 / RS256 via the JWKS endpoint) need a
-  crypto package (PyJWT[crypto]) – in the package list awaiting the owner.
+- `SupabaseJwksVerifier`: tokens signed with the project's asymmetric signing keys (ES256 / RS256), public keys from
+  `<SUPABASE_URL>/auth/v1/.well-known/jwks.json` (cached 10 min), PyJWT[crypto] (D-95). Also checks the issuer.
+- `SupabaseVerifier`: picks one of the two by the token's `alg` (HS256 only when a JWT secret is configured).
 - `FakeVerifier`: tokens `fake:<user-uuid>` for local development and tests. Refused in production (config.py).
 Errors never echo the token.
 """
@@ -84,3 +85,50 @@ def make_hs256_token(secret: str, sub: str, exp: float, aud: str = "authenticate
     h, p = enc({"alg": "HS256", "typ": "JWT"}), enc({"sub": sub, "exp": exp, "aud": aud, "role": "authenticated"})
     sig = hmac.new(secret.encode(), f"{h}.{p}".encode(), hashlib.sha256).digest()
     return f"{h}.{p}.{base64.urlsafe_b64encode(sig).rstrip(b'=').decode()}"
+
+
+class SupabaseJwksVerifier:
+    ALGS = ("ES256", "RS256")
+
+    def __init__(self, supabase_url: str, audience: str = "authenticated", leeway_s: int = 30, jwk_client=None):
+        import jwt                                          # PyJWT[crypto], D-95
+        base = supabase_url.rstrip("/")
+        self._jwt, self._aud, self._leeway, self._iss = jwt, audience, leeway_s, f"{base}/auth/v1"
+        self._keys = jwk_client or jwt.PyJWKClient(f"{base}/auth/v1/.well-known/jwks.json", cache_keys=True,
+                                                   lifespan=600, timeout=10)
+
+    def verify(self, token: str) -> Identity:
+        jwt = self._jwt
+        try:
+            key = self._keys.get_signing_key_from_jwt(token).key
+        except jwt.PyJWKClientConnectionError:
+            raise ApiError("ENGINE_DOWN")                   # can't fetch the public keys: our outage, not the user's
+        except (jwt.PyJWKClientError, jwt.InvalidTokenError):
+            raise ApiError("AUTH_INVALID")
+        try:
+            payload = jwt.decode(token, key, algorithms=list(self.ALGS), audience=self._aud, issuer=self._iss,
+                                 leeway=self._leeway, options={"require": ["exp", "sub", "aud"]})
+        except jwt.ExpiredSignatureError:
+            raise ApiError("AUTH_EXPIRED")
+        except jwt.InvalidTokenError:
+            raise ApiError("AUTH_INVALID")
+        return Identity(_uuid(payload.get("sub")))
+
+
+class SupabaseVerifier:
+    """HS256 (legacy JWT secret) or asymmetric keys (JWKS), chosen by the token header's `alg`."""
+
+    def __init__(self, supabase_url: str | None, jwt_secret: str | None, jwk_client=None):
+        self._hs = SupabaseHS256Verifier(jwt_secret) if jwt_secret else None
+        self._jwks = SupabaseJwksVerifier(supabase_url, jwk_client=jwk_client) if supabase_url else None
+
+    def verify(self, token: str) -> Identity:
+        try:
+            alg = json.loads(_b64d(token.split(".")[0])).get("alg")
+        except (ValueError, TypeError, AttributeError, IndexError):
+            raise ApiError("AUTH_INVALID")
+        if alg == "HS256" and self._hs:
+            return self._hs.verify(token)
+        if alg in SupabaseJwksVerifier.ALGS and self._jwks:
+            return self._jwks.verify(token)
+        raise ApiError("AUTH_INVALID")

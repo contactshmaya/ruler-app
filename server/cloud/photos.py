@@ -3,19 +3,22 @@
 The upload is decoded, turned upright, re-encoded as a new JPEG (all EXIF / GPS / other metadata dropped – nothing
 from the original file is copied) and scaled to a long side ≤ 2016 px. The raw upload is never stored or logged.
 Long side < 1600 px → refused (PHOTO_TOO_SMALL) unless the carpenter chose "use it anyway" (logged on the photo).
-TODO(heic): HEIC needs pillow-heif (package list, awaiting the owner); the phone sends JPEG work images meanwhile.
+HEIC / HEIF (iPhone) is read through pillow-heif (D-95) and stored as JPEG like everything else.
 """
 import io
 import warnings
 
+import pillow_heif
 from PIL import Image, ImageOps
+
+pillow_heif.register_heif_opener()
 
 from .errors import ApiError
 
 WORK_LONG_SIDE = 2016
 MIN_LONG_SIDE = 1600
 MAX_PIXELS = 60_000_000
-FORMATS = ("JPEG", "PNG")
+FORMATS = ("JPEG", "PNG", "HEIF")
 
 
 def clean_photo(data: bytes, allow_small: bool, max_mb: float) -> tuple[bytes, int, int, bool]:

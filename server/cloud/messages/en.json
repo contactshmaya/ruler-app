@@ -18,7 +18,7 @@
   "NOT_FOUND": "This item doesn't exist or isn't yours.",
   "PHOTO_TOO_SMALL": "This photo is {long_side} px on its long side; {min_side} px or more is needed. Take a bigger photo, or choose \"use it anyway\" (the result may have visual mistakes).",
   "PHOTO_TOO_LARGE": "This file is larger than {max_mb} MB. Send the reduced work image the app makes.",
-  "PHOTO_TYPE": "This file isn't a photo the server can read (JPEG or PNG). Take the photo again with the app.",
+  "PHOTO_TYPE": "This file isn't a photo the server can read (JPEG, PNG or HEIC). Take the photo again with the app.",
   "PHOTO_LIMIT": "A job can have up to {max} photos. Start another job for more.",
   "CONSENT_REQUIRED": "Confirm that the homeowner agreed to this photo before uploading it.",
   "REQUEST_ID_REUSED": "This request id was already used for a different request. The app should make a new one.",

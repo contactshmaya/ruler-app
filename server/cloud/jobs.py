@@ -103,6 +103,20 @@ class JobRunner:
                     raise JobFailed(ApiError("JOB_FAILED", attempts=n))
                 self.sleep(0.5 * 2 ** i)
 
+    def _settle(self, ledger_id, actual_usd, ok) -> None:
+        """Settling is $0, so it is retried. If it still fails the row stays 'reserved' and the nightly expiry
+        counts it at its estimate (fail closed); the job itself goes on (the map was paid for)."""
+        n = self.s.job_retries + 1
+        for i in range(n):
+            try:
+                self.spend.settle(ledger_id, actual_usd, ok, self.clock())
+                return
+            except Exception as e:                                   # noqa: BLE001
+                if i == n - 1:
+                    log.error("settle %s failed after %d tries: %s", ledger_id, n, type(e).__name__)
+                    return
+                self.sleep(0.5 * 2 ** i)
+
     # -- one job
     def _run(self, job_id: str, user_id: str) -> None:
         job = self.repo.get_job(user_id, job_id)
@@ -138,23 +152,23 @@ class JobRunner:
         try:
             photo, img = self._photo(job)
         except JobFailed:
-            self.spend.settle(job.ledger_id, 0.0, False, self.clock())       # nothing was called
+            self._settle(job.ledger_id, 0.0, False)       # nothing was called
             raise
         try:
             res = self._timed(self.map_provider.auto_map, self.s.map_timeout_s, img)
         except JobFailed:                                                    # timeout: assume charged
-            self.spend.settle(job.ledger_id, est, False, self.clock())
+            self._settle(job.ledger_id, est, False)
             raise
         except ProviderError as e:
-            self.spend.settle(job.ledger_id, e.cost_usd, False, self.clock())
+            self._settle(job.ledger_id, e.cost_usd, False)
             raise JobFailed(ApiError("PROVIDER_DOWN"))
         except NotConfigured:
-            self.spend.settle(job.ledger_id, 0.0, False, self.clock())
+            self._settle(job.ledger_id, 0.0, False)
             raise JobFailed(ApiError("AUTO_MAP_OFF"))
         except Exception:
-            self.spend.settle(job.ledger_id, est, False, self.clock())
+            self._settle(job.ledger_id, est, False)
             raise
-        self.spend.settle(job.ledger_id, res.cost_usd, True, self.clock())
+        self._settle(job.ledger_id, res.cost_usd, True)
         try:
             doc = validate_map(res.map)
         except MapInvalid:

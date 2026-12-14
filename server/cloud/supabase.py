@@ -1,0 +1,348 @@
+"""Supabase adapters (D-95 packages): data (PostgREST), storage (Storage API), spend guard (RPC to engine_* functions).
+
+The engine uses the project's secret key, which bypasses RLS – so every query here adds the caller's user id itself
+(architecture §3), exactly like InMemoryRepo. SQL: supabase/migrations/2026121400000{1,2,3}_*.sql.
+Errors: network trouble / 5xx / 429 → SupabaseUnavailable (an OSError: jobs retry $0 steps, the API answers
+ENGINE_DOWN, the spend guard fails closed). Other 4xx → SupabaseError. The key is never logged or put in errors.
+"""
+import json
+import re
+import uuid
+from datetime import datetime, timedelta, timezone, tzinfo
+from urllib.parse import quote
+
+import httpx
+
+from .errors import ApiError
+from .repo import Job, MapConflict, MapVersion, Photo, Profile, Project
+from .spend import Reservation
+from .storage import BUCKETS, _check
+
+
+class SupabaseUnavailable(OSError):
+    pass
+
+
+class SupabaseError(ValueError):
+    def __init__(self, status: int, code: str | None, message: str):
+        super().__init__(f"supabase {status} {code or ''}".strip())
+        self.status, self.code, self.message = status, code, message
+
+
+def _ts(v) -> datetime | None:
+    if v is None:
+        return None
+    if isinstance(v, datetime):
+        return v
+    return datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+
+
+def _iso(d: datetime | None):
+    return d.isoformat() if d else None
+
+
+class SupabaseClient:
+    def __init__(self, url: str, secret_key: str, *, timeout: float = 10.0, transport=None):
+        if not url or not secret_key:
+            raise ValueError("SUPABASE_URL and SUPABASE_SECRET_KEY are needed")
+        headers = {"apikey": secret_key}
+        if secret_key.startswith("eyJ"):                     # a legacy JWT-shaped key also goes in Authorization
+            headers["Authorization"] = f"Bearer {secret_key}"
+        self.http = httpx.Client(base_url=url.rstrip("/"), headers=headers, timeout=timeout, transport=transport)
+
+    def close(self):
+        self.http.close()
+
+    def _send(self, method, path, **kw) -> httpx.Response:
+        try:
+            r = self.http.request(method, path, **kw)
+        except httpx.HTTPError as e:
+            raise SupabaseUnavailable(type(e).__name__) from None
+        if r.status_code >= 500 or r.status_code == 429:
+            raise SupabaseUnavailable(f"supabase {r.status_code}")
+        return r
+
+    @staticmethod
+    def _fail(r: httpx.Response):
+        try:
+            body = r.json()
+        except ValueError:
+            body = {}
+        if not isinstance(body, dict):
+            body = {}
+        raise SupabaseError(r.status_code, body.get("code") or body.get("error"),
+                            str(body.get("message") or body.get("msg") or ""))
+
+    # -- PostgREST
+    def select(self, table, params) -> list[dict]:
+        r = self._send("GET", f"/rest/v1/{table}", params=params)
+        if r.status_code != 200:
+            self._fail(r)
+        return r.json()
+
+    def insert(self, table, row, *, on_conflict=None, resolution=None) -> list[dict]:
+        prefer = ["return=representation"] + ([f"resolution={resolution}"] if resolution else [])
+        params = {"on_conflict": on_conflict} if on_conflict else None
+        r = self._send("POST", f"/rest/v1/{table}", params=params, json=row, headers={"Prefer": ",".join(prefer)})
+        if r.status_code not in (200, 201):
+            self._fail(r)
+        return r.json() if r.content else []
+
+    def update(self, table, params, values) -> list[dict]:
+        r = self._send("PATCH", f"/rest/v1/{table}", params=params, json=values,
+                       headers={"Prefer": "return=representation"})
+        if r.status_code not in (200, 204):
+            self._fail(r)
+        return r.json() if r.content else []
+
+    def delete(self, table, params) -> None:
+        r = self._send("DELETE", f"/rest/v1/{table}", params=params)
+        if r.status_code not in (200, 204):
+            self._fail(r)
+
+    def rpc(self, fn, args):
+        r = self._send("POST", f"/rest/v1/rpc/{fn}", json=args)
+        if r.status_code not in (200, 204):
+            self._fail(r)
+        return r.json() if r.content else None
+
+    # -- Storage
+    def obj_path(self, bucket, key) -> str:
+        return f"/storage/v1/object/{bucket}/{quote(key)}"
+
+
+# ---------------------------------------------------------------- data
+def eq(v) -> str:
+    return f"eq.{v}"
+
+
+class SupabaseRepo:
+    def __init__(self, client: SupabaseClient):
+        self.c = client
+
+    @staticmethod
+    def _profile(r):
+        return Profile(r["user_id"], r["tz"], r["lang"])
+
+    @staticmethod
+    def _project(r):
+        return Project(r["id"], r["user_id"], r["title"], r["training_consent"], _ts(r["created_at"]))
+
+    @staticmethod
+    def _photo(r):
+        return Photo(r["id"], r["user_id"], r["project_id"], r["width"], r["height"], r["small_override"],
+                     r["request_id"], _ts(r["created_at"]))
+
+    @staticmethod
+    def _map(r):
+        return MapVersion(r["photo_id"], r["user_id"], r["version"], r["source"], r["map"], _ts(r["saved_at"]))
+
+    @staticmethod
+    def _job(r):
+        return Job(id=r["id"], user_id=r["user_id"], kind=r["kind"], request_id=r["request_id"],
+                   fingerprint=r["fingerprint"], photo_id=r["photo_id"], params=r["params"] or {}, status=r["status"],
+                   attempts=r["attempts"], result=r["result"], error=r["error"], ledger_id=r["ledger_id"],
+                   created_at=_ts(r["created_at"]), started_at=_ts(r["started_at"]), finished_at=_ts(r["finished_at"]))
+
+    @staticmethod
+    def _job_row(j: Job) -> dict:
+        return {"id": j.id, "user_id": j.user_id, "kind": j.kind, "request_id": j.request_id,
+                "fingerprint": j.fingerprint, "photo_id": j.photo_id, "params": j.params, "status": j.status,
+                "attempts": j.attempts, "result": j.result, "error": j.error, "ledger_id": j.ledger_id,
+                "created_at": _iso(j.created_at), "started_at": _iso(j.started_at), "finished_at": _iso(j.finished_at)}
+
+    def _one(self, table, params, conv):
+        rows = self.c.select(table, {**params, "limit": "1"})
+        return conv(rows[0]) if rows else None
+
+    def get_profile(self, user_id):
+        return self._one("profiles", {"user_id": eq(user_id)}, self._profile)
+
+    def put_profile(self, p):
+        self.c.insert("profiles", {"user_id": p.user_id, "tz": p.tz, "lang": p.lang,
+                                   "updated_at": datetime.now(timezone.utc).isoformat()},
+                      on_conflict="user_id", resolution="merge-duplicates")
+
+    def add_project(self, p):
+        self.c.insert("projects", {"id": p.id, "user_id": p.user_id, "title": p.title,
+                                   "training_consent": p.training_consent, "created_at": _iso(p.created_at)})
+
+    def get_project(self, user_id, project_id):
+        return self._one("projects", {"id": eq(project_id), "user_id": eq(user_id)}, self._project)
+
+    def list_projects(self, user_id):
+        return [self._project(r) for r in self.c.select("projects", {"user_id": eq(user_id), "order": "created_at.asc"})]
+
+    def add_photo(self, p):
+        self.c.insert("photos", {"id": p.id, "user_id": p.user_id, "project_id": p.project_id, "width": p.width,
+                                 "height": p.height, "small_override": p.small_override, "request_id": p.request_id,
+                                 "created_at": _iso(p.created_at)})
+
+    def get_photo(self, user_id, photo_id):
+        return self._one("photos", {"id": eq(photo_id), "user_id": eq(user_id)}, self._photo)
+
+    def photo_by_request(self, user_id, request_id):
+        return self._one("photos", {"user_id": eq(user_id), "request_id": eq(request_id)}, self._photo)
+
+    def list_photos(self, user_id, project_id):
+        return [self._photo(r) for r in self.c.select(
+            "photos", {"user_id": eq(user_id), "project_id": eq(project_id), "order": "created_at.asc"})]
+
+    def latest_map(self, user_id, photo_id):
+        return self._one("map_versions", {"photo_id": eq(photo_id), "user_id": eq(user_id), "order": "version.desc"},
+                         self._map)
+
+    def get_map(self, user_id, photo_id, version):
+        return self._one("map_versions", {"photo_id": eq(photo_id), "user_id": eq(user_id), "version": eq(int(version))},
+                         self._map)
+
+    def save_map(self, user_id, photo_id, source, map_doc, base_version):
+        try:
+            rows = self.c.rpc("engine_save_map", {"p_user": user_id, "p_photo": photo_id, "p_source": source,
+                                                  "p_map": map_doc, "p_base": base_version})
+        except SupabaseError as e:
+            m = re.match(r"MAP_CONFLICT:(\d+)", e.message or "")
+            if m:
+                raise MapConflict(int(m.group(1)))
+            if e.message == "NOT_FOUND":
+                raise KeyError("photo")
+            raise
+        row = rows[0]
+        return MapVersion(photo_id, user_id, row["version"], source, map_doc, _ts(row["saved_at"]))
+
+    def add_job_or_existing(self, job):
+        rows = self.c.insert("jobs", self._job_row(job), on_conflict="user_id,kind,request_id",
+                             resolution="ignore-duplicates")
+        if rows:
+            return self._job(rows[0]), True
+        return self.job_by_request(job.user_id, job.kind, job.request_id), False
+
+    def job_by_request(self, user_id, kind, request_id):
+        return self._one("jobs", {"user_id": eq(user_id), "kind": eq(kind), "request_id": eq(request_id)}, self._job)
+
+    def get_job(self, user_id, job_id):
+        return self._one("jobs", {"id": eq(job_id), "user_id": eq(user_id)}, self._job)
+
+    def update_job(self, job):
+        row = self._job_row(job)
+        for k in ("id", "user_id", "kind", "request_id", "fingerprint", "photo_id", "created_at"):
+            row.pop(k)
+        self.c.update("jobs", {"id": eq(job.id), "user_id": eq(job.user_id)}, row)
+
+    def delete_user(self, user_id):
+        self.c.delete("projects", {"user_id": eq(user_id)})          # cascades to photos, map versions, jobs
+        self.c.delete("profiles", {"user_id": eq(user_id)})
+
+
+# ---------------------------------------------------------------- storage
+class SupabaseStorage:
+    """Private buckets; object name = <owner>/<path>. Same path checks as LocalDiskStorage."""
+
+    def __init__(self, client: SupabaseClient):
+        self.c = client
+
+    def _key(self, bucket, owner, path) -> str:
+        _check(bucket, owner, path)
+        return f"{owner}/{path}"
+
+    def put(self, bucket, owner, path, data: bytes) -> None:
+        r = self.c._send("POST", self.c.obj_path(bucket, self._key(bucket, owner, path)), content=data,
+                         headers={"Content-Type": "image/jpeg", "x-upsert": "true", "Cache-Control": "no-store"})
+        if r.status_code not in (200, 201):
+            self.c._fail(r)
+
+    def get(self, bucket, owner, path) -> bytes | None:
+        r = self.c._send("GET", self.c.obj_path(bucket, self._key(bucket, owner, path)))
+        if r.status_code == 200:
+            return r.content
+        if r.status_code in (400, 404):                    # Storage answers 400 "not_found" for a missing object
+            return None
+        self.c._fail(r)
+
+    def signed_url(self, bucket, owner, path, seconds: int = 600) -> str:
+        """A link the browser can open for ≤ 10 min (app-CLAUDE §3). Never logged."""
+        seconds = max(1, min(int(seconds), 600))
+        r = self.c._send("POST", f"/storage/v1/object/sign/{bucket}/{quote(self._key(bucket, owner, path))}",
+                         json={"expiresIn": seconds})
+        if r.status_code != 200:
+            self.c._fail(r)
+        return str(self.c.http.base_url).rstrip("/") + "/storage/v1" + r.json()["signedURL"]
+
+    def _list(self, bucket, prefix) -> list[str]:
+        names, offset = [], 0
+        while True:
+            r = self.c._send("POST", f"/storage/v1/object/list/{bucket}",
+                             json={"prefix": prefix, "limit": 1000, "offset": offset})
+            if r.status_code != 200:
+                self.c._fail(r)
+            items = r.json()
+            for it in items:
+                full = f"{prefix}{it['name']}"
+                if it.get("id") is None:                   # a folder
+                    names += self._list(bucket, full + "/")
+                else:
+                    names.append(full)
+            if len(items) < 1000:
+                return names
+            offset += 1000
+
+    def delete_owner(self, owner: str) -> int:
+        uuid.UUID(owner)
+        n = 0
+        for bucket in BUCKETS:
+            names = self._list(bucket, f"{owner}/")
+            for i in range(0, len(names), 500):
+                r = self.c._send("DELETE", f"/storage/v1/object/{bucket}", json={"prefixes": names[i:i + 500]})
+                if r.status_code != 200:
+                    self.c._fail(r)
+            n += len(names)
+        return n
+
+
+# ---------------------------------------------------------------- spend guard
+def tz_name(tz: tzinfo) -> str:
+    """A name Postgres understands. Fixed whole-hour offsets map to Etc/GMT∓N (note: sign is inverted there)."""
+    key = getattr(tz, "key", None)
+    if key:
+        return key
+    off = tz.utcoffset(None) if tz is not timezone.utc else timedelta(0)
+    if off is None or off == timedelta(0):
+        return "UTC"
+    hours, rest = divmod(off.total_seconds(), 3600)
+    if rest:
+        raise ValueError("only whole-hour fixed offsets can be sent to the database")
+    return f"Etc/GMT{'-' if hours > 0 else '+'}{abs(int(hours))}"
+
+
+class SupabaseSpendGuard:
+    """Calls public.engine_reserve / engine_settle / engine_spend_status. Limits live in billing.limits (the owner
+    changes them with SQL); the CAP_* / SPEND_KILL_SWITCH variables are not used in this mode."""
+
+    def __init__(self, client: SupabaseClient):
+        self.c = client
+
+    def reserve(self, *, user_id, job_id, request_id, service, kind, est_usd, user_tz, now) -> Reservation:
+        res = self.c.rpc("engine_reserve", {"p_user": user_id, "p_job": job_id, "p_request": request_id,
+                                            "p_service": service, "p_kind": kind, "p_est": est_usd,
+                                            "p_user_tz": tz_name(user_tz)})
+        if not isinstance(res, dict):
+            raise SupabaseUnavailable("engine_reserve: unexpected answer")   # fail closed
+        if res.get("refused"):
+            params = {"limit": res["limit"]} if res.get("limit") is not None else {}
+            raise ApiError(res["refused"], _ts(res.get("resets_at")), **params)
+        return Reservation(str(res["ledger_id"]), int(res["maps_left_today"]), _ts(res["user_resets_at"]),
+                           bool(res["repeated"]))
+
+    def settle(self, ledger_id, actual_usd, ok, now) -> None:
+        if ledger_id:
+            self.c.rpc("engine_settle", {"p_ledger": ledger_id, "p_actual": float(actual_usd), "p_ok": bool(ok)})
+
+    def status(self, *, user_id, user_tz, now) -> dict:
+        res = self.c.rpc("engine_spend_status", {"p_user": user_id, "p_user_tz": tz_name(user_tz)})
+        if not isinstance(res, dict):
+            raise SupabaseUnavailable("engine_spend_status: unexpected answer")
+        out = {"paused": res.get("paused"), "paused_until": _iso(_ts(res.get("paused_until")))}
+        if user_id is not None:
+            out.update(maps_left_today=int(res["maps_left_today"]), maps_per_day=int(res["maps_per_day"]),
+                       maps_reset_at=_iso(_ts(res["maps_reset_at"])))
+        return out

@@ -54,6 +54,7 @@ class Settings:
     auth_mode: str = "fake"                 # supabase | fake
     supabase_url: str | None = None
     supabase_jwt_secret: str | None = field(default=None, repr=False)
+    supabase_secret_key: str | None = field(default=None, repr=False)   # engine only: bypasses RLS
     storage_mode: str = "local"             # local | supabase
     local_storage_dir: str = "data/cloud-storage"
     data_mode: str = "memory"               # memory | supabase
@@ -83,6 +84,7 @@ class Settings:
             auth_mode=_choice(env, "AUTH_MODE", ("supabase", "fake"), "fake"),
             supabase_url=_get(env, "SUPABASE_URL"),
             supabase_jwt_secret=_get(env, "SUPABASE_JWT_SECRET"),
+            supabase_secret_key=_get(env, "SUPABASE_SECRET_KEY"),
             storage_mode=_choice(env, "STORAGE_MODE", ("local", "supabase"), "local"),
             local_storage_dir=_get(env, "LOCAL_STORAGE_DIR", "data/cloud-storage"),
             data_mode=_choice(env, "DATA_MODE", ("memory", "supabase"), "memory"),
@@ -108,8 +110,11 @@ class Settings:
         return s
 
     def validate(self) -> None:
-        if self.auth_mode == "supabase" and not self.supabase_jwt_secret:
-            raise ConfigError("AUTH_MODE=supabase needs SUPABASE_JWT_SECRET")
+        if self.auth_mode == "supabase" and not (self.supabase_url or self.supabase_jwt_secret):
+            raise ConfigError("AUTH_MODE=supabase needs SUPABASE_URL (signing keys) and/or SUPABASE_JWT_SECRET (HS256)")
+        uses_db = "supabase" in (self.data_mode, self.spend_mode, self.storage_mode)
+        if uses_db and not (self.supabase_url and self.supabase_secret_key):
+            raise ConfigError("DATA_MODE / SPEND_MODE / STORAGE_MODE=supabase need SUPABASE_URL and SUPABASE_SECRET_KEY")
         if self.env == "production":
             for name, val, bad in (("AUTH_MODE", self.auth_mode, "fake"), ("DATA_MODE", self.data_mode, "memory"),
                                    ("SPEND_MODE", self.spend_mode, "memory"), ("STORAGE_MODE", self.storage_mode, "local"),

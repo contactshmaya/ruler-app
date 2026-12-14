@@ -100,6 +100,7 @@ class BrokenGuard:
 
 
 class ApiCase(unittest.TestCase):
+    SUPABASE = False
     A = str(uuid.UUID(int=1))
     B = str(uuid.UUID(int=2))
 
@@ -112,8 +113,16 @@ class ApiCase(unittest.TestCase):
         self.provider = provider if provider is not None else CountingProvider()
         self.renderer = renderer if renderer is not None else FakeRenderEngine()
         self.guard = spend if spend is not None else InMemorySpendGuard(Limits(kill, *caps), timezone(timedelta(hours=2)))
-        self.app = create_app(s, map_provider=self.provider, render_engine=self.renderer, spend=self.guard,
-                              clock=self.clock, sleep=lambda s: None)
+        adapters = {"spend": self.guard}
+        if self.SUPABASE:                     # same tests through the Supabase adapters + a fake Supabase (tests/fake_supabase.py)
+            from cloud.supabase import SupabaseClient, SupabaseRepo, SupabaseSpendGuard, SupabaseStorage
+            from tests.fake_supabase import FakeSupabase
+            self.fake = FakeSupabase(self.guard, self.clock)
+            client = SupabaseClient("https://fake.supabase.test", self.fake.key, transport=self.fake.transport())
+            adapters = {"repo": SupabaseRepo(client), "storage": SupabaseStorage(client),
+                        "spend": self.guard if spend is not None else SupabaseSpendGuard(client)}
+        self.app = create_app(s, map_provider=self.provider, render_engine=self.renderer, clock=self.clock,
+                              sleep=lambda s: None, **adapters)
         self.a = Client(self.app, {"Authorization": f"Bearer fake:{self.A}", "Accept-Language": "en"})
         self.b = Client(self.app, {"Authorization": f"Bearer fake:{self.B}", "Accept-Language": "en"})
 
@@ -179,7 +188,8 @@ class TestHealthAndLogin(ApiCase):
         self.make()
         me = self.a.get("/api/v1/me").json()
         self.assertEqual((me["user_id"], me["limits"]["maps_left_today"], me["limits"]["maps_per_day"]), (self.A, 20, 20))
-        self.assertEqual(self.a.put("/api/v1/me", json={"tz": "+05:30", "lang": "he"}).json()["tz"], "+05:30")
+        self.assertEqual(self.a.put("/api/v1/me", json={"tz": "Asia/Kolkata", "lang": "he"}).json()["tz"], "Asia/Kolkata")
+        self.assertEqual(self.a.put("/api/v1/me", json={"tz": "+05:30"}).json()["reason"], "TZ_INVALID")
         r = self.a.put("/api/v1/me", json={"tz": "Mars/Base"})
         self.assertEqual((r.status_code, r.json()["reason"]), (422, "TZ_INVALID"))
 
@@ -515,7 +525,10 @@ class TestCrossUser(ApiCase):
         self.assertEqual(self.a.delete("/api/v1/me").status_code, 204)
         self.assertEqual(self.a.get(f"/api/v1/photos/{ph['photo_id']}").status_code, 404)
         self.assertEqual(self.a.get("/api/v1/projects").json(), [])
-        self.assertFalse(os.path.exists(os.path.join(self.tmp, "photos", self.A)))
+        if self.SUPABASE:
+            self.assertEqual([k for (b, k) in self.fake.objects if k.startswith(self.A)], [])
+        else:
+            self.assertFalse(os.path.exists(os.path.join(self.tmp, "photos", self.A)))
 
 
 if __name__ == "__main__":
