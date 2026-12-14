@@ -138,9 +138,10 @@ def widened_map():
     big = [[5, 5], [880, 5], [880, 60], [5, 60]]                       # the wall above the uppers, far from any front
     m["repairs"] = [{"poly": big, "shift": [0, 300]}]
     m["_leaves"] = [{"id": "U1", "poly": [[5, 280], [95, 280], [95, 590], [5, 590]]}]
+    far = [[5, 330], [95, 330], [95, 590], [5, 590]]                   # past LEAF_REACH of U1 (its box ends y 260)
     m["config"] = {"seams": 60, "handles": "bar"}
     m["merge"] = [["U1", "B1"]]
-    m["fronts"][0] = dict(m["fronts"][0], state="ajar", leaf=[[5, 280], [95, 280], [95, 590], [5, 590]])
+    m["fronts"][0] = dict(m["fronts"][0], state="ajar", leaf=far, virtual=True, behind=[])
     return m
 
 
@@ -157,7 +158,8 @@ class TestD47AllowList(unittest.TestCase):
         em = engine_map(self.map)
         self.assertEqual(set(em), {"lines", "fronts"})
         for f in em["fronts"]:
-            self.assertFalse({"state", "leaf", "virtual", "behind"} & set(f), f)
+            self.assertFalse({"virtual", "behind", "_leaves"} & set(f), f)
+        self.assertEqual((em["fronts"][0]["state"], len(em["fronts"][0]["leaf"])), ("ajar", 4))   # D-108
 
     def test_mask_no_wider_than_d47(self):
         ref = d47_reference(self.img.shape, self.map)
@@ -168,7 +170,7 @@ class TestD47AllowList(unittest.TestCase):
 
     def test_repair_and_leaf_areas_untouched(self):
         self.assertFalse(self.mask[5:61, 5:881].any())
-        self.assertFalse(self.mask[280:591, 5:90].any())                 # the open-door leaf, left of the fronts
+        self.assertFalse(self.mask[280:591, 5:90].any())                 # top-level _leaves + a leaf past its reach
         self.assertTrue(np.array_equal(self.out[5:61, 5:881], self.img[5:61, 5:881]))
         self.assertTrue(np.array_equal(self.out[280:591, 5:90], self.img[280:591, 5:90]))
 
@@ -223,6 +225,164 @@ class TestBehindNeverPainted(unittest.TestCase):
     def test_fake_engine(self):
         out, mask, _ = FakeRenderEngine().render(self.img, self.map, "#3B536B")
         self.check(out, mask)
+
+
+LEAF = [[40, 76], [96, 96], [96, 254], [40, 274]]                     # U1 photographed open, swung to the left
+
+
+def open_door_kitchen():
+    import cv2
+    img = synthetic_kitchen(W, H)
+    cv2.fillPoly(img, [np.int32(LEAF)], (90, 70, 60))                   # the open leaf, drawn (synthetic)
+    return img
+
+
+class TestOpenDoorPainted(unittest.TestCase):
+    """D-108: the inside of an open door (D-47 area) is painted again; nothing outside the D-47 mask changes."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.img = open_door_kitchen()
+        cls.map = synthetic_map()
+        cls.map["fronts"][0].update(state="open", leaf=LEAF)
+        cls.out, cls.mask, cls.info = YuvalRenderEngine().render(cls.img, cls.map, "#3B536B")
+
+    def reference(self):
+        import cv2
+        from cloud.providers import _raster
+        leaf = _raster(self.img.shape, [LEAF], 4).reshape(H, 4, W, 4).any(axis=(1, 3)).astype(np.uint8)
+        return d47_reference(self.img.shape, self.map) | (cv2.dilate(leaf, np.ones((7, 7), np.uint8)) > 0)
+
+    def test_leaf_area_is_painted(self):
+        leaf = inner(LEAF, self.img.shape, pad=2)
+        self.assertTrue(self.mask[leaf].all())
+        diff = np.any(self.out != self.img, axis=2)
+        self.assertGreater(diff[leaf].mean(), 0.9)                       # the old leaf is gone
+
+    def test_nothing_outside_d47_changes(self):
+        ref = self.reference()
+        self.assertFalse((self.mask & ~ref).any(), int((self.mask & ~ref).sum()))
+        diff = np.any(self.out != self.img, axis=2)
+        self.assertFalse((diff & ~ref).any(), int((diff & ~ref).sum()))
+        assert_no_bleed(self.img, self.out, self.mask)
+
+    def test_bad_leaf_is_dropped(self):
+        m = synthetic_map()
+        m["fronts"][0].update(state="open", leaf=[[1, 2], "x"])
+        m["fronts"][1].update(state="wide", leaf=LEAF)
+        em = engine_map(m)
+        self.assertFalse({"state", "leaf"} & set(em["fronts"][0]))
+        self.assertFalse({"state", "leaf"} & set(em["fronts"][1]))
+
+
+def env_target(args):
+    return {"warning": sorted(os.environ)}
+
+
+class TestChildEnvironment(unittest.TestCase):
+    """qa-auditor T-010: the render process never gets the server's keys."""
+
+    FAKE = {"SUPABASE_SECRET_KEY": "fake", "SUPABASE_URL": "https://x.test", "ANTHROPIC_API_KEY": "fake",
+            "FAL_KEY": "fake", "SUPABASE_JWT_SECRET": "fake", "STRIPE_SECRET_KEY": "fake", "SOME_API_KEY": "fake",
+            "GEMINI_API_KEY": "fake", "RUBY_TOKEN": "fake", "RENDER_ASSETS_DIR": "/nowhere/assets"}
+
+    def setUp(self):
+        self.saved = {k: os.environ.get(k) for k in self.FAKE}
+        os.environ.update(self.FAKE)
+
+    def tearDown(self):
+        for k, v in self.saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+    def test_child_sees_no_keys(self):
+        from cloud.providers import _run_child
+        names = _run_child(env_target, None, time.monotonic() + 60)["warning"]
+        for k in self.FAKE:
+            if k != "RENDER_ASSETS_DIR":
+                self.assertNotIn(k, names)
+        bad = [n for n in names if any(t in n.upper() for t in ("KEY", "SECRET", "TOKEN", "SUPABASE", "ANTHROPIC",
+                                                                "FAL_", "PASSWORD"))]
+        self.assertEqual(bad, [])
+        self.assertIn("RENDER_ASSETS_DIR", names)                       # the render's own setting still arrives
+
+    def test_child_env_is_an_allow_list(self):
+        from cloud.providers import CHILD_ENV_KEYS, child_env
+        env = child_env({**self.FAKE, "PATH": "/bin", "RANDOM_SETTING": "x"})
+        self.assertEqual(set(env) - {"PYTHONIOENCODING"}, {"PATH", "RENDER_ASSETS_DIR"})
+        self.assertTrue(set(env) - {"PYTHONIOENCODING"} <= set(CHILD_ENV_KEYS))
+
+
+def lines_target(args):
+    """Stand-in engine: every front of the map it gets = flat colour + a black 1 px outline (its edge / joint lines)."""
+    import cv2
+    import json as _json
+    tmp, map_name = args[0], args[7]
+    img = cv2.imread(os.path.join(tmp, "work.jpg"), cv2.IMREAD_COLOR)
+    with open(os.path.join(tmp, map_name), encoding="utf-8") as fh:
+        m = _json.load(fh)
+    out, mask = img.copy(), np.zeros(img.shape[:2], np.uint8)
+    q = quads(m)
+    for poly in q.values():
+        cv2.fillPoly(mask, [np.round(poly).astype(np.int32)], 1)
+    out[mask > 0] = (107, 83, 59)
+    for poly in q.values():
+        cv2.polylines(out, [np.round(poly).astype(np.int32)], True, (0, 0, 0), 1)
+    return {"after_raw": out, "paint_mask": mask > 0}
+
+
+class LinesYuval(YuvalRenderEngine):
+    target = staticmethod(lines_target)
+
+
+def behind_painted_map():
+    """U3 drawn wide (estimated) behind U4, and U4 is painted: U3's right edge (VX) would run across U4's face."""
+    m = synthetic_map()
+    m["lines"]["VX"] = [[1250 * S, 0], [1250 * S, 1200 * S]]
+    for f in m["fronts"]:
+        if f["id"] == "U4":
+            f.pop("type")
+        if f["id"] == "U3":
+            f["sides"], f["behind"] = ["UT", "VX", "UB", "V2"], ["U4"]
+    return m
+
+
+class TestHiddenLinesNotOnCover(unittest.TestCase):
+    """I8 (qa-auditor minor): the hidden front's edge lines never land on the painted covering front."""
+
+    def test_no_hidden_edge_on_cover(self):
+        img = synthetic_kitchen(W, H)
+        m = behind_painted_map()
+        x = int(round(1250 * S))
+        face = inner(quads(m)["U4"], img.shape, pad=3)
+        out, mask, info = LinesYuval(timeout_s=120).render(img, m, "#3B536B")
+        self.assertGreater(info["cover_px"], 0)
+        self.assertTrue(face[:, x].any())
+        col = out[:, x - 1:x + 2][face[:, x - 1:x + 2]]
+        self.assertFalse(np.all(col == 0, axis=-1).any(), "hidden U3 edge drawn on U4")
+        self.assertTrue(np.all(out[face] == (107, 83, 59)))               # U4 is still painted, whole
+        u3 = inner(quads(m)["U2"], img.shape, pad=3)
+        self.assertTrue(np.all(out[u3] == (107, 83, 59)))
+        assert_no_bleed(img, out, mask)
+
+    def test_without_fix_the_line_would_be_there(self):
+        """The stand-in does draw U3's edge on U4 when the cover render is not used (the test sees the problem)."""
+        import tempfile
+        import json as _json
+        import cv2
+        img = synthetic_kitchen(W, H)
+        m = behind_painted_map()
+        with tempfile.TemporaryDirectory() as tmp:
+            cv2.imwrite(os.path.join(tmp, "work.jpg"), img)
+            with open(os.path.join(tmp, "m.json"), "w", encoding="utf-8") as fh:
+                _json.dump(engine_map(m), fh)
+            out = lines_target((tmp, None, None, None, None, None, None, "m.json"))["after_raw"]
+        x = int(round(1250 * S))
+        face = inner(quads(m)["U4"], img.shape, pad=3)
+        col = out[:, x - 1:x + 2][face[:, x - 1:x + 2]]
+        self.assertTrue(np.all(col == 0, axis=-1).any())
 
 
 def slow_target(args):
