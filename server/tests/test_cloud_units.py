@@ -60,6 +60,39 @@ class TestSpendGuard(unittest.TestCase):
         r2 = reserve(g, req="same")
         self.assertEqual((r1.ledger_id, r2.repeated, len(g.rows())), (r2.ledger_id, True, 1))
 
+    def test_kill_switch_stops_a_repeated_request_id_too(self):          # T-006 finding 5
+        g = guard()
+        reserve(g, req="same")
+        g.limits.kill_switch = True
+        with self.assertRaises(ApiError) as e:
+            reserve(g, req="same")
+        self.assertEqual(e.exception.reason, "KILL")
+
+    def test_time_zone_change_frees_no_quota(self):                       # T-006 finding 7
+        g = guard(maps=1)
+        plus5 = timezone(timedelta(hours=5))
+        made = T0 - timedelta(hours=4)          # 16:00 UTC = 18:00 Dec 31 in +02:00 = 21:00 Dec 31 in +05:00
+        reserve(g, tz=IL, now=made)
+        # 20:00 UTC: still Dec 31 in +02:00, but already Jan 1 in +05:00 – switching zones must not free the map
+        with self.assertRaises(ApiError) as e:
+            reserve(g, tz=plus5)
+        self.assertEqual((e.exception.reason, e.exception.resets_at), ("USER_DAILY", datetime(2027, 1, 1, tzinfo=IL)))
+        st = g.status(user_id="u1", user_tz=plus5, now=T0)
+        self.assertEqual((st["maps_left_today"], st["maps_reset_at"]), (0, "2027-01-01T00:00:00+02:00"))
+        after = datetime(2027, 1, 1, tzinfo=IL) + timedelta(minutes=1)       # the original day is over: free again
+        reserve(g, tz=plus5, now=after)
+        # ... and moving to a zone where the new map is "yesterday" doesn't free it either
+        minus10 = timezone(timedelta(hours=-10))                              # 12:01 Dec 31 there
+        with self.assertRaises(ApiError):
+            reserve(g, tz=minus10, now=after + timedelta(minutes=1))
+
+    def test_same_zone_reset_unchanged(self):
+        g = guard(maps=1)
+        reserve(g, tz=IL)
+        with self.assertRaises(ApiError) as e:
+            reserve(g, tz=IL)
+        self.assertEqual(e.exception.resets_at, datetime(2027, 1, 1, tzinfo=IL))
+
     def test_parallel_same_request_id(self):
         g = guard()
         out = []
@@ -151,8 +184,13 @@ class TestSettings(unittest.TestCase):
         with self.assertRaises(ConfigError) as e:
             Settings.from_env({"AUTH_MODE": "supabase", "APP_TZ": "UTC", "DEFAULT_USER_TZ": "UTC"})
         self.assertIn("SUPABASE_JWT_SECRET", str(e.exception))
-        s = Settings.from_env({"AUTH_MODE": "supabase", "SUPABASE_JWT_SECRET": "abc-secret-value",
+        with self.assertRaises(ConfigError) as e:                # HS256 checks the issuer: needs the URL too
+            Settings.from_env({"AUTH_MODE": "supabase", "SUPABASE_JWT_SECRET": "abc-secret-value",
                                "APP_TZ": "UTC", "DEFAULT_USER_TZ": "UTC"})
+        self.assertIn("SUPABASE_URL", str(e.exception))
+        self.assertNotIn("abc-secret-value", str(e.exception))
+        s = Settings.from_env({"AUTH_MODE": "supabase", "SUPABASE_JWT_SECRET": "abc-secret-value",
+                               "SUPABASE_URL": "https://x.supabase.test", "APP_TZ": "UTC", "DEFAULT_USER_TZ": "UTC"})
         self.assertNotIn("abc-secret-value", repr(s))
 
     def test_defaults_are_d11(self):
@@ -168,14 +206,19 @@ class TestSettings(unittest.TestCase):
 class TestLogin(unittest.TestCase):
     SECRET = "test-only-secret-not-a-real-key"
     SUB = str(uuid.UUID(int=7))
+    ISS = "https://proj.supabase.test/auth/v1"
 
     def test_hs256(self):
-        v = SupabaseHS256Verifier(self.SECRET, clock=lambda: 1000)
-        self.assertEqual(v.verify(make_hs256_token(self.SECRET, self.SUB, 2000)).user_id, self.SUB)
-        cases = [(make_hs256_token(self.SECRET, self.SUB, 900), "AUTH_EXPIRED"),
-                 (make_hs256_token("other-secret", self.SUB, 2000), "AUTH_INVALID"),
-                 (make_hs256_token(self.SECRET, self.SUB, 2000, aud="anon"), "AUTH_INVALID"),
-                 (make_hs256_token(self.SECRET, "not-a-uuid", 2000), "AUTH_INVALID"),
+        v = SupabaseHS256Verifier(self.SECRET, self.ISS, clock=lambda: 1000)
+        tok = lambda secret=self.SECRET, sub=self.SUB, exp=2000, **kw: make_hs256_token(secret, sub, exp,
+                                                                                       **{"iss": self.ISS, **kw})
+        self.assertEqual(v.verify(tok()).user_id, self.SUB)
+        cases = [(tok(exp=900), "AUTH_EXPIRED"),
+                 (tok(secret="other-secret"), "AUTH_INVALID"),
+                 (tok(aud="anon"), "AUTH_INVALID"),
+                 (tok(sub="not-a-uuid"), "AUTH_INVALID"),
+                 (tok(iss="https://other.supabase.test/auth/v1"), "AUTH_INVALID"),     # T-006 finding 8
+                 (tok(iss=None), "AUTH_INVALID"),                                         # no issuer at all
                  ("a.b", "AUTH_INVALID"), ("x.y.z", "AUTH_INVALID")]
         for tok, reason in cases:
             with self.assertRaises(ApiError) as e:
@@ -187,7 +230,7 @@ class TestLogin(unittest.TestCase):
         enc = lambda d: base64.urlsafe_b64encode(json.dumps(d).encode()).rstrip(b"=").decode()
         tok = f"{enc({'alg': 'none'})}.{enc({'sub': self.SUB, 'exp': 9e9, 'aud': 'authenticated'})}."
         with self.assertRaises(ApiError):
-            SupabaseHS256Verifier(self.SECRET).verify(tok)
+            SupabaseHS256Verifier(self.SECRET, self.ISS).verify(tok)
 
     def test_fake(self):
         self.assertEqual(FakeVerifier().verify(f"fake:{self.SUB}").user_id, self.SUB)

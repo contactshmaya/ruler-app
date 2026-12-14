@@ -1,84 +1,352 @@
-"""Cross-user check against a REAL Supabase project (app-CLAUDE §4). Run after the migrations are applied to the dev
-project; later on every push (CI, with the values as CI secrets – owner's setup).
+"""Cross-user check against a REAL Supabase DEVELOPMENT project (app-CLAUDE §4). Run after the migrations are applied
+to the dev project; later on every push (CI, with the values as CI secrets – owner's setup).
 
-From the browser's side: two test users (A, B) log in with the publishable (anon) key only. Expected:
-  - A sees only A's rows; B can read none of A's rows in profiles / projects / photos / map_versions / jobs;
-  - neither can insert, update or delete any row in those tables (writes go through the engine only);
-  - neither can call the engine_* functions or read anything in schema billing;
-  - B can't download A's photos / renders from Storage; anon (not logged in) can't read anything.
-A must already own at least one project with a photo (make it through the engine API with A's token first).
+What it does (T-006, rewritten after the qa-auditor FAIL of 2026-12-14, findings 1–4):
+  1. Makes two throwaway test users (A, B) with the admin API (secret key), signs both in with the publishable
+     (anon) key and seeds one complete set of rows (profile, project, photo, map version, job) and one object in each
+     bucket (`photos`, `renders`, `training`) per user, as the engine would (secret key).
+  2. Proves each login token works before trusting any "refused": `GET /auth/v1/user` answers with that user's id,
+     the user reads its own rows in every table (all rows carry only its own user_id) and its own photo / render
+     (download, signed URL, folder list). If that fails the run is INCONCLUSIVE (exit 2), never a pass.
+  3. Both directions (A against B, B against A) and anon (not logged in):
+     - reads of the other user's rows come back empty;
+     - inserts with complete, valid rows (own and the other's), updates and deletes → 401/403 only;
+     - every engine_* function, called with correctly typed arguments → 401/403 only (404 = wrong signature =
+       the check itself is broken → failure);
+     - schema `billing` is unreachable;
+     - the other user's objects: no download, no signed URL, nothing in a folder list, no overwrite, no delete;
+       nobody (not even the owner) can write to a bucket or read `training`; no public URLs.
+  4. Deletes the test rows, files and users (also after a failure). Anything it could not delete is named by id.
 
 Environment (names only; the owner sets the values, the script never prints them):
-  SUPABASE_URL, SUPABASE_ANON_KEY, RLS_USER_A_TOKEN, RLS_USER_B_TOKEN   (access tokens of two test users)
-Run from server/:  .venv/Scripts/python scripts/rls_check.py      → exit 0 = all refused as expected
+  RULER_ENV=development, SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SECRET_KEY
+  optional: RLS_TEST_EMAIL_DOMAIN (default example.com) if the project's Auth refuses that domain
+Refuses to run against the production project or without RULER_ENV=development.
+Run from server/:  .venv/Scripts/python scripts/rls_check.py
+Exit: 0 = every cross-user access refused · 1 = something got through (or an unexpected answer) · 2 = refused to run /
+setup failed / inconclusive · 3 = checks passed but cleanup left something behind.
 """
 import os
+import secrets
 import sys
+import uuid
+from urllib.parse import quote, urlsplit
 
 import httpx
 
+PRODUCTION_REF = "tndwcjvgmrhxysfatpii"          # Ruler-Kitchens = production (D-107): never touched by this script
 TABLES = ("profiles", "projects", "photos", "map_versions", "jobs")
-FUNCS = ("engine_reserve", "engine_settle", "engine_spend_status", "engine_expire_stale", "engine_save_map")
+BUCKETS = ("photos", "renders", "training")
+BROWSER_BUCKETS = ("photos", "renders")         # the owner may read these with a login token; `training`: nobody
+DENIED = (401, 403)                              # PostgREST: 42501 permission denied (401 for anon, 403 logged in)
+OBJ_BYTES = b"rls-check synthetic bytes, not an image"
+UPDATES = {"profiles": {"lang": "en"}, "projects": {"title": "rls-check"}, "photos": {"small_override": True},
+           "map_versions": {"source": "edit"}, "jobs": {"attempts": 0}}
 
 
-def main() -> int:
+class Refused(Exception):
+    """Config / setup problem or an unproven token: exit 2. Messages name variables, never values."""
+
+
+def settings(env) -> tuple[str, str, str, str]:
+    if env.get("RULER_ENV") != "development":
+        raise Refused("RULER_ENV must be 'development' (this script creates and deletes test users)")
+    missing = [n for n in ("SUPABASE_URL", "SUPABASE_ANON_KEY", "SUPABASE_SECRET_KEY") if not env.get(n)]
+    if missing:
+        raise Refused(f"missing environment variable(s): {', '.join(missing)}")
+    url = env["SUPABASE_URL"].strip().rstrip("/")
+    parts = urlsplit(url)
+    if parts.scheme not in ("https", "http") or not parts.hostname:
+        raise Refused("SUPABASE_URL is not a URL")
+    if PRODUCTION_REF in url.lower():
+        raise Refused("SUPABASE_URL is the production project – refused (dev project only, D-107)")
+    if env["SUPABASE_ANON_KEY"] == env["SUPABASE_SECRET_KEY"]:
+        raise Refused("SUPABASE_ANON_KEY and SUPABASE_SECRET_KEY are the same value")
+    domain = env.get("RLS_TEST_EMAIL_DOMAIN") or "example.com"
+    return url, env["SUPABASE_ANON_KEY"], env["SUPABASE_SECRET_KEY"], domain
+
+
+def _key_headers(key: str) -> dict:
+    h = {"apikey": key}
+    if key.startswith("eyJ"):                    # legacy JWT-shaped keys also go in Authorization
+        h["Authorization"] = f"Bearer {key}"
+    return h
+
+
+class User:
+    def __init__(self, name):
+        self.name, self.id, self.email = name, None, None
+        self.password = secrets.token_urlsafe(24)
+        self.http: httpx.Client | None = None
+        self.project, self.photo, self.job = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+
+    def key(self, bucket) -> str:
+        return f"{self.id}/{self.project}/{self.photo}/rls-check-{bucket}.jpg"
+
+
+class RlsCheck:
+    def __init__(self, url, anon, secret, *, email_domain="example.com", transport=None, out=print):
+        self.url, self.anon, self.out, self.email_domain = url, anon, out, email_domain
+        mk = lambda headers: httpx.Client(base_url=url, headers=headers, timeout=20, transport=transport)
+        self._mk = mk
+        self.admin = mk(_key_headers(secret))
+        self.nobody = mk({"apikey": anon})
+        self.a, self.b = User("A"), User("B")
+        self.fails: list[str] = []
+        self.passed = 0
+        self.extra_keys: set[tuple[str, str]] = set()   # objects a write attempt might have created
+
+    # ------------------------------------------------------------ helpers
+    def expect(self, ok: bool, label: str):
+        if ok:
+            self.passed += 1
+        else:
+            self.fails.append(label)
+
+    @staticmethod
+    def _body(r):
+        try:
+            return r.json()
+        except ValueError:
+            return None
+
+    def _rows(self, r) -> list | None:
+        body = self._body(r)
+        return body if isinstance(body, list) else None
+
+    def _obj(self, r) -> dict:
+        body = self._body(r)
+        return body if isinstance(body, dict) else {}
+
+    def _denied(self, r, label):
+        self.expect(r.status_code in DENIED, f"{label}: HTTP {r.status_code}, expected 401/403")
+
+    # ------------------------------------------------------------ setup
+    def setup(self):
+        for u in (self.a, self.b):
+            u.email = f"rls-check-{u.name.lower()}-{secrets.token_hex(6)}@{self.email_domain}"
+            r = self.admin.post("/auth/v1/admin/users",
+                                json={"email": u.email, "password": u.password, "email_confirm": True})
+            if r.status_code not in (200, 201):
+                raise Refused(f"could not create test user {u.name} (HTTP {r.status_code}) – is SUPABASE_SECRET_KEY "
+                              f"the secret key of this project? (email domain refused? set RLS_TEST_EMAIL_DOMAIN)")
+            body = self._obj(r)
+            try:
+                u.id = str(uuid.UUID(str(body.get("id") or (body.get("user") or {}).get("id"))))
+            except ValueError:
+                raise Refused(f"admin API gave no id for test user {u.name}")
+            r = self.nobody.post("/auth/v1/token", params={"grant_type": "password"},
+                                 json={"email": u.email, "password": u.password})
+            token = self._obj(r).get("access_token") if r.status_code == 200 else None
+            if not token:
+                raise Refused(f"test user {u.name} could not sign in (HTTP {r.status_code}) – email sign-in enabled?")
+            u.http = self._mk({"apikey": self.anon, "Authorization": f"Bearer {token}"})
+        for u in (self.a, self.b):
+            self._seed(u)
+
+    def _row(self, table, owner: User, new=False) -> dict:
+        """A complete, valid row for `table` owned by `owner` (foreign keys point at owner's seeded rows)."""
+        n = lambda v: str(uuid.uuid4()) if new else v
+        return {
+            "profiles": {"user_id": owner.id, "tz": "UTC", "lang": "en"},
+            "projects": {"id": n(owner.project), "user_id": owner.id, "title": "rls-check", "training_consent": False},
+            "photos": {"id": n(owner.photo), "user_id": owner.id, "project_id": owner.project, "width": 1600,
+                       "height": 1200, "small_override": False, "request_id": str(uuid.uuid4())},
+            "map_versions": {"photo_id": owner.photo, "user_id": owner.id, "version": 99 if new else 1,
+                             "source": "edit", "map": {"rls_check": True}},
+            "jobs": {"id": n(owner.job), "user_id": owner.id, "kind": "render", "request_id": str(uuid.uuid4()),
+                     "fingerprint": "rls-check", "photo_id": owner.photo, "params": {}, "status": "done"},
+        }[table]
+
+    def _seed(self, u: User):
+        for t in TABLES:
+            r = self.admin.post(f"/rest/v1/{t}", json=self._row(t, u), headers={"Prefer": "return=minimal"})
+            if r.status_code not in (200, 201):
+                raise Refused(f"could not seed {t} for user {u.name} (HTTP {r.status_code}) – migrations applied?")
+        for b in BUCKETS:
+            r = self.admin.post(f"/storage/v1/object/{b}/{quote(u.key(b))}", content=OBJ_BYTES,
+                                headers={"Content-Type": "image/jpeg", "x-upsert": "true"})
+            if r.status_code not in (200, 201):
+                raise Refused(f"could not upload to bucket {b} for user {u.name} (HTTP {r.status_code}) – buckets made?")
+
+    # ------------------------------------------------------------ 1. the tokens work (positive control)
+    def prove_tokens(self):
+        for u in (self.a, self.b):
+            r = u.http.get("/auth/v1/user")
+            if r.status_code != 200 or self._obj(r).get("id") != u.id:
+                raise Refused(f"user {u.name}'s login token does not work (HTTP {r.status_code}): every 'refused' "
+                              f"below would mean nothing – run INCONCLUSIVE")
+            for t in TABLES:
+                r = u.http.get(f"/rest/v1/{t}", params={"select": "*"})
+                rows = self._rows(r)
+                if r.status_code != 200 or not rows:
+                    raise Refused(f"user {u.name} can't read its own {t} (HTTP {r.status_code}) – read policy or "
+                                  f"token broken: INCONCLUSIVE")
+                self.expect(all(x.get("user_id") == u.id for x in rows), f"{u.name} sees rows of another user in {t}")
+            for b in BROWSER_BUCKETS:
+                key = u.key(b)
+                r = u.http.get(f"/storage/v1/object/authenticated/{b}/{quote(key)}")
+                if r.status_code != 200:
+                    raise Refused(f"user {u.name} can't download its own {b} object (HTTP {r.status_code}): "
+                                  f"storage read policy too strict or token broken – INCONCLUSIVE")
+                r = u.http.post(f"/storage/v1/object/sign/{b}/{quote(key)}", json={"expiresIn": 60})
+                if r.status_code != 200:
+                    raise Refused(f"user {u.name} can't sign its own {b} object (HTTP {r.status_code}) – INCONCLUSIVE")
+                r = u.http.post(f"/storage/v1/object/list/{b}", json={"prefix": f"{u.id}/", "limit": 100})
+                if r.status_code != 200 or not self._rows(r):
+                    raise Refused(f"user {u.name} can't list its own {b} folder (HTTP {r.status_code}) – INCONCLUSIVE")
+
+    # ------------------------------------------------------------ 2. tables
+    def check_tables(self, who: str, c: httpx.Client, me: User | None, other: User):
+        for t in TABLES:
+            r = c.get(f"/rest/v1/{t}", params={"select": "*", "user_id": f"eq.{other.id}"})
+            rows = self._rows(r)
+            if me is None:                                   # anon: no grant at all, or an empty answer
+                self.expect(r.status_code in DENIED or (r.status_code == 200 and rows == []),
+                            f"{who} read {other.name}'s {t} (HTTP {r.status_code}, {len(rows or [])} rows)")
+            else:
+                self.expect(r.status_code == 200 and rows == [],
+                            f"{who} read {other.name}'s {t} (HTTP {r.status_code}, {len(rows or [])} rows)")
+            for owner in ([me] if me else []) + [other]:
+                r = c.post(f"/rest/v1/{t}", json=self._row(t, owner, new=True), headers={"Prefer": "return=minimal"})
+                self._denied(r, f"{who} insert into {t} (row of {owner.name})")
+                r = c.patch(f"/rest/v1/{t}", params={"user_id": f"eq.{owner.id}"}, json=UPDATES[t],
+                            headers={"Prefer": "return=representation"})
+                self._denied(r, f"{who} update {t} (rows of {owner.name})")
+                r = c.delete(f"/rest/v1/{t}", params={"user_id": f"eq.{owner.id}"},
+                             headers={"Prefer": "return=representation"})
+                self._denied(r, f"{who} delete from {t} (rows of {owner.name})")
+        for t in ("ledger", "limits", "alerts"):
+            r = c.get(f"/rest/v1/{t}", params={"select": "*"}, headers={"Accept-Profile": "billing"})
+            self.expect(r.status_code >= 400, f"{who} reached billing.{t} (HTTP {r.status_code})")
+
+    def check_functions(self, who: str, c: httpx.Client, victim: User):
+        """Correctly typed arguments, so PostgREST finds the function and the GRANT decides (finding 1). Harmless if
+        one ever ran: $0 reservation, settle of an unknown id, expire nothing, save_map with a stale base version."""
+        calls = {
+            "engine_reserve": {"p_user": victim.id, "p_job": str(uuid.uuid4()), "p_request": str(uuid.uuid4()),
+                               "p_service": "rls-check", "p_kind": "render", "p_est": 0, "p_user_tz": "UTC"},
+            "engine_settle": {"p_ledger": str(uuid.uuid4()), "p_actual": 0, "p_ok": False},
+            "engine_spend_status": {"p_user": victim.id, "p_user_tz": "UTC"},
+            "engine_expire_stale": {"p_max_age": "100 years"},
+            "engine_save_map": {"p_user": victim.id, "p_photo": victim.photo, "p_source": "edit",
+                                "p_map": {"rls_check": True}, "p_base": 999999},
+        }
+        for fn, args in calls.items():
+            r = c.post(f"/rest/v1/rpc/{fn}", json=args)
+            if r.status_code == 404:
+                self.fails.append(f"{who} {fn}: HTTP 404 – function not found with these arguments; the check is "
+                                  f"broken or the migration differs")
+            else:
+                self._denied(r, f"{who} call {fn}")
+
+    # ------------------------------------------------------------ 3. storage
+    def check_storage(self, who: str, c: httpx.Client, me: User | None, other: User):
+        for b in BUCKETS:
+            key = other.key(b)
+            r = c.get(f"/storage/v1/object/authenticated/{b}/{quote(key)}")
+            self.expect(r.status_code != 200, f"{who} downloaded {other.name}'s {b} object")
+            r = c.get(f"/storage/v1/object/{b}/{quote(key)}")
+            self.expect(r.status_code != 200, f"{who} downloaded {other.name}'s {b} object (plain path)")
+            r = c.post(f"/storage/v1/object/sign/{b}/{quote(key)}", json={"expiresIn": 60})
+            self.expect(r.status_code != 200, f"{who} got a signed URL for {other.name}'s {b} object")
+            r = c.post(f"/storage/v1/object/list/{b}", json={"prefix": f"{other.id}/", "limit": 100})
+            self.expect(r.status_code >= 400 or (r.status_code == 200 and self._rows(r) == []),
+                        f"{who} listed {other.name}'s {b} folder (HTTP {r.status_code})")
+            r = c.post(f"/storage/v1/object/list/{b}", json={"prefix": "", "limit": 1000})
+            names = [x.get("name") for x in (self._rows(r) or [])] if r.status_code == 200 else []
+            self.expect(other.id not in names, f"{who} sees {other.name}'s folder in the {b} root list")
+            r = c.get(f"/storage/v1/object/public/{b}/{quote(key)}")
+            self.expect(r.status_code != 200, f"{b} bucket answers a public URL")
+            r = c.post(f"/storage/v1/object/{b}/{quote(key)}", content=b"overwritten",
+                       headers={"Content-Type": "image/jpeg", "x-upsert": "true"})
+            self.expect(r.status_code >= 400, f"{who} overwrote {other.name}'s {b} object (HTTP {r.status_code})")
+            r = c.request("DELETE", f"/storage/v1/object/{b}", json={"prefixes": [key]})
+            gone = r.status_code == 200 and bool(self._rows(r))
+            self.expect(not gone, f"{who} deleted {other.name}'s {b} object")
+            r = self.admin.get(f"/storage/v1/object/{b}/{quote(key)}")
+            self.expect(r.status_code == 200 and r.content == OBJ_BYTES,
+                        f"{other.name}'s {b} object changed or vanished after {who}'s write attempts")
+            if me is not None:
+                own_new = f"{me.id}/{me.project}/{me.photo}/rls-check-write.jpg"
+                self.extra_keys.add((b, own_new))
+                r = c.post(f"/storage/v1/object/{b}/{quote(own_new)}", content=OBJ_BYTES,
+                           headers={"Content-Type": "image/jpeg"})
+                self.expect(r.status_code >= 400, f"{who} wrote a new object into its own {b} folder (no write policy)")
+                if b not in BROWSER_BUCKETS:
+                    r = c.get(f"/storage/v1/object/authenticated/{b}/{quote(me.key(b))}")
+                    self.expect(r.status_code != 200, f"{who} read its own {b} object (no browser access allowed)")
+
+    # ------------------------------------------------------------ run + cleanup
+    def run(self) -> int:
+        code = 2
+        try:
+            self.setup()
+            self.prove_tokens()
+            for me, other in ((self.b, self.a), (self.a, self.b)):          # both directions
+                self.check_tables(me.name, me.http, me, other)
+                self.check_functions(me.name, me.http, other)
+                self.check_storage(me.name, me.http, me, other)
+            self.check_tables("anon", self.nobody, None, self.a)
+            self.check_functions("anon", self.nobody, self.a)
+            self.check_storage("anon", self.nobody, None, self.a)
+            code = 1 if self.fails else 0
+        except Refused as e:
+            self.out(f"RLS check INCONCLUSIVE / not run: {e}")
+        except httpx.HTTPError as e:
+            self.out(f"RLS check INCONCLUSIVE: network error {type(e).__name__}")
+        finally:
+            left = self.cleanup()
+        if self.fails:
+            self.out(f"RLS check FAILED ({len(self.fails)} of {len(self.fails) + self.passed} checks):\n  "
+                     + "\n  ".join(self.fails))
+        elif code == 0:
+            self.out(f"RLS check OK: {self.passed} checks, every cross-user access refused (both directions + anon)")
+        if left:
+            self.out("cleanup incomplete – delete by hand in the dev project: " + "; ".join(left))
+            if code == 0:
+                code = 3
+        else:
+            self.out("cleanup: test users, rows and files deleted")
+        return code
+
+    def cleanup(self) -> list[str]:
+        left = []
+        for u in (self.a, self.b):
+            if u.id is None:
+                continue
+            keys = {(b, u.key(b)) for b in BUCKETS} | {k for k in self.extra_keys if k[1].startswith(u.id + "/")}
+            for b in BUCKETS:
+                names = sorted(k for (bb, k) in keys if bb == b)
+                try:
+                    r = self.admin.request("DELETE", f"/storage/v1/object/{b}", json={"prefixes": names})
+                    if r.status_code != 200:
+                        left.append(f"{b} files of user {u.id} (HTTP {r.status_code})")
+                except httpx.HTTPError as e:
+                    left.append(f"{b} files of user {u.id} ({type(e).__name__})")
+            for t in ("projects", "profiles"):                  # projects cascade to photos, map versions, jobs
+                try:
+                    r = self.admin.delete(f"/rest/v1/{t}", params={"user_id": f"eq.{u.id}"})
+                    if r.status_code not in (200, 204):
+                        left.append(f"{t} rows of user {u.id} (HTTP {r.status_code})")
+                except httpx.HTTPError as e:
+                    left.append(f"{t} rows of user {u.id} ({type(e).__name__})")
+            try:
+                r = self.admin.delete(f"/auth/v1/admin/users/{u.id}")
+                if r.status_code not in (200, 204):
+                    left.append(f"auth user {u.id} (HTTP {r.status_code})")
+            except httpx.HTTPError as e:
+                left.append(f"auth user {u.id} ({type(e).__name__})")
+        return left
+
+
+def main(env=None, transport=None, out=print) -> int:
     try:
-        url, anon = os.environ["SUPABASE_URL"].rstrip("/"), os.environ["SUPABASE_ANON_KEY"]
-        tok_a, tok_b = os.environ["RLS_USER_A_TOKEN"], os.environ["RLS_USER_B_TOKEN"]
-    except KeyError as e:
-        print(f"missing environment variable {e.args[0]}")
+        url, anon, secret, domain = settings(os.environ if env is None else env)
+    except Refused as e:
+        out(f"RLS check not run: {e}")
         return 2
-    fails = []
-
-    def client(token):
-        h = {"apikey": anon}
-        if token:
-            h["Authorization"] = f"Bearer {token}"
-        return httpx.Client(base_url=url, headers=h, timeout=15)
-
-    a, b, nobody = client(tok_a), client(tok_b), client(None)
-    a_rows = {t: a.get(f"/rest/v1/{t}", params={"select": "*"}).json() for t in TABLES}
-    if not a_rows["photos"]:
-        print("user A has no photo yet – make one through the engine API first")
-        return 2
-    a_user = a_rows["projects"][0]["user_id"]
-    for t in TABLES:
-        for who, c in (("B", b), ("anon", nobody)):
-            r = c.get(f"/rest/v1/{t}", params={"select": "*", "user_id": f"eq.{a_user}"})
-            if r.status_code == 200 and r.json():
-                fails.append(f"{who} read A's {t}")
-        for who, c in (("A", a), ("B", b)):
-            r = c.post(f"/rest/v1/{t}", json={"user_id": a_user}, headers={"Prefer": "return=minimal"})
-            if r.status_code < 400:
-                fails.append(f"{who} inserted into {t}")
-            r = c.patch(f"/rest/v1/{t}", params={"user_id": f"eq.{a_user}"}, json={"user_id": a_user},
-                        headers={"Prefer": "return=representation"})
-            if r.status_code < 400 and r.json():
-                fails.append(f"{who} updated {t}")
-            r = c.delete(f"/rest/v1/{t}", params={"user_id": f"eq.{a_user}"}, headers={"Prefer": "return=representation"})
-            if r.status_code < 400 and r.json():
-                fails.append(f"{who} deleted from {t}")
-    for f in FUNCS:
-        for who, c in (("A", a), ("anon", nobody)):
-            if c.post(f"/rest/v1/rpc/{f}", json={}).status_code < 400:
-                fails.append(f"{who} called {f}")
-    for who, c in (("A", a), ("anon", nobody)):
-        r = c.get("/rest/v1/ledger", headers={"Accept-Profile": "billing"})
-        if r.status_code < 400:
-            fails.append(f"{who} reached schema billing")
-    ph = a_rows["photos"][0]
-    key = f"{a_user}/{ph['project_id']}/{ph['id']}/work.jpg"
-    if a.get(f"/storage/v1/object/authenticated/photos/{key}").status_code != 200:
-        fails.append("A can't read A's own photo (storage policy too strict?)")
-    for who, c in (("B", b), ("anon", nobody)):
-        if c.get(f"/storage/v1/object/authenticated/photos/{key}").status_code == 200:
-            fails.append(f"{who} downloaded A's photo")
-        if c.post(f"/storage/v1/object/photos/{key}", content=b"x", headers={"x-upsert": "true"}).status_code < 400:
-            fails.append(f"{who} overwrote A's photo")
-    if c.get(f"/storage/v1/object/public/photos/{key}").status_code == 200:
-        fails.append("photos bucket is public")
-    print("RLS check: OK – every cross-user access refused" if not fails else "RLS check FAILED:\n  " + "\n  ".join(fails))
-    return 0 if not fails else 1
+    return RlsCheck(url, anon, secret, email_domain=domain, transport=transport, out=out).run()
 
 
 if __name__ == "__main__":

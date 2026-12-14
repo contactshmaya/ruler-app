@@ -1,0 +1,145 @@
+"""scripts/rls_check.py against a browser-side fake Supabase ($0, no network; T-006 qa findings 1–4).
+
+Proves the check passes only when everything is really refused: each single hole in the fake makes it fail, a broken
+token makes it INCONCLUSIVE (never a pass), it refuses production, and it always cleans up its users, rows and files.
+"""
+import importlib.util
+import os
+import sys
+import unittest
+
+SERVER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, SERVER)
+
+from tests.fake_supabase_rls import FakeSupabaseRls  # noqa: E402
+
+_spec = importlib.util.spec_from_file_location("rls_check", os.path.join(SERVER, "scripts", "rls_check.py"))
+rls_check = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(rls_check)
+
+ENV = {"RULER_ENV": "development", "SUPABASE_URL": "https://devproject.supabase.test",
+       "SUPABASE_ANON_KEY": "sb_publishable_test_only", "SUPABASE_SECRET_KEY": "sb_secret_test_only"}
+
+
+class RlsCheckCase(unittest.TestCase):
+    def run_check(self, leaks=(), env=None):
+        self.fake = FakeSupabaseRls(leaks=leaks)
+        self.lines = []
+        code = rls_check.main(env or ENV, transport=self.fake.transport(), out=self.lines.append)
+        self.text = "\n".join(self.lines)
+        return code
+
+    def assert_clean(self):
+        self.assertEqual(self.fake.users, {}, "test users left behind")
+        self.assertEqual({t: r for t, r in self.fake.tables.items() if r}, {}, "test rows left behind")
+        self.assertEqual(self.fake.objects, {}, "test files left behind")
+
+    def assert_no_secrets_printed(self):
+        for s in (ENV["SUPABASE_ANON_KEY"], ENV["SUPABASE_SECRET_KEY"], *self.fake.tokens,
+                  *(u["password"] for u in self.fake.users.values())):
+            self.assertNotIn(s, self.text)
+        self.assertNotIn("@example.com", self.text)
+
+
+class TestPasses(RlsCheckCase):
+    def test_all_refused_passes_and_cleans_up(self):
+        self.assertEqual(self.run_check(), 0, self.text)
+        self.assertIn("RLS check OK", self.text)
+        self.assert_clean()
+        self.assert_no_secrets_printed()
+        roles = {r for r, _, _ in self.fake.calls}
+        self.assertEqual(roles, {"service", "authenticated", "anon"})
+
+    def test_both_directions_and_anon(self):
+        self.assertEqual(self.run_check(), 0, self.text)
+        reads = [p for r, m, p in self.fake.calls if r == "authenticated" and m == "GET" and p == "/rest/v1/projects"]
+        self.assertGreaterEqual(len(reads), 4)                       # own read + cross read, for A and for B
+        signs = [p for r, m, p in self.fake.calls if r == "authenticated" and "/object/sign/" in p]
+        self.assertGreaterEqual(len(signs), 2 * 2 + 2 * 3)           # own (2 buckets) + other's (3 buckets), A and B
+        self.assertTrue(any(r == "anon" and p.startswith("/rest/v1/rpc/") for r, _, p in self.fake.calls))
+
+
+class TestCatchesEachHole(RlsCheckCase):
+    """One hole at a time: the check must fail (exit 1) and name it, and still clean up."""
+
+    def hole(self, leak, words):
+        code = self.run_check(leaks={leak})
+        self.assertEqual(code, 1, f"{leak}: {self.text}")
+        self.assertIn(words, self.text)
+        self.assert_clean()
+
+    def test_cross_read(self):
+        self.hole("read:projects", "read A's projects")
+        self.assertIn("read B's projects", self.text)                 # both directions
+        self.assertIn("sees rows of another user in projects", self.text)
+
+    def test_insert_accepted(self):
+        self.hole("insert", "insert into photos")
+
+    def test_insert_400_is_not_a_refusal(self):                       # finding 3
+        self.hole("insert_400", "expected 401/403")
+
+    def test_update_delete(self):
+        self.hole("write", "update jobs")
+
+    def test_engine_function_callable(self):                          # finding 1
+        self.hole("rpc", "call engine_reserve")
+
+    def test_engine_function_signature_mismatch_is_a_failure(self):   # finding 1: 404 PGRST202 never counts as refused
+        self.hole("rpc_404", "function not found with these arguments")
+
+    def test_signed_url(self):                                        # finding 4
+        self.hole("sign", "signed URL for A's photos")
+
+    def test_folder_list(self):                                       # finding 4
+        self.hole("list", "listed A's photos folder")
+
+    def test_download(self):
+        self.hole("download", "downloaded A's photos object")
+
+    def test_overwrite(self):
+        self.hole("upload", "overwrote A's renders object")
+
+    def test_delete_file(self):
+        self.hole("delete", "deleted A's photos object")
+
+
+class TestNoFalsePass(RlsCheckCase):
+    def test_broken_token_is_inconclusive_not_a_pass(self):           # finding 2
+        for who in ("A", "B"):
+            code = self.run_check(leaks={f"bad_token:{who}"})
+            self.assertEqual(code, 2, self.text)
+            self.assertIn(f"user {who}'s login token does not work", self.text)
+            self.assertNotIn("RLS check OK", self.text)
+            self.assert_clean()
+
+    def test_cleanup_failure_is_reported(self):
+        code = self.run_check(leaks={"admin_delete_fails"})
+        self.assertEqual(code, 3, self.text)
+        self.assertIn("cleanup incomplete", self.text)
+        self.assertIn("auth user", self.text)
+
+
+class TestRefusesToRun(RlsCheckCase):
+    def test_needs_development(self):
+        for env in ({**ENV, "RULER_ENV": "production"}, {k: v for k, v in ENV.items() if k != "RULER_ENV"}):
+            self.assertEqual(self.run_check(env=env), 2)
+            self.assertIn("RULER_ENV", self.text)
+            self.assertEqual(self.fake.calls, [])
+
+    def test_refuses_production_project(self):
+        env = {**ENV, "SUPABASE_URL": "https://tndwcjvgmrhxysfatpii.supabase.co"}
+        self.assertEqual(self.run_check(env=env), 2)
+        self.assertIn("production", self.text)
+        self.assertEqual(self.fake.calls, [])
+
+    def test_missing_variables_named_not_valued(self):
+        env = {**ENV, "SUPABASE_SECRET_KEY": ""}
+        self.assertEqual(self.run_check(env=env), 2)
+        self.assertIn("SUPABASE_SECRET_KEY", self.text)
+        self.assertNotIn(ENV["SUPABASE_ANON_KEY"], self.text)
+        self.assertEqual(self.fake.calls, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

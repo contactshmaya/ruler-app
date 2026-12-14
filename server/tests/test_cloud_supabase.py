@@ -88,6 +88,28 @@ class TestWhatTheAdaptersSend(base.ApiCase):
         self.fake.down = False
         self.assertEqual(self.auto_map(ph["photo_id"]).status_code, 202)
 
+    def test_limits_row_missing_fails_closed(self):                     # T-006 finding 6
+        self.make()
+        ph = self.photo()
+        self.fake.limits_missing = True
+        h = Client(self.app).get("/api/v1/health").json()
+        self.assertEqual((h["ok"], h["auto_map"]["available"], h["auto_map"]["reason"]), (False, False, "ENGINE_DOWN"))
+        self.assertEqual(self.a.get("/api/v1/me").json()["reason"], "ENGINE_DOWN")
+        r = self.auto_map(ph["photo_id"])
+        self.assertEqual((r.status_code, r.json()["reason"]), (503, "ENGINE_DOWN"))
+        self.assertEqual(self.provider.calls, 0)
+
+    def test_kill_switch_stops_a_retry_whose_job_was_never_saved(self):  # T-006 finding 5, through the RPC
+        self.make()
+        ph = self.photo()
+        req = base.rid()
+        self.guard.reserve(user_id=self.A, job_id=base.rid(), request_id=req, service="fake", kind="map", est_usd=1.0,
+                           user_tz=timezone(timedelta(hours=2)), now=self.clock())   # reserved, job row lost
+        self.guard.limits.kill_switch = True
+        r = self.auto_map(ph["photo_id"], request_id=req)
+        self.assertEqual((r.status_code, r.json()["reason"]), (429, "KILL"))
+        self.assertEqual(self.provider.calls, 0)
+
     def test_signed_url_is_at_most_10_minutes(self):
         self.make()
         st = SupabaseStorage(SupabaseClient("https://fake.supabase.test", self.fake.key, transport=self.fake.transport()))
@@ -157,10 +179,15 @@ class TestJwksLogin(unittest.TestCase):
         secret = "test-only-hs-secret"
         v = SupabaseVerifier(self.URL, secret, jwk_client=_Keys(self.key))
         self.assertEqual(v.verify(self.token()).user_id, self.SUB)
-        self.assertEqual(v.verify(make_hs256_token(secret, self.SUB, time.time() + 60)).user_id, self.SUB)
+        iss = f"{self.URL}/auth/v1"
+        self.assertEqual(v.verify(make_hs256_token(secret, self.SUB, time.time() + 60, iss=iss)).user_id, self.SUB)
+        with self.assertRaises(ApiError):                                              # HS256 from another project
+            v.verify(make_hs256_token(secret, self.SUB, time.time() + 60, iss="https://x.supabase.test/auth/v1"))
+        with self.assertRaises(ValueError):
+            SupabaseVerifier(None, secret)                                             # no issuer to check against
         only_keys = SupabaseVerifier(self.URL, None, jwk_client=_Keys(self.key))
         with self.assertRaises(ApiError):
-            only_keys.verify(make_hs256_token(secret, self.SUB, time.time() + 60))     # HS256 without a secret: no
+            only_keys.verify(make_hs256_token(secret, self.SUB, time.time() + 60, iss=iss))  # HS256 without a secret: no
 
     def test_through_the_api(self):
         app = base.create_app(Settings(app_tz="UTC", default_user_tz="UTC", auth_mode="supabase", supabase_url=self.URL,

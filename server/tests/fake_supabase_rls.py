@@ -1,0 +1,224 @@
+"""A fake Supabase seen from the BROWSER side, for testing scripts/rls_check.py ($0, no network).
+
+It plays the policies of supabase/migrations/ as intended (the real proof is the run on the dev project):
+anon / authenticated may only SELECT their own rows; no table writes; engine_* and schema billing closed; storage
+`photos` / `renders` readable (download, sign, list) only in the caller's own `<uid>/` folder, no writes, `training`
+closed. The secret key acts as the engine (bypasses all of it) and may use the auth admin API.
+
+`leaks` switches single holes on, so a test can prove the check catches each one, e.g. {"read:projects", "insert",
+"insert_400", "rpc", "rpc_404", "sign", "list", "download", "upload", "delete", "bad_token:B", "admin_delete_fails"}.
+"""
+import json
+import re
+import secrets
+import uuid
+from urllib.parse import parse_qsl, unquote, urlsplit
+
+import httpx
+
+TABLES = ("profiles", "projects", "photos", "map_versions", "jobs")
+SIGNATURES = {"engine_reserve": {"p_user", "p_job", "p_request", "p_service", "p_kind", "p_est", "p_user_tz"},
+              "engine_settle": {"p_ledger", "p_actual", "p_ok"},
+              "engine_spend_status": {"p_user", "p_user_tz"},
+              "engine_expire_stale": {"p_max_age"},
+              "engine_save_map": {"p_user", "p_photo", "p_source", "p_map", "p_base"}}
+REQUIRED = {"profiles": {"user_id"}, "projects": {"id", "user_id"},
+            "photos": {"id", "user_id", "project_id", "width", "height", "request_id"},
+            "map_versions": {"photo_id", "user_id", "version", "source", "map"},
+            "jobs": {"id", "user_id", "kind", "request_id", "fingerprint", "photo_id"}}
+
+
+class FakeSupabaseRls:
+    def __init__(self, anon="sb_publishable_test_only", secret="sb_secret_test_only", leaks=()):
+        self.anon, self.secret, self.leaks = anon, secret, set(leaks)
+        self.users: dict[str, dict] = {}                 # id -> {email, password}
+        self.tokens: dict[str, str] = {}                 # token -> user id
+        self.tables = {t: [] for t in TABLES}
+        self.objects: dict[tuple[str, str], bytes] = {}
+        self.calls: list[tuple[str, str, str]] = []      # (role, method, path)
+
+    def transport(self):
+        return httpx.MockTransport(self.handle)
+
+    @staticmethod
+    def _j(status, body=None):
+        return httpx.Response(status, json=body if body is not None else {})
+
+    def _denied(self, role):
+        return self._j(401 if role == "anon" else 403, {"code": "42501", "message": "permission denied"})
+
+    # -- who is calling
+    def _role(self, req) -> tuple[str, str | None] | httpx.Response:
+        key = req.headers.get("apikey")
+        if key == self.secret:
+            return "service", None
+        if key != self.anon:
+            return self._j(401, {"message": "Invalid API key"})
+        auth = req.headers.get("authorization")
+        if not auth:
+            return "anon", None
+        uid = self.tokens.get(auth[7:])
+        if uid is None or f"bad_token:{self._name(uid)}" in self.leaks:
+            return self._j(401, {"code": "PGRST301", "message": "JWT expired"})
+        return "authenticated", uid
+
+    def _name(self, uid):
+        ids = list(self.users)
+        return "AB"[ids.index(uid)] if uid in ids and ids.index(uid) < 2 else "?"
+
+    def handle(self, req: httpx.Request) -> httpx.Response:
+        url = urlsplit(str(req.url))
+        path, q = unquote(url.path), dict(parse_qsl(url.query))
+        body = json.loads(req.content) if req.content and req.headers.get("content-type", "").startswith(
+            "application/json") else None
+        who = self._role(req)
+        if isinstance(who, httpx.Response):
+            return who
+        role, uid = who
+        self.calls.append((role, req.method, path))
+        if path.startswith("/auth/v1/"):
+            return self.auth(req, role, uid, path[len("/auth/v1/"):], q, body)
+        if path.startswith("/rest/v1/rpc/"):
+            return self.rpc(role, path.rsplit("/", 1)[1], body)
+        if path.startswith("/rest/v1/"):
+            return self.rest(req, role, uid, path[len("/rest/v1/"):], q, body)
+        if path.startswith("/storage/v1/"):
+            return self.storage(req, role, uid, path[len("/storage/v1/"):], body)
+        return self._j(404, {"message": "no route"})
+
+    # -- Auth
+    def auth(self, req, role, uid, path, q, body):
+        if path == "admin/users" and req.method == "POST":
+            if role != "service":
+                return self._j(403, {"msg": "not admin"})
+            new = str(uuid.uuid4())
+            self.users[new] = {"email": body["email"], "password": body["password"]}
+            return self._j(200, {"id": new, "email": body["email"]})
+        m = re.match(r"admin/users/([0-9a-f-]+)$", path)
+        if m and req.method == "DELETE":
+            if role != "service" or "admin_delete_fails" in self.leaks:
+                return self._j(403, {"msg": "not admin"})
+            gone = m.group(1)
+            self.users.pop(gone, None)
+            for t in TABLES:                              # on delete cascade from auth.users
+                self.tables[t] = [r for r in self.tables[t] if r["user_id"] != gone]
+            return self._j(200, {})
+        if path == "token" and q.get("grant_type") == "password":
+            hit = next((i for i, u in self.users.items()
+                        if u["email"] == body["email"] and u["password"] == body["password"]), None)
+            if hit is None:
+                return self._j(400, {"error": "invalid_grant"})
+            tok = "tok_" + secrets.token_hex(8)
+            self.tokens[tok] = hit
+            return self._j(200, {"access_token": tok, "token_type": "bearer"})
+        if path == "user" and req.method == "GET":
+            if role != "authenticated":
+                return self._j(401, {"msg": "no user"})
+            return self._j(200, {"id": uid, "email": self.users[uid]["email"]})
+        return self._j(404, {})
+
+    # -- PostgREST
+    def _match(self, row, q):
+        for k, v in q.items():
+            if k in ("select", "order", "limit"):
+                continue
+            assert v.startswith("eq."), v
+            if str(row.get(k)) != v[3:]:
+                return False
+        return True
+
+    def rest(self, req, role, uid, table, q, body):
+        if req.headers.get("accept-profile") == "billing" or req.headers.get("content-profile") == "billing":
+            return self._j(406, {"code": "PGRST106", "message": "The schema must be one of the following: public"})
+        if table not in self.tables:
+            return self._j(404, {"code": "PGRST205"})
+        rows = self.tables[table]
+        m = req.method
+        if m == "GET":
+            if role == "anon":
+                return self._denied(role)
+            out = [r for r in rows if self._match(r, q)]
+            if role == "authenticated" and f"read:{table}" not in self.leaks:
+                out = [r for r in out if r["user_id"] == uid]
+            return self._j(200, out)
+        if role != "service":
+            if m == "POST" and "insert_400" in self.leaks:
+                return self._j(400, {"code": "23502", "message": "null value"})
+            if m == "POST" and "insert" in self.leaks:
+                return self._j(201, [])
+            if m in ("PATCH", "DELETE") and "write" in self.leaks:
+                return self._j(200, [])
+            return self._denied(role)
+        if m == "POST":
+            missing = REQUIRED[table] - set(body)
+            if missing:
+                return self._j(400, {"code": "23502", "message": "null value"})
+            rows.append(dict(body))
+            return httpx.Response(201)
+        if m == "DELETE":
+            self.tables[table] = [r for r in rows if not self._match(r, q)]
+            if table == "projects":                       # cascade
+                gone = {r["id"] for r in rows if self._match(r, q)}
+                for t in ("photos",):
+                    self.tables[t] = [r for r in self.tables[t] if r["project_id"] not in gone]
+                photos = {r["id"] for r in self.tables["photos"]}
+                for t in ("map_versions", "jobs"):
+                    self.tables[t] = [r for r in self.tables[t] if r["photo_id"] in photos]
+            return httpx.Response(204)
+        return self._j(405, {})
+
+    def rpc(self, role, fn, args):
+        sig = SIGNATURES.get(fn)
+        if sig is None or set(args or {}) != sig or "rpc_404" in self.leaks:
+            return self._j(404, {"code": "PGRST202", "message": "Could not find the function"})
+        if role == "service" or "rpc" in self.leaks:
+            return self._j(200, {})
+        return self._denied(role)
+
+    # -- Storage
+    def _may_read(self, role, uid, bucket, key, leak):
+        if role == "service":
+            return True
+        if leak in self.leaks:
+            return True
+        return role == "authenticated" and bucket in ("photos", "renders") and key.split("/")[0] == uid
+
+    def storage(self, req, role, uid, path, body):
+        m = req.method
+        if path.startswith("object/list/"):
+            bucket = path[len("object/list/"):]
+            prefix = body["prefix"]
+            seen, out = set(), []
+            for (b, k) in sorted(self.objects):
+                if b != bucket or not k.startswith(prefix) or not self._may_read(role, uid, b, k, "list"):
+                    continue
+                head = k[len(prefix):].split("/")[0]
+                if head not in seen:
+                    seen.add(head); out.append({"name": head, "id": None})
+            return self._j(200, out)
+        if path.startswith("object/sign/"):
+            bucket, _, key = path[len("object/sign/"):].partition("/")
+            if (bucket, key) in self.objects and self._may_read(role, uid, bucket, key, "sign"):
+                return self._j(200, {"signedURL": f"/object/sign/{bucket}/{key}?token=t"})
+            return self._j(400, {"statusCode": "404", "error": "not_found"})
+        if path.startswith("object/public/"):
+            return self._j(400, {"statusCode": "404", "error": "not_found"})
+        mm = re.match(r"object/(?:authenticated/)?([^/]+)(?:/(.*))?$", path)
+        bucket, key = mm.group(1), mm.group(2)
+        if m == "GET":
+            if (bucket, key) in self.objects and self._may_read(role, uid, bucket, key, "download"):
+                return httpx.Response(200, content=self.objects[(bucket, key)])
+            return self._j(400, {"statusCode": "404", "error": "not_found"})
+        if m == "POST":
+            if role != "service" and "upload" not in self.leaks:
+                return self._j(403, {"statusCode": "403", "error": "Unauthorized",
+                                     "message": "new row violates row-level security policy"})
+            self.objects[(bucket, key)] = req.content
+            return self._j(200, {"Key": f"{bucket}/{key}"})
+        if m == "DELETE":
+            done = []
+            for k in body["prefixes"]:
+                if (bucket, k) in self.objects and (role == "service" or "delete" in self.leaks):
+                    self.objects.pop((bucket, k)); done.append({"name": k})
+            return self._j(200, done)
+        return self._j(405, {})

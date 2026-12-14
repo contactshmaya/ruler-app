@@ -28,6 +28,7 @@ class FakeSupabase:
         self.objects: dict[tuple[str, str], bytes] = {}
         self.requests: list[tuple[str, str, dict]] = []
         self.down = False
+        self.limits_missing = False     # billing.limits row gone: reserve and status raise LIMITS_MISSING (SQL contract)
 
     def transport(self):
         return httpx.MockTransport(self.handle)
@@ -120,6 +121,8 @@ class FakeSupabase:
     # -- RPC (same contract as the SQL functions)
     def rpc(self, fn, a):
         now = self.clock()
+        if self.limits_missing and fn in ("engine_reserve", "engine_spend_status"):
+            return self._json(400, {"code": "P0001", "message": "LIMITS_MISSING"})
         if fn == "engine_save_map":
             photo = next((p for p in self.tables["photos"] if p["id"] == a["p_photo"] and p["user_id"] == a["p_user"]), None)
             if photo is None:

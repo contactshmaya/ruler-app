@@ -112,6 +112,8 @@ class Settings:
     def validate(self) -> None:
         if self.auth_mode == "supabase" and not (self.supabase_url or self.supabase_jwt_secret):
             raise ConfigError("AUTH_MODE=supabase needs SUPABASE_URL (signing keys) and/or SUPABASE_JWT_SECRET (HS256)")
+        if self.auth_mode == "supabase" and self.supabase_jwt_secret and not self.supabase_url:
+            raise ConfigError("SUPABASE_JWT_SECRET needs SUPABASE_URL too (the token issuer is checked)")
         uses_db = "supabase" in (self.data_mode, self.spend_mode, self.storage_mode)
         if uses_db and not (self.supabase_url and self.supabase_secret_key):
             raise ConfigError("DATA_MODE / SPEND_MODE / STORAGE_MODE=supabase need SUPABASE_URL and SUPABASE_SECRET_KEY")

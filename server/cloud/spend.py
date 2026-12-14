@@ -3,7 +3,14 @@
 Every paid call: `reserve` → call → `settle`. Checks in order: kill switch · user's automatic maps today (20, user's
 own midnight) · app spend today ($10, Israel day) · app spend this month ($200, Israel month). Any "no" raises
 ApiError with the reason code and when the limit ends. A repeated (user, request id) returns the first reservation
-(a double tap or a retry is charged once). Anything unexpected → the caller fails closed (ENGINE_DOWN, no call).
+(a double tap or a retry is charged once) – but only while the kill switch is off: the kill switch is checked first,
+so nothing at all gets through once it is on (T-006 finding 5). Anything unexpected → the caller fails closed
+(ENGINE_DOWN, no call).
+
+User's day after a time-zone change (T-006 finding 7): each ledger row keeps the time zone it was made in, and a map
+counts toward "today" while it is today in EITHER that zone or the user's current one. So changing the zone can
+never free up quota early (it can only keep a map counted a little longer); the reset time shown is when the last
+counted map stops counting (the user's next midnight when none is counted).
 
 `InMemorySpendGuard` implements the design exactly, with one lock serialising reservations (the Postgres version uses
 pg_advisory_xact_lock). It forgets everything on restart, so config.py refuses it in production.
@@ -37,6 +44,7 @@ class LedgerRow:
     actual_usd: float | None = None
     status: str = "reserved"          # reserved | settled | failed
     settled_at: datetime | None = None
+    user_tz: tzinfo | None = None     # the user's time zone when the row was made (finding 7)
 
     def cost(self) -> float:
         if self.status == "failed":
@@ -89,10 +97,22 @@ class InMemorySpendGuard:
         self._alerted: set = set()
 
     # -- helpers (call with the lock held)
+    def _user_day(self, user_id, user_tz, now) -> tuple[int, datetime]:
+        """(maps counted today, when that count is sure to be back to 0). See the module note on time-zone changes."""
+        same_day = lambda tz, r: r.created_at.astimezone(tz).date() == now.astimezone(tz).date()
+        drops = []                                   # when each counted map stops counting
+        for r in self._rows.values():
+            if r.user_id != user_id or r.kind != "map" or r.status == "failed":
+                continue
+            own = r.user_tz or user_tz
+            ends = ([next_midnight(now, user_tz)] if same_day(user_tz, r) else []) + \
+                   ([next_midnight(now, own)] if same_day(own, r) else [])
+            if ends:
+                drops.append(max(ends))
+        return len(drops), (max(drops) if drops else next_midnight(now, user_tz))
+
     def _user_maps_today(self, user_id, user_tz, now) -> int:
-        day = now.astimezone(user_tz).date()
-        return sum(1 for r in self._rows.values() if r.user_id == user_id and r.kind == "map"
-                   and r.status != "failed" and r.created_at.astimezone(user_tz).date() == day)
+        return self._user_day(user_id, user_tz, now)[0]
 
     def _spend(self, now, monthly: bool) -> float:
         loc = now.astimezone(self.app_tz)
@@ -105,8 +125,10 @@ class InMemorySpendGuard:
         L = self.limits
         if L.kill_switch:
             return ApiError("KILL")
-        if user_id is not None and self._user_maps_today(user_id, user_tz, now) >= L.per_user_daily_maps:
-            return ApiError("USER_DAILY", next_midnight(now, user_tz), limit=L.per_user_daily_maps)
+        if user_id is not None:
+            used, resets = self._user_day(user_id, user_tz, now)
+            if used >= L.per_user_daily_maps:
+                return ApiError("USER_DAILY", resets, limit=L.per_user_daily_maps)
         if self._spend(now, False) + est_usd > L.daily_usd:
             return ApiError("APP_DAILY", next_midnight(now, self.app_tz))
         if self._spend(now, True) + est_usd > L.monthly_usd:
@@ -116,18 +138,20 @@ class InMemorySpendGuard:
     # -- API
     def reserve(self, *, user_id, job_id, request_id, service, kind, est_usd, user_tz, now) -> Reservation:
         with self._lock:
+            if self.limits.kill_switch:                          # before the repeat check (finding 5)
+                raise ApiError("KILL")
             key = (user_id, request_id)
             if key in self._by_req:
-                left = self.limits.per_user_daily_maps - self._user_maps_today(user_id, user_tz, now)
-                return Reservation(self._by_req[key], max(0, left), next_midnight(now, user_tz), True)
+                used, resets = self._user_day(user_id, user_tz, now)
+                return Reservation(self._by_req[key], max(0, self.limits.per_user_daily_maps - used), resets, True)
             stop = self._refusal(user_id=user_id if kind == "map" else None, user_tz=user_tz, now=now, est_usd=est_usd)
             if stop:
                 raise stop
-            row = LedgerRow(new_id(), user_id, job_id, request_id, service, kind, float(est_usd), now)
+            row = LedgerRow(new_id(), user_id, job_id, request_id, service, kind, float(est_usd), now, user_tz=user_tz)
             self._rows[row.id] = row
             self._by_req[key] = row.id
-            left = self.limits.per_user_daily_maps - self._user_maps_today(user_id, user_tz, now)
-            return Reservation(row.id, max(0, left), next_midnight(now, user_tz), False)
+            used, resets = self._user_day(user_id, user_tz, now)
+            return Reservation(row.id, max(0, self.limits.per_user_daily_maps - used), resets, False)
 
     def settle(self, ledger_id, actual_usd, ok, now) -> None:
         with self._lock:
@@ -172,10 +196,10 @@ class InMemorySpendGuard:
             out = {"paused": stop.reason if stop else None,
                    "paused_until": stop.resets_at.isoformat() if stop and stop.resets_at else None}
             if user_id is not None:
-                used = self._user_maps_today(user_id, user_tz, now)
+                used, resets = self._user_day(user_id, user_tz, now)
                 out["maps_left_today"] = max(0, self.limits.per_user_daily_maps - used)
                 out["maps_per_day"] = self.limits.per_user_daily_maps
-                out["maps_reset_at"] = next_midnight(now, user_tz).isoformat()
+                out["maps_reset_at"] = resets.isoformat()
             return out
 
     # test / admin view
