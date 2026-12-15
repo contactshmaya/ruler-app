@@ -75,6 +75,8 @@ class Settings:
     map_timeout_s: float = 180.0
     render_timeout_s: float = 90.0
     job_retries: int = 2                    # $0 steps only; a paid call is never retried (app-CLAUDE §5)
+    elevation_font_path: str | None = None  # TTF with Hebrew, embeddable licence (docs/licences.md); none = no Hebrew PDF
+    elevation_font_bold_path: str | None = None
 
     @classmethod
     def from_env(cls, env=None) -> "Settings":
@@ -105,6 +107,8 @@ class Settings:
             map_timeout_s=_num(env, "MAP_TIMEOUT_S", 180.0),
             render_timeout_s=_num(env, "RENDER_TIMEOUT_S", 90.0),
             job_retries=_num(env, "JOB_RETRIES", 2, int),
+            elevation_font_path=_get(env, "ELEVATION_FONT_PATH"),
+            elevation_font_bold_path=_get(env, "ELEVATION_FONT_BOLD_PATH"),
         )
         s.validate()
         return s
@@ -128,3 +132,9 @@ class Settings:
             raise ConfigError("caps and AUTO_MAP_EST_USD must be >= 0")
         resolve_tz(self.app_tz)
         resolve_tz(self.default_user_tz)
+        for name, path in (("ELEVATION_FONT_PATH", self.elevation_font_path),
+                           ("ELEVATION_FONT_BOLD_PATH", self.elevation_font_bold_path)):
+            if path and not os.path.isfile(path):
+                raise ConfigError(f"{name} is not a readable font file")
+        if self.elevation_font_bold_path and not self.elevation_font_path:
+            raise ConfigError("ELEVATION_FONT_BOLD_PATH needs ELEVATION_FONT_PATH too")

@@ -17,12 +17,13 @@ from fastapi import Depends, FastAPI, Header, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
 from .auth import FakeVerifier, Identity, SupabaseVerifier, Verifier
 from .config import ConfigError, Settings, resolve_tz
 from .elevation import ElevationError, elevation_json
+from .elevation_pdf import FontMissing, ScaleInvalid, build_pdf
 from .errors import ApiError, pick_lang
 from .jobs import JobRunner, photo_path, render_path
 from .mapdoc import MapInvalid, validate_map
@@ -37,6 +38,7 @@ API_VERSION = "1.0.0"
 log = logging.getLogger("ruler.engine.api")
 COLOR = re.compile(r"^#[0-9A-Fa-f]{6}$")
 JPEG_HEADERS = {"Cache-Control": "private, no-store"}
+PDF_HEADERS = {"Cache-Control": "private, no-store"}
 
 
 # ---------------------------------------------------------------- response / request models (→ OpenAPI)
@@ -47,7 +49,7 @@ class ErrorBody(BaseModel):
     params: dict[str, Any] | None = None
 
 
-ERRORS = {s: {"model": ErrorBody} for s in (401, 404, 409, 413, 415, 422, 429, 500, 502, 503, 504)}
+ERRORS = {s: {"model": ErrorBody} for s in (401, 403, 404, 409, 413, 415, 422, 429, 500, 502, 503, 504)}
 
 
 class ServiceState(BaseModel):
@@ -133,6 +135,25 @@ class RenderIn(BaseModel):
 
 class ElevationIn(BaseModel):
     map_version: int | None = None
+
+
+class ElevationPdfIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")          # the customer copy takes no scale: no mm can slip in (D-91)
+    map_version: int | None = None
+    lang: Literal["he", "en"] | None = Field(None, description="Default: the caller's language")
+
+
+class ScaleIn(BaseModel):
+    front_id: str = Field(min_length=1, max_length=64, description="A front in a drawn wall of the elevation")
+    width_mm: float = Field(gt=0, le=6000, description="Its real width, typed by the carpenter (D-111)")
+
+
+class ElevationMmPdfIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    map_version: int | None = None
+    lang: Literal["he", "en"] | None = None
+    final_quote_signed: bool = Field(False, description="The customer signed the final quote (D-113); else 403")
+    scale: ScaleIn | None = Field(None, description="Required (D-111); else 422 ELEVATION_SCALE_REQUIRED")
 
 
 class ElevationFront(BaseModel):
@@ -473,6 +494,47 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
         except ElevationError as err:
             raise ApiError("ELEVATION_TOO_FEW" if str(err) == "TOO_FEW_FRONTS" else "ELEVATION_FAILED")
         return ElevationOut(photo_id=ph.id, map_version=mv.version, **e)
+
+    def _elevation_pdf(request: Request, p: Profile, photo_id: str, map_version, lang, scale) -> Response:
+        ph = own_photo(p, photo_id)
+        mv = repo.get_map(p.user_id, ph.id, map_version) if map_version else repo.latest_map(p.user_id, ph.id)
+        if mv is None:
+            raise ApiError("NOT_FOUND")
+        proj = repo.get_project(p.user_id, ph.project_id)
+        lang = lang or request.state.lang
+        date_text = clock().astimezone(user_tz(p)).strftime("%d.%m.%Y")
+        try:
+            pdf, _ = build_pdf(mv.map, ph.width, ph.height, lang, title=proj.title if proj else "", date_text=date_text,
+                               font_path=s.elevation_font_path, bold_path=s.elevation_font_bold_path, scale=scale)
+        except FontMissing:
+            raise ApiError("ELEVATION_FONT_MISSING")
+        except ScaleInvalid:
+            raise ApiError("ELEVATION_SCALE_INVALID")
+        except ElevationError as err:
+            raise ApiError("ELEVATION_TOO_FEW" if str(err) == "TOO_FEW_FRONTS" else "ELEVATION_FAILED")
+        kind = "mm" if scale else "customer"
+        return Response(pdf, media_type="application/pdf", headers={
+            **PDF_HEADERS, "Content-Disposition": f'attachment; filename="elevation-{kind}-{lang}.pdf"'})
+
+    PDF_OK = {**ERRORS, 200: {"content": {"application/pdf": {}}}}
+
+    @app.post("/api/v1/photos/{photo_id}/elevation/pdf", responses=PDF_OK, response_class=Response,
+              tags=["elevation"], summary="Customer copy: numbered elevation PDF, no measurements (D-91), he / en ($0)")
+    def elevation_pdf(request: Request, photo_id: str, body: ElevationPdfIn | None = None,
+                      p: Profile = Depends(current_user)):
+        body = body or ElevationPdfIn()
+        return _elevation_pdf(request, p, photo_id, body.map_version, body.lang, None)
+
+    @app.post("/api/v1/photos/{photo_id}/elevation/pdf-mm", responses=PDF_OK, response_class=Response,
+              tags=["elevation"],
+              summary="Elevation PDF with mm: only after the final quote is signed (D-113) and with a scale (D-111)")
+    def elevation_pdf_mm(request: Request, photo_id: str, body: ElevationMmPdfIn, p: Profile = Depends(current_user)):
+        own_photo(p, photo_id)                       # someone else's photo: 404 before anything else
+        if not body.final_quote_signed:
+            raise ApiError("ELEVATION_MM_LOCKED")
+        if body.scale is None:
+            raise ApiError("ELEVATION_SCALE_REQUIRED")
+        return _elevation_pdf(request, p, photo_id, body.map_version, body.lang, body.scale.model_dump())
 
     def _job_out(j: Job, lang: str, maps_left=None) -> JobOut:
         err = None

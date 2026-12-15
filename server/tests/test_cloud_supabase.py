@@ -17,6 +17,7 @@ import jwt  # noqa: E402
 from cryptography.hazmat.primitives.asymmetric import ec  # noqa: E402
 
 import tests.test_cloud_api as base  # noqa: E402
+import tests.test_elevation_pdf as elevation_pdf  # noqa: E402
 from cloud.auth import SupabaseJwksVerifier, SupabaseVerifier, make_hs256_token  # noqa: E402
 from cloud.config import ConfigError, Settings  # noqa: E402
 from cloud.errors import ApiError  # noqa: E402
@@ -46,6 +47,10 @@ class SupabaseRenderAndElevation(base.TestRenderAndElevation):
 
 
 class SupabaseCrossUser(base.TestCrossUser):
+    SUPABASE = True
+
+
+class SupabaseElevationPdf(elevation_pdf.TestElevationPdfApi):
     SUPABASE = True
 
 

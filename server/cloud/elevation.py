@@ -2,8 +2,7 @@
 
 The analysis functions below are copied from Yuval's `שרטוט-2/code/draw.py` (see vendor/yuval/SOURCES.md); the
 geometry is his `vendor/yuval/elev.py`, unchanged. Only JSON comes out: boxes are relative (not mm, not to scale).
-The PDF / drawing part of draw.py is NOT here: it needs reportlab + python-bidi (new packages, owner approval).
-TODO(elevation-pdf): once the packages are approved, add the A4 PDF (he + en) from draw.make_pdf on this JSON.
+The PDF / drawing part of draw.py is in `elevation_pdf.py` (T-012).
 """
 import time
 
@@ -204,16 +203,21 @@ def _num(v, nd=4):
     return None if v is None else round(float(v), nd)
 
 
-def elevation_json(map_doc: dict, width: int, height: int) -> dict:
-    """Elevation without measurements for one photo's map. Raises ElevationError when it can't be drawn."""
+def analyse_map(map_doc: dict, width: int, height: int) -> dict:
+    """`analyse` on a saved map (only fronts with 4 sides). Raises ElevationError when it can't be drawn."""
     fronts = [f for f in map_doc.get("fronts", []) if len(f.get("sides", [])) >= 4]
     m = {"lines": map_doc.get("lines", {}), "fronts": fronts}
     if len(front_quads(m)) < 2:
         raise ElevationError("TOO_FEW_FRONTS")
     try:
-        a = analyse(m, (height, width))
+        return analyse(m, (height, width))
     except (ValueError, ZeroDivisionError, np.linalg.LinAlgError, KeyError, IndexError) as e:
         raise ElevationError(type(e).__name__) from e
+
+
+def elevation_json(map_doc: dict, width: int, height: int) -> dict:
+    """Elevation without measurements for one photo's map. Raises ElevationError when it can't be drawn."""
+    a = analyse_map(map_doc, width, height)
     walls = []
     for w in a["walls"]:
         base = w.get("base")

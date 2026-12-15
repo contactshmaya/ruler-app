@@ -25,3 +25,21 @@ We run the engine on our own server, and nobody receives a copy of the code, so 
 | Package | Licence | Where | Approved | Notes |
 |---|---|---|---|---|
 | python-bidi 0.6.12 | LGPL-3.0 | server (elevation PDF) | D-103, 2026-12-14 | unmodified, separate package |
+
+## Fonts for the elevation PDF (T-012) – waiting for the owner
+No font file is in the repo. The engine reads the font from `ELEVATION_FONT_PATH` (and optionally
+`ELEVATION_FONT_BOLD_PATH`). Without it, the English PDF uses reportlab's built-in Helvetica (a standard PDF font, not
+embedded, no licence question) and the Hebrew PDF is refused with `ELEVATION_FONT_MISSING`.
+
+The dev PC (checked 2026-12-14) has no Hebrew font whose licence allows embedding and redistribution: the Windows fonts
+(Arial, David, Miriam, Gisha, Tahoma, …) are licensed with Windows only, the Guttman and other Hebrew fonts carry no
+licence, and the Alef MultiGndr file says "All rights reserved". So either option below needs a download, and the
+owner decides:
+
+| Option | Font | Licence | How it gets onto the server | Notes |
+|---|---|---|---|---|
+| 1 | DejaVu Sans + Bold (Hebrew included) | Bitstream Vera licence + public domain changes (permissive, embedding allowed) | Dockerfile: `apt-get install fonts-dejavu-core` (Debian package), then `ELEVATION_FONT_PATH=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf`, `ELEVATION_FONT_BOLD_PATH=…/DejaVuSans-Bold.ttf` | What Yuval's `draw.py` uses; nothing in the repo |
+| 2 | Noto Sans Hebrew or Alef (Regular + Bold) | SIL Open Font License 1.1 (embedding allowed; ship the licence text with the font) | Font files in `server/fonts/` with `OFL.txt`, or the Debian package `fonts-noto-core` | Looks closer to the app's Hebrew UI |
+
+Whichever is chosen goes into the exceptions list only if its licence is not permissive (neither is: both allow
+embedding in PDFs without obligations on the PDF).
