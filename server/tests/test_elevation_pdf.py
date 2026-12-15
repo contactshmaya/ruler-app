@@ -1,8 +1,8 @@
 """Elevation PDF (T-012): customer copy without mm (D-91), mm version only with the signed flag (D-113) and a scale
 (D-111), and that version switched off unless ELEVATION_MM_ENABLED (tests switch it on). Synthetic kitchen only, $0.
 
-Hebrew tests need a Hebrew TTF with an embeddable licence in ELEVATION_FONT_PATH (none is in the repo or on the dev
-PC yet – docs/licences.md); without it they are skipped, and the API refuses Hebrew with ELEVATION_FONT_MISSING.
+Hebrew tests use the bundled Noto Sans Hebrew (D-121, server/fonts/NotoSansHebrew, docs/licences.md), or the font in
+ELEVATION_FONT_PATH when set. Without any font the API refuses Hebrew with ELEVATION_FONT_MISSING (tested too).
 """
 import os
 import re
@@ -14,15 +14,15 @@ from base64 import a85decode
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from cloud.config import ConfigError, Settings  # noqa: E402
+from cloud.config import DEFAULT_FONT_BOLD_PATH, DEFAULT_FONT_PATH, ConfigError, Settings  # noqa: E402
 from cloud.elevation import analyse_map  # noqa: E402
 from cloud.elevation_pdf import (ElevationTimeout, FontMissing, ScaleInvalid, TooManyFronts, build_pdf,  # noqa: E402
                                  render_pdf, safe_title, visual)
 from cloud.providers import FakeMapProvider  # noqa: E402
+from reportlab.pdfbase.ttfonts import TTFontFile  # noqa: E402
 from tests.test_cloud_api import ApiCase, synthetic_kitchen  # noqa: E402
 
-FONT = os.environ.get("ELEVATION_FONT_PATH") or None
-NO_FONT = "ELEVATION_FONT_PATH not set: no Hebrew font with an embeddable licence on this PC yet (docs/licences.md)"
+FONT = os.environ.get("ELEVATION_FONT_PATH") or DEFAULT_FONT_PATH
 MM = re.compile(r"\bmm\b|מ״מ|מ\"מ")
 
 
@@ -145,7 +145,6 @@ class TestBuildPdf(unittest.TestCase):
         with self.assertRaises(FontMissing):
             self.build("he")
 
-    @unittest.skipUnless(FONT, NO_FONT)
     def test_hebrew_right_to_left(self):
         pdf, texts = self.build("he", font_path=FONT)
         self.assertIn(b"/FontFile2", pdf)                          # the font is embedded
@@ -155,7 +154,6 @@ class TestBuildPdf(unittest.TestCase):
         self.assertFalse([t for t in texts if MM.search(t)], texts)
         self.assertEqual(sorted(t for t in texts if re.fullmatch(r"[BWTPG]\d+", t)), sorted(EXPECTED_LABELS))
 
-    @unittest.skipUnless(FONT, NO_FONT)
     def test_hebrew_mm_version(self):
         _, texts = self.build("he", font_path=FONT, scale={"front_id": "F1", "width_mm": 600})
         self.assertTrue(any("מ״מ" in t for t in texts))
@@ -245,6 +243,25 @@ class TestElevationSettings(unittest.TestCase):
         self.assertIn("ELEVATION_FONT_PATH", str(e.exception))
         self.assertNotIn("no-such-font", str(e.exception))         # names the variable, never its value
 
+    def test_bundled_font_is_the_default(self):
+        s = Settings.from_env({})
+        self.assertEqual((s.elevation_font_path, s.elevation_font_bold_path), (DEFAULT_FONT_PATH, DEFAULT_FONT_BOLD_PATH))
+        self.assertEqual((Settings().elevation_font_path, Settings().elevation_font_bold_path),
+                         (DEFAULT_FONT_PATH, DEFAULT_FONT_BOLD_PATH))
+        for path in (DEFAULT_FONT_PATH, DEFAULT_FONT_BOLD_PATH):
+            with open(path, "rb") as f:
+                self.assertEqual(f.read(4), b"\x00\x01\x00\x00", path)     # a TrueType file
+            cmap = TTFontFile(path).charToGlyph
+            self.assertTrue(all(c in cmap for c in range(0x5D0, 0x5EB)), path)  # every Hebrew letter א–ת
+            self.assertTrue(all(c in cmap for c in range(0x20, 0x7F)), path)    # and ASCII (English PDF, numbers)
+        self.assertTrue(os.path.isfile(os.path.join(os.path.dirname(DEFAULT_FONT_PATH), "OFL.txt")))  # OFL: ship the licence
+
+    def test_font_can_be_overridden(self):
+        s = Settings.from_env({"ELEVATION_FONT_PATH": DEFAULT_FONT_BOLD_PATH})
+        self.assertEqual((s.elevation_font_path, s.elevation_font_bold_path), (DEFAULT_FONT_BOLD_PATH, None))
+        s = Settings.from_env({"ELEVATION_FONT_PATH": DEFAULT_FONT_BOLD_PATH, "ELEVATION_FONT_BOLD_PATH": DEFAULT_FONT_PATH})
+        self.assertEqual((s.elevation_font_path, s.elevation_font_bold_path), (DEFAULT_FONT_BOLD_PATH, DEFAULT_FONT_PATH))
+
 class TestElevationPdfApi(ApiCase):
     def setUp(self):
         self.make(elevation_font_path=FONT, elevation_mm_enabled=True)
@@ -313,14 +330,16 @@ class TestElevationPdfApi(ApiCase):
         self.assertTrue(any(MM.search(t) for t in pdf_strings(r.content)))
 
     def test_hebrew_without_font_is_refused(self):
-        if FONT:
-            self.skipTest("ELEVATION_FONT_PATH is set: the refusal is tested without it")
+        self.make(elevation_font_path=None, elevation_font_bold_path=None)
+        ph = self.photo()
+        m, _, _ = kitchen_map()
+        self.a.put(f"/api/v1/photos/{ph['photo_id']}/map", json={"map": m})
+        self.url = f"/api/v1/photos/{ph['photo_id']}/elevation"
         r = self.a.post(self.url + "/pdf", json={"lang": "he"})
         self.assertEqual((r.status_code, r.json()["reason"]), (503, "ELEVATION_FONT_MISSING"))
         r = self.a.post(self.url + "/pdf", headers={"Accept-Language": "he"})   # default = caller's language
         self.assertEqual(r.json()["reason"], "ELEVATION_FONT_MISSING")
 
-    @unittest.skipUnless(FONT, NO_FONT)
     def test_hebrew_pdf(self):
         r = self.a.post(self.url + "/pdf", json={"lang": "he"})
         self.assertEqual(r.status_code, 200, r.content)

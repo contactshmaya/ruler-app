@@ -8,9 +8,9 @@ Two versions (T-012):
   scaled from its own linked front; other walls get no mm and a note. The API keeps this version switched off
   (ELEVATION_MM_ENABLED) until a server-side signed-final-quote record exists.
 
-Fonts: no font file in the repo. ELEVATION_FONT_PATH (and optionally ELEVATION_FONT_BOLD_PATH) = a TTF with Hebrew
-whose licence allows embedding (docs/licences.md). Without it English uses reportlab's built-in Helvetica (not
-embedded) and Hebrew refuses (FontMissing). python-bidi (LGPL, D-103) is used only through `visual()`.
+Fonts: the bundled Noto Sans Hebrew Regular + Bold (D-121, SIL OFL 1.1, server/fonts/NotoSansHebrew, docs/licences.md)
+by default; ELEVATION_FONT_PATH (and optionally ELEVATION_FONT_BOLD_PATH) override it (config.py). Called without a font
+path, English uses reportlab's built-in Helvetica (not embedded) and Hebrew refuses (FontMissing). python-bidi (LGPL, D-103) is used only through `visual()`.
 All PDF wording comes from cloud/messages/pdf/{he,en}.json.
 """
 import io

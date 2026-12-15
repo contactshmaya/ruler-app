@@ -16,6 +16,9 @@ RUN pip install --no-deps -r requirements.lock.txt
 
 COPY schema/ /app/schema/
 COPY server/ /app/server/
+# Elevation-PDF font (D-121, OFL 1.1, licence text shipped beside it): part of server/, the build fails if it is missing
+RUN test -s fonts/NotoSansHebrew/NotoSansHebrew-Regular.ttf && test -s fonts/NotoSansHebrew/NotoSansHebrew-Bold.ttf \
+    && test -s fonts/NotoSansHebrew/OFL.txt
 
 RUN useradd --system --uid 10001 --home /app ruler && mkdir -p /data && chown ruler /data
 USER ruler

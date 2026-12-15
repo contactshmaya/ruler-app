@@ -10,6 +10,11 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 ENVS = ("development", "staging", "production")
 
+# Bundled elevation-PDF font (D-121): Noto Sans Hebrew 3.001, SIL OFL 1.1 (fonts/NotoSansHebrew/OFL.txt, docs/licences.md).
+FONT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "fonts", "NotoSansHebrew")
+DEFAULT_FONT_PATH = os.path.join(FONT_DIR, "NotoSansHebrew-Regular.ttf")
+DEFAULT_FONT_BOLD_PATH = os.path.join(FONT_DIR, "NotoSansHebrew-Bold.ttf")
+
 
 class ConfigError(RuntimeError):
     """Startup refused. The message names the variable, never its value."""
@@ -75,8 +80,8 @@ class Settings:
     map_timeout_s: float = 180.0
     render_timeout_s: float = 90.0
     job_retries: int = 2                    # $0 steps only; a paid call is never retried (app-CLAUDE §5)
-    elevation_font_path: str | None = None  # TTF with Hebrew, embeddable licence (docs/licences.md); none = no Hebrew PDF
-    elevation_font_bold_path: str | None = None
+    elevation_font_path: str | None = DEFAULT_FONT_PATH  # TTF with Hebrew, embeddable licence (docs/licences.md); None = no Hebrew PDF
+    elevation_font_bold_path: str | None = DEFAULT_FONT_BOLD_PATH
     elevation_mm_enabled: bool = False      # D-113: off until a server-side signed-final-quote record exists
     elevation_max_fronts: int = 400         # a real kitchen has < 100; measured 12-15: 400 fronts ≈ 8 s per PDF, 2000 ≈ 37–48 s
     elevation_timeout_s: float = 20.0       # per PDF
@@ -110,8 +115,10 @@ class Settings:
             map_timeout_s=_num(env, "MAP_TIMEOUT_S", 180.0),
             render_timeout_s=_num(env, "RENDER_TIMEOUT_S", 90.0),
             job_retries=_num(env, "JOB_RETRIES", 2, int),
-            elevation_font_path=_get(env, "ELEVATION_FONT_PATH"),
-            elevation_font_bold_path=_get(env, "ELEVATION_FONT_BOLD_PATH"),
+            # bundled Noto Sans Hebrew unless overridden; a custom regular font without a bold one draws bold with it too
+            elevation_font_path=_get(env, "ELEVATION_FONT_PATH", DEFAULT_FONT_PATH),
+            elevation_font_bold_path=_get(env, "ELEVATION_FONT_BOLD_PATH",
+                                          None if _get(env, "ELEVATION_FONT_PATH") else DEFAULT_FONT_BOLD_PATH),
             elevation_mm_enabled=_choice(env, "ELEVATION_MM_ENABLED", ("on", "off"), "off") == "on",
             elevation_max_fronts=_num(env, "ELEVATION_MAX_FRONTS", 400, int),
             elevation_timeout_s=_num(env, "ELEVATION_TIMEOUT_S", 20.0),

@@ -26,20 +26,25 @@ We run the engine on our own server, and nobody receives a copy of the code, so 
 |---|---|---|---|---|
 | python-bidi 0.6.12 | LGPL-3.0 | server (elevation PDF) | D-103, 2026-12-14 | unmodified, separate package |
 
-## Fonts for the elevation PDF (T-012) – waiting for the owner
-No font file is in the repo. The engine reads the font from `ELEVATION_FONT_PATH` (and optionally
-`ELEVATION_FONT_BOLD_PATH`). Without it, the English PDF uses reportlab's built-in Helvetica (a standard PDF font, not
-embedded, no licence question) and the Hebrew PDF is refused with `ELEVATION_FONT_MISSING`.
+## Fonts for the elevation PDF (T-012) – Noto Sans Hebrew, bundled (D-121, 2026-12-15)
+The owner chose Noto Sans Hebrew (D-121). Regular and Bold are in `server/fonts/NotoSansHebrew/` with the licence text
+`OFL.txt`; the Docker image copies them with `server/`. `ELEVATION_FONT_PATH` / `ELEVATION_FONT_BOLD_PATH` default to
+these files and can still point elsewhere (a custom regular font without a bold one draws bold with the regular one).
 
-The dev PC (checked 2026-12-14) has no Hebrew font whose licence allows embedding and redistribution: the Windows fonts
-(Arial, David, Miriam, Gisha, Tahoma, …) are licensed with Windows only, the Guttman and other Hebrew fonts carry no
-licence, and the Alef MultiGndr file says "All rights reserved". So either option below needs a download, and the
-owner decides:
+| File | SHA-256 |
+|---|---|
+| `NotoSansHebrew-Regular.ttf` | `671951828bd5c95db818e5bb12dcea2d0c0dda00311888522be061ee6835125e` |
+| `NotoSansHebrew-Bold.ttf` | `96f88305d31a8432f0fe6648c853cb9ef77db8e52ada8948ed0c577037d45423` |
+| `OFL.txt` | `9b9fe028b5ba74d231659a1bbaf0ed09b11e759d1ca6a070999e16d151616b47` |
 
-| Option | Font | Licence | How it gets onto the server | Notes |
-|---|---|---|---|---|
-| 1 | DejaVu Sans + Bold (Hebrew included) | Bitstream Vera licence + public domain changes (permissive, embedding allowed) | Dockerfile: `apt-get install fonts-dejavu-core` (Debian package), then `ELEVATION_FONT_PATH=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf`, `ELEVATION_FONT_BOLD_PATH=…/DejaVuSans-Bold.ttf` | What Yuval's `draw.py` uses; nothing in the repo |
-| 2 | Noto Sans Hebrew or Alef (Regular + Bold) | SIL Open Font License 1.1 (embedding allowed; ship the licence text with the font) | Font files in `server/fonts/` with `OFL.txt`, or the Debian package `fonts-noto-core` | Looks closer to the app's Hebrew UI |
-
-Whichever is chosen goes into the exceptions list only if its licence is not permissive (neither is: both allow
-embedding in PDFs without obligations on the PDF).
+- **Source:** the official Noto release `NotoSansHebrew-v3.001`,
+  <https://github.com/notofonts/hebrew/releases/download/NotoSansHebrew-v3.001/NotoSansHebrew-v3.001.zip>
+  (downloaded 2026-12-15), files `NotoSansHebrew/full/ttf/NotoSansHebrew-{Regular,Bold}.ttf` and `OFL.txt`, unmodified.
+  The `full` build is used because it also holds Latin letters and digits (the `hinted` / `unhinted` builds are
+  Hebrew-only, so English text and numbers would be missing).
+- **Version:** 3.001. Copyright 2022 The Noto Project Authors.
+- **Licence:** SIL Open Font License 1.1. Embedding in PDFs is allowed with no obligation on the PDF. Redistributing the
+  font files (in the repo, the Docker image, or a code handover) needs `OFL.txt` next to them, and the files may not be
+  sold on their own. If we ever change the font files, the changed font must not be called "Noto". We don't change them.
+- Permissive, so it is not on the exceptions list.
+- **Before a sale or handover:** keep `OFL.txt` beside the fonts and list this row with the dependencies.
