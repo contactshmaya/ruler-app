@@ -60,7 +60,7 @@ class Settings:
     data_mode: str = "memory"               # memory | supabase
     spend_mode: str = "memory"              # memory | supabase
     kill_switch: bool = False
-    cap_daily_usd: float = 10.0             # D-11
+    cap_daily_usd: float = 15.0             # D-11, raised by D-117
     cap_monthly_usd: float = 200.0          # D-11
     cap_user_daily_maps: int = 20           # D-11
     auto_map_est_usd: float | None = None   # reservation per map; None → 1.50 for the agent (T7 max $0.70 + one
@@ -91,7 +91,7 @@ class Settings:
             data_mode=_choice(env, "DATA_MODE", ("memory", "supabase"), "memory"),
             spend_mode=_choice(env, "SPEND_MODE", ("memory", "supabase"), "memory"),
             kill_switch=_choice(env, "SPEND_KILL_SWITCH", ("on", "off"), "off") == "on",
-            cap_daily_usd=_num(env, "CAP_DAILY_USD", 10.0),
+            cap_daily_usd=_num(env, "CAP_DAILY_USD", 15.0),
             cap_monthly_usd=_num(env, "CAP_MONTHLY_USD", 200.0),
             cap_user_daily_maps=_num(env, "CAP_USER_DAILY_MAPS", 20, int),
             auto_map_est_usd=_num(env, "AUTO_MAP_EST_USD", None) if _get(env, "AUTO_MAP_EST_USD") else None,

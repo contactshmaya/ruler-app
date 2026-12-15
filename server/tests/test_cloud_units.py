@@ -195,7 +195,7 @@ class TestSettings(unittest.TestCase):
 
     def test_defaults_are_d11(self):
         s = Settings.from_env({"APP_TZ": "UTC", "DEFAULT_USER_TZ": "UTC"})
-        self.assertEqual((s.cap_daily_usd, s.cap_monthly_usd, s.cap_user_daily_maps), (10.0, 200.0, 20))
+        self.assertEqual((s.cap_daily_usd, s.cap_monthly_usd, s.cap_user_daily_maps), (15.0, 200.0, 20))
         self.assertEqual((s.auto_map_provider, s.render_engine), ("off", "off"))
 
     def test_bad_numbers(self):
