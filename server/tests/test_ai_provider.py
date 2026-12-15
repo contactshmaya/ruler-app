@@ -67,11 +67,27 @@ def status_error(code):
     return anthropic.APIStatusError("x", response=httpx.Response(code, request=req()), body=None)
 
 
+class Mid:
+    """Stream accepted (headers in), then `exc` while reading the reply."""
+    def __init__(self, exc, events=3):
+        self.exc, self.events = exc, events
+
+
+class Slow:
+    """Stream accepted; `events` events are read (the test clock moves on each) before `msg` is complete."""
+    def __init__(self, msg, events):
+        self.msg, self.events = msg, events
+
+
+MAX_OUT_USD = 12_000 * PRICE_OUT / 1e6                 # one turn's output cap ($0.24)
+
+
 class FakeClient:
     """Plays a script: each item is a message (returned) or an exception (raised) for one stream call."""
 
     def __init__(self, script):
-        self.script, self.calls, self.timeouts = list(script), 0, []
+        self.script, self.calls, self.timeouts, self.max_tokens, self.closed = list(script), 0, [], [], 0
+        self.on_event = lambda: None
         outer = self
 
         class _Stream:
@@ -81,14 +97,27 @@ class FakeClient:
             def __enter__(self):
                 outer.calls += 1
                 outer.timeouts.append(self.kw.get("timeout"))
+                outer.max_tokens.append(self.kw.get("max_tokens"))
                 item = outer.script.pop(0)
                 if isinstance(item, Exception):
-                    raise item
+                    raise item                                  # refused before any response
                 self.item = item
                 return self
 
+            def __iter__(self):
+                it = self.item
+                n = it.events if isinstance(it, (Mid, Slow)) else 1
+                for i in range(n):
+                    outer.on_event()
+                    yield {"type": "event", "i": i}
+                if isinstance(it, Mid):
+                    raise it.exc
+
+            def close(self):
+                outer.closed += 1
+
             def get_final_message(self):
-                return self.item
+                return self.item.msg if isinstance(self.item, Slow) else self.item
 
             def __exit__(self, *exc):
                 return False
@@ -150,7 +179,9 @@ class TestAgentProvider(unittest.TestCase):
         self.assertTrue(r.info["finished"])
         self.assertEqual(r.info["turns"], 2)
         self.assertIn("light", r.map["config"])
-        self.assertEqual(g.before_calls, [0.15, 0.15])
+        self.assertEqual(fc.max_tokens, [12_000, 12_000])                     # the agent's 32,000 capped
+        self.assertTrue(all(b > MAX_OUT_USD for b in g.before_calls))          # worst case covers the output cap
+        self.assertGreater(g.before_calls[1], MAX_OUT_USD + (1000 + 500) * 5.0 / 1e6)   # + last prompt + answer
         self.assertEqual([round(x, 6) for x in g.after_calls], [turn_cost(), turn_cost()])
         self.assertNotIn(KEY, "\n".join(logs.output))
         self.assertTrue(all(t is not None and t > 0 for t in fc.timeouts))     # each request has a time limit
@@ -164,10 +195,21 @@ class TestAgentProvider(unittest.TestCase):
         self.assertTrue(AgentMapProvider(env=ENV).ready)
 
     def test_per_map_cap_stops_before_next_turn(self):
-        p, fc = provider(good_script(self.img), max_usd=0.16, est_turn_usd=0.15)
+        first = self.worst_first()
+        script = good_script(self.img)
+        script[0].usage = usage(20_000, 5_000)                       # $0.18: turn 2's worst case no longer fits
+        p, fc = provider(script, max_usd=first)
         e = self.fails(p, "map_cap")
         self.assertEqual(fc.calls, 1)
-        self.assertAlmostEqual(e.cost_usd, turn_cost())
+        self.assertAlmostEqual(e.cost_usd, turn_cost(20_000, 5_000))
+
+    def test_spend_never_passes_the_reservation(self):
+        view = {"x0": 0, "y0": 0, "x1": 300, "y1": 300, "show_map": False}
+        script = [msg(tool("view", dict(view)), u=usage(20_000, 3_000)) for _ in range(40)]
+        p, fc = provider(script, max_usd=1.0)
+        e = self.fails(p, "map_cap")
+        self.assertLessEqual(e.cost_usd, 1.0)
+        self.assertGreater(fc.calls, 1)
 
     def test_deadline_stops_before_next_turn(self):
         p, fc = provider(good_script(self.img), timeout_s=30, min_turn_s=10, clock=Tick(step=12))
@@ -175,10 +217,46 @@ class TestAgentProvider(unittest.TestCase):
         self.assertEqual(fc.calls, 1)
         self.assertAlmostEqual(e.cost_usd, turn_cost())
 
-    def test_turn_timeout_counted_as_charged(self):
-        p, fc = provider([anthropic.APITimeoutError(request=req())], est_turn_usd=0.15)
-        e = self.fails(p, "turn_timeout")
-        self.assertEqual((fc.calls, e.cost_usd), (1, 0.15))
+    def worst_first(self):
+        g = Guard()
+        provider(good_script(self.img), turn_guard=g)[0].auto_map(self.img)
+        return g.before_calls[0]
+
+    def test_failure_before_accept_costs_nothing(self):
+        p, fc = provider([anthropic.APIConnectionError(request=req()), status_error(400)])
+        e = self.fails(p, "api_error")
+        self.assertEqual((fc.calls, e.cost_usd), (2, 0.0))
+
+    def test_timeout_counted_at_worst_case(self):
+        w = self.worst_first()
+        p, fc = provider([anthropic.APITimeoutError(request=req())])
+        e = self.fails(p, "turn_failed")
+        self.assertEqual(fc.calls, 1)
+        self.assertAlmostEqual(e.cost_usd, w)
+
+    def test_failures_after_accept_counted_at_worst_case(self):
+        w = self.worst_first()
+        overloaded = anthropic.APIStatusError("overloaded", response=httpx.Response(200, request=req()), body=None)
+        for exc in (httpx.ReadTimeout("read", request=req()), httpx.RemoteProtocolError("dropped", request=req()),
+                    overloaded, anthropic.APIConnectionError(request=req())):
+            with self.subTest(exc=type(exc).__name__):
+                g = Guard()
+                p, fc = provider([Mid(exc)] + good_script(self.img), turn_guard=g)
+                e = self.fails(p, "turn_failed")
+                self.assertEqual(fc.calls, 1)                        # never retried once accepted
+                self.assertAlmostEqual(e.cost_usd, w)
+                self.assertAlmostEqual(sum(g.after_calls), w)        # the dev guard records it too
+
+    def test_hard_deadline_inside_a_turn(self):
+        w = self.worst_first()
+        clock = Tick()
+        p, fc = provider([Slow(msg(tool("finish", {})), events=100)], timeout_s=30, min_turn_s=1, clock=clock)
+        fc.on_event = lambda: setattr(clock, "t", clock.t + 1.0)     # 1 s per streamed event
+        e = self.fails(p, "deadline")
+        self.assertEqual(fc.closed, 1)                               # the stream was closed, not left running
+        self.assertLessEqual(clock.t, 31.0)
+        self.assertAlmostEqual(e.cost_usd, w)
+        self.assertLessEqual(fc.timeouts[0], 30)                     # read timeout = the time left
 
     def test_rejected_request_retried_once(self):
         script = good_script(self.img)
@@ -206,9 +284,15 @@ class TestAgentProvider(unittest.TestCase):
         self.assertAlmostEqual(e.cost_usd, turn_cost())
 
     def test_malformed_reply_no_usage(self):
-        p, fc = provider([SimpleNamespace(content=[], usage=None, stop_reason="end_turn")], est_turn_usd=0.2)
+        w = self.worst_first()
+        p, fc = provider([SimpleNamespace(content=[], usage=None, stop_reason="end_turn")])
         e = self.fails(p, "malformed_reply")
-        self.assertEqual(e.cost_usd, 0.2)
+        self.assertAlmostEqual(e.cost_usd, w)
+
+    def test_reply_cut_at_max_tokens(self):
+        p, fc = provider([msg(tool("check_map", {}), stop="max_tokens")])
+        e = self.fails(p, "max_tokens")
+        self.assertAlmostEqual(e.cost_usd, turn_cost())
 
     def test_malformed_reply_bad_content(self):
         p, fc = provider([SimpleNamespace(content="garbage", usage=usage(), stop_reason="end_turn")])
@@ -240,9 +324,19 @@ class TestAgentProvider(unittest.TestCase):
         self.assertNotIn(KEY, str(e))
 
     def test_from_settings(self):
-        s = Settings(auto_map_provider="agent", auto_map_est_usd=0.8, map_timeout_s=300)
+        s = Settings(auto_map_provider="agent", auto_map_est_usd=0.8, map_timeout_s=200)
         p = make_map_provider("agent", s)
-        self.assertEqual((p.max_usd, p.timeout_s, p.service), (0.8, 295.0, "anthropic_opus"))
+        self.assertEqual((p.max_usd, p.timeout_s, p.service), (0.8, 195.0, "anthropic_opus"))
+
+    def test_agent_defaults(self):
+        s = Settings.from_env({"AUTO_MAP_PROVIDER": "agent"})
+        self.assertEqual((s.map_timeout_s, s.auto_map_est_usd), (300.0, 1.5))
+        f = Settings.from_env({"AUTO_MAP_PROVIDER": "fake"})
+        self.assertEqual((f.map_timeout_s, f.auto_map_est_usd), (180.0, 1.0))
+        o = Settings.from_env({"AUTO_MAP_PROVIDER": "agent", "MAP_TIMEOUT_S": "240", "AUTO_MAP_EST_USD": "2"})
+        self.assertEqual((o.map_timeout_s, o.auto_map_est_usd), (240.0, 2.0))
+        p = make_map_provider("agent", s)
+        self.assertEqual((p.max_usd, p.timeout_s), (1.5, 295.0))
 
 
 class TestAgentJobs(ApiCase):

@@ -63,7 +63,8 @@ class Settings:
     cap_daily_usd: float = 10.0             # D-11
     cap_monthly_usd: float = 200.0          # D-11
     cap_user_daily_maps: int = 20           # D-11
-    auto_map_est_usd: float = 1.0           # agent map $0.17–0.51 measured × 2 margin (spend-guard design)
+    auto_map_est_usd: float | None = None   # reservation per map; None → 1.50 for the agent (T7 max $0.70 + one
+                                            # worst-case turn ≤ ~$0.50, T-011 QA 2), 1.00 otherwise
     app_tz: str = "Asia/Jerusalem"          # app-wide caps use Israel time (spend-guard design)
     default_user_tz: str = "Asia/Jerusalem"
     auto_map_provider: str = "off"          # off | fake | agent
@@ -72,7 +73,7 @@ class Settings:
     max_photos_per_project: int = 5         # architecture §2
     max_upload_mb: float = 25.0
     job_workers: int = 2
-    map_timeout_s: float = 180.0
+    map_timeout_s: float | None = None      # None → 300 s for the agent (T7: up to 209 s, T-011 QA 5), 180 s otherwise
     render_timeout_s: float = 90.0
     job_retries: int = 2                    # $0 steps only; a paid call is never retried (app-CLAUDE §5)
 
@@ -93,7 +94,7 @@ class Settings:
             cap_daily_usd=_num(env, "CAP_DAILY_USD", 10.0),
             cap_monthly_usd=_num(env, "CAP_MONTHLY_USD", 200.0),
             cap_user_daily_maps=_num(env, "CAP_USER_DAILY_MAPS", 20, int),
-            auto_map_est_usd=_num(env, "AUTO_MAP_EST_USD", 1.0),
+            auto_map_est_usd=_num(env, "AUTO_MAP_EST_USD", None) if _get(env, "AUTO_MAP_EST_USD") else None,
             app_tz=_get(env, "APP_TZ", "Asia/Jerusalem"),
             default_user_tz=_get(env, "DEFAULT_USER_TZ", "Asia/Jerusalem"),
             auto_map_provider=_choice(env, "AUTO_MAP_PROVIDER", ("off", "fake", "agent"), "off"),
@@ -102,12 +103,19 @@ class Settings:
             max_photos_per_project=_num(env, "MAX_PHOTOS_PER_PROJECT", 5, int),
             max_upload_mb=_num(env, "MAX_UPLOAD_MB", 25.0),
             job_workers=_num(env, "JOB_WORKERS", 2, int),
-            map_timeout_s=_num(env, "MAP_TIMEOUT_S", 180.0),
+            map_timeout_s=_num(env, "MAP_TIMEOUT_S", None) if _get(env, "MAP_TIMEOUT_S") else None,
             render_timeout_s=_num(env, "RENDER_TIMEOUT_S", 90.0),
             job_retries=_num(env, "JOB_RETRIES", 2, int),
         )
         s.validate()
         return s
+
+    def __post_init__(self):
+        agent = self.auto_map_provider == "agent"
+        if self.auto_map_est_usd is None:
+            self.auto_map_est_usd = 1.5 if agent else 1.0
+        if self.map_timeout_s is None:
+            self.map_timeout_s = 300.0 if agent else 180.0
 
     def validate(self) -> None:
         if self.auth_mode == "supabase" and not (self.supabase_url or self.supabase_jwt_secret):

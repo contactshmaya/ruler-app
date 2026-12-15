@@ -5,20 +5,31 @@ config of `Ruler/tests/run_t7_agent_maps.py`: Opus 5.5, up to 45 turns, verify o
 photo goes inline to the Anthropic API only; nothing is uploaded to a file store.
 
 Money (app-CLAUDE §5). The job runner reserves AUTO_MAP_EST_USD before the call and settles with `MapResult.cost_usd`
-or `ProviderError.cost_usd` after it, on every path. Inside one map this module also:
-- counts the real cost of every model turn from its token usage (Opus 5.5 prices in the agent copy);
-- refuses to START a turn when the map's spend + one turn's upper estimate (`est_turn_usd`) would pass the reserved
-  amount (`max_usd`), or when too little time is left before the job timeout → ProviderError with what was spent;
-- a turn that timed out or came back unreadable is counted at `est_turn_usd` (assume charged, fail closed);
-- a request the API rejected before any work (connection refused, 429, 5xx, overloaded) is retried at most
-  `turn_retries` times (default 1, nothing was charged for it); never a loop, never a retry after a charged turn;
-- a model refusal (`stop_reason` "refusal") or a reply without a checked map → ProviderError (job PROVIDER_DOWN).
+or `ProviderError.cost_usd` after it, on every path. Inside one map this module keeps **spend ≤ the reservation**
+(`max_usd`), so settling a timed-out job at the reservation always covers what was really spent (T-011 QA 2, 3):
+- Every turn's real cost is counted from its token usage (Opus 5.5 prices in the agent copy).
+- Before a turn, its WORST-CASE cost is computed from the request about to be sent: output = `max_output_tokens`
+  (the agent asks for 32,000; we cap it at 12,000 – T7's largest turn was 9,040 – so one turn's output is ≤ $0.24)
+  and input = the previous turn's exact prompt tokens + its output + the new tool results (UTF-8 bytes of their
+  text, a token is at least one byte, + 5,000 per image: the agent's `fit_size` keeps an image ≤ 4,784 tokens),
+  all at the highest input price (cache write). The first turn: bytes of system + tools + text + images.
+  A turn is started only if spend + that worst case ≤ `max_usd` (else ProviderError "map_cap").
+- Any failure after the API accepted the request (a read timeout, a dropped stream, an error event mid-reply, a
+  reply we cannot read, the hard deadline) is charged at that worst case – fail closed (T-011 QA 1). Any error
+  once the stream is open counts as accepted. Only a request the API REJECTED before any response costs $0: a
+  connection error (not a timeout) or an HTTP error status (4xx / 5xx). Of those, connection errors and 408/429/5xx/529 are retried at most `turn_retries` times
+  (default 1); nothing else is ever retried.
+- Hard deadline (T-011 QA 3): each request gets the time left as its read timeout, and the stream is read event by
+  event and closed as soon as the provider's deadline (MAP_TIMEOUT_S − 5 s) passes, so no turn runs on unseen
+  after the job's own timeout.
+- A model refusal, a reply cut at max_tokens or a run without a checked map → ProviderError (job PROVIDER_DOWN).
 `turn_guard` (optional, development only): an object with `before(est_usd)` / `after(usd)` called around every
 turn – the dev check script passes the gatekeeper budget guard here (D-93).
 
 Secrets: the key is read only from the environment variable named by `api_key_env` (ANTHROPIC_API_KEY); errors and
 logs name the variable, never its value, and never carry the API's error text, the photo or the map.
 """
+import json
 import logging
 import time
 
@@ -29,7 +40,10 @@ log = logging.getLogger("ruler.engine.ai")
 KEY_ENV = "ANTHROPIC_API_KEY"
 MODEL = "claude-opus-5-5"            # T7 config (run_t7_agent_maps.py)
 MAX_TURNS = 45
-TRANSIENT_STATUS = (408, 429, 500, 502, 503, 504, 529)
+MAX_OUTPUT_TOKENS = 12_000           # cap on the agent's 32,000 (T7 max per turn 9,040)
+IMAGE_TOKENS = 5_000                 # ≥ the agent's 4,784-token image limit
+BLOCK_TOKENS = 50                    # framing per content block / message (generous)
+RETRY_STATUS = (408, 429, 500, 502, 503, 504, 529)
 
 
 class AgentStop(Exception):
@@ -41,29 +55,50 @@ class AgentStop(Exception):
 
 
 def _classify(e: Exception) -> str:
-    """'timeout' (maybe charged), 'transient' (rejected before any work, not charged) or 'fatal'."""
+    """'retry' / 'rejected' = the API refused the request before any work ($0); 'charged' = anything else (the
+    request may have been accepted and worked on: fail closed)."""
     try:
         import anthropic
     except ImportError:                                    # pragma: no cover – package is pinned (D-95)
-        return "fatal"
+        return "charged"
     if isinstance(e, anthropic.APITimeoutError):
-        return "timeout"
-    if isinstance(e, anthropic.APIConnectionError):
-        return "transient"
-    if isinstance(e, anthropic.APIStatusError) and getattr(e, "status_code", None) in TRANSIENT_STATUS:
-        return "transient"
-    return "fatal"
+        return "charged"
+    if isinstance(e, anthropic.APIConnectionError):        # raised only before response headers
+        return "retry"
+    if isinstance(e, anthropic.APIStatusError):
+        code = getattr(e, "status_code", None)
+        if isinstance(code, int) and 400 <= code < 600:    # an HTTP error reply; a mid-stream error event is 200
+            return "retry" if code in RETRY_STATUS else "rejected"
+    return "charged"
+
+
+def _tokens_bound(blocks) -> int:
+    """Upper bound of the prompt tokens of some content (text: UTF-8 bytes; images: IMAGE_TOKENS each)."""
+    n = 0
+    if isinstance(blocks, str):
+        return len(blocks.encode("utf-8")) + BLOCK_TOKENS
+    for b in blocks or []:
+        if isinstance(b, dict) and b.get("type") == "image":
+            n += IMAGE_TOKENS + BLOCK_TOKENS
+        elif isinstance(b, dict) and b.get("type") == "tool_result":
+            n += _tokens_bound(b.get("content")) + BLOCK_TOKENS + len(str(b.get("tool_use_id", "")))
+        elif isinstance(b, dict):
+            n += len(json.dumps(b, ensure_ascii=False).encode("utf-8")) + BLOCK_TOKENS
+        else:
+            n += len(str(b).encode("utf-8")) + BLOCK_TOKENS
+    return n
 
 
 class _Meter:
     """Spend and time of one map."""
 
-    def __init__(self, *, prices, est_turn_usd, max_usd, timeout_s, turn_retries, turn_guard, sleep, clock):
-        self.prices, self.est_turn, self.max_usd = prices, float(est_turn_usd), float(max_usd)
+    def __init__(self, *, prices, max_usd, max_output_tokens, timeout_s, turn_retries, turn_guard, sleep, clock):
+        self.prices, self.max_usd, self.max_out = prices, float(max_usd), int(max_output_tokens)
         self.turn_retries, self.guard, self.sleep, self.clock = int(turn_retries), turn_guard, sleep, clock
         self.t0 = clock()
         self.deadline = self.t0 + float(timeout_s)
         self.spent, self.turns, self.retries = 0.0, 0, 0
+        self.prev_prompt, self.prev_out, self.prev_n = None, 0, 0     # exact tokens of the last answered turn
 
     def remaining(self) -> float:
         return self.deadline - self.clock()
@@ -79,15 +114,28 @@ class _Meter:
                 + (getattr(usage, "cache_creation_input_tokens", 0) or 0) * p["cache_write"]
                 + (getattr(usage, "cache_read_input_tokens", 0) or 0) * p["cache_read"]) / 1e6
 
-    def gate(self, min_turn_s: float) -> float:
+    def worst_case(self, kw) -> float:
+        """Upper bound of what the request in `kw` can cost."""
+        msgs = kw.get("messages") or []
+        if self.prev_prompt is None:
+            tok = (_tokens_bound(kw.get("system") or "") + _tokens_bound(kw.get("tools") or [])
+                   + sum(_tokens_bound(m.get("content")) for m in msgs))
+        else:                     # the previous prompt + its answer (exact) + what was added after the answer
+            tok = self.prev_prompt + self.prev_out + sum(_tokens_bound(m.get("content")) + BLOCK_TOKENS
+                                                         for m in msgs[self.prev_n + 1:])
+        tok += BLOCK_TOKENS * (len(msgs) + 2)
+        p = self.prices
+        return (tok * max(p["in"], p["cache_write"], p["cache_read"]) + int(kw["max_tokens"]) * p["out"]) / 1e6
+
+    def gate(self, worst: float, min_turn_s: float) -> float:
         """Before a request: money and time left? → the request's timeout in seconds."""
-        if self.spent + self.est_turn > self.max_usd + 1e-9:
+        if self.spent + worst > self.max_usd + 1e-9:
             raise AgentStop("map_cap")
         left = self.remaining()
         if left < min_turn_s:
             raise AgentStop("deadline")
         if self.guard is not None:
-            self.guard.before(self.est_turn)           # BudgetStop here → this turn is never sent
+            self.guard.before(worst)                   # BudgetStop here → this turn is never sent
         return left
 
 
@@ -95,36 +143,60 @@ class _Turn:
     """Context manager standing in for `client.messages.stream(...)`: runs one guarded model turn."""
 
     def __init__(self, client, meter, min_turn_s, kw):
-        self.client, self.m, self.min_turn_s, self.kw = client, meter, min_turn_s, kw
-        self.msg = None
+        self.client, self.m, self.min_turn_s = client, meter, min_turn_s
+        self.kw = dict(kw, max_tokens=min(int(kw.get("max_tokens", meter.max_out)), meter.max_out))
+        self.msg, self.accepted = None, False
+
+    def _read(self, left):
+        """One request; the stream is read event by event and closed when the hard deadline passes."""
+        self.accepted = False
+        with self.client.messages.stream(timeout=left, **self.kw) as st:
+            self.accepted = True                                      # response headers in: the API took it
+            for _event in st:
+                if self.m.remaining() <= 0:
+                    close = getattr(st, "close", None)
+                    if close:
+                        close()
+                    raise AgentStop("deadline")
+            return st.get_final_message()
 
     def __enter__(self):
         m = self.m
+        worst = m.worst_case(self.kw)
         for attempt in range(m.turn_retries + 1):
-            left = m.gate(self.min_turn_s)
+            left = m.gate(worst, self.min_turn_s)
             try:
-                with self.client.messages.stream(timeout=left, **self.kw) as st:
-                    msg = st.get_final_message()
+                msg = self._read(left)
+            except AgentStop:
+                m.charge(worst)                                       # stopped mid-reply: assume the worst
+                raise
             except Exception as e:                                    # noqa: BLE001
-                kind = _classify(e)
-                if kind == "timeout":
-                    m.charge(m.est_turn)                              # the model may have worked: assume charged
-                    raise AgentStop("turn_timeout") from None
-                if kind == "transient" and attempt < m.turn_retries:
+                kind = "charged" if self.accepted else _classify(e)
+                if kind == "charged":
+                    m.charge(worst)                                   # accepted, then failed: fail closed
+                    raise AgentStop("turn_failed") from None
+                if kind == "retry" and attempt < m.turn_retries:
                     m.retries += 1
                     m.sleep(min(2.0 * (attempt + 1), max(0.0, m.remaining() - self.min_turn_s)))
                     continue
-                raise AgentStop("api_error" if kind == "fatal" else "api_unavailable") from None
+                raise AgentStop("api_unavailable" if kind == "retry" else "api_error") from None
             break
         try:
             usd = m.cost(msg.usage)
-        except Exception:                                             # noqa: BLE001 – no usage: assume charged
-            m.charge(m.est_turn)
+            u = msg.usage
+            prompt = (u.input_tokens + (getattr(u, "cache_creation_input_tokens", 0) or 0)
+                      + (getattr(u, "cache_read_input_tokens", 0) or 0))
+            out = int(u.output_tokens)
+        except Exception:                                             # noqa: BLE001 – no usage: assume the worst
+            m.charge(worst)
             raise AgentStop("malformed_reply") from None
         m.charge(usd)
         m.turns += 1
+        m.prev_prompt, m.prev_out, m.prev_n = prompt, out, len(self.kw.get("messages") or [])
         if getattr(msg, "stop_reason", None) == "refusal":
             raise AgentStop("refusal")
+        if getattr(msg, "stop_reason", None) == "max_tokens":
+            raise AgentStop("max_tokens")
         if not isinstance(getattr(msg, "content", None), list):
             raise AgentStop("malformed_reply")
         self.msg = msg
@@ -158,14 +230,15 @@ class AgentMapProvider:
     name, service = "agent", "anthropic_opus"
 
     def __init__(self, *, env=None, api_key_env: str = KEY_ENV, model: str = MODEL, max_turns: int = MAX_TURNS,
-                 verify: bool = False, effort: str | None = None, max_usd: float = 1.0, est_turn_usd: float = 0.15,
-                 timeout_s: float = 175.0, min_turn_s: float = 10.0, turn_retries: int = 1, client_factory=None,
+                 verify: bool = False, effort: str | None = None, max_usd: float = 1.5,
+                 max_output_tokens: int = MAX_OUTPUT_TOKENS,
+                 timeout_s: float = 295.0, min_turn_s: float = 10.0, turn_retries: int = 1, client_factory=None,
                  turn_guard=None, sleep=time.sleep, clock=time.monotonic):
         import os
         self.env = os.environ if env is None else env
         self.api_key_env, self.model, self.max_turns = api_key_env, model, int(max_turns)
         self.verify, self.effort = bool(verify), effort
-        self.max_usd, self.est_turn_usd, self.timeout_s = float(max_usd), float(est_turn_usd), float(timeout_s)
+        self.max_usd, self.max_output_tokens, self.timeout_s = float(max_usd), int(max_output_tokens), float(timeout_s)
         self.min_turn_s, self.turn_retries = float(min_turn_s), int(turn_retries)
         self.client_factory, self.turn_guard, self.sleep, self.clock = client_factory, turn_guard, sleep, clock
 
@@ -192,7 +265,7 @@ class AgentMapProvider:
             raise NotConfigured(f"{self.api_key_env} is not set")
         from vendor.yuval.agent import agent as A
         model = A.SHORT.get(self.model, self.model)
-        meter = _Meter(prices=A.PRICES[model], est_turn_usd=self.est_turn_usd, max_usd=self.max_usd,
+        meter = _Meter(prices=A.PRICES[model], max_usd=self.max_usd, max_output_tokens=self.max_output_tokens,
                        timeout_s=self.timeout_s, turn_retries=self.turn_retries, turn_guard=self.turn_guard,
                        sleep=self.sleep, clock=self.clock)
         try:
