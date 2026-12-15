@@ -499,7 +499,12 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
         const { map, selectedFront } = get();
         const f = map?.fronts.find((x) => x.id === selectedFront);
         if (!map || !f || !isPainted(f)) return;
-        if (cls === 'notFront') { get().setKind('appliance'); return; }
+        if (cls === 'notFront') {
+          // D-96 class 3: never painted or priced – the kind becomes appliance and every quote mark goes (even quote: true)
+          const next = migrateMap(setFront(setFrontKind(map, f.id, 'appliance'), f.id, { quote: undefined })).map;
+          commit(next, 'type', { target: [f.id], detail: { from: { type: f.type, kind: f.kind }, to: 'appliance', class: cls } });
+          return;
+        }
         commit(setQuoteClass(map, f.id, cls), 'quote', { target: [f.id], detail: { class: cls } });
       },
 
@@ -676,7 +681,8 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
         const { map, selectedFront } = get();
         if (!map || !selectedFront) return;
         const f = map.fronts.find((x) => x.id === selectedFront);
-        // D-96: marks that don't fit the new kind go (an appliance is never quoted; not_quoted only on door / drawer / panel)
+        // D-96: not_quoted is dropped unless the new kind is door / drawer / panel; the quote mark is kept as it is
+        // (QA T-015: no data deleted; "Not a front" in setClass is what clears it)
         commit(migrateMap(setFrontKind(map, selectedFront, k)).map, 'type', { target: [selectedFront], detail: { from: { type: f?.type, kind: f?.kind }, to: k } });
       },
 

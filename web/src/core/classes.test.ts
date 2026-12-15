@@ -117,11 +117,28 @@ describe('store: classes, migration on open, precise default per version', () =>
     s.getState().setClass('notFront');
     const b = s.getState().map!.fronts[1]!;
     expect(b.type).toBe('appliance');
-    expect(b.quote).toBe(false);                                  // kept as it was; not_quoted is meaningless here
+    expect(b.quote).toBeUndefined();                              // "Not a front" clears every quote mark
     expect(b.not_quoted).toBeUndefined();
     expect(quoteClass(b)).toBe('notFront');
     await new Promise((r) => setTimeout(r, 0));
     expect(saved.length).toBe(5);
+  });
+
+  it('"Not a front" on a door explicitly marked quote:true gives an appliance that is neither quoted nor painted', async () => {
+    const { api } = fakeApi({ lines: LINES, fronts: [door('A', { quote: true }), door('B', { quote: false, not_quoted: 'paint_only' })] });
+    const s = createEditorStore(api, () => 0);
+    await s.getState().loadKitchens();
+    await s.getState().open('k1', 'agent');
+    for (const id of ['A', 'B']) {
+      s.getState().selectFront(id);
+      s.getState().setClass('notFront');
+      const f = s.getState().map!.fronts.find((x) => x.id === id)!;
+      expect(f.type).toBe('appliance');
+      expect('quote' in f || 'not_quoted' in f).toBe(false);
+      expect([quoteClass(f), inQuote(f), paintsFront(f)]).toEqual(['notFront', false, false]);
+    }
+    s.getState().undo();                                          // one undo step each
+    expect(s.getState().map!.fronts[1]!.not_quoted).toBe('paint_only');
   });
 
   it('precise mapping default comes from the editor version', async () => {
