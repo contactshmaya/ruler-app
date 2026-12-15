@@ -113,6 +113,19 @@ class TestBuildPdf(unittest.TestCase):
         self.assertFalse(re.search(r"\d\s*(mm|cm|m)\b", meta + " " + " ".join(pdf_strings(pdf))))
         self.assertEqual(safe_title("מטבח 320 ס״מ 2 מטר", "he", False), "מטבח")
 
+    def test_imperial_and_dimension_patterns_in_the_title_are_dropped(self):
+        for raw in ("Cohen 10 ft", "Cohen 10ft 6 in", "Cohen 12 feet", "Cohen 1 foot", "Cohen 24 inches",
+                    "Cohen 24 inch", "Cohen 5'6\"", "Cohen 5′ 6″", "Cohen 3200x600", "Cohen 3200 × 600 mm",
+                    "Cohen 320X60X58", "Cohen 2.4*0.6", "Cohen 3200×600×580", "Cohen 24\"", "Cohen 3,5 m"):
+            self.assertEqual(safe_title(raw, "en", True), "Cohen", raw)
+        self.assertEqual(safe_title("כהן 320 ס״מ 3200×600 10 אינץ׳", "he", False), "כהן")
+        self.assertEqual(safe_title("Kitchen 2", "en", True), "Kitchen 2")          # a bare number stays
+        self.assertEqual(safe_title("Cohen 4 Main St", "en", True), "Cohen 4 Main St")
+        pdf, texts = self.build(title="Cohen 3200x600 10 ft 5'6\"")
+        self.assertIn("Date: 14.12.2026   ·   Cohen", texts)
+        meta = re.search(r"/Title \((.*?)\)", pdf.decode("latin-1"))[1]
+        self.assertEqual(meta, "Cohen")
+
     def test_hebrew_title_in_english_pdf_is_neutral(self):
         _, texts = self.build(title="מטבח כהן")
         self.assertIn("Date: 14.12.2026   ·   Kitchen", texts)

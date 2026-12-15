@@ -35,10 +35,14 @@ TXT = {lang: json.loads((TEXTS_DIR / f"{lang}.json").read_text(encoding="utf-8")
 MM_STEP = 5            # sizes are rounded to 5 mm: photo-based sizes must not look exact (D-113)
 MIN_MM, MAX_MM = 100, 3000          # a typed front width outside this is a typo, not a front
 HEBREW = re.compile(r"[\u0590-\u05FF]")
-# a number followed by a length unit (en / he): never printed from user text (a title like "Kitchen 3200 mm")
-SIZE_IN_TEXT = re.compile(r"\d+(?:[.,]\d+)?\s*(?:mm|cm|m|millimet(?:er|re)s?|centimet(?:er|re)s?|met(?:er|re)s?|"
-                          r"מ[״\"]מ|ס[״\"]מ|מ'|מטר(?:ים)?|סנטימטר(?:ים)?|מילימטר(?:ים)?)(?![A-Za-z\u0590-\u05FF])",
-                          re.IGNORECASE)
+# sizes are never printed from user text (a title like "Kitchen 3200 mm", "10 ft", "3200×600"), D-91:
+# any N×N(×N) pattern, then any number followed by a length unit (metric, imperial, Hebrew, ' " ′ ″ ״)
+_NUM = r"\d+(?:[.,]\d+)?"
+_UNIT = (r"(?:(?:mm|cm|m|millimet(?:er|re)s?|centimet(?:er|re)s?|met(?:er|re)s?|ft|feet|foot|in|inch(?:es)?|"
+         r"מ[״\"]מ|ס[״\"]מ|מ'|מטר(?:ים)?|סנטימטר(?:ים)?|מילימטר(?:ים)?|אינץ['׳]?|רגל)(?![A-Za-z\u0590-\u05FF])"
+         r"|'|\"|′|″|״|׳|’|”)")
+DIMS_IN_TEXT = re.compile(rf"{_NUM}\s*{_UNIT}?\s*(?:[x×X*]\s*{_NUM}\s*{_UNIT}?\s*)+", re.IGNORECASE)
+SIZE_IN_TEXT = re.compile(rf"{_NUM}\s*{_UNIT}", re.IGNORECASE)
 
 
 class FontMissing(RuntimeError):
@@ -59,7 +63,8 @@ class ElevationTimeout(TimeoutError):
 
 def safe_title(title: str, lang: str, builtin_font: bool) -> str:
     """User text for the header / PDF metadata: no sizes in it; a neutral title when it can't be shown right."""
-    t = re.sub(r"\s{2,}", " ", SIZE_IN_TEXT.sub("", title or "")).strip(" -–·,")
+    t = SIZE_IN_TEXT.sub("", DIMS_IN_TEXT.sub("", title or ""))
+    t = re.sub(r"\s{2,}", " ", t).strip(" -–·,")
     if lang == "en" and HEBREW.search(t):
         t = ""                                   # Hebrew in a left-to-right English header would come out garbled
     if builtin_font:
