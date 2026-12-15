@@ -103,7 +103,7 @@
         "properties": {
           "final_quote_signed": {
             "default": false,
-            "description": "The customer signed the final quote (D-113); else 403",
+            "description": "The customer signed the final quote (D-113); else 403. Not trusted alone: the route is off (501 ELEVATION_MM_OFF) until the server keeps a signed-final-quote record",
             "title": "Final Quote Signed",
             "type": "boolean"
           },
@@ -862,9 +862,9 @@
             "type": "string"
           },
           "width_mm": {
-            "description": "Its real width, typed by the carpenter (D-111)",
-            "exclusiveMinimum": 0.0,
-            "maximum": 6000.0,
+            "description": "Its real width in mm, typed by the carpenter (D-111)",
+            "maximum": 3000.0,
+            "minimum": 100.0,
             "title": "Width Mm",
             "type": "number"
           }
@@ -1073,6 +1073,16 @@
             },
             "description": "Internal Server Error"
           },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Implemented"
+          },
           "502": {
             "content": {
               "application/json": {
@@ -1242,6 +1252,16 @@
             },
             "description": "Internal Server Error"
           },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Implemented"
+          },
           "502": {
             "content": {
               "application/json": {
@@ -1410,6 +1430,16 @@
             },
             "description": "Internal Server Error"
           },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Implemented"
+          },
           "502": {
             "content": {
               "application/json": {
@@ -1574,6 +1604,16 @@
             },
             "description": "Internal Server Error"
           },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Implemented"
+          },
           "502": {
             "content": {
               "application/json": {
@@ -1725,6 +1765,16 @@
               }
             },
             "description": "Internal Server Error"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Implemented"
           },
           "502": {
             "content": {
@@ -1882,6 +1932,16 @@
               }
             },
             "description": "Internal Server Error"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Implemented"
           },
           "502": {
             "content": {
@@ -2050,6 +2110,16 @@
             },
             "description": "Internal Server Error"
           },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Implemented"
+          },
           "502": {
             "content": {
               "application/json": {
@@ -2217,6 +2287,16 @@
               }
             },
             "description": "Internal Server Error"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Implemented"
           },
           "502": {
             "content": {
@@ -2403,6 +2483,16 @@
             },
             "description": "Internal Server Error"
           },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Implemented"
+          },
           "502": {
             "content": {
               "application/json": {
@@ -2584,6 +2674,16 @@
             },
             "description": "Internal Server Error"
           },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Implemented"
+          },
           "502": {
             "content": {
               "application/json": {
@@ -2758,6 +2858,16 @@
             },
             "description": "Internal Server Error"
           },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Implemented"
+          },
           "502": {
             "content": {
               "application/json": {
@@ -2921,6 +3031,16 @@
               }
             },
             "description": "Internal Server Error"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Implemented"
           },
           "502": {
             "content": {
@@ -3107,6 +3227,16 @@
             },
             "description": "Internal Server Error"
           },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Implemented"
+          },
           "502": {
             "content": {
               "application/json": {
@@ -3283,6 +3413,16 @@
             },
             "description": "Internal Server Error"
           },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Implemented"
+          },
           "502": {
             "content": {
               "application/json": {
@@ -3445,6 +3585,16 @@
               }
             },
             "description": "Internal Server Error"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Implemented"
           },
           "502": {
             "content": {
@@ -3613,6 +3763,16 @@
             },
             "description": "Internal Server Error"
           },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Implemented"
+          },
           "502": {
             "content": {
               "application/json": {
@@ -3780,6 +3940,16 @@
               }
             },
             "description": "Internal Server Error"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Implemented"
           },
           "502": {
             "content": {
@@ -4006,6 +4176,16 @@
               }
             },
             "description": "Internal Server Error"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Implemented"
           },
           "502": {
             "content": {

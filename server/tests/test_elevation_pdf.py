@@ -1,5 +1,5 @@
 """Elevation PDF (T-012): customer copy without mm (D-91), mm version only with the signed flag (D-113) and a scale
-(D-111). Synthetic kitchen only, $0.
+(D-111), and that version switched off unless ELEVATION_MM_ENABLED (tests switch it on). Synthetic kitchen only, $0.
 
 Hebrew tests need a Hebrew TTF with an embeddable licence in ELEVATION_FONT_PATH (none is in the repo or on the dev
 PC yet – docs/licences.md); without it they are skipped, and the API refuses Hebrew with ELEVATION_FONT_MISSING.
@@ -8,12 +8,16 @@ import os
 import re
 import sys
 import unittest
+import copy
 import zlib
 from base64 import a85decode
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from cloud.elevation_pdf import FontMissing, ScaleInvalid, build_pdf, visual  # noqa: E402
+from cloud.config import ConfigError, Settings  # noqa: E402
+from cloud.elevation import analyse_map  # noqa: E402
+from cloud.elevation_pdf import (ElevationTimeout, FontMissing, ScaleInvalid, TooManyFronts, build_pdf,  # noqa: E402
+                                 render_pdf, safe_title, visual)
 from cloud.providers import FakeMapProvider  # noqa: E402
 from tests.test_cloud_api import ApiCase, synthetic_kitchen  # noqa: E402
 
@@ -56,8 +60,8 @@ class TestBuildPdf(unittest.TestCase):
     def setUp(self):
         self.m, self.w, self.h = kitchen_map()
 
-    def build(self, lang="en", **kw):
-        return build_pdf(self.m, self.w, self.h, lang, title="Synthetic", date_text="14.12.2026", **kw)
+    def build(self, lang="en", title="Synthetic", **kw):
+        return build_pdf(self.m, self.w, self.h, lang, title=title, date_text="14.12.2026", **kw)
 
     def test_customer_copy_has_no_mm(self):
         pdf, texts = self.build()
@@ -94,8 +98,35 @@ class TestBuildPdf(unittest.TestCase):
     def test_bad_scale(self):
         with self.assertRaises(ScaleInvalid):
             self.build(scale={"front_id": "nope", "width_mm": 600})
-        with self.assertRaises(ScaleInvalid):
-            self.build(scale={"front_id": "F1", "width_mm": 0})
+        for bad in (0, 1e-9, 99, 3001):                              # 100–3000 mm only
+            with self.assertRaises(ScaleInvalid):
+                self.build(scale={"front_id": "F1", "width_mm": bad})
+        self.build(scale={"front_id": "F1", "width_mm": 100})
+        self.build(scale={"front_id": "F1", "width_mm": 3000})
+
+    def test_sizes_in_the_title_are_dropped(self):
+        pdf, texts = self.build(title="Kitchen 3200 mm Cohen 2.4m 60 cm 1,5 meters")
+        self.assertIn("Date: 14.12.2026   ·   Kitchen Cohen", texts)
+        raw = pdf.decode("latin-1")
+        self.assertIn("/Title (Kitchen Cohen)", raw)                # PDF metadata too
+        meta = re.search(r"/Title \((.*?)\)", raw)[1]
+        self.assertFalse(re.search(r"\d\s*(mm|cm|m)\b", meta + " " + " ".join(pdf_strings(pdf))))
+        self.assertEqual(safe_title("מטבח 320 ס״מ 2 מטר", "he", False), "מטבח")
+
+    def test_hebrew_title_in_english_pdf_is_neutral(self):
+        _, texts = self.build(title="מטבח כהן")
+        self.assertIn("Date: 14.12.2026   ·   Kitchen", texts)
+        self.assertEqual(safe_title("Küche Ø", "en", True), "Küche Ø")       # cp1252 shows fine in Helvetica
+        self.assertEqual(safe_title("Kitchen ★", "en", True), "Kitchen")     # Helvetica can't show it
+        self.assertEqual(safe_title("", "en", True), "Kitchen")
+
+    def test_front_cap_and_time_cap(self):
+        with self.assertRaises(TooManyFronts):
+            self.build(max_fronts=7)
+        self.build(max_fronts=8)
+        with self.assertRaises(ElevationTimeout):
+            self.build(timeout_s=0.0)
+
 
     def test_hebrew_needs_a_font(self):
         with self.assertRaises(FontMissing):
@@ -117,9 +148,93 @@ class TestBuildPdf(unittest.TestCase):
         self.assertTrue(any("מ״מ" in t for t in texts))
 
 
+def two_walls(m, w, h, link=None):
+    """The synthetic kitchen's analysis with its wall copied as a second wall (fronts G1…); `link` = (front on the
+    second wall, front it is the "same size as") – the D-111 case of a wall without its own measured front."""
+    A = analyse_map(m, w, h)
+    w0 = A["walls"][0]
+    w1 = copy.deepcopy(w0)
+    ren = {k: "G" + k[1:] for k in w0["boxes"]}
+    for key in ("boxes", "cat", "label"):
+        w1[key] = {ren[k]: v for k, v in w0[key].items()}
+    for k in w1["boxes"]:                                    # the copy is drawn at 1.5× (a different scale)
+        w1["boxes"][k] = [v * 1.5 for v in w1["boxes"][k]]
+    w1["holes"] = []
+    w1["base"] = None
+    A["walls"].append(w1)
+    fronts = copy.deepcopy(m["fronts"]) + [{"id": ren[f["id"]], "sides": f["sides"]} for f in m["fronts"]]
+    if link:
+        next(f for f in fronts if f["id"] == link[0])["size_like"] = link[1]
+    return A, fronts
+
+
+class TestScalePerWall(unittest.TestCase):
+    """D-111: mm only on walls whose scale comes from the typed width (that wall, or a front linked by "same size as")."""
+
+    def setUp(self):
+        self.m, self.w, self.h = kitchen_map()
+
+    def caps(self, texts):
+        return [t for t in texts if re.fullmatch(r"\d+×\d+", t)]
+
+    def render(self, A, fronts, scale):
+        return render_pdf(A, fronts, "en", title="t", date_text="1", scale=scale)
+
+    def test_other_wall_without_link_gets_no_mm(self):
+        A, fronts = two_walls(self.m, self.w, self.h)
+        pdf, texts = self.render(A, fronts, {"front_id": "F1", "width_mm": 600})
+        self.assertEqual(len(self.caps(texts)), 8)                  # wall A only
+        i_b = len(texts) - 1 - texts[::-1].index("Wall B")       # the wall's label (the first is a table row)
+        self.assertTrue(texts[i_b + 1].startswith("No sizes on this wall"))
+        self.assertFalse(self.caps(texts[i_b:]))                    # nothing in mm after wall B's label …
+        self.assertFalse([t for t in texts[i_b:] if MM.search(t)])  # … not even the total width
+        self.assertIn(texts[i_b + 1], pdf_strings(pdf))
+
+    def test_linked_wall_gets_its_own_scale(self):
+        A, fronts = two_walls(self.m, self.w, self.h, link=("G1", "F1"))
+        _, texts = self.render(A, fronts, {"front_id": "F1", "width_mm": 600})
+        caps = self.caps(texts)
+        self.assertEqual(len(caps), 16)
+        self.assertFalse([t for t in texts if t.startswith("No sizes on this wall")])
+        g1 = texts[texts.index("W1", len(texts) - 1 - texts[::-1].index("Wall B")) + 1]
+        self.assertEqual(g1.split("×")[0], "600")                  # scaled from G1 itself, not by wall A's 1.5× off scale
+        self.assertEqual(caps[:8], caps[8:])
+
+    def test_link_the_other_way_and_in_a_chain(self):
+        A, fronts = two_walls(self.m, self.w, self.h)
+        next(f for f in fronts if f["id"] == "F1")["size_like"] = "F2"
+        next(f for f in fronts if f["id"] == "G2")["size_like"] = "F2"
+        _, texts = self.render(A, fronts, {"front_id": "F1", "width_mm": 600})
+        self.assertEqual(len(self.caps(texts)), 16)
+
+    def test_measured_front_must_be_on_a_drawn_wall(self):
+        A, fronts = two_walls(self.m, self.w, self.h, link=("G1", "F1"))
+        A["walls"][0]["drawn"] = False
+        with self.assertRaises(ScaleInvalid):
+            self.render(A, fronts, {"front_id": "F1", "width_mm": 600})
+
+
+class TestElevationSettings(unittest.TestCase):
+    def test_mm_switch(self):
+        self.assertFalse(Settings.from_env({}).elevation_mm_enabled)
+        self.assertTrue(Settings.from_env({"ELEVATION_MM_ENABLED": "on"}).elevation_mm_enabled)
+        with self.assertRaises(ConfigError):
+            Settings.from_env({"ELEVATION_MM_ENABLED": "yes"})
+        with self.assertRaises(ConfigError) as e:
+            Settings(env="production", auth_mode="supabase", supabase_url="https://x.test", supabase_jwt_secret="s",
+                     data_mode="supabase", spend_mode="supabase", storage_mode="supabase", supabase_secret_key="k",
+                     elevation_mm_enabled=True).validate()
+        self.assertIn("ELEVATION_MM_ENABLED", str(e.exception))
+
+    def test_font_path_must_exist(self):
+        with self.assertRaises(ConfigError) as e:
+            Settings.from_env({"ELEVATION_FONT_PATH": os.path.join(os.path.dirname(__file__), "no-such-font.ttf")})
+        self.assertIn("ELEVATION_FONT_PATH", str(e.exception))
+        self.assertNotIn("no-such-font", str(e.exception))         # names the variable, never its value
+
 class TestElevationPdfApi(ApiCase):
     def setUp(self):
-        self.make(elevation_font_path=FONT)
+        self.make(elevation_font_path=FONT, elevation_mm_enabled=True)
         ph = self.photo()
         m, _, _ = kitchen_map()
         r = self.a.put(f"/api/v1/photos/{ph['photo_id']}/map", json={"map": m})
@@ -145,6 +260,30 @@ class TestElevationPdfApi(ApiCase):
             r = self.a.post(self.url + "/pdf-mm", json=body)
             self.assertEqual((r.status_code, r.json()["reason"]), (403, "ELEVATION_MM_LOCKED"))
             self.assertNotEqual(r.headers["content-type"], "application/pdf")
+
+    def test_mm_off_by_default(self):
+        self.make(elevation_font_path=FONT)                      # ELEVATION_MM_ENABLED not set
+        ph = self.photo()
+        m, _, _ = kitchen_map()
+        self.a.put(f"/api/v1/photos/{ph['photo_id']}/map", json={"map": m})
+        r = self.a.post(f"/api/v1/photos/{ph['photo_id']}/elevation/pdf-mm",
+                        json={"lang": "en", "final_quote_signed": True, "scale": {"front_id": "F1", "width_mm": 600}})
+        self.assertEqual((r.status_code, r.json()["reason"]), (501, "ELEVATION_MM_OFF"))
+        self.assertEqual(self.a.post(f"/api/v1/photos/{ph['photo_id']}/elevation/pdf", json={"lang": "en"}).status_code, 200)
+
+    def test_width_out_of_range_refused(self):
+        for bad in (50, 3500):
+            r = self.a.post(self.url + "/pdf-mm", json={"lang": "en", "final_quote_signed": True,
+                                                         "scale": {"front_id": "F1", "width_mm": bad}})
+            self.assertEqual((r.status_code, r.json()["reason"]), (422, "REQUEST_INVALID"), bad)
+
+    def test_too_many_fronts(self):
+        self.make(elevation_font_path=FONT, elevation_max_fronts=7)
+        ph = self.photo()
+        m, _, _ = kitchen_map()
+        self.a.put(f"/api/v1/photos/{ph['photo_id']}/map", json={"map": m})
+        r = self.a.post(f"/api/v1/photos/{ph['photo_id']}/elevation/pdf", json={"lang": "en"})
+        self.assertEqual((r.status_code, r.json()["reason"], r.json()["params"]), (422, "ELEVATION_TOO_MANY", {"max": 7}))
 
     def test_mm_refused_without_scale(self):
         r = self.a.post(self.url + "/pdf-mm", json={"lang": "en", "final_quote_signed": True})

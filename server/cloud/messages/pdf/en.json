@@ -6,11 +6,25 @@
   "unit": "mm",
   "logo": "Your logo",
   "wall": "Wall",
-  "walls": ["A", "B", "C", "D", "E", "F"],
+  "walls": [
+    "A",
+    "B",
+    "C",
+    "D",
+    "E",
+    "F"
+  ],
   "date": "Date",
   "page": "Page",
   "legend": "B base · W wall · T tall · P panel · G glass",
-  "qty": ["", "Doors", "Drawers", "Panels", "Total", "Units*"],
+  "qty": [
+    "",
+    "Doors",
+    "Drawers",
+    "Panels",
+    "Total",
+    "Units*"
+  ],
   "kitchen": "Kitchen",
   "nd": "(not drawn)",
   "qnote": "Quantities from the photo – hidden fronts are not counted.",
@@ -20,5 +34,7 @@
   "fridge": "Fridge",
   "oven": "Oven",
   "open": "Appliance / open",
-  "skipped": "Wall not drawn – photographed at a sharp angle. Take one more photo facing it."
+  "skipped": "Wall not drawn – photographed at a sharp angle. Take one more photo facing it.",
+  "no_scale": "No sizes on this wall: no measured front on it, and none linked by “same size as”.",
+  "neutral_title": "Kitchen"
 }

@@ -3,8 +3,10 @@ header, page_drawing – our copy, changes listed in vendor/yuval/SOURCES.md) on
 
 Two versions (T-012):
 - customer copy (D-91): numbered fronts, empty dimension lines to fill in on site, no mm anywhere;
-- with mm (D-113, D-111): built only when a scale is given (the real width of one front); the API refuses it unless
-  the final quote is signed.
+- with mm (D-113, D-111): built only when a scale is given (the real width of one front, 100–3000 mm). mm are printed
+  only on the wall of that front and on walls with a front linked to it by "same size as" (`size_like`), each wall
+  scaled from its own linked front; other walls get no mm and a note. The API keeps this version switched off
+  (ELEVATION_MM_ENABLED) until a server-side signed-final-quote record exists.
 
 Fonts: no font file in the repo. ELEVATION_FONT_PATH (and optionally ELEVATION_FONT_BOLD_PATH) = a TTF with Hebrew
 whose licence allows embedding (docs/licences.md). Without it English uses reportlab's built-in Helvetica (not
@@ -13,7 +15,10 @@ All PDF wording comes from cloud/messages/pdf/{he,en}.json.
 """
 import io
 import json
+import re
 import threading
+import time
+from collections import deque
 from pathlib import Path
 
 from bidi.algorithm import get_display
@@ -28,6 +33,12 @@ TEXTS_DIR = Path(__file__).resolve().parent / "messages" / "pdf"
 LANGS = ("he", "en")
 TXT = {lang: json.loads((TEXTS_DIR / f"{lang}.json").read_text(encoding="utf-8")) for lang in LANGS}
 MM_STEP = 5            # sizes are rounded to 5 mm: photo-based sizes must not look exact (D-113)
+MIN_MM, MAX_MM = 100, 3000          # a typed front width outside this is a typo, not a front
+HEBREW = re.compile(r"[\u0590-\u05FF]")
+# a number followed by a length unit (en / he): never printed from user text (a title like "Kitchen 3200 mm")
+SIZE_IN_TEXT = re.compile(r"\d+(?:[.,]\d+)?\s*(?:mm|cm|m|millimet(?:er|re)s?|centimet(?:er|re)s?|met(?:er|re)s?|"
+                          r"מ[״\"]מ|ס[״\"]מ|מ'|מטר(?:ים)?|סנטימטר(?:ים)?|מילימטר(?:ים)?)(?![A-Za-z\u0590-\u05FF])",
+                          re.IGNORECASE)
 
 
 class FontMissing(RuntimeError):
@@ -35,7 +46,28 @@ class FontMissing(RuntimeError):
 
 
 class ScaleInvalid(ValueError):
-    """The scale front is not in a drawn wall, or its width is not positive."""
+    """The scale front is not in a drawn wall, or its width is outside MIN_MM–MAX_MM."""
+
+
+class TooManyFronts(ValueError):
+    pass
+
+
+class ElevationTimeout(TimeoutError):
+    pass
+
+
+def safe_title(title: str, lang: str, builtin_font: bool) -> str:
+    """User text for the header / PDF metadata: no sizes in it; a neutral title when it can't be shown right."""
+    t = re.sub(r"\s{2,}", " ", SIZE_IN_TEXT.sub("", title or "")).strip(" -–·,")
+    if lang == "en" and HEBREW.search(t):
+        t = ""                                   # Hebrew in a left-to-right English header would come out garbled
+    if builtin_font:
+        try:
+            t.encode("cp1252")
+        except UnicodeEncodeError:
+            t = ""
+    return t or TXT[lang]["neutral_title"]
 
 
 def visual(s: str) -> str:
@@ -69,10 +101,18 @@ def fonts(lang: str, font_path: str | None = None, bold_path: str | None = None)
 class _Doc:
     """Canvas + language + fonts + scale; keeps every string drawn (display order) for the tests."""
 
-    def __init__(self, c, lang, reg, bold, mm_per_unit=None):
-        self.c, self.lang, self.R, self.B, self.k = c, lang, reg, bold, mm_per_unit
+    def __init__(self, c, lang, reg, bold, scales=None, deadline=None):
+        self.c, self.lang, self.R, self.B = c, lang, reg, bold
+        self.scales = scales or {}                   # wall index -> mm per unit (only walls with a measured front)
+        self.scaled = scales is not None             # the mm version
+        self.k = None                                # scale of the wall being drawn
+        self.deadline = deadline
         self.T = TXT[lang]
         self.texts: list[str] = []
+
+    def check_time(self) -> None:
+        if self.deadline is not None and time.monotonic() > self.deadline:
+            raise ElevationTimeout()
 
     def s(self, text: str) -> str:
         return visual(text) if self.lang == "he" else text
@@ -132,6 +172,7 @@ def draw_wall(d: _Doc, w, X, Y, S, fs_max=12):
         d.text("drawCentredString", cx, cy - 3, t, d.B if t == "?" else d.R, 11 if t == "?" else 7.5)
         c.setFillGray(0)
     for k, b in w["boxes"].items():                              # fronts
+        d.check_time()
         c.setLineWidth(0.9); c.setDash()
         c.rect(X + b[0] * S, Y - b[3] * S, (b[2] - b[0]) * S, (b[3] - b[1]) * S, stroke=1, fill=0)
         lab = w["label"][k]
@@ -233,7 +274,7 @@ def header(d: _Doc, pw, ph, name, date_text, note, page=1, npages=1):
     c.rect(lx, ph - m - lh, lw, lh); c.setDash(); c.setStrokeGray(0)
     c.setFillGray(0.5)
     d.text("drawCentredString", lx + lw / 2, ph - m - lh / 2 - 4, d.s(T["logo"]), d.R, 10); c.setFillGray(0)
-    title = T["title_mm"] if d.k else T["title"]
+    title = T["title_mm"] if d.scaled else T["title"]
     line2 = f"{T['date']}: {date_text}   ·   {name}"
     if lang == "en":
         d.text("drawRightString", pw - m, ph - m - 14, title, d.B, 15)
@@ -265,10 +306,16 @@ def page_drawing(d: _Doc, A, pw, ph, name, date_text, note):
     S = min((pw - 2 * m) / totw, (top - bot) / toth)
     x = m + ((pw - 2 * m) - totw * S) / 2
     for w, e in zip(walls, ext):                # walls stay in photo order (left → right) in both languages
+        wi = A["walls"].index(w)
+        d.k = d.scales.get(wi)
         X = x - e[0] * S; Y = top - 14 - e[1] * S
         if len(A["walls"]) > 1:
-            lbl = f"{T['wall']} {wall_name(T, A['walls'].index(w))}"
+            lbl = f"{T['wall']} {wall_name(T, wi)}"
             d.text("drawString", X + e[0] * S, top + 9, d.s(lbl), d.B, 10)
+        if d.scaled and d.k is None:            # D-111: no measured front on this wall – no mm, and say so
+            c.setFillColorRGB(0.6, 0.1, 0.1)
+            d.text("drawString", X + e[0] * S, top - 1, d.s(T["no_scale"]), d.R, 6.5)
+            c.setFillGray(0)
         draw_wall(d, w, X, Y - 4, S)
         x += (e[2] - e[0] + gap) * S
     if any(not w["drawn"] for w in A["walls"]):
@@ -281,38 +328,84 @@ def page_drawing(d: _Doc, A, pw, ph, name, date_text, note):
 
 
 # ---------- ours ----------
-def mm_per_unit(A, front_id: str, width_mm: float) -> tuple[float, str]:
-    """D-111: one real front width → mm per elevation unit (walls are already brought to one scale by `analyse`)."""
-    if not width_mm or width_mm <= 0:
+def linked_fronts(fronts: list[dict], front_id: str) -> set[str]:
+    """The measured front and every front linked to it by "same size as" (`size_like`, either way, chains too)."""
+    nb: dict[str, set[str]] = {}
+    for f in fronts:
+        o = f.get("size_like")
+        if isinstance(o, str) and o:
+            nb.setdefault(f["id"], set()).add(o); nb.setdefault(o, set()).add(f["id"])
+    seen, todo = {front_id}, deque([front_id])
+    while todo:
+        for o in nb.get(todo.popleft(), ()):
+            if o not in seen:
+                seen.add(o); todo.append(o)
+    return seen
+
+
+def wall_scales(A, fronts: list[dict], front_id: str, width_mm: float) -> tuple[dict[int, float], str]:
+    """D-111: one typed front width → mm per unit, per wall. Only the measured front's wall and walls holding a front
+    linked to it by "same size as" get a scale, each from its own front; other walls none (no assumed scale)."""
+    if not (MIN_MM <= width_mm <= MAX_MM):
         raise ScaleInvalid("width")
-    for w in A["walls"]:
-        if w["drawn"] and front_id in w["boxes"]:
-            b = w["boxes"][front_id]
-            if b[2] - b[0] <= 0:
+    linked = linked_fronts(fronts, front_id)
+    scales, label = {}, None
+    for i, w in enumerate(A["walls"]):
+        if not w["drawn"]:
+            continue
+        if front_id in w["boxes"]:
+            label = w["label"][front_id]
+            order = [front_id]
+        else:
+            order = sorted(f for f in linked if f in w["boxes"])
+        for f in order:
+            b = w["boxes"][f]
+            if b[2] - b[0] > 0:
+                scales[i] = width_mm / (b[2] - b[0])
                 break
-            return width_mm / (b[2] - b[0]), w["label"][front_id]
-    raise ScaleInvalid("front")
+    if label is None or not scales:
+        raise ScaleInvalid("front")
+    return scales, label
 
 
-def build_pdf(map_doc: dict, width: int, height: int, lang: str, *, title: str, date_text: str,
-              font_path: str | None = None, bold_path: str | None = None, scale: dict | None = None):
-    """→ (pdf bytes, strings drawn in display order). No scale = customer copy, no mm (D-91).
-    Raises FontMissing, ElevationError, ScaleInvalid."""
+def render_pdf(A, fronts: list[dict], lang: str, *, title: str, date_text: str, font_path=None, bold_path=None,
+               scale: dict | None = None, deadline: float | None = None):
+    """Draw an analysed elevation. → (pdf bytes, strings drawn in display order)."""
     if lang not in LANGS:
         raise ValueError(lang)
     reg, bold = fonts(lang, font_path, bold_path)
-    A = analyse_map(map_doc, width, height)
     T = TXT[lang]
-    k, note = None, T["note"]
+    title = safe_title(title, lang, builtin_font=not font_path)
+    scales, note = None, T["note"]
     if scale is not None:
-        k, label = mm_per_unit(A, scale["front_id"], float(scale["width_mm"]))
-        width_txt = f"{float(scale['width_mm']):g}"
-        note = T["note_mm"].format(front=label, width=width_txt, unit=T["unit"], step=MM_STEP)
+        width_mm = float(scale["width_mm"])
+        scales, label = wall_scales(A, fronts, scale["front_id"], width_mm)
+        note = T["note_mm"].format(front=label, width=f"{width_mm:g}", unit=T["unit"], step=MM_STEP)
     buf = io.BytesIO()
     pw, ph = landscape(A4)
     c = canvas.Canvas(buf, pagesize=(pw, ph), invariant=1)
     c.setTitle(title); c.setAuthor(""); c.setCreator("Ruler")
-    d = _Doc(c, lang, reg, bold, k)
+    d = _Doc(c, lang, reg, bold, scales, deadline)
     page_drawing(d, A, pw, ph, title, date_text, note)
+    d.check_time()
     c.showPage(); c.save()
     return buf.getvalue(), d.texts
+
+
+def build_pdf(map_doc: dict, width: int, height: int, lang: str, *, title: str, date_text: str,
+              font_path: str | None = None, bold_path: str | None = None, scale: dict | None = None,
+              max_fronts: int | None = None, timeout_s: float | None = None):
+    """→ (pdf bytes, strings drawn in display order). No scale = customer copy, no mm (D-91).
+    Raises FontMissing, ElevationError, ScaleInvalid, TooManyFronts, ElevationTimeout."""
+    if lang not in LANGS:
+        raise ValueError(lang)
+    fonts(lang, font_path, bold_path)                    # refuse before the slow part
+    deadline = None if timeout_s is None else time.monotonic() + timeout_s
+    fronts = map_doc.get("fronts", [])
+    if max_fronts is not None and len(fronts) > max_fronts:
+        raise TooManyFronts(max_fronts)
+    A = analyse_map(map_doc, width, height)
+    if deadline is not None and time.monotonic() > deadline:
+        raise ElevationTimeout()
+    return render_pdf(A, fronts, lang, title=title, date_text=date_text, font_path=font_path, bold_path=bold_path,
+                      scale=scale, deadline=deadline)

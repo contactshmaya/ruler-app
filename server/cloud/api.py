@@ -23,7 +23,7 @@ from starlette.concurrency import run_in_threadpool
 from .auth import FakeVerifier, Identity, SupabaseVerifier, Verifier
 from .config import ConfigError, Settings, resolve_tz
 from .elevation import ElevationError, elevation_json
-from .elevation_pdf import FontMissing, ScaleInvalid, build_pdf
+from .elevation_pdf import MAX_MM, MIN_MM, ElevationTimeout, FontMissing, ScaleInvalid, TooManyFronts, build_pdf
 from .errors import ApiError, pick_lang
 from .jobs import JobRunner, photo_path, render_path
 from .mapdoc import MapInvalid, validate_map
@@ -49,7 +49,7 @@ class ErrorBody(BaseModel):
     params: dict[str, Any] | None = None
 
 
-ERRORS = {s: {"model": ErrorBody} for s in (401, 403, 404, 409, 413, 415, 422, 429, 500, 502, 503, 504)}
+ERRORS = {s: {"model": ErrorBody} for s in (401, 403, 404, 409, 413, 415, 422, 429, 500, 501, 502, 503, 504)}
 
 
 class ServiceState(BaseModel):
@@ -145,14 +145,16 @@ class ElevationPdfIn(BaseModel):
 
 class ScaleIn(BaseModel):
     front_id: str = Field(min_length=1, max_length=64, description="A front in a drawn wall of the elevation")
-    width_mm: float = Field(gt=0, le=6000, description="Its real width, typed by the carpenter (D-111)")
+    width_mm: float = Field(ge=MIN_MM, le=MAX_MM, description="Its real width in mm, typed by the carpenter (D-111)")
 
 
 class ElevationMmPdfIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     map_version: int | None = None
     lang: Literal["he", "en"] | None = None
-    final_quote_signed: bool = Field(False, description="The customer signed the final quote (D-113); else 403")
+    final_quote_signed: bool = Field(False, description="The customer signed the final quote (D-113); else 403. "
+                                     "Not trusted alone: the route is off (501 ELEVATION_MM_OFF) until the server "
+                                     "keeps a signed-final-quote record")
     scale: ScaleIn | None = Field(None, description="Required (D-111); else 422 ELEVATION_SCALE_REQUIRED")
 
 
@@ -505,11 +507,17 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
         date_text = clock().astimezone(user_tz(p)).strftime("%d.%m.%Y")
         try:
             pdf, _ = build_pdf(mv.map, ph.width, ph.height, lang, title=proj.title if proj else "", date_text=date_text,
-                               font_path=s.elevation_font_path, bold_path=s.elevation_font_bold_path, scale=scale)
+                               font_path=s.elevation_font_path, bold_path=s.elevation_font_bold_path, scale=scale,
+                               max_fronts=s.elevation_max_fronts, timeout_s=s.elevation_timeout_s)
         except FontMissing:
             raise ApiError("ELEVATION_FONT_MISSING")
         except ScaleInvalid:
             raise ApiError("ELEVATION_SCALE_INVALID")
+        except TooManyFronts:
+            raise ApiError("ELEVATION_TOO_MANY", max=s.elevation_max_fronts)
+        except ElevationTimeout:
+            log.warning("elevation pdf over %s s photo=%s", s.elevation_timeout_s, ph.id)
+            raise ApiError("TIMEOUT", seconds=int(s.elevation_timeout_s))
         except ElevationError as err:
             raise ApiError("ELEVATION_TOO_FEW" if str(err) == "TOO_FEW_FRONTS" else "ELEVATION_FAILED")
         kind = "mm" if scale else "customer"
@@ -530,6 +538,8 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
               summary="Elevation PDF with mm: only after the final quote is signed (D-113) and with a scale (D-111)")
     def elevation_pdf_mm(request: Request, photo_id: str, body: ElevationMmPdfIn, p: Profile = Depends(current_user)):
         own_photo(p, photo_id)                       # someone else's photo: 404 before anything else
+        if not s.elevation_mm_enabled:               # D-113: the client's flag alone is not proof of a signature
+            raise ApiError("ELEVATION_MM_OFF")
         if not body.final_quote_signed:
             raise ApiError("ELEVATION_MM_LOCKED")
         if body.scale is None:
