@@ -17,7 +17,8 @@ Render
   (the engine keeps module-level caches and switches); a render past its time is stopped and the lock freed.
   The engine gets an allow-listed map (`engine_map`), and its paint mask is cut to D-47 (fronts ∪ named extra
   areas + 3 px) computed from that map. Inside that, a front's paint ends at most 1 px past the map's line
-  (`edge_limit`, D-115: one pixel out rather than an old-colour rim in); the bleed check still uses D-47.
+  (`edge_limit`, D-115: one pixel out rather than an old-colour rim in); the bleed check still uses D-47. On outer
+  edges that last pixel is paint and photo mixed by coverage (`soften_edges`, fix4: soft edges like the photo's).
 - Both engines: the part of a front hidden behind another front (`behind`, I8) is never painted (`keep_hidden`).
   When the covering front is painted too, its face comes from a second render without the hidden front, so the
   hidden front's estimated edges and joint lines never land on it (`covered_by_painted`).
@@ -289,11 +290,12 @@ def _raster(shape, polys, s=4):
     return m.astype(bool)
 
 
-def near_polys(shape, polys, reach: float) -> np.ndarray:
-    """Pixels whose centre (pixel i centred on coordinate i, OpenCV's convention) lies inside a polygon or at most
-    `reach` px from its outline."""
+def signed_dist_polys(shape, polys, reach: float) -> np.ndarray:
+    """Signed distance of each pixel centre (pixel i centred on coordinate i, OpenCV's convention) to the union of the
+    polygons, in px: negative inside, positive outside. Computed only within `reach` + 1 px of each polygon's box;
+    +inf elsewhere. Outside the polygons it is the exact distance to the nearest outline."""
     H, W = shape[:2]
-    m = np.zeros((H, W), bool)
+    sd = np.full((H, W), np.inf)
     for p in polys:
         p = np.asarray(p, float).reshape(-1, 2)
         if len(p) < 3 or not np.isfinite(p).all():
@@ -311,8 +313,50 @@ def near_polys(shape, polys, reach: float) -> np.ndarray:
             d = np.minimum(d, np.hypot(xs - a[0] - t * v[0], ys - a[1] - t * v[1]))
         inside = np.zeros(xs.shape, np.uint8)
         cv2.fillPoly(inside, [np.round((p - [x0, y0]) * 16).astype(np.int32)], 1, cv2.LINE_8, 4)
-        m[y0:y1 + 1, x0:x1 + 1] |= (inside > 0) | (d <= reach + 1e-9)
-    return m
+        win = sd[y0:y1 + 1, x0:x1 + 1]
+        np.minimum(win, np.where(inside > 0, -d, d), out=win)
+    return sd
+
+
+def near_polys(shape, polys, reach: float) -> np.ndarray:
+    """Pixels whose centre (pixel i centred on coordinate i, OpenCV's convention) lies inside a polygon or at most
+    `reach` px from its outline."""
+    return signed_dist_polys(shape, polys, reach) <= reach + 1e-9
+
+
+EDGE_SOFT_OUT_PX = 1.0  # fix4: the paint area = the front grown by this (D-115: paint up to 1 px past the line)
+EDGE_JOINT_PX = 7      # gaps narrower than this between painted areas are joints: never blended (= RULER_EDGE close_px)
+
+
+def soften_edges(image_bgr, out, mask, fronts_q, named=None, grow=EDGE_SOFT_OUT_PX):
+    """T-010 fix4 (owner 2026-12-15): soft outer edges like the photo's (its 20-80 % edge width is 0.5-0.75 px; a hard
+    pixel edge is 0.1-0.5 px), by sub-pixel coverage. On a front's OUTER edge (no other painted front / named area
+    within EDGE_JOINT_PX across it), a pixel just outside the map line becomes paint x c + photo x (1 - c), where
+    c = the share of the pixel (1 x 1 px box around its centre) inside the paint area = the front grown by `grow` px
+    (D-115: paint up to 1 px past the line), i.e. c = clip(grow + 0.5 - d, 0, 1) for the centre's distance d past the
+    line. Inside the line and up to grow - 0.5 px out the paint stays full (no old-colour rim); the next pixel fades
+    (20-80 % width 0.6 px). Only pixels inside the paint mask change, and only toward the photo: the area that may
+    change never grows (bleed stays 0). Joints between fronts are left as they are. Returns (out, px)."""
+    if not fronts_q:
+        return out, 0
+    H, W = image_bgr.shape[:2]
+    sd = signed_dist_polys(image_bgr.shape, fronts_q, grow + 1)
+    ring = mask & (sd > grow - 0.5) & (sd <= grow + 1e-9)   # the front's own last pixel, not a named area's band
+    if not ring.any():
+        return out, 0
+    body = sd <= 0
+    if named is not None:
+        body = body | named
+    k = np.ones((EDGE_JOINT_PX, EDGE_JOINT_PX), np.uint8)
+    joint = cv2.morphologyEx(body.astype(np.uint8), cv2.MORPH_CLOSE, k) > 0
+    ring &= ~joint
+    if not ring.any():
+        return out, 0
+    cov = np.clip(grow + 0.5 - sd[ring], 0.0, 1.0)[:, None]
+    res = out.copy()
+    o, ph = out[ring].astype(np.float32), image_bgr[ring].astype(np.float32)
+    res[ring] = np.clip(np.round(ph + cov * (o - ph)), 0, 255).astype(np.uint8)
+    return res, int(ring.sum())
 
 
 def hidden_mask(map_doc: dict, shape, s: int = 4):
@@ -523,10 +567,11 @@ class YuvalRenderEngine:
             out = out.copy()
             out[far] = image_bgr[far]
             mask = mask & limit
+        out, soft_px = soften_edges(image_bgr, out, mask, areas[2], areas[1])   # fix4: soft outer edges
         out, mask, hidden_px = keep_hidden(image_bgr, out, mask, map_doc)
         info = {k: r.get(k) for k in ("engine", "handles", "seconds", "raw_diff_outside", "warning")}
         info.update(painted_px=int(mask.sum()), d47_clipped_px=int(wide.sum()), edge_cut_px=int(far.sum()),
-                    hidden_px=hidden_px, cover_px=cover_px)
+                    hidden_px=hidden_px, cover_px=cover_px, edge_soft_px=soft_px)
         return out, mask, info
 
 

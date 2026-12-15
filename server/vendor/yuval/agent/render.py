@@ -1055,6 +1055,13 @@ def door_warp(quad, shape, img_shape):
 
 
 # ---- joints: a clean gap line on every side ------------------------------------------------------
+# RULER-APP (T-010 fix4, owner 2026-12-15): no darkening on a front's OUTER sides and no top-edge highlight. Both drew
+# a band 1-2 px inside the front's edge that is not in the photo (outer sides x0.71, a light row ~2.4 px in, which
+# also showed as a white streak along a bright bevel). Joints between fronts (shared sides) keep their dark line.
+RULER_EDGE_OUTER_LINE = False      # Yuval's original: True (outer sides get a softer joint line, depth 0.5*(1+gap))
+RULER_EDGE_HIGHLIGHT = False       # Yuval's original: True (faint light on the top edge, cfg edge_highlight)
+
+
 def _edge_profile(q, x0, y0, W_, H_, shared_sides, gap, hl):
     """Multiplier from the distance to each side of the quad: a dark joint line at the side itself, a soft
     roll-off over ~2 px, a faint highlight on the top edge."""
@@ -1070,12 +1077,16 @@ def _edge_profile(q, x0, y0, W_, H_, shared_sides, gap, hl):
         if np.dot(c - a, n) < 0:
             n = -n
         d = (xs - a[0]) * n[0] + (ys - a[1]) * n[1]           # distance inside the front, px
+        if i not in shared_sides and not RULER_EDGE_OUTER_LINE:  # RULER-APP: outer side, no line
+            if i == 0 and hl > 0 and RULER_EDGE_HIGHLIGHT:
+                prof *= 1 + hl * np.exp(-((d - 2.4) / 0.9) ** 2)
+            continue
         depth = gap if i in shared_sides else 0.5 * (1 + gap)   # outer sides: softer line
         p = np.ones_like(d)
         p = np.where(d < 0.7, depth, p)
         r = (d - 0.7) / 1.6
         p = np.where((d >= 0.7) & (d < 2.3), depth + (1 - depth) * np.clip(r, 0, 1) ** 0.8, p)
-        if i == 0 and hl > 0:                                   # top edge catches the light
+        if i == 0 and hl > 0 and RULER_EDGE_HIGHLIGHT:          # top edge catches the light (RULER-APP: off)
             p = p * (1 + hl * np.exp(-((d - 2.4) / 0.9) ** 2))
         prof *= p
     return prof

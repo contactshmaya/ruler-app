@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from cloud.config import ConfigError, Settings  # noqa: E402
 from cloud.providers import (_YUVAL_LOCK, FakeRenderEngine, RenderTimeout, YuvalRenderEngine,  # noqa: E402
-                             engine_map, hidden_mask, make_render_engine)
+                             engine_map, hidden_mask, make_render_engine, near_polys, soften_edges)
 from engine.qa import BleedError, assert_no_bleed, exterior_bleed_pct  # noqa: E402
 from engine.quads import quads  # noqa: E402
 from tests.test_cloud_api import ApiCase, rid, synthetic_kitchen  # noqa: E402
@@ -113,6 +113,22 @@ class TestYuvalEngineDirect(unittest.TestCase):
         ring &= near
         self.assertGreater(float(diff[ring].mean()), 0.5)
 
+    def test_soft_edges_keep_zero_bleed(self):                          # fix4: coverage blend on outer edges
+        self.assertGreater(self.info["edge_soft_px"], 0)
+        assert_no_bleed(self.img, self.out, self.mask)
+        self.assertEqual(exterior_bleed_pct(self.img, self.out, self.mask), 0.0)
+        q = quads(self.map)["U1"]
+        inside, dist = centre_distance(q, self.img.shape)
+        diff = np.abs(self.out.astype(int) - self.img.astype(int)).max(2)
+        top = (~inside) & (dist > 0.6) & (dist <= 1.0) & self.mask
+        top[:, :int(q[:, 0].min()) + 4] = False                       # the top side, away from the corners
+        top[:, int(q[:, 0].max()) - 4:] = False
+        top[int(q[:, 1].min()) + 1:, :] = False
+        self.assertGreater(int(top.sum()), 50)
+        full = float(diff[inner(q, self.img.shape)].mean())
+        self.assertLess(float(diff[top].mean()), 0.75 * full)          # partly paint, partly photo
+        self.assertGreater(float(diff[top].mean()), 0.25 * full)
+
     def test_nothing_outside_d47_changes(self):
         ref = d47_reference(self.img.shape, self.map)
         diff = np.any(self.out != self.img, axis=2)
@@ -170,6 +186,77 @@ class TestEdgeFinish(unittest.TestCase):
             lim, allowed = eng.edge_limit(img_shape, p), eng.d47_mask(img_shape, p)
         self.assertFalse((lim & ~allowed).any())
         self.assertLess(int(lim.sum()), int(allowed.sum()))
+
+
+class TestEdgeProfileFix4(unittest.TestCase):
+    """fix4 (owner 2026-12-15): our copy of render._edge_profile draws no line on a front's OUTER sides and no top
+    highlight (they made a darker band, and a light streak, 1-3 px inside the edge that is not in the photo); a joint
+    between two fronts (shared side) keeps its dark line."""
+
+    @classmethod
+    def setUpClass(cls):
+        from cloud.providers import _yuval_engine
+        _yuval_engine()
+        import render
+        cls.R = render
+        cls.q = np.array([[10.0, 10.0], [50.0, 10.0], [50.0, 40.0], [10.0, 40.0]])   # top, right, bottom, left
+
+    def prof(self, shared):
+        return self.R._edge_profile(self.q, 0, 0, 60, 50, shared, 0.42, 0.035)    # Yuval's defaults (edge_gap, _highlight)
+
+    def test_no_outer_side_darkening_or_highlight(self):
+        self.assertFalse(self.R.RULER_EDGE_OUTER_LINE)
+        self.assertFalse(self.R.RULER_EDGE_HIGHLIGHT)
+        p = self.prof(set())
+        self.assertEqual(float(np.abs(p - 1.0).max()), 0.0)                    # all four sides outer: no change at all
+
+    def test_joint_keeps_its_line(self):
+        p = self.prof({1})                                                       # right side shared with a neighbour
+        self.assertLess(float(p[25, 49]), 0.6)                                   # dark joint line at the shared side
+        self.assertEqual(float(np.abs(p[25, 10:40] - 1.0).max()), 0.0)          # rest of the row: untouched
+        self.assertEqual(float(np.abs(p[10:13, 15:40] - 1.0).max()), 0.0)       # top (outer): no line, no highlight
+
+
+class TestSoftenEdges(unittest.TestCase):
+    """fix4: paint and photo blended by sub-pixel coverage on a front's outer edge - only inside the paint mask, only
+    toward the photo, joints untouched, never wider than the mask (bleed 0)."""
+
+    def setUp(self):
+        self.photo = np.full((60, 80, 3), 200, np.uint8)
+        self.q = [np.array([[10.0, 10.0], [35.0, 10.0], [35.0, 50.0], [10.0, 50.0]]),
+                  np.array([[37.0, 10.0], [70.0, 10.0], [70.0, 50.0], [37.0, 50.0]])]   # 2 px joint at x 35..37
+        self.mask = near_polys(self.photo.shape, self.q, 1.0)            # D-115 limit: 1 px past the line
+        self.paint = self.photo.copy()
+        self.paint[self.mask] = (40, 60, 80)
+
+    def test_blend_only_inside_mask_and_toward_photo(self):
+        out, px = soften_edges(self.photo, self.paint, self.mask, self.q)
+        self.assertGreater(px, 0)
+        self.assertTrue(np.array_equal(out[~self.mask], self.photo[~self.mask]))        # outside the mask: the photo
+        lo = np.minimum(self.paint, self.photo).astype(int)
+        hi = np.maximum(self.paint, self.photo).astype(int)
+        self.assertTrue(((out.astype(int) >= lo) & (out.astype(int) <= hi)).all())    # between paint and photo
+        self.assertEqual(exterior_bleed_pct(self.photo, out, self.mask), 0.0)
+        assert_no_bleed(self.photo, out, self.mask)
+        # a pixel the mask leaves out is never touched, even where the coverage would reach it
+        m2 = self.mask.copy()
+        m2[9, 20] = False
+        out2, _ = soften_edges(self.photo, self.paint, m2, self.q)
+        self.assertTrue(np.array_equal(out2[9, 20], self.paint[9, 20]))
+        self.assertTrue(np.array_equal(out2[9, 21], out[9, 21]))
+
+    def test_coverage_ramp_on_outer_edge(self):
+        out, _ = soften_edges(self.photo, self.paint, self.mask, self.q)
+        col = out[:, 20, 0].astype(int)
+        self.assertEqual(int(col[10]), 40)                       # on the line: full paint (no old-colour rim)
+        self.assertEqual(int(col[11]), 40)
+        self.assertEqual(int(col[9]), 120)                       # 1 px out: half covered by the 1 px paint area
+        self.assertEqual(int(col[8]), 200)                       # beyond: the photo
+        self.assertTrue(np.array_equal(out[11:50, 11:35], self.paint[11:50, 11:35]))   # inside: unchanged
+
+    def test_joint_untouched(self):
+        out, _ = soften_edges(self.photo, self.paint, self.mask, self.q)
+        self.assertTrue(np.array_equal(out[12:48, 34:39], self.paint[12:48, 34:39]))
 
 
 class ForcedBleedYuval(YuvalRenderEngine):
