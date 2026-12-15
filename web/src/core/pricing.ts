@@ -18,7 +18,7 @@
 import type { Front, MapSpec, Pt } from './schema';
 import { len, quad, sub } from './geom';
 import { frontKind } from './ops';
-import { inQuote } from './quote';
+import { quoteClass, type QuoteClass } from './classes';
 
 // ---------- settings ----------
 
@@ -79,19 +79,15 @@ export interface ProjectQuote {
 
 /**
  * D-96: (1) quoted; (2) paintOnly – a real front that can't be quoted from this photo; (3) notReplaced – the client
- * keeps it; (4) notFront – appliance etc., never painted or quoted. Only 'quoted' fronts are priced.
+ * keeps it; (4) notFront – appliance etc., never painted or quoted (D-119). Only 'quoted' fronts are priced.
+ * The class of each front is classes.ts `quoteClass` (the editor's own marks); `classOf` can still override it.
  */
-export type QuoteClass = 'quoted' | 'paintOnly' | 'notReplaced' | 'notFront';
+export type { QuoteClass };
 export type PricedKind = 'door' | 'drawer' | 'panel' | 'plinth';
 export interface QuotedFront { id: string; kind: PricedKind; widthMm: number; heightMm: number; cls: QuoteClass }
 
-/** Default class from today's map fields (until I53 adds a stored mark; pass `classOf` to override). */
-export function defaultClass(f: Front): QuoteClass {
-  const k = frontKind(f);
-  if (k === 'appliance' || k === 'other') return 'notFront';
-  if (k === 'opening' && f.quote === undefined) return 'notFront';
-  return inQuote(f) ? 'quoted' : 'notReplaced';
-}
+/** The class the quote uses by default: the editor's D-96 class of the front (classes.ts). */
+export const defaultClass: (f: Front) => QuoteClass = quoteClass;
 
 function pricedKind(f: Front): PricedKind {
   const k = frontKind(f);

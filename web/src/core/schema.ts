@@ -39,6 +39,7 @@ export const MapSchema = z
     no_plinth: z.boolean().optional(),           // carpenter: this kitchen has no plinth to map (I11)
     tile_plinth: z.boolean().optional(),         // plinth cut in line with the floor tiles: not replaced, not mapped (I12)
     owner_checked: z.string().optional(),        // ISO time the owner marked this map as checked (D-70, D-77); any edit clears it
+    quote_moved_out: z.array(z.string()).optional(),   // D-119: appliance / other parts the migration took out of the quote
   })
   .passthrough();
 

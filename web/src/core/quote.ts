@@ -11,11 +11,14 @@ import { appliancesOver, isPlinth, plinthMissing } from './rules';
 
 export interface PhotoSize { w: number; h: number }
 
+/** D-119: appliances and other parts (frames, recesses) are never quoted; work on them is an extra line (D-89). */
+export const neverQuoted = (f: Front): boolean => ['appliance', 'other'].includes(frontKind(f));
+
 /**
  * In the quote: the carpenter's mark, else every door, drawer and panel – and the plinth (owner 12-12: replacing it is
- * the default; a tile plinth is never mapped, I12).
+ * the default; a tile plinth is never mapped, I12). Never an appliance or other part, whatever its mark (D-119).
  */
-export const inQuote = (f: Front): boolean => f.quote ?? (isPainted(f) || isPlinth(f));
+export const inQuote = (f: Front): boolean => !neverQuoted(f) && (f.quote ?? (isPainted(f) || isPlinth(f)));
 
 /** Owner 12-12: a size the carpenter has settled – confirmed, or quoted the same as another front. */
 export const sizeSettled = (f: Front): boolean => !!f.checked || !!f.size_like;

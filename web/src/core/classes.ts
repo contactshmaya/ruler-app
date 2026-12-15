@@ -4,13 +4,14 @@
 //                 painted, not quoted
 //   notReplaced – a real front the client keeps: not painted, not quoted
 //   notFront    – not a front / panel (appliance etc., D-74): never painted, never quoted – this is the kind, not a mark.
-//                 An appliance / other part the carpenter explicitly marked `quote: true` (older maps, the inspector's
-//                 "In quote" toggle) keeps that mark and counts as quoted – never painted (QA T-015: no data deleted).
+//                 D-119: an appliance / other part (frame, recess) is never quoted, whatever its mark. An old
+//                 `quote: true` there is removed by migrateMap and its id written to the map's `quote_moved_out`
+//                 note, so the carpenter sees it and adds the work as an extra line (D-89); nothing goes silently.
 // Stored on the front as `quote: false` + `not_quoted: 'paint_only' | 'not_replaced'` (only on door / drawer / panel).
-// The names match pricing.ts (T-014) `QuoteClass`, so `quoteClass` can be passed to it as `classOf`.
+// pricing.ts (T-014) uses `quoteClass` as its `classOf`, so the quote counts exactly these classes.
 import type { Front, MapSpec } from './schema';
 import { frontKind, isPainted } from './ops';
-import { inQuote } from './quote';
+import { inQuote, neverQuoted } from './quote';
 
 export type QuoteClass = 'quoted' | 'paintOnly' | 'notReplaced' | 'notFront';
 export type NotQuoted = 'paint_only' | 'not_replaced';
@@ -19,7 +20,7 @@ export const NOT_QUOTED: readonly NotQuoted[] = ['paint_only', 'not_replaced'];
 /** The class a front is in. A door / drawer / panel left out of the quote without a reason (old map) = notReplaced. */
 export function quoteClass(f: Front): QuoteClass {
   const k = frontKind(f);
-  if (k === 'appliance' || k === 'other') return f.quote === true ? 'quoted' : 'notFront';
+  if (k === 'appliance' || k === 'other') return 'notFront';                 // D-119: whatever the mark
   if (k === 'opening' && f.quote === undefined) return 'notFront';
   if (inQuote(f)) return 'quoted';
   return isPainted(f) && f.not_quoted === 'paint_only' ? 'paintOnly' : 'notReplaced';
@@ -56,20 +57,30 @@ export function setQuoteClass(map: MapSpec, id: string, cls: Exclude<QuoteClass,
 /**
  * Migrate a map saved before D-96 (idempotent; maps already migrated come back unchanged, same object):
  * - door / drawer / panel with `quote: false` and no class → `not_replaced` (what the old switch did: not painted);
- * - `not_quoted` on a front that is quoted or not a door / drawer / panel → dropped (meaningless there).
- * The `quote` mark itself is never changed or removed (an appliance / other marked in the quote stays so).
- * Returns the ids it changed.
+ * - `not_quoted` on a front that is quoted or not a door / drawer / panel → dropped (meaningless there);
+ * - D-119: `quote: true` on an appliance / other part → removed, and the id added to the map's `quote_moved_out`
+ *   note (shown to the carpenter: add them as extra lines; dismissing it clears the note). `quote: false` there is
+ *   kept (it already means "not quoted").
+ * Same rules as server cloud/mapdoc.py `migrate_map`. Returns the ids it changed.
  */
 export function migrateMap(map: MapSpec): { map: MapSpec; changed: string[] } {
   const changed: string[] = [];
+  const moved: string[] = [];
   const fronts = map.fronts.map((f) => {
     const out: Front = { ...f };
     if (isPainted(f) && out.quote === false) {
       if (!out.not_quoted || !NOT_QUOTED.includes(out.not_quoted)) out.not_quoted = 'not_replaced';
     } else delete out.not_quoted;
-    if (out.not_quoted === f.not_quoted) return f;
+    if (neverQuoted(f) && out.quote === true) {
+      delete out.quote;
+      moved.push(f.id);
+    }
+    if (out.not_quoted === f.not_quoted && out.quote === f.quote) return f;
     changed.push(f.id);
     return out;
   });
-  return changed.length ? { map: { ...map, fronts }, changed } : { map, changed };
+  if (!changed.length) return { map, changed };
+  const next: MapSpec = { ...map, fronts };
+  if (moved.length) next.quote_moved_out = [...new Set([...(map.quote_moved_out ?? []), ...moved])];
+  return { map: next, changed };
 }

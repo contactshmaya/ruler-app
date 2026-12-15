@@ -20,11 +20,11 @@ describe('D-96 classes', () => {
     expect(quoteClass(door('A', { quote: false, not_quoted: 'not_replaced' }))).toBe('notReplaced');
     expect(quoteClass(door('A', { quote: false }))).toBe('notReplaced');                       // old map, unmigrated
     expect(quoteClass({ id: 'F', type: 'appliance', kind: 'appliance', sides: SIDES })).toBe('notFront');
-    // QA T-015: an appliance / other part explicitly marked in the quote stays quoted, and is never painted
+    // D-119: an appliance / other part with an (unmigrated) quote:true mark is still neither quoted nor painted
     const marked: Front = { id: 'F', type: 'appliance', kind: 'appliance', sides: SIDES, quote: true };
     const frame: Front = { id: 'X', type: 'frame', sides: SIDES, quote: true };
-    expect([quoteClass(marked), quoteClass(frame)]).toEqual(['quoted', 'quoted']);
-    expect([inQuote(marked), inQuote(frame)]).toEqual([true, true]);
+    expect([quoteClass(marked), quoteClass(frame)]).toEqual(['notFront', 'notFront']);   // D-119: never quoted
+    expect([inQuote(marked), inQuote(frame)]).toEqual([false, false]);
     expect([paintsFront(marked), paintsFront(frame)]).toEqual([false, false]);
     expect(paintsFront(door('A'))).toBe(true);
     expect(paintsFront(door('A', { quote: false, not_quoted: 'paint_only' }))).toBe(true);
@@ -63,15 +63,17 @@ describe('D-96 classes', () => {
       ],
     };
     const r = migrateMap(old);
-    expect(r.changed.sort()).toEqual(['OLD', 'STALE']);
+    expect(r.changed.sort()).toEqual(['FR', 'OLD', 'STALE', 'XF']);
     const f = Object.fromEntries(r.map.fronts.map((x) => [x.id, x]));
     expect(f.OLD!.not_quoted).toBe('not_replaced');
     expect(f.STALE!.not_quoted).toBeUndefined();
-    expect(f.FR).toBe(old.fronts[3]);                             // quote marks are never deleted (QA T-015)
-    expect(f.FR!.quote).toBe(true);
-    expect(f.XF!.quote).toBe(true);
-    // every quote mark survives the migration
-    expect(r.map.fronts.map((x) => x.quote)).toEqual(old.fronts.map((x) => x.quote));
+    // D-119: an appliance / other part loses quote:true, and the map keeps a note of it (not silent)
+    expect('quote' in f.FR! || 'quote' in f.XF!).toBe(false);
+    expect(r.map.quote_moved_out).toEqual(['FR', 'XF']);
+    expect(old.fronts[3]!.quote).toBe(true);                      // the input map is not changed
+    // every other quote mark survives the migration
+    expect(r.map.fronts.filter((x) => !['FR', 'XF'].includes(x.id)).map((x) => x.quote))
+      .toEqual(old.fronts.filter((x) => !['FR', 'XF'].includes(x.id)).map((x) => x.quote));
     expect(f.PL).toBe(old.fronts[4]);                             // untouched fronts keep their object
     expect(f.IN).toBe(old.fronts[1]);
     // nothing painted or quoted differently after the migration
@@ -80,6 +82,23 @@ describe('D-96 classes', () => {
     const again = migrateMap(r.map);
     expect(again.changed).toEqual([]);
     expect(again.map).toBe(r.map);
+  });
+
+  it('D-119: a new moved-out part joins the note once; quote:false on an appliance is kept; same as the server', () => {
+    const m: MapSpec = {
+      lines: LINES, quote_moved_out: ['FR'],
+      fronts: [
+        { id: 'FR', type: 'appliance', kind: 'appliance', sides: SIDES, quote: true },
+        { id: 'OV', type: 'appliance', kind: 'appliance', sides: SIDES, quote: false },
+        { id: 'RC', type: 'recess', sides: SIDES, quote: true },
+        { id: 'G', type: 'glass', kind: 'door', sides: SIDES, quote: true },        // glass may still be replaced
+      ],
+    };
+    const r = migrateMap(m);
+    expect(r.changed).toEqual(['FR', 'RC']);
+    expect(r.map.quote_moved_out).toEqual(['FR', 'RC']);
+    expect(r.map.fronts.map((x) => x.quote)).toEqual([undefined, false, undefined, true]);
+    expect(r.map.fronts.map(quoteClass)).toEqual(['notFront', 'notFront', 'notFront', 'quoted']);
   });
 });
 
@@ -139,6 +158,40 @@ describe('store: classes, migration on open, precise default per version', () =>
     }
     s.getState().undo();                                          // one undo step each
     expect(s.getState().map!.fronts[1]!.not_quoted).toBe('paint_only');
+  });
+
+  it('D-119: opening an old map lists the moved-out parts; the note is dismissed as one edit; no quote switch for them', async () => {
+    const { api, saved } = fakeApi({ lines: LINES, fronts: [door('A'), { id: 'F', type: 'appliance', kind: 'appliance', sides: SIDES, quote: true }] });
+    const s = createEditorStore(api, () => 0);
+    await s.getState().loadKitchens();
+    await s.getState().open('k1', 'agent');
+    expect(s.getState().map!.quote_moved_out).toEqual(['F']);
+    expect('quote' in s.getState().map!.fronts[1]!).toBe(false);
+    s.getState().selectFront('F');
+    const before = s.getState().map;
+    s.getState().setQuote(true);                                  // no switch for an appliance: nothing happens
+    expect(s.getState().map).toBe(before);
+    s.getState().dismissMovedOut();
+    expect(s.getState().map!.quote_moved_out).toBeUndefined();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(saved.length).toBe(1);
+    expect(saved[0]!.quote_moved_out).toBeUndefined();
+    s.getState().undo();
+    expect(s.getState().map!.quote_moved_out).toEqual(['F']);
+  });
+
+  it('D-119: making a quoted door an appliance clears its mark without a moved-out note', async () => {
+    const { api } = fakeApi({ lines: LINES, fronts: [door('A', { quote: true })] });
+    const s = createEditorStore(api, () => 0);
+    await s.getState().loadKitchens();
+    await s.getState().open('k1', 'agent');
+    s.getState().selectFront('A');
+    s.getState().setKind('appliance');
+    const m = s.getState().map!;
+    expect('quote' in m.fronts[0]!).toBe(false);
+    expect(m.quote_moved_out).toBeUndefined();
+    s.getState().setKind('door');
+    expect(inQuote(s.getState().map!.fronts[0]!)).toBe(true);
   });
 
   it('precise mapping default comes from the editor version', async () => {

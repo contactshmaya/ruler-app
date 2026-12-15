@@ -57,6 +57,7 @@ def _check(node, schema, where):
 
 
 PAINTED_KINDS = ("door", "drawer", "panel")
+NEVER_QUOTED_KINDS = ("appliance", "other")   # D-119
 
 
 def front_kind(f: dict) -> str:
@@ -72,20 +73,28 @@ def front_kind(f: dict) -> str:
 
 
 def migrate_map(doc: dict) -> list[str]:
-    """D-96 migration of a map saved before the three not-quoted classes, in place (same rules as web/src/core/
-    classes.ts migrateMap): a door / drawer / panel with quote false and no class gets not_quoted 'not_replaced' (what
-    the old switch did: not painted); not_quoted elsewhere is dropped. The quote mark itself is never changed (an
-    appliance / other marked in the quote keeps it; it is never painted, see providers.paints). Returns the ids changed."""
-    changed = []
+    """D-96 / D-119 migration of an older map, in place (same rules as web/src/core/classes.ts migrateMap):
+    - a door / drawer / panel with quote false and no class gets not_quoted 'not_replaced' (what the old switch did:
+      not painted); not_quoted elsewhere is dropped;
+    - D-119: quote true on an appliance / other part (frame, recess ...) is removed (never quoted) and its id added to
+      the map's `quote_moved_out` note, so the carpenter adds that work as extra lines (D-89); quote false is kept.
+    Returns the ids changed."""
+    changed, moved = [], []
     for f in doc.get("fronts", []):
-        before = (f.get("not_quoted"), "not_quoted" in f)
+        before = (f.get("not_quoted"), "not_quoted" in f, f.get("quote"), "quote" in f)
         if front_kind(f) in PAINTED_KINDS and f.get("quote") is False:
             if f.get("not_quoted") not in ("paint_only", "not_replaced"):
                 f["not_quoted"] = "not_replaced"
         else:
             f.pop("not_quoted", None)
-        if before != (f.get("not_quoted"), "not_quoted" in f):
+        if front_kind(f) in NEVER_QUOTED_KINDS and f.get("quote") is True:
+            del f["quote"]
+            moved.append(f.get("id"))
+        if before != (f.get("not_quoted"), "not_quoted" in f, f.get("quote"), "quote" in f):
             changed.append(f.get("id"))
+    if moved:
+        old = doc.get("quote_moved_out") or []
+        doc["quote_moved_out"] = old + [i for i in dict.fromkeys(moved) if i not in old]
     return changed
 
 

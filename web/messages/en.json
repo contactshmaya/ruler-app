@@ -67,6 +67,7 @@
     "isInQuote": "In the quote",
     "isOutOfQuote": "Left out of the quote (not painted, not priced)",
     "inQuote": "In quote",
+    "neverQuoted": "Appliances and other parts are never in the quote. Add any work on them as an extra line in the quote.",
     "square": "Make sides parallel",
     "behindList": "Partly behind:",
     "checked": "Size confirmed",
@@ -255,6 +256,10 @@
     "counts": "{{photos}} photos · {{maps}} maps",
     "open": "Open this folder",
     "error": "This folder can't be read."
+  },
+  "movedOut": {
+    "text": "{{n}} parts were in the quote in this older map but are not fronts ({{ids}}). Appliances and other parts are never quoted now, so they were taken out. Add any work on them as extra lines in the quote.",
+    "ok": "Got it"
   },
   "quoteClass": {
     "title": "Quote and paint",

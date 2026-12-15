@@ -9,7 +9,7 @@ import { lineExtent, moveSize } from './geom';
 import { addFront, addFrontCorners, copyFront, deleteFront, joinFronts, moveFront, setFrontKind, splitFront, type FrontKind } from './ops';
 import { joinCollinear } from './rows';
 import { addAppliances, closeTowerGaps, isPlinth, missingAppliances, pairOf, plinthsBehind, reachFloor, sizePairs, underSink } from './rules';
-import { cornersOutside, partsToCheck, setFront, setSizeLike, squareFront, toggleBehind, type CheckItem, type PhotoSize } from './quote';
+import { cornersOutside, neverQuoted, partsToCheck, setFront, setSizeLike, squareFront, toggleBehind, type CheckItem, type PhotoSize } from './quote';
 import { quad } from './geom';
 import { addFill, clearFills, FILL_TOL_DEFAULT, FILL_TOL_MAX, FILL_TOL_MIN, FILL_TOL_STEP, refill, type Pixels } from './fill';
 import { parseMap, type Line, type MapSpec, type Pt } from './schema';
@@ -102,6 +102,8 @@ export interface EditorActions {
   setQuote(on: boolean): void;
   /** D-96: put the selected door / drawer / panel in a class; 'notFront' turns it into an appliance (D-74). */
   setClass(cls: QuoteClass): void;
+  /** D-119: the carpenter has seen the map's `quote_moved_out` note (parts to add as extra lines): clear it. */
+  dismissMovedOut(): void;
   setChecked(on: boolean): void;
   square(): void;
   behindOf(frontId: string): void;
@@ -486,6 +488,8 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
         // owner 12-12: replacing or keeping the plinth applies to every plinth part (the mark is still stored per part)
         const sel = map.fronts.find((f) => f.id === selectedFront);
         const ids = sel && isPlinth(sel) ? map.fronts.filter(isPlinth).map((f) => f.id) : [selectedFront];
+        // D-119: an appliance or other part is never quoted – there is no switch for it
+        if (sel && neverQuoted(sel)) return;
         let next = map;
         // D-96: a door / drawer / panel switched out of the quote without a reason = the client keeps it
         for (const id of ids) {
@@ -506,6 +510,14 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
           return;
         }
         commit(setQuoteClass(map, f.id, cls), 'quote', { target: [f.id], detail: { class: cls } });
+      },
+
+      dismissMovedOut() {
+        const { map } = get();
+        if (!map?.quote_moved_out) return;
+        const next: MapSpec = { ...map };
+        delete next.quote_moved_out;
+        commit(next, 'quote', { target: map.quote_moved_out, detail: { moved_out_seen: true } });
       },
 
       setChecked(on) {
@@ -681,9 +693,11 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
         const { map, selectedFront } = get();
         if (!map || !selectedFront) return;
         const f = map.fronts.find((x) => x.id === selectedFront);
-        // D-96: not_quoted is dropped unless the new kind is door / drawer / panel; the quote mark is kept as it is
-        // (QA T-015: no data deleted; "Not a front" in setClass is what clears it)
-        commit(migrateMap(setFrontKind(map, selectedFront, k)).map, 'type', { target: [selectedFront], detail: { from: { type: f?.type, kind: f?.kind }, to: k } });
+        // D-96: not_quoted is dropped unless the new kind is door / drawer / panel. D-119: a part made an appliance by
+        // the carpenter loses its quote mark here (an explicit action, so no moved-out note); other kinds keep it
+        const changed = setFrontKind(map, selectedFront, k);
+        const next = k === 'appliance' ? setFront(changed, selectedFront, { quote: undefined }) : changed;
+        commit(migrateMap(next).map, 'type', { target: [selectedFront], detail: { from: { type: f?.type, kind: f?.kind }, to: k } });
       },
 
       undo() {

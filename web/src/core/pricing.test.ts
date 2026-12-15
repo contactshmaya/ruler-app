@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { MapSpec } from './schema';
 import {
-  computeQuote, frontsFromMap, money, QUOTE_METHODS, withinAllowance,
+  computeQuote, defaultClass, frontsFromMap, money, QUOTE_METHODS, withinAllowance,
   type PricingSettings, type QuotedFront, type QuoteResult,
 } from './pricing';
+import { quoteClass } from './classes';
 
 // Synthetic numbers only (no real price list). Worked example, by hand:
 //   area: 4 doors 600×700 (0.42 m²) + 2 drawers 600×200 (0.12) + plinth 2400×100 (0.24) = 2.16 m²
@@ -251,6 +252,26 @@ describe('frontsFromMap – scale from one front (D-111) and classes (D-96)', ()
     const g = r.fronts.find((f) => f.id === 'G')!;
     expect([g.cls, g.kind]).toEqual(['quoted', 'door']);
     expect(r.fronts.find((f) => f.id === 'D2')!.cls).toBe('paintOnly');
+  });
+
+  it('by default the quote counts exactly the editor\'s D-96 classes (quoteClass is classOf); D-119 appliances never', () => {
+    const m: MapSpec = {
+      ...MAP,
+      fronts: [
+        ...MAP.fronts.filter((f) => f.id !== 'N' && f.id !== 'A'),
+        { id: 'N', type: 'front', kind: 'door', sides: ['S', 'R', 'B', 'E'], quote: false, not_quoted: 'paint_only' },
+        { id: 'A', type: 'appliance', sides: ['T', 'R', 'S', 'E'], quote: true },           // old mark: still not quoted
+      ],
+    };
+    expect(defaultClass).toBe(quoteClass);
+    const r = frontsFromMap(m, { frontId: 'D1', widthMm: 600 });
+    if (!r.ok) throw new Error(r.errors.join(','));
+    const cls = Object.fromEntries(r.fronts.map((f) => [f.id, f.cls]));
+    expect(cls).toEqual(Object.fromEntries(m.fronts.map((f) => [f.id, quoteClass(f)])));
+    expect(cls).toEqual({ D1: 'quoted', D2: 'quoted', W: 'quoted', G: 'notReplaced', N: 'paintOnly', A: 'notFront' });
+    const q = ok(computeQuote({ ...S, perFrontFee: null, hardware: { hingesPerDoor: null, handlePerFront: null } }, r.fronts));
+    expect(q.internal.area).toBeCloseTo(0.42 * 2 + 0.12, 9);              // D1, D2, W only
+    expect([q.internal.fronts.quoted, q.internal.fronts.paintOnly]).toEqual([3, 1]);
   });
 
   it('the typed width of a "same size as" front sets the scale through the front it copies', () => {

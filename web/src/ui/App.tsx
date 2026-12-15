@@ -15,7 +15,7 @@ import {
 import { createApi, MAP_SOURCES, type MapSource } from '../core/api';
 import { createEditorStore, type Tool } from '../core/store';
 import { frontKind, SETTABLE_KINDS } from '../core/ops';
-import { inQuote, partsToCheck, sizeSettled } from '../core/quote';
+import { inQuote, neverQuoted, partsToCheck, sizeSettled } from '../core/quote';
 import { classChoices, quoteClass } from '../core/classes';
 import { editionFrom, featuresOf, messageFor } from '../core/edition';
 import { appliancesOver, floorHints, isPlinth, missingAppliances, pairOf, sizePairs, towerGaps } from '../core/rules';
@@ -338,6 +338,14 @@ export default function App() {
             </section>
           )}
 
+          {/* D-119: parts an older map had in the quote that are never quoted now – the carpenter adds them as extras */}
+          {!!s.map?.quote_moved_out?.length && (
+            <section role="status" className="flex flex-col gap-1.5 rounded-lg bg-amber-900/40 p-2 text-sm">
+              <span>{t('movedOut.text', { n: s.map.quote_moved_out.length, ids: s.map.quote_moved_out.join(', ') })}</span>
+              <Btn small onClick={s.dismissMovedOut} label={t('movedOut.ok')} />
+            </section>
+          )}
+
           {front ? (
             <section className="flex flex-col gap-1.5 rounded-lg bg-slate-800 p-2">
               <div className="flex items-center gap-2 text-base font-semibold">
@@ -405,7 +413,9 @@ export default function App() {
                     <Btn onClick={() => s.setKind('door')} label={t('opening.paint')} />
                     <Btn on={front.quote === false} onClick={() => s.setQuote(false)} label={t('opening.leave')} />
                   </>
-                ) : classChoices(front).length ? null : (
+                ) : classChoices(front).length ? null : neverQuoted(front) ? (
+                  <p className="text-xs text-slate-400">{t('front.neverQuoted')}</p>
+                ) : (
                   <Btn on={inQuote(front)} onClick={() => s.setQuote(!inQuote(front))} label={t('front.inQuote')} />
                 )}
                 {!isPlinth(front) && <Btn small on={!!front.sink} onClick={s.underSink} label={t('front.underSink')}><Droplet size={16} /></Btn>}

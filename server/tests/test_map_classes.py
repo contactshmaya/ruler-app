@@ -33,19 +33,38 @@ class MapClassesTest(unittest.TestCase):
             {"id": "PL", "type": "plinth", "kind": "plinth", "sides": SIDES, "quote": False},
             {"id": "XF", "type": "frame", "sides": SIDES, "quote": True},
         ]}
-        quotes = [x.get("quote", "-") for x in doc["fronts"]]
-        self.assertEqual(sorted(migrate_map(doc)), ["OLD", "STALE"])
-        self.assertEqual([x.get("quote", "-") for x in doc["fronts"]], quotes)    # quote marks never deleted (QA)
+        self.assertEqual(sorted(migrate_map(doc)), ["FR", "OLD", "STALE", "XF"])
         f = {x["id"]: x for x in doc["fronts"]}
         self.assertEqual(f["OLD"]["not_quoted"], "not_replaced")
         self.assertNotIn("not_quoted", f["STALE"])
-        self.assertIs(f["FR"]["quote"], True)
-        self.assertIs(f["XF"]["quote"], True)
+        self.assertIs(f["STALE"]["quote"], True)
+        # D-119: appliance / other parts lose quote true, and the map keeps a note of them (same as web migrateMap)
+        self.assertNotIn("quote", f["FR"])
+        self.assertNotIn("quote", f["XF"])
+        self.assertEqual(doc["quote_moved_out"], ["FR", "XF"])
         self.assertIs(f["PL"]["quote"], False)
         self.assertNotIn("not_quoted", f["PL"])
         again = copy.deepcopy(doc)
         self.assertEqual(migrate_map(again), [])                               # idempotent
         self.assertEqual(again, doc)
+
+    def test_moved_out_note_same_as_web(self):
+        """Same case as web classes.test.ts 'D-119: a new moved-out part joins the note once'."""
+        doc = {"lines": LINES, "quote_moved_out": ["FR"], "fronts": [
+            {"id": "FR", "type": "appliance", "kind": "appliance", "sides": SIDES, "quote": True},
+            {"id": "OV", "type": "appliance", "kind": "appliance", "sides": SIDES, "quote": False},
+            {"id": "RC", "type": "recess", "sides": SIDES, "quote": True},
+            {"id": "G", "type": "glass", "kind": "door", "sides": SIDES, "quote": True},
+        ]}
+        self.assertEqual(migrate_map(doc), ["FR", "RC"])
+        self.assertEqual(doc["quote_moved_out"], ["FR", "RC"])
+        self.assertEqual([x.get("quote") for x in doc["fronts"]], [None, False, None, True])
+
+    def test_validate_keeps_the_note(self):
+        doc = validate_map({"lines": LINES, "fronts": [{"id": "A", "type": "appliance", "sides": SIDES, "quote": True}]})
+        self.assertEqual(doc["quote_moved_out"], ["A"])
+        with self.assertRaises(MapInvalid):
+            validate_map({"lines": LINES, "fronts": [], "quote_moved_out": "A"})
 
     def test_validate_returns_migrated_map(self):
         doc = validate_map({"lines": LINES, "fronts": [front("A", quote=False)]})
