@@ -363,6 +363,22 @@ def env_target(args):
     return {"warning": sorted(os.environ)}
 
 
+def holder_target(args):
+    """Leaves a grandchild process running in the render's private temp folder (its cwd), as a slow process exit can
+    on Windows: the folder cannot be deleted for a few seconds."""
+    import subprocess as sp
+    sp.Popen([sys.executable, "-c", "import time; time.sleep(4)"], cwd=os.getcwd(),
+             stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+    return {"warning": "ok"}
+
+
+class TestTempCleanup(unittest.TestCase):
+    def test_locked_temp_folder_does_not_fail_the_render(self):
+        from cloud.providers import _run_child
+        self.assertEqual(_run_child(holder_target, None, time.monotonic() + 60)["warning"], "ok")
+        time.sleep(4.5)                                                  # let the grandchild end
+
+
 class TestChildEnvironment(unittest.TestCase):
     """qa-auditor T-010: the render process never gets the server's keys."""
 

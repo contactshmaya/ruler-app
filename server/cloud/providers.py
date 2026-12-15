@@ -388,7 +388,7 @@ def child_env(parent=None) -> dict:
 def _run_child(target, args, deadline: float) -> dict:
     """Runs target(args) in its own process (python -I, allow-listed environment), so a render that runs past its
     time can be stopped (and the lock freed) and the render never sees the server's keys."""
-    with tempfile.TemporaryDirectory(prefix="render_ipc_") as ipc:
+    with tempfile.TemporaryDirectory(prefix="render_ipc_", ignore_cleanup_errors=True) as ipc:
         job, ans = os.path.join(ipc, "job.pkl"), os.path.join(ipc, "answer.pkl")
         with open(job, "wb") as fh:
             pickle.dump((list(sys.path), target.__module__, target.__qualname__, args, _CHILD_KEYS), fh,
@@ -479,7 +479,7 @@ class YuvalRenderEngine:
         deadline = time.monotonic() + self.timeout_s
         H, W = image_bgr.shape[:2]
         cov = covered_by_painted(map_doc, image_bgr.shape)
-        with tempfile.TemporaryDirectory(prefix="render_") as tmp:
+        with tempfile.TemporaryDirectory(prefix="render_", ignore_cleanup_errors=True) as tmp:
             ok, buf = cv2.imencode(".png", image_bgr)    # lossless; the engine decodes by content, not by name
             if not ok:
                 raise RuntimeError("photo encode failed")
