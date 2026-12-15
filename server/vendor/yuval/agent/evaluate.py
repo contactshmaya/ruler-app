@@ -19,7 +19,10 @@ import sys
 import cv2
 import numpy as np
 
-from .tools import quads
+try:                                       # package import (cloud/ai_provider, T-011)
+    from .tools import quads
+except ImportError:                        # plain-name import (renderer puts agent/ on sys.path, T-010)
+    from tools import quads
 
 IOU_MIN, MAX_CORNER, MED_CORNER, EXTRA_AREA = 0.90, 8.0, 3.0, 1500
 

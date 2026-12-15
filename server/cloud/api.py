@@ -244,7 +244,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
         spend = SupabaseSpendGuard(sb) if s.spend_mode == "supabase" else InMemorySpendGuard(
             Limits(s.kill_switch, s.cap_user_daily_maps, s.cap_daily_usd, s.cap_monthly_usd), resolve_tz(s.app_tz))
     map_provider = map_provider or make_map_provider(s.auto_map_provider, s)
-    render_engine = render_engine or make_render_engine(s.render_engine)
+    render_engine = render_engine or make_render_engine(s.render_engine, s.render_timeout_s)
     if verifier is None:
         verifier = (SupabaseVerifier(s.supabase_url, s.supabase_jwt_secret, jwk_client=jwk_client)
                     if s.auth_mode == "supabase" else FakeVerifier())

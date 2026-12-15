@@ -20,7 +20,7 @@ from engine.qa import BleedError, assert_no_bleed
 
 from .errors import ApiError
 from .mapdoc import MapInvalid, validate_map
-from .providers import MapProvider, NotConfigured, ProviderError, RenderEngine
+from .providers import MapProvider, NotConfigured, ProviderError, RenderEngine, RenderTimeout
 from .repo import Job, Repo
 from .storage import Storage
 
@@ -191,6 +191,8 @@ class JobRunner:
                 break
             except NotConfigured:
                 raise JobFailed(ApiError("RENDER_OFF"))
+            except RenderTimeout:                                            # the engine stopped its own render
+                raise JobFailed(ApiError("TIMEOUT", seconds=int(self.s.render_timeout_s)))
             except BleedError:
                 log.warning("job %s render refused: exterior bleed", job.id)
                 raise JobFailed(ApiError("RENDER_QA_FAILED"))

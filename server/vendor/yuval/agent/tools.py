@@ -12,8 +12,11 @@ import math
 import cv2
 import numpy as np
 
-from engine.quads import intersect
-from .autosnap import snap_line
+from engine.quads import intersect          # same maths as his geom.intersect (T-011, server/engine/SOURCES.md)
+try:                                         # package import (cloud/ai_provider, T-011)
+    from .autosnap import snap_line
+except ImportError:                          # plain-name import (renderer puts agent/ on sys.path, T-010)
+    from autosnap import snap_line
 
 # Opus 5.5 is on the high-resolution vision tier (docs: vision-coordinates)
 MAX_EDGE, MAX_TOKENS = 2576, 4784
@@ -177,7 +180,10 @@ def validate(spec, shape):
     for i in range(len(fr)):
         for j in range(i + 1, len(fr)):
             a, b = Q[fr[i]["id"]], Q[fr[j]["id"]]
-            from .evaluate import iou as _iou
+            try:
+                from .evaluate import iou as _iou
+            except ImportError:                  # plain-name import (renderer)
+                from evaluate import iou as _iou
             ia, ib = areas[fr[i]["id"]], areas[fr[j]["id"]]
             v = _iou(a, b)
             inter = v * (ia + ib) / (1 + v)
