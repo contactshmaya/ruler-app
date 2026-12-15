@@ -3,7 +3,9 @@
 //   paintOnly   – a real front that can't be quoted from this photo (distortion, cut, quoted from another photo):
 //                 painted, not quoted
 //   notReplaced – a real front the client keeps: not painted, not quoted
-//   notFront    – not a front / panel (appliance etc., D-74): never painted, never quoted – this is the kind, not a mark
+//   notFront    – not a front / panel (appliance etc., D-74): never painted, never quoted – this is the kind, not a mark.
+//                 An appliance / other part the carpenter explicitly marked `quote: true` (older maps, the inspector's
+//                 "In quote" toggle) keeps that mark and counts as quoted – never painted (QA T-015: no data deleted).
 // Stored on the front as `quote: false` + `not_quoted: 'paint_only' | 'not_replaced'` (only on door / drawer / panel).
 // The names match pricing.ts (T-014) `QuoteClass`, so `quoteClass` can be passed to it as `classOf`.
 import type { Front, MapSpec } from './schema';
@@ -17,7 +19,7 @@ export const NOT_QUOTED: readonly NotQuoted[] = ['paint_only', 'not_replaced'];
 /** The class a front is in. A door / drawer / panel left out of the quote without a reason (old map) = notReplaced. */
 export function quoteClass(f: Front): QuoteClass {
   const k = frontKind(f);
-  if (k === 'appliance' || k === 'other') return 'notFront';
+  if (k === 'appliance' || k === 'other') return f.quote === true ? 'quoted' : 'notFront';
   if (k === 'opening' && f.quote === undefined) return 'notFront';
   if (inQuote(f)) return 'quoted';
   return isPainted(f) && f.not_quoted === 'paint_only' ? 'paintOnly' : 'notReplaced';
@@ -54,20 +56,18 @@ export function setQuoteClass(map: MapSpec, id: string, cls: Exclude<QuoteClass,
 /**
  * Migrate a map saved before D-96 (idempotent; maps already migrated come back unchanged, same object):
  * - door / drawer / panel with `quote: false` and no class → `not_replaced` (what the old switch did: not painted);
- * - `not_quoted` on a front that is quoted or not a door / drawer / panel → dropped (meaningless there);
- * - appliance / other with a `quote` mark → dropped (class notFront is never quoted).
+ * - `not_quoted` on a front that is quoted or not a door / drawer / panel → dropped (meaningless there).
+ * The `quote` mark itself is never changed or removed (an appliance / other marked in the quote stays so).
  * Returns the ids it changed.
  */
 export function migrateMap(map: MapSpec): { map: MapSpec; changed: string[] } {
   const changed: string[] = [];
   const fronts = map.fronts.map((f) => {
     const out: Front = { ...f };
-    const k = frontKind(f);
-    if (k === 'appliance' || k === 'other') delete out.quote;
     if (isPainted(f) && out.quote === false) {
       if (!out.not_quoted || !NOT_QUOTED.includes(out.not_quoted)) out.not_quoted = 'not_replaced';
     } else delete out.not_quoted;
-    if (out.quote === f.quote && out.not_quoted === f.not_quoted) return f;
+    if (out.not_quoted === f.not_quoted) return f;
     changed.push(f.id);
     return out;
   });

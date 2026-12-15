@@ -20,6 +20,12 @@ describe('D-96 classes', () => {
     expect(quoteClass(door('A', { quote: false, not_quoted: 'not_replaced' }))).toBe('notReplaced');
     expect(quoteClass(door('A', { quote: false }))).toBe('notReplaced');                       // old map, unmigrated
     expect(quoteClass({ id: 'F', type: 'appliance', kind: 'appliance', sides: SIDES })).toBe('notFront');
+    // QA T-015: an appliance / other part explicitly marked in the quote stays quoted, and is never painted
+    const marked: Front = { id: 'F', type: 'appliance', kind: 'appliance', sides: SIDES, quote: true };
+    const frame: Front = { id: 'X', type: 'frame', sides: SIDES, quote: true };
+    expect([quoteClass(marked), quoteClass(frame)]).toEqual(['quoted', 'quoted']);
+    expect([inQuote(marked), inQuote(frame)]).toEqual([true, true]);
+    expect([paintsFront(marked), paintsFront(frame)]).toEqual([false, false]);
     expect(paintsFront(door('A'))).toBe(true);
     expect(paintsFront(door('A', { quote: false, not_quoted: 'paint_only' }))).toBe(true);
     expect(paintsFront(door('A', { quote: false, not_quoted: 'not_replaced' }))).toBe(false);
@@ -53,14 +59,19 @@ describe('D-96 classes', () => {
         door('OLD', { quote: false }), door('IN'), door('STALE', { quote: true, not_quoted: 'paint_only' }),
         { id: 'FR', type: 'appliance', kind: 'appliance', sides: SIDES, quote: true },
         { id: 'PL', type: 'plinth', kind: 'plinth', sides: SIDES, quote: false },
+        { id: 'XF', type: 'frame', sides: SIDES, quote: true },
       ],
     };
     const r = migrateMap(old);
-    expect(r.changed.sort()).toEqual(['FR', 'OLD', 'STALE']);
+    expect(r.changed.sort()).toEqual(['OLD', 'STALE']);
     const f = Object.fromEntries(r.map.fronts.map((x) => [x.id, x]));
     expect(f.OLD!.not_quoted).toBe('not_replaced');
     expect(f.STALE!.not_quoted).toBeUndefined();
-    expect(f.FR!.quote).toBeUndefined();
+    expect(f.FR).toBe(old.fronts[3]);                             // quote marks are never deleted (QA T-015)
+    expect(f.FR!.quote).toBe(true);
+    expect(f.XF!.quote).toBe(true);
+    // every quote mark survives the migration
+    expect(r.map.fronts.map((x) => x.quote)).toEqual(old.fronts.map((x) => x.quote));
     expect(f.PL).toBe(old.fronts[4]);                             // untouched fronts keep their object
     expect(f.IN).toBe(old.fronts[1]);
     // nothing painted or quoted differently after the migration
@@ -106,8 +117,9 @@ describe('store: classes, migration on open, precise default per version', () =>
     s.getState().setClass('notFront');
     const b = s.getState().map!.fronts[1]!;
     expect(b.type).toBe('appliance');
-    expect(b.quote).toBeUndefined();
+    expect(b.quote).toBe(false);                                  // kept as it was; not_quoted is meaningless here
     expect(b.not_quoted).toBeUndefined();
+    expect(quoteClass(b)).toBe('notFront');
     await new Promise((r) => setTimeout(r, 0));
     expect(saved.length).toBe(5);
   });

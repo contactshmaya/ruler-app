@@ -295,9 +295,9 @@ def append_log(k: str, body: LogBody):
 class FeedbackBody(BaseModel):
     screen: str = Field(min_length=1, max_length=40)
     text: str = Field(min_length=1, max_length=5000)
-    kitchen: str | None = None
-    base: str | None = None
-    t: str | None = None
+    kitchen: str | None = Field(default=None, max_length=200)
+    base: str | None = Field(default=None, max_length=20)
+    t: str | None = Field(default=None, max_length=40)     # client time (ISO); every free-text field is capped
 
 
 @app.post("/api/v1/feedback")

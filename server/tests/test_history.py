@@ -82,6 +82,18 @@ class TestHistory(unittest.TestCase):
         with self.assertRaises(app.HTTPException):
             app.feedback(app.FeedbackBody(screen="editor", text="x", kitchen="nope", base="agent"))
 
+    def test_feedback_size_limits(self):
+        # QA T-015: every free-text field is capped; an oversized body is refused (422 over HTTP) and nothing is written
+        from fastapi.testclient import TestClient
+        c = TestClient(app.app)
+        ok = {"screen": "editor", "text": "fine"}
+        self.assertEqual(c.post("/api/v1/feedback", json=ok).status_code, 200)
+        for field, n in (("text", 5001), ("screen", 41), ("t", 41), ("kitchen", 201), ("base", 21)):
+            r = c.post("/api/v1/feedback", json={**ok, field: "x" * n})
+            self.assertEqual(r.status_code, 422, field)
+        rows = (app.DATA_DIR / "feedback.jsonl").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(rows), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

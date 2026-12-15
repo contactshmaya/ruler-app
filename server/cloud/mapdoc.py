@@ -74,20 +74,17 @@ def front_kind(f: dict) -> str:
 def migrate_map(doc: dict) -> list[str]:
     """D-96 migration of a map saved before the three not-quoted classes, in place (same rules as web/src/core/
     classes.ts migrateMap): a door / drawer / panel with quote false and no class gets not_quoted 'not_replaced' (what
-    the old switch did: not painted); not_quoted elsewhere is dropped; an appliance / other loses its quote mark.
-    Returns the ids changed."""
+    the old switch did: not painted); not_quoted elsewhere is dropped. The quote mark itself is never changed (an
+    appliance / other marked in the quote keeps it; it is never painted, see providers.paints). Returns the ids changed."""
     changed = []
     for f in doc.get("fronts", []):
-        before = (f.get("quote"), f.get("not_quoted"), "quote" in f, "not_quoted" in f)
-        k = front_kind(f)
-        if k in ("appliance", "other"):
-            f.pop("quote", None)
-        if k in PAINTED_KINDS and f.get("quote") is False:
+        before = (f.get("not_quoted"), "not_quoted" in f)
+        if front_kind(f) in PAINTED_KINDS and f.get("quote") is False:
             if f.get("not_quoted") not in ("paint_only", "not_replaced"):
                 f["not_quoted"] = "not_replaced"
         else:
             f.pop("not_quoted", None)
-        if before != (f.get("quote"), f.get("not_quoted"), "quote" in f, "not_quoted" in f):
+        if before != (f.get("not_quoted"), "not_quoted" in f):
             changed.append(f.get("id"))
     return changed
 

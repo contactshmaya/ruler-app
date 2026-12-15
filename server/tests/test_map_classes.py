@@ -31,12 +31,16 @@ class MapClassesTest(unittest.TestCase):
             front("STALE", quote=True, not_quoted="paint_only"),               # quoted: the reason is dropped
             {"id": "FR", "type": "appliance", "kind": "appliance", "sides": SIDES, "quote": True},
             {"id": "PL", "type": "plinth", "kind": "plinth", "sides": SIDES, "quote": False},
+            {"id": "XF", "type": "frame", "sides": SIDES, "quote": True},
         ]}
-        self.assertEqual(sorted(migrate_map(doc)), ["FR", "OLD", "STALE"])
+        quotes = [x.get("quote", "-") for x in doc["fronts"]]
+        self.assertEqual(sorted(migrate_map(doc)), ["OLD", "STALE"])
+        self.assertEqual([x.get("quote", "-") for x in doc["fronts"]], quotes)    # quote marks never deleted (QA)
         f = {x["id"]: x for x in doc["fronts"]}
         self.assertEqual(f["OLD"]["not_quoted"], "not_replaced")
         self.assertNotIn("not_quoted", f["STALE"])
-        self.assertNotIn("quote", f["FR"])
+        self.assertIs(f["FR"]["quote"], True)
+        self.assertIs(f["XF"]["quote"], True)
         self.assertIs(f["PL"]["quote"], False)
         self.assertNotIn("not_quoted", f["PL"])
         again = copy.deepcopy(doc)
@@ -54,6 +58,8 @@ class MapClassesTest(unittest.TestCase):
         self.assertFalse(paints(front("OLD", quote=False)))                    # unmigrated old map: as before
         self.assertFalse(paints({"id": "A", "type": "appliance", "sides": SIDES, "not_quoted": "paint_only"}))
         self.assertFalse(paints({"id": "G", "type": "glass", "kind": "door", "sides": SIDES}))
+        self.assertFalse(paints({"id": "A", "type": "appliance", "sides": SIDES, "quote": True}))  # quoted, never painted
+        self.assertFalse(paints({"id": "X", "type": "frame", "sides": SIDES, "quote": True}))
 
 
 if __name__ == "__main__":
