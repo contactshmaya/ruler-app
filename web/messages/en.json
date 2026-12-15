@@ -82,7 +82,9 @@
     "fillCount": "Areas of this front kept as in the photo: {{n}}",
     "fillMore": "Keep more",
     "fillLess": "Keep less",
-    "fillClear": "Paint it all"
+    "fillClear": "Paint it all",
+    "isPaintOnly": "Painted, not quoted (can't be quoted from this photo)",
+    "isNotReplaced": "The client keeps it: not painted, not quoted"
   },
   "kind": {
     "door": "Door",
@@ -100,12 +102,13 @@
   },
   "feedback": {
     "button": "Feedback",
-    "title": "Note about this kitchen or the editor",
+    "title": "Note about the app, this screen or a kitchen",
     "send": "Send",
     "cancel": "Cancel",
-    "needKitchen": "Pick a kitchen first: notes are saved with the kitchen.",
     "hint": "Type your note, then press Send.",
-    "ready": "Ready to send."
+    "ready": "Ready to send.",
+    "withKitchen": "Saved with kitchen {{id}}.",
+    "noKitchen": "No kitchen open – that's fine, the note is saved without one."
   },
   "info": {
     "saveRecovered": "The server is back: all waiting edits are saved.",
@@ -252,5 +255,21 @@
     "counts": "{{photos}} photos · {{maps}} maps",
     "open": "Open this folder",
     "error": "This folder can't be read."
+  },
+  "quoteClass": {
+    "title": "Quote and paint",
+    "quoted": "In quote",
+    "paintOnly": "Paint, don't quote",
+    "notReplaced": "Client keeps it",
+    "notFront": "Not a front",
+    "hint": "Paint, don't quote: a real front this photo can't price (cut off, distorted, or priced from another photo). Client keeps it: not replaced, so not painted. Not a front: an appliance or other part – never painted or priced."
+  },
+  "carpenter": {
+    "engineDown": "The app can't reach its server right now, so kitchens can't be opened. Your saved work is safe; try again in a few minutes.",
+    "save": "{{n}} changes are not saved yet: the app can't reach its server. Keep this page open – they are sent by themselves as soon as it answers, and you can keep editing.",
+    "feedback": "The note could not be sent (the app can't reach its server). Your text is still in the box – try Send again in a few minutes."
+  },
+  "edition": {
+    "internal": "Internal version"
   }
 }

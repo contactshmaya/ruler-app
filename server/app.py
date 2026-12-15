@@ -12,6 +12,7 @@ API (v1):
   PUT  /api/v1/kitchens/{k}/maps/edit-{base}    -> save the edited map
   POST /api/v1/kitchens/{k}/log                 -> append edit events (one JSON line each, with timestamps)
   GET  /api/v1/kitchens/{k}/history/{base}      -> earlier saved versions of the edited map (undo after a reload)
+  POST /api/v1/feedback                         -> a feedback note, kitchen optional (D-101) -> data/feedback.jsonl
   POST /api/v1/snap                             -> photo snap of the given lines (engine/line_fit.fit_lines)
   GET  /api/v1/set                              -> the open folder (set) and recent ones
   POST /api/v1/set                              -> open another folder (D-84): {path}
@@ -289,6 +290,33 @@ def append_log(k: str, body: LogBody):
         for e in body.events:
             f.write(json.dumps({"server_t": now, **e}, ensure_ascii=False) + "\n")
     return {"logged": len(body.events)}
+
+
+class FeedbackBody(BaseModel):
+    screen: str = Field(min_length=1, max_length=40)
+    text: str = Field(min_length=1, max_length=5000)
+    kitchen: str | None = Field(default=None, max_length=200)
+    base: str | None = Field(default=None, max_length=20)
+    t: str | None = Field(default=None, max_length=40)     # client time (ISO); every free-text field is capped
+
+
+@app.post("/api/v1/feedback")
+def feedback(body: FeedbackBody):
+    """D-101: feedback in every mode and screen. A kitchen is attached when there is one, never required. With a
+    kitchen it also goes into that kitchen's edit log (as before, where the backlog notes are read from)."""
+    if body.kitchen is not None:
+        _check_k(body.kitchen)
+        if body.base not in BASES:
+            raise HTTPException(404, "UNKNOWN_SOURCE")
+    now = datetime.now(timezone.utc).isoformat()
+    ev = {"t": body.t or now, "op": "feedback", "screen": body.screen, "text": body.text}
+    if body.kitchen is not None:
+        ev.update(k=body.kitchen, base=body.base)
+        append_log(body.kitchen, LogBody(base=body.base, events=[ev]))
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    with (DATA_DIR / "feedback.jsonl").open("a", encoding="utf-8") as f:
+        f.write(json.dumps({"server_t": now, **ev}, ensure_ascii=False) + "\n")
+    return {"logged": 1}
 
 
 class SnapBody(BaseModel):

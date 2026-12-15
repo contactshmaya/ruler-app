@@ -26,6 +26,7 @@
           "group": { "type": "string" },
           "sides": { "type": "array", "minItems": 4, "maxItems": 4, "items": { "type": "string" }, "description": "[top, right, bottom, left] line names" },
           "quote": { "type": "boolean", "description": "in the quote; missing = in the quote if it is a door, drawer or panel (owner 2026-12-05, I6)" },
+          "not_quoted": { "type": "string", "enum": ["paint_only", "not_replaced"], "description": "D-96, with quote false on a door, drawer or panel: paint_only = a real front that can't be quoted from this photo (painted, not quoted); not_replaced = the client keeps it (not painted, not quoted). Missing with quote false = not_replaced (maps from before D-96). Not a front (appliance etc.) is the type, never this field" },
           "behind": { "type": "array", "items": { "type": "string" }, "description": "ids of fronts standing in front of this one: the covered part is estimated and never painted (I8)" },
           "checked": { "type": "boolean", "description": "the carpenter confirmed a part not fully seen in the photo (outside it or behind another front) (I9)" },
           "sink": { "type": "boolean", "description": "the part right under the sink (rule I13: fixed cover panel / doors by default)" },

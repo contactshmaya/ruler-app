@@ -92,10 +92,11 @@ def hex_to_bgr(color_hex: str) -> tuple[int, int, int]:
 
 
 def paints(front: dict) -> bool:
-    """Glass is never recoloured (owner 2026-11-29); fronts left out of the quote are not painted (I6)."""
+    """Glass is never recoloured (owner 2026-11-29). D-96: a front left out of the quote is painted only when it is
+    "paint, don't quote" (not_quoted 'paint_only'); "the client keeps it" and old maps' plain quote false are not."""
     if front.get("type", "front") not in ("front", "panel") or front.get("kind") == "glass":
         return False
-    return front.get("quote", True) is not False
+    return front.get("quote", True) is not False or front.get("not_quoted") == "paint_only"
 
 
 class FakeRenderEngine:

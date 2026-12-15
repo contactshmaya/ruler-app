@@ -13,6 +13,8 @@ import { cornersOutside, partsToCheck, setFront, setSizeLike, squareFront, toggl
 import { quad } from './geom';
 import { addFill, clearFills, FILL_TOL_DEFAULT, FILL_TOL_MAX, FILL_TOL_MIN, FILL_TOL_STEP, refill, type Pixels } from './fill';
 import { parseMap, type Line, type MapSpec, type Pt } from './schema';
+import { migrateMap, setQuoteClass, type QuoteClass } from './classes';
+import { isPainted } from './ops';
 
 export type Tool = 'select' | 'add' | 'join' | 'behind' | 'copy' | 'like' | 'fill';
 export const SNAP_PX_DEFAULT = 10;
@@ -98,6 +100,8 @@ export interface EditorActions {
   retrySave(): void;
   setPhoto(p: PhotoSize | null): void;
   setQuote(on: boolean): void;
+  /** D-96: put the selected door / drawer / panel in a class; 'notFront' turns it into an appliance (D-74). */
+  setClass(cls: QuoteClass): void;
   setChecked(on: boolean): void;
   square(): void;
   behindOf(frontId: string): void;
@@ -131,7 +135,13 @@ export interface EditorActions {
 
 export type EditorStore = ReturnType<typeof createEditorStore>;
 
-export function createEditorStore(api: Api, now: () => number = () => Date.now()) {
+export interface StoreOptions {
+  /** D-97: precise-mapping default when a map opens (set per editor version, see edition.ts). */
+  preciseFor?: (base: MapSource) => boolean;
+}
+
+export function createEditorStore(api: Api, now: () => number = () => Date.now(), opts: StoreOptions = {}) {
+  const preciseFor = opts.preciseFor ?? ((base: MapSource) => base === 'hand');
   let clock = new EditClock(now());
   let saveChain: Promise<void> = Promise.resolve();
   const outbox: { k: string; base: MapSource; map: MapSpec | null; ev: EditEvent | null }[] = [];
@@ -270,7 +280,8 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
             set({ busy: false, message: { code: 'error.mapInvalid', params: { n: parsed.errors.length } } });
             return;
           }
-          let map = parsed.map;
+          // D-96: maps saved before the three not-quoted classes get them here (saved with the next edit)
+          let map = migrateMap(parsed.map).map;
           let joined = 0;
           if (base === 'best' && !edited) {
             // best maps have one line per front side: join sides that are one straight line, so a row drags as one
@@ -282,7 +293,7 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
           let past: MapSpec[] = [];
           if (edited) {
             const vs = await api.history(k, base).catch(() => [] as unknown[]);
-            past = vs.flatMap((v) => { const r = parseMap(v); return r.ok ? [r.map] : []; });
+            past = vs.flatMap((v) => { const r = parseMap(v); return r.ok ? [migrateMap(r.map).map] : []; });
             const last = past[past.length - 1];
             if (last && JSON.stringify(last) === JSON.stringify(map)) past.pop();
             past = past.slice(-UNDO_LIMIT);
@@ -290,14 +301,14 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
           let agentMap: MapSpec | null = null;
           if (base !== 'agent' && info?.maps.includes('agent')) {
             const a = parseMap(await api.getMap(k, 'agent', false).catch(() => null));
-            agentMap = a.ok ? a.map : null;
+            agentMap = a.ok ? migrateMap(a.map).map : null;
           }
           clock = new EditClock(now());
           set({
             agentMap,
             kitchen: k, base, fromEdit: edited, map, past, future: [], edits: 0, selectedFront: null,
             selectedLine: null, lastMove: null, busy: false, tool: 'select', finished: false, inspect: null,
-            precise: base === 'hand', edgeOnly: base === 'hand',
+            precise: preciseFor(base), edgeOnly: preciseFor(base),
             message: joined ? { code: 'info.joined', params: { n: joined } } : null,
           });
           const ev = event('open', { detail: { from_edit: edited, joined_lines: joined, fronts: map.fronts.length } });
@@ -476,8 +487,25 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
         const sel = map.fronts.find((f) => f.id === selectedFront);
         const ids = sel && isPlinth(sel) ? map.fronts.filter(isPlinth).map((f) => f.id) : [selectedFront];
         let next = map;
-        for (const id of ids) next = setFront(next, id, { quote: on });
+        // D-96: a door / drawer / panel switched out of the quote without a reason = the client keeps it
+        for (const id of ids) {
+          const f = next.fronts.find((x) => x.id === id);
+          next = f && isPainted(f) ? setQuoteClass(next, id, on ? 'quoted' : 'notReplaced') : setFront(next, id, { quote: on });
+        }
         commit(next, 'quote', { target: ids, detail: { quote: on } });
+      },
+
+      setClass(cls) {
+        const { map, selectedFront } = get();
+        const f = map?.fronts.find((x) => x.id === selectedFront);
+        if (!map || !f || !isPainted(f)) return;
+        if (cls === 'notFront') {
+          // D-96 class 3: never painted or priced – the kind becomes appliance and every quote mark goes (even quote: true)
+          const next = migrateMap(setFront(setFrontKind(map, f.id, 'appliance'), f.id, { quote: undefined })).map;
+          commit(next, 'type', { target: [f.id], detail: { from: { type: f.type, kind: f.kind }, to: 'appliance', class: cls } });
+          return;
+        }
+        commit(setQuoteClass(map, f.id, cls), 'quote', { target: [f.id], detail: { class: cls } });
       },
 
       setChecked(on) {
@@ -653,7 +681,9 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
         const { map, selectedFront } = get();
         if (!map || !selectedFront) return;
         const f = map.fronts.find((x) => x.id === selectedFront);
-        commit(setFrontKind(map, selectedFront, k), 'type', { target: [selectedFront], detail: { from: { type: f?.type, kind: f?.kind }, to: k } });
+        // D-96: not_quoted is dropped unless the new kind is door / drawer / panel; the quote mark is kept as it is
+        // (QA T-015: no data deleted; "Not a front" in setClass is what clears it)
+        commit(migrateMap(setFrontKind(map, selectedFront, k)).map, 'type', { target: [selectedFront], detail: { from: { type: f?.type, kind: f?.kind }, to: k } });
       },
 
       undo() {

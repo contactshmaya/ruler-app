@@ -2,7 +2,7 @@
 web's Zod types are tested against, so web and engine can't drift.
 
 A small validator for the keywords that schema uses (type, required, properties, additionalProperties, items,
-minItems, maxItems, minLength) – no new package. Plus checks the schema can't say: every side names an existing
+minItems, maxItems, minLength, enum) – no new package. Plus checks the schema can't say: every side names an existing
 line, front ids are unique, and size limits.
 """
 import json
@@ -31,6 +31,8 @@ def _check(node, schema, where):
     elif t in _TYPES:
         if not isinstance(node, _TYPES[t]) or (t != "boolean" and isinstance(node, bool)):
             raise MapInvalid(f"{where}: {t} expected")
+    if "enum" in schema and node not in schema["enum"]:
+        raise MapInvalid(f"{where}: not one of {schema['enum']}")
     if isinstance(node, str) and len(node) < schema.get("minLength", 0):
         raise MapInvalid(f"{where}: too short")
     if isinstance(node, list):
@@ -54,8 +56,42 @@ def _check(node, schema, where):
                 raise MapInvalid(f"{where}: unknown key '{k}'")
 
 
+PAINTED_KINDS = ("door", "drawer", "panel")
+
+
+def front_kind(f: dict) -> str:
+    """Same as web/src/core/ops.ts frontKind."""
+    t = f.get("type", "front")
+    if t in ("glass", "plinth", "opening", "appliance"):
+        return t
+    if t == "panel" or (t == "front" and f.get("kind") == "panel"):
+        return "panel"
+    if t == "front":
+        return "drawer" if f.get("kind") == "drawer" else "door"
+    return "other"
+
+
+def migrate_map(doc: dict) -> list[str]:
+    """D-96 migration of a map saved before the three not-quoted classes, in place (same rules as web/src/core/
+    classes.ts migrateMap): a door / drawer / panel with quote false and no class gets not_quoted 'not_replaced' (what
+    the old switch did: not painted); not_quoted elsewhere is dropped. The quote mark itself is never changed (an
+    appliance / other marked in the quote keeps it; it is never painted, see providers.paints). Returns the ids changed."""
+    changed = []
+    for f in doc.get("fronts", []):
+        before = (f.get("not_quoted"), "not_quoted" in f)
+        if front_kind(f) in PAINTED_KINDS and f.get("quote") is False:
+            if f.get("not_quoted") not in ("paint_only", "not_replaced"):
+                f["not_quoted"] = "not_replaced"
+        else:
+            f.pop("not_quoted", None)
+        if before != (f.get("not_quoted"), "not_quoted" in f):
+            changed.append(f.get("id"))
+    return changed
+
+
 def validate_map(doc) -> dict:
-    """→ the map (unchanged; unknown keys kept, as the schema allows). Raises MapInvalid with a short reason."""
+    """→ the map, migrated to the current fields (D-96, `migrate_map`); unknown keys kept, as the schema allows.
+    Raises MapInvalid with a short reason."""
     if len(json.dumps(doc)) > MAX_BYTES:
         raise MapInvalid("map too large")
     _check(doc, SCHEMA, "map")
@@ -69,4 +105,5 @@ def validate_map(doc) -> dict:
         for s in f["sides"]:
             if s not in doc["lines"]:
                 raise MapInvalid(f"front '{f['id']}' names a missing line '{s}'")
+    migrate_map(doc)
     return doc

@@ -13,6 +13,7 @@ export const FrontSchema = z
     group: z.string().optional(),
     sides: z.tuple([z.string(), z.string(), z.string(), z.string()]),
     quote: z.boolean().optional(),               // in the quote (missing = door / drawer / panel are in)
+    not_quoted: z.enum(['paint_only', 'not_replaced']).optional(),   // D-96: why a door / drawer / panel is out of the quote
     behind: z.array(z.string()).optional(),      // fronts standing in front of this one (covered part not painted)
     checked: z.boolean().optional(),             // carpenter confirmed a part not fully seen in the photo
     sink: z.boolean().optional(),                // the part right under the sink (rule I13)

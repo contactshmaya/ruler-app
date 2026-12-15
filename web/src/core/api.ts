@@ -20,6 +20,8 @@ export interface FolderEntry { name: string; path: string; photos: number; maps:
 /** One folder in the Browse dialog ('' = the list of drives). */
 export interface FolderList { path: string; parent: string | null; dirs: FolderEntry[]; photos?: number; maps?: number }
 
+export interface FeedbackNote { screen: string; text: string; t: string; kitchen?: string; base?: MapSource }
+
 export class ApiError extends Error {
   constructor(public code: string, public status: number) { super(code); }
 }
@@ -30,6 +32,8 @@ export interface Api {
   getMap(k: string, source: MapSource, edited: boolean): Promise<unknown>;
   saveMap(k: string, base: MapSource, map: MapSpec): Promise<void>;
   log(k: string, base: MapSource, events: object[]): Promise<void>;
+  /** D-101: a feedback note from any screen; the open kitchen (and its map) is attached when there is one. */
+  feedback(note: FeedbackNote): Promise<void>;
   /** Earlier saved versions of the edited map, oldest first (undo after a reload). */
   history(k: string, base: MapSource): Promise<unknown[]>;
   snap(k: string, map: MapSpec, names: string[], searchPx: number): Promise<SnapResult>;
@@ -62,6 +66,7 @@ export function createApi(http: HttpFn, root = '/api/v1'): Api {
     getMap: (k, s, edited) => call(`/kitchens/${encodeURIComponent(k)}/maps/${edited ? 'edit-' : ''}${s}`),
     saveMap: async (k, base, map) => { await call(`/kitchens/${encodeURIComponent(k)}/maps/edit-${base}`, json('PUT', { map })); },
     log: async (k, base, events) => { await call(`/kitchens/${encodeURIComponent(k)}/log`, json('POST', { base, events })); },
+    feedback: async (note) => { await call('/feedback', json('POST', note)); },
     history: async (k, base) => (await call<{ versions: unknown[] }>(`/kitchens/${encodeURIComponent(k)}/history/${base}`)).versions,
     snap: (k, map, names, searchPx) => call('/snap', json('POST', { kitchen: k, map, names, search_px: searchPx })),
     straighten: (k, map) => call('/straighten', json('POST', { kitchen: k, map })),
