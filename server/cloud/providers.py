@@ -16,7 +16,8 @@ Render
   Textures / colour library from RENDER_ASSETS_DIR (never in git). One render at a time, each in its own process
   (the engine keeps module-level caches and switches); a render past its time is stopped and the lock freed.
   The engine gets an allow-listed map (`engine_map`), and its paint mask is cut to D-47 (fronts ∪ named extra
-  areas + 3 px) computed from that map.
+  areas + 3 px) computed from that map. Inside that, a front's paint ends at most 1 px past the map's line
+  (`edge_limit`, D-115: one pixel out rather than an old-colour rim in); the bleed check still uses D-47.
 - Both engines: the part of a front hidden behind another front (`behind`, I8) is never painted (`keep_hidden`).
   When the covering front is painted too, its face comes from a second render without the hidden front, so the
   hidden front's estimated edges and joint lines never land on it (`covered_by_painted`).
@@ -288,6 +289,32 @@ def _raster(shape, polys, s=4):
     return m.astype(bool)
 
 
+def near_polys(shape, polys, reach: float) -> np.ndarray:
+    """Pixels whose centre (pixel i centred on coordinate i, OpenCV's convention) lies inside a polygon or at most
+    `reach` px from its outline."""
+    H, W = shape[:2]
+    m = np.zeros((H, W), bool)
+    for p in polys:
+        p = np.asarray(p, float).reshape(-1, 2)
+        if len(p) < 3 or not np.isfinite(p).all():
+            continue
+        x0, y0 = np.floor(p.min(axis=0) - reach - 1).astype(int)
+        x1, y1 = np.ceil(p.max(axis=0) + reach + 1).astype(int)
+        x0, y0, x1, y1 = max(x0, 0), max(y0, 0), min(x1, W - 1), min(y1, H - 1)
+        if x1 < x0 or y1 < y0:
+            continue
+        ys, xs = np.mgrid[y0:y1 + 1, x0:x1 + 1].astype(float)
+        d = np.full(xs.shape, np.inf)
+        for a, b in zip(p, np.roll(p, -1, axis=0)):    # distance to each side (segment)
+            v = b - a
+            t = np.clip(((xs - a[0]) * v[0] + (ys - a[1]) * v[1]) / max(float(v @ v), 1e-12), 0.0, 1.0)
+            d = np.minimum(d, np.hypot(xs - a[0] - t * v[0], ys - a[1] - t * v[1]))
+        inside = np.zeros(xs.shape, np.uint8)
+        cv2.fillPoly(inside, [np.round((p - [x0, y0]) * 16).astype(np.int32)], 1, cv2.LINE_8, 4)
+        m[y0:y1 + 1, x0:x1 + 1] |= (inside > 0) | (d <= reach + 1e-9)
+    return m
+
+
 def hidden_mask(map_doc: dict, shape, s: int = 4):
     """I8: a painted front's part behind a front named in its `behind` list is never painted, and neither is the face
     of that covering front (else the estimated, hidden edges of the front behind it would draw their 3 px band and
@@ -396,15 +423,16 @@ def _run_child(target, args, deadline: float) -> dict:
 class YuvalRenderEngine:
     name, ready = "yuval", True
     style, quality, grow, margin = "slab", 95, 3, 16    # grow 3 px = D-47 (fronts + named extra areas + 3 px)
+    EDGE_OUT_PX = 1                                     # D-115: paint may go 1 px past a front's edge, no further
     target = staticmethod(_yuval_render_job)            # tests swap in a stand-in
 
     def __init__(self, timeout_s: float = 90.0):
         self.timeout_s = float(timeout_s)
 
-    def d47_mask(self, shape, map_path):
-        """D-47 from the map we hand the engine: the fronts (every pixel the map's quad touches, no anti-alias spill)
-        ∪ the named extra areas of render.extra_mask (strips, plinths, surfaces) ∪ the inside of open doors (their
-        leaf near the door, D-108), grown by 3 px."""
+    def _areas(self, shape, map_path):
+        """(fronts, named): the fronts = every pixel the map's quads touch (no anti-alias spill); named = the extra
+        areas of render.extra_mask (strips, plinths, surfaces) ∪ the inside of open doors (leaf near the door, D-108).
+        Both from the map we hand the engine."""
         _yuval_engine()
         from geom import load                            # noqa: E402 – our copy (vendor/yuval/agent)
         from render import extra_mask                    # noqa: E402
@@ -412,13 +440,28 @@ class YuvalRenderEngine:
         spec.pop("config", None)                         # no seam band (allow-list drops it already)
         s = 4
         q = [f["quad"] for f in spec["fronts"] if f.get("type", "front") == "front" and f.get("quad") is not None]
-        m = _raster(shape, q, s).reshape(shape[0], s, shape[1], s).any(axis=(1, 3))
+        fronts = _raster(shape, q, s).reshape(shape[0], s, shape[1], s).any(axis=(1, 3))
+        named = np.zeros(shape[:2], bool)
         ex = extra_mask(shape, spec)
         if ex is not None:
-            m |= ex
-        m |= leaf_areas(shape, spec)
+            named |= ex
+        named |= leaf_areas(shape, spec)
+        return fronts, named, q
+
+    def d47_mask(self, shape, map_path, areas=None):
+        """D-47: (fronts ∪ named extra areas ∪ open-door insides) grown by 3 px. The bleed gate's area – never wider."""
+        fronts, named, _ = areas or self._areas(shape, map_path)
         g = 2 * self.grow + 1
-        return cv2.dilate(m.astype(np.uint8), np.ones((g, g), np.uint8)) > 0
+        return cv2.dilate((fronts | named).astype(np.uint8), np.ones((g, g), np.uint8)) > 0
+
+    def edge_limit(self, shape, map_path, areas=None):
+        """D-115: a front's paint reaches its edge and goes at most EDGE_OUT_PX (1 px) past it (pixel centre within
+        1 px of the map's line); the named areas keep their D-47 band. Always inside d47_mask."""
+        fronts, named, q = areas or self._areas(shape, map_path)
+        g = 2 * self.grow + 1
+        lim = near_polys(shape, q, self.EDGE_OUT_PX) \
+            | (cv2.dilate(named.astype(np.uint8), np.ones((g, g), np.uint8)) > 0)
+        return lim & self.d47_mask(shape, map_path, (fronts, named, q))
 
     def _one(self, tmp, map_name, color_hex, W, deadline):
         return _run_child(self.target, (tmp, color_hex, self.style, W, self.quality, self.grow, self.margin,
@@ -445,7 +488,9 @@ class YuvalRenderEngine:
             mp = os.path.join(tmp, "map_final.json")
             with open(mp, "w", encoding="utf-8") as fh:
                 json.dump(engine_map(map_doc), fh)
-            allowed = self.d47_mask(image_bgr.shape, mp)
+            areas = self._areas(image_bgr.shape, mp)
+            allowed = self.d47_mask(image_bgr.shape, mp, areas)
+            limit = self.edge_limit(image_bgr.shape, mp, areas)
             if cov is not None:                          # I8: the covering front's face without the hidden lines
                 with open(os.path.join(tmp, "map_cover.json"), "w", encoding="utf-8") as fh:
                     json.dump(engine_map(map_doc, drop=cov[0]), fh)
@@ -473,10 +518,15 @@ class YuvalRenderEngine:
             out = out.copy()
             out[wide] = image_bgr[wide]
             mask = mask & allowed
+        far = mask & ~limit                              # D-115: a front's paint ends 1 px past its edge
+        if far.any():
+            out = out.copy()
+            out[far] = image_bgr[far]
+            mask = mask & limit
         out, mask, hidden_px = keep_hidden(image_bgr, out, mask, map_doc)
         info = {k: r.get(k) for k in ("engine", "handles", "seconds", "raw_diff_outside", "warning")}
-        info.update(painted_px=int(mask.sum()), d47_clipped_px=int(wide.sum()), hidden_px=hidden_px,
-                    cover_px=cover_px)
+        info.update(painted_px=int(mask.sum()), d47_clipped_px=int(wide.sum()), edge_cut_px=int(far.sum()),
+                    hidden_px=hidden_px, cover_px=cover_px)
         return out, mask, info
 
 

@@ -87,6 +87,90 @@ class TestYuvalEngineDirect(unittest.TestCase):
     def test_engine_map_drops_unpainted_fronts(self):
         self.assertEqual([f["id"] for f in engine_map(self.map)["fronts"]], ["U1", "U2", "U3", "B1", "B2", "B3"])
 
+    # D-115: paint to the front's edge and at most 1 px past it, never an old-colour rim inside
+    def test_fronts_painted_to_their_edge(self):
+        q = quads(self.map)
+        diff = np.abs(self.out.astype(int) - self.img.astype(int)).max(2)
+        for fid in ("U1", "U2", "U3", "B1", "B2", "B3"):
+            inside, dist = centre_distance(q[fid], self.img.shape)
+            ring = inside & (dist <= 1.0)                              # the outermost pixels inside the line
+            self.assertGreater(ring.sum(), 400, fid)
+            self.assertEqual(float((diff[ring] > 20).mean()), 1.0, fid)
+
+    def test_paint_at_most_one_px_past_the_edge(self):
+        q = quads(self.map)
+        near = np.zeros(self.img.shape[:2], bool)
+        for fid in ("U1", "U2", "U3", "B1", "B2", "B3"):
+            inside, dist = centre_distance(q[fid], self.img.shape)
+            near |= inside | (dist <= 1.0 + 1e-6)
+        diff = np.any(self.out != self.img, axis=2)
+        self.assertFalse((diff & ~near).any(), int((diff & ~near).sum()))
+        self.assertFalse((self.mask & ~near).any(), int((self.mask & ~near).sum()))
+        ring = ~np.zeros_like(near)
+        for fid in ("U1", "U2", "U3", "B1", "B2", "B3"):             # and it does use that pixel: one out, not one in
+            inside, dist = centre_distance(q[fid], self.img.shape)
+            ring &= ~inside
+        ring &= near
+        self.assertGreater(float(diff[ring].mean()), 0.5)
+
+    def test_nothing_outside_d47_changes(self):
+        ref = d47_reference(self.img.shape, self.map)
+        diff = np.any(self.out != self.img, axis=2)
+        self.assertFalse((diff & ~ref).any(), int((diff & ~ref).sum()))
+        self.assertFalse((self.mask & ~ref).any(), int((self.mask & ~ref).sum()))
+
+
+def centre_distance(poly, shape, s=5):
+    """Our own reference (independent of the provider): (pixel centre inside the polygon, distance of the pixel
+    centre to the polygon's outline in px), pixel i centred on coordinate i, from a s x raster."""
+    import cv2
+    H, W = shape[:2]
+    big = np.zeros((H * s, W * s), np.uint8)
+    cv2.fillPoly(big, [np.round(np.asarray(poly, float) * s + s // 2).astype(np.int32)], 1)
+    c = s // 2
+    inside = big[c::s, c::s].astype(bool)
+    d_in = cv2.distanceTransform(big, cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
+    d_out = cv2.distanceTransform(1 - big, cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
+    return inside, np.where(inside, d_in[c::s, c::s], d_out[c::s, c::s]) / s
+
+
+class TestEdgeFinish(unittest.TestCase):
+    """D-115, at the source: Ruler patch 2 (export_web._ruler_finish) fills a dark edge with the front's own paint,
+    not an inpaint that pulls the wall / old colour in, and paints the 1 px ring outside the front; further out the
+    photo comes back."""
+
+    def test_dark_edge_filled_with_paint_not_wall(self):
+        from cloud.providers import _yuval_engine
+        _yuval_engine()
+        import export_web
+        before = np.full((100, 100, 3), 220, np.uint8)                 # light wall, old light front
+        fronts = np.zeros((100, 100), bool)
+        fronts[20:80, 20:80] = True
+        paint = np.array([140, 120, 100], np.uint8)
+        after = before.copy()
+        after[fronts] = paint
+        after[18:22, 20:80] = 30                                       # a dark edge line, 2 px out and 2 px in
+        rep = {}
+        out = export_web._ruler_finish(after, before, fronts, None, rep, None)
+        self.assertNotIn("edge_error", rep)
+        inner_rows = out[20:22, 25:75].astype(int)
+        self.assertLessEqual(int(np.abs(inner_rows - paint.astype(int)).max()), 2)    # no light rim inside
+        self.assertLessEqual(int(np.abs(out[19, 25:75].astype(int) - paint.astype(int)).max()), 2)  # 1 px out
+        self.assertTrue(np.array_equal(out[18, 25:75], before[18, 25:75]))           # further out: the photo
+
+    def test_edge_limit_inside_d47(self):
+        import json
+        import tempfile
+        img_shape = (H, W, 3)
+        eng = YuvalRenderEngine()
+        with tempfile.TemporaryDirectory() as t:
+            p = os.path.join(t, "m.json")
+            with open(p, "w", encoding="utf-8") as fh:
+                json.dump(engine_map(synthetic_map()), fh)
+            lim, allowed = eng.edge_limit(img_shape, p), eng.d47_mask(img_shape, p)
+        self.assertFalse((lim & ~allowed).any())
+        self.assertLess(int(lim.sum()), int(allowed.sum()))
+
 
 class ForcedBleedYuval(YuvalRenderEngine):
     def render(self, image_bgr, map_doc, color_hex):

@@ -2019,7 +2019,8 @@ def wood_grain(after, T, m_out):
 # RULER PATCHES (2026-11-29). Our copy, owner's free hand on copies; original kept as export_web.py.orig, every change
 # listed in Ruler/vendor_patches/yuval_08/CHANGES.md. Numbers here are the kitchen pack's defaults for now.
 RULER_EDGE = {"band_px": 2, "close_px": 7, "drop": 25}     # outer-edge band (1280-px image), joint closing, luma drop
-RULER_KEEP_SKIP_KINDS = ("handle",)   # handles follow the handle choice (keep old / integrated), not "keep wins"
+RULER_EDGE_IN_EXTRA = 1   # RULER-APP (D-115): the dark-edge fill reaches 1 px deeper inside the front than band_px
+RULER_KEEP_SKIP_KINDS =("handle",)   # handles follow the handle choice (keep old / integrated), not "keep wins"
 
 
 def _ruler_keep_mask(shape, spec):
@@ -2107,15 +2108,26 @@ def _ruler_finish(after, before, fronts_s, keep_s, rep, fo_s=None):
         la = cv2.cvtColor(out, cv2.COLOR_BGR2GRAY).astype(int)
         lb = cv2.cvtColor(before, cv2.COLOR_BGR2GRAY).astype(int)
         drop = RULER_EDGE["drop"]
-        out_side = outer & ~fronts_s & (la < lb - drop)
-        out[out_side] = before[out_side]
         inner = cv2.erode(f8, np.ones((7, 7), np.uint8)) > 0
         wsum = cv2.blur(inner.astype(np.float32), (15, 15))                            # paint luma nearby
         ref = cv2.blur(np.where(inner, la, 0).astype(np.float32), (15, 15)) / np.maximum(wsum, 1e-3)
-        in_side = outer & fronts_s & (wsum > 0.05) & (la < ref - drop)
-        if in_side.any():
-            out = cv2.inpaint(out, in_side.astype(np.uint8), 3, cv2.INPAINT_TELEA)
-        rep["edge_fixed_px"] = int(out_side.sum() + in_side.sum())
+        # RULER-APP (D-115): the fill is the local paint colour (mean of the front's own inner paint), not an inpaint
+        # from all around - TELEA pulled the wall / old front colour in and left a light old-colour rim inside the
+        # front. The ring 1 px outside the front gets the paint too (owner: one pixel out rather than one in);
+        # only what lies further out goes back to the photo.
+        col = cv2.blur(np.where(inner[..., None], out, 0).astype(np.float32), (15, 15)) / np.maximum(wsum, 1e-3)[..., None]
+        ring1 = (cv2.dilate(f8, np.ones((3, 3), np.uint8)) > 0) & ~fronts_s
+        dark_out = outer & ~fronts_s & (la < lb - drop)
+        out_paint = dark_out & ring1 & (wsum > 0.05)
+        out_side = dark_out & ~out_paint
+        out[out_side] = before[out_side]
+        bi = 2 * (RULER_EDGE["band_px"] + RULER_EDGE_IN_EXTRA) + 1                    # D-115: 3 px inside, not 2:
+        rim_in = closed & ~(cv2.erode(closed.astype(np.uint8), np.ones((bi, bi), np.uint8)) > 0)   # slanted edges
+        in_side = rim_in & fronts_s & (wsum > 0.05) & (la < ref - drop)               # left a dark 3rd-px stair
+        fill = in_side | out_paint
+        if fill.any():
+            out[fill] = np.clip(np.round(col[fill]), 0, 255).astype(np.uint8)
+        rep["edge_fixed_px"] = int(out_side.sum() + fill.sum())
     except Exception as e:
         rep["edge_error"] = f"{type(e).__name__}: {e}"[:200]
         out = after.copy()
