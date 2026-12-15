@@ -15,7 +15,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from cloud.config import ConfigError, Settings  # noqa: E402
 from cloud.providers import (_YUVAL_LOCK, FakeRenderEngine, RenderTimeout, YuvalRenderEngine,  # noqa: E402
-                             engine_map, hidden_mask, make_render_engine, near_polys, soften_edges)
+                             engine_map, hidden_mask, lift_light_edges, make_render_engine, near_polys,
+                             soften_edges, standing_occluders)
 from engine.qa import BleedError, assert_no_bleed, exterior_bleed_pct  # noqa: E402
 from engine.quads import quads  # noqa: E402
 from tests.test_cloud_api import ApiCase, rid, synthetic_kitchen  # noqa: E402
@@ -128,6 +129,10 @@ class TestYuvalEngineDirect(unittest.TestCase):
         full = float(diff[inner(q, self.img.shape)].mean())
         self.assertLess(float(diff[top].mean()), 0.75 * full)          # partly paint, partly photo
         self.assertGreater(float(diff[top].mean()), 0.25 * full)
+
+    def test_dark_paint_not_lifted(self):                               # fix5: dark paint, no edge lift
+        self.assertEqual(self.info["edge_lift_px"], 0)
+        self.assertEqual(self.info["occluder_px"], 0)
 
     def test_nothing_outside_d47_changes(self):
         ref = d47_reference(self.img.shape, self.map)
@@ -639,6 +644,87 @@ class TestYuvalSettings(unittest.TestCase):
         with self.assertRaises(ConfigError):
             Settings.from_env(env)
         self.assertEqual(Settings.from_env({**env, "RENDER_ASSETS_DIR": "/srv/assets"}).render_assets_dir, "/srv/assets")
+
+
+
+class TestLiftLightEdges(unittest.TestCase):
+    """fix5: on light paint, dark leftovers within 3 px inside an outer edge are pulled toward the paint - only inside
+    the mask, only where the paint is light, never where the outside is as dark (joint / shadow)."""
+
+    def setUp(self):
+        self.photo = np.full((60, 90, 3), 210, np.uint8)                   # light wall
+        self.q = [np.array([[10.0, 10.0], [40.0, 10.0], [40.0, 50.0], [10.0, 50.0]]),
+                  np.array([[43.0, 10.0], [80.0, 10.0], [80.0, 50.0], [43.0, 50.0]])]   # 3 px joint at x 40..43
+        self.photo[10:51, 10:41] = 40                                       # old dark fronts
+        self.photo[10:51, 43:81] = 40
+        self.photo[10:51, 41:43] = 15                                       # the dark gap between them
+        self.mask = near_polys(self.photo.shape, self.q, 1.0)
+        self.mask[:, 41:43] = False                                         # the gap is not paint
+
+    def render(self, paint, leftover):
+        out = self.photo.copy()
+        out[self.mask] = paint
+        out[10:12, 14:38] = leftover                                        # dark rows 0-1 px inside the top edge
+        out[20:40, 38:41] = leftover                                        # dark cols next to the joint
+        return out
+
+    def test_light_paint_softens_dark_leftovers(self):
+        out = self.render((190, 196, 200), (90, 92, 95))
+        res, px = lift_light_edges(self.photo, out, self.mask, self.q)
+        self.assertGreater(px, 0)
+        L = lambda a: a.astype(float).mean(axis=-1)
+        before, after = L(out[10:12, 16:36]).mean(), L(res[10:12, 16:36]).mean()
+        self.assertGreater(after - before, 0.8 * (195 - before))           # most of the way to the paint
+        self.assertLess(after, 196.5)                                       # never lighter than the paint
+        self.assertTrue(np.array_equal(res[20:40, 38:41], out[20:40, 38:41]))   # joint (dark gap beyond): kept
+        self.assertTrue(np.array_equal(res[16:46, 16:36], out[16:46, 16:36]))   # inner paint: untouched
+
+    def test_dark_paint_unchanged(self):
+        out = self.render((40, 79, 47), (20, 30, 25))
+        res, px = lift_light_edges(self.photo, out, self.mask, self.q)
+        self.assertEqual(px, 0)
+        self.assertTrue(np.array_equal(res, out))
+
+    def test_only_inside_mask(self):
+        out = self.render((190, 196, 200), (90, 92, 95))
+        m2 = self.mask.copy()
+        m2[10, 20:30] = False                                               # these leftovers are not paint
+        out[~m2] = self.photo[~m2]
+        out[10, 20:30] = self.photo[10, 20:30]
+        res, _ = lift_light_edges(self.photo, out, m2, self.q)
+        self.assertTrue(np.array_equal(res[~m2], self.photo[~m2]))         # outside the mask: the photo
+        assert_no_bleed(self.photo, res, m2)
+        self.assertEqual(exterior_bleed_pct(self.photo, res, m2), 0.0)
+        self.assertFalse((np.abs(res.astype(int) - out.astype(int)).max(2) > 0)[~m2].any())
+
+
+class TestStandingOccluders(unittest.TestCase):
+    """fix5 (hp15): a person standing in front of the cabinets gets no joint lines; things hanging on one front are
+    left to the engine."""
+
+    def test_standing_vs_hanging(self):
+        q = [np.array([[10.0, 10.0], [50.0, 10.0], [50.0, 40.0], [10.0, 40.0]])]
+        person = [[30, 5], [45, 5], [45, 58], [30, 58]]                     # reaches far beyond the front
+        towel = [[15, 15], [22, 15], [22, 30], [15, 30]]                    # all on the front
+        m = standing_occluders((60, 60, 3), [person, towel], q)
+        self.assertTrue(m[20, 38] and m[55, 38])
+        self.assertFalse(m[20, 18])
+        self.assertIsNone(standing_occluders((60, 60, 3), [towel], q))
+
+    def test_engine_puts_photo_back_on_person(self):
+        img = synthetic_kitchen(W, H)
+        mp = synthetic_map()
+        q = quads(mp)["U1"]
+        x0, x1 = float(q[:, 0].min()) + 20, float(q[:, 0].min()) + 60
+        mp["occluders"] = [[[x0, 40.0], [x1, 40.0], [x1, 590.0], [x0, 590.0]]]     # stands before U1 and B1
+        occ = standing_occluders(img.shape, mp["occluders"], list(quads(mp).values()))
+        self.assertIsNotNone(occ)
+        out, mask, info = LinesYuval(timeout_s=120).render(img, mp, "#3B536B")   # paints + draws lines over it
+        self.assertGreater(info["occluder_px"], 0)
+        self.assertTrue(np.array_equal(out[occ], img[occ]))                  # no paint, no line on the person
+        self.assertFalse((mask & occ).any())
+        assert_no_bleed(img, out, mask)
+        self.assertTrue(np.all(out[inner(q, img.shape, pad=3) & ~occ] == (107, 83, 59)))   # rest of U1 painted
 
 
 if __name__ == "__main__":

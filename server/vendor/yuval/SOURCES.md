@@ -32,6 +32,19 @@ to a copy is listed in its row (what and why).
   coverage by the paint area (the front grown 1 px, D-115), i.e. `clip(1.5 − d, 0, 1)`. Why: our edges were 0.1–0.5 px
   soft (20–80 % width) against the photo's 0.5–0.75 px. Only pixels inside the paint mask change and only toward the
   photo (the mask never grows, bleed stays 0.00 %); joints between fronts / named areas (gaps < 7 px) are untouched.
+- 2026-12-15 (T-010 fix5, owner "Yes" after review set d, D-128): `server/cloud/providers.py` `lift_light_edges` –
+  on **light** paint, a pixel within 3 px inside a front's map line (up to 0.5 px past it) that is darker than the
+  local paint is pulled toward the local paint colour: w = gate × min(ramp(paint − L), ramp(outside − L)) × 0.9, gate
+  0 at paint luma ≤ 110 → 1 at ≥ 160 (dark paint: no change), ramp 0 at 4 → 1 at 24 luma darker. Paint = mean of the
+  render 4–9 px inside; outside = mean of the photo 1.5–5 px past the line, outside the mask. Why: dark leftovers of
+  the old colour along edges and under a strip show on light paint (Yuval's shrink-and-enlarge blur hides them).
+  A pixel no darker than what lies beyond the edge (a joint gap, a shadow) stays; only mask pixels change, nothing
+  paints outward, bleed stays 0.00 %.
+- 2026-12-15 (T-010 fix5, hp15): `server/cloud/providers.py` `standing_occluders` – inside an occluder that stands
+  in front of the cabinets (< 70 % of it on any one front, the rule of `render._tighten_occluders`) the output is
+  the photo and the pixels leave the paint mask. Why: the engine never paints there, but Yuval's joint lines
+  (`_edge_profile`) and Ruler patch 3 (`_ruler_shade_lines`) drew the drawers' joint lines across the person.
+  Occluders hanging on one front (towel, traced handle) are left to the engine.
 
 ## Yuval's renderer (T-010, D-105, 2026-12-14)
 Source: `Ruler/output/yuval_08/A1-A2-מנוע/agent/` (our local, git-ignored copy of delivery 08; never modified).

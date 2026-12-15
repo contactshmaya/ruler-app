@@ -359,6 +359,100 @@ def soften_edges(image_bgr, out, mask, fronts_q, named=None, grow=EDGE_SOFT_OUT_
     return res, int(ring.sum())
 
 
+EDGE_LIFT_IN_PX = 3.0      # fix5: how far inside a front's line dark leftovers are lifted
+EDGE_LIFT_PAINT_L = (110.0, 160.0)  # fix5: paint luma where lifting starts / is full (dark paint: no change)
+EDGE_LIFT_RAMP = (4.0, 24.0)        # fix5: a pixel this much darker (luma) than the paint / the outside: none / full
+EDGE_LIFT_MAX = 0.9                 # fix5: never replace a pixel fully (keeps some of the photo's fine texture)
+
+
+def _local_mean(values, valid, k):
+    """Mean of `values` (H x W x C float) over the valid pixels in a k x k box; (mean, weight share)."""
+    w = cv2.boxFilter(valid.astype(np.float32), -1, (k, k), normalize=True, borderType=cv2.BORDER_CONSTANT)
+    v = values * valid[..., None]
+    s = cv2.boxFilter(v.astype(np.float32), -1, (k, k), normalize=True, borderType=cv2.BORDER_CONSTANT)
+    if s.ndim == 2:
+        s = s[..., None]
+    return s / np.maximum(w, 1e-6)[..., None], w
+
+
+def lift_light_edges(image_bgr, out, mask, fronts_q, reach=EDGE_LIFT_IN_PX):
+    """T-010 fix5 (owner 2026-12-15, D-128): on LIGHT paint, dark leftovers of the old colour near a front's outer edge
+    (and under a strip) show; Yuval's shrink-and-enlarge blur mixes them into the paint. Here, only inside the paint
+    mask and only for pixels whose centre is at most `reach` px inside the map line (up to 0.5 px past it, the last
+    fully painted pixel), a pixel darker than the local paint is pulled toward the local paint colour:
+        new = out + w x (paint - out),  w = gate(paint luma) x min(ramp(paint - L), ramp(outside - L)) x EDGE_LIFT_MAX
+    paint = mean of the rendered paint 4-9 px inside (15 x 15 box), outside = mean of the photo 1.5-5 px past the line
+    outside the mask (11 x 11 box). gate = 0 at paint luma <= 110 (dark paint: nothing changes), 1 at >= 160. The
+    pixel must also be darker than what lies beyond the edge: a dark gap / joint line or a shadow beyond the edge is
+    real and stays; where nothing lies beyond (fronts touching) nothing changes. Only pixels inside the mask change
+    (bleed stays 0.00 %); nothing paints outward. Returns (out, px changed by > 0.5 luma)."""
+    if not fronts_q or not mask.any():
+        return out, 0
+    sd = signed_dist_polys(image_bgr.shape, fronts_q, 9.0)
+    band = mask & (sd >= -reach - 1e-9) & (sd <= 0.5)
+    if not band.any():
+        return out, 0
+    L = lambda a: cv2.cvtColor(a, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    of = out.astype(np.float32)
+    paint_src = mask & (sd <= -4.0) & (sd >= -9.0)
+    paint, pw = _local_mean(of, paint_src, 15)
+    outside_src = (~mask) & (sd >= 1.5) & (sd <= 5.0)
+    outside, ow = _local_mean(L(image_bgr)[..., None], outside_src, 11)
+    band &= (pw > 1e-3) & (ow > 1e-3)
+    if not band.any():
+        return out, 0
+    ys, xs = np.nonzero(band)
+    p = paint[ys, xs]                                                   # local paint colour (BGR)
+    pl = p @ np.array([0.114, 0.587, 0.299], np.float32)                # its luma
+    lo = L(out)[ys, xs]
+    ol = outside[ys, xs, 0]
+    ramp = lambda d: np.clip((d - EDGE_LIFT_RAMP[0]) / (EDGE_LIFT_RAMP[1] - EDGE_LIFT_RAMP[0]), 0.0, 1.0)
+    gate = np.clip((pl - EDGE_LIFT_PAINT_L[0]) / (EDGE_LIFT_PAINT_L[1] - EDGE_LIFT_PAINT_L[0]), 0.0, 1.0)
+    w = (gate * np.minimum(ramp(pl - lo), ramp(ol - lo)) * EDGE_LIFT_MAX)[:, None]
+    if not (w > 0).any():
+        return out, 0
+    o = of[ys, xs]
+    new = np.clip(np.round(o + w * (p - o)), 0, 255).astype(np.uint8)
+    res = out.copy()
+    res[ys, xs] = new
+    moved = np.abs(new.astype(np.float32) - o).max(1) > 0.5
+    return res, int(moved.sum())
+
+
+OCC_ON_FRONT_SHARE = 0.7   # = render._tighten_occluders: an occluder with >= this share on one front hangs on it
+
+
+def standing_occluders(shape, occluders, fronts_q) -> np.ndarray | None:
+    """T-010 fix5 (hp15): the pixels of occluders that STAND in front of the cabinets (a person, a chair: less than
+    OCC_ON_FRONT_SHARE of the occluder lies on any one front). The engine never paints them (render.py: "things
+    standing before the cabinets are never touched"), but its joint lines (`_edge_profile`) and Ruler patch 3's shade
+    lines run along the map's front edges straight across them. Occluders hanging on a front (a towel, a traced
+    handle) are left to the engine, which paints their old-colour part on purpose. None when there are none."""
+    H, W = shape[:2]
+    fq = [np.asarray(q, float) for q in fronts_q or []]
+    keep = np.zeros((H, W), bool)
+    for o in occluders or []:
+        try:
+            p = np.asarray(o, float).reshape(-1, 2)
+        except (TypeError, ValueError):
+            continue
+        if len(p) < 3 or not np.isfinite(p).all():
+            continue
+        om = np.zeros((H, W), np.uint8)
+        cv2.fillPoly(om, [np.round(p * 16).astype(np.int32)], 1, cv2.LINE_8, 4)
+        area = int(om.sum())
+        if area < 30:
+            continue
+        best = 0
+        for q in fq:
+            fm = np.zeros((H, W), np.uint8)
+            cv2.fillPoly(fm, [np.round(q * 16).astype(np.int32)], 1, cv2.LINE_8, 4)
+            best = max(best, int((om & fm).sum()))
+        if best < OCC_ON_FRONT_SHARE * area:
+            keep |= om > 0
+    return keep if keep.any() else None
+
+
 def hidden_mask(map_doc: dict, shape, s: int = 4):
     """I8: a painted front's part behind a front named in its `behind` list is never painted, and neither is the face
     of that covering front (else the estimated, hidden edges of the front behind it would draw their 3 px band and
@@ -567,11 +661,19 @@ class YuvalRenderEngine:
             out = out.copy()
             out[far] = image_bgr[far]
             mask = mask & limit
+        occ = standing_occluders(image_bgr.shape, map_doc.get("occluders"), areas[2])   # fix5: no lines on people
+        occ_px = 0
+        if occ is not None and (mask & occ).any():
+            occ_px = int((mask & occ).sum())
+            out = out.copy()
+            out[occ] = image_bgr[occ]
+            mask = mask & ~occ
+        out, lift_px = lift_light_edges(image_bgr, out, mask, areas[2])      # fix5: light paint, dark leftovers
         out, soft_px = soften_edges(image_bgr, out, mask, areas[2], areas[1])   # fix4: soft outer edges
         out, mask, hidden_px = keep_hidden(image_bgr, out, mask, map_doc)
         info = {k: r.get(k) for k in ("engine", "handles", "seconds", "raw_diff_outside", "warning")}
         info.update(painted_px=int(mask.sum()), d47_clipped_px=int(wide.sum()), edge_cut_px=int(far.sum()),
-                    hidden_px=hidden_px, cover_px=cover_px, edge_soft_px=soft_px)
+                    hidden_px=hidden_px, cover_px=cover_px, edge_soft_px=soft_px, edge_lift_px=lift_px, occluder_px=occ_px)
         return out, mask, info
 
 
