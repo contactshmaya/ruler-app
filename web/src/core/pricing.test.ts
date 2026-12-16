@@ -254,6 +254,17 @@ describe('frontsFromMap – scale from one front (D-111) and classes (D-96)', ()
     expect(r.fronts.find((f) => f.id === 'D2')!.cls).toBe('paintOnly');
   });
 
+  it('a classOf override can never quote an appliance or other part (D-119, T-015 QA)', () => {
+    const m: MapSpec = { ...MAP, fronts: [...MAP.fronts, { id: 'O', type: 'frame', sides: ['S', 'R', 'B', 'E'] }] };
+    const r = frontsFromMap(m, { frontId: 'D1', widthMm: 600 }, () => 'quoted');
+    if (!r.ok) throw new Error(r.errors.join(','));
+    const cls = Object.fromEntries(r.fronts.map((f) => [f.id, f.cls]));
+    expect([cls.A, cls.O]).toEqual(['notFront', 'notFront']);
+    expect([cls.D1, cls.G, cls.N]).toEqual(['quoted', 'quoted', 'quoted']);   // real fronts still follow the override
+    const q = ok(computeQuote({ ...S, perFrontFee: null, hardware: { hingesPerDoor: null, handlePerFront: null } }, r.fronts));
+    expect(q.internal.fronts.quoted).toBe(5);                                 // D1, D2, W, G, N – never A or O
+  });
+
   it('by default the quote counts exactly the editor\'s D-96 classes (quoteClass is classOf); D-119 appliances never', () => {
     const m: MapSpec = {
       ...MAP,

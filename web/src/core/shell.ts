@@ -1,5 +1,6 @@
 // App shell logic (no DOM): routes, the photo-count rule, reason texts, job stages, polling.
 import type { Job, Photo } from './cloud';
+import type { QuoteStep } from './quoteFlow';
 
 /** D-98: 5–8 photos per kitchen for front verification; about 3 (up to 5) of them for the colour demo. */
 export const PHOTO_MIN = 5;
@@ -103,7 +104,11 @@ export type Route =
   | { name: 'photos'; job: string }
   | { name: 'processing'; job: string }
   | { name: 'editor'; job: string; photo: string }
-  | { name: 'preview'; job: string; photo: string };
+  | { name: 'preview'; job: string; photo: string }
+  | { name: 'quote'; job: string; step: QuoteStep }
+  | { name: 'quoteSettings' };
+
+export const QUOTE_STEPS: readonly QuoteStep[] = ['scale', 'price', 'estimate', 'measure', 'elevation'];
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 
@@ -111,12 +116,14 @@ export function parseRoute(hash: string): Route {
   const p = hash.replace(/^#?\/?/, '').split('/').filter(Boolean);
   const ok = (...xs: (string | undefined)[]) => xs.every((x) => !!x && ID.test(x));
   if (p[0] === 'jobs' && p[1] === 'new' && p.length === 2) return { name: 'newJob' };
+  if (p[0] === 'settings' && p[1] === 'quote' && p.length === 2) return { name: 'quoteSettings' };
   if (p[0] === 'jobs' && ok(p[1])) {
     const job = p[1]!;
     if (p[2] === 'photos' && p.length === 3) return { name: 'photos', job };
     if (p[2] === 'processing' && p.length === 3) return { name: 'processing', job };
     if (p[2] === 'photo' && ok(p[3]) && p[4] === 'map' && p.length === 5) return { name: 'editor', job, photo: p[3]! };
     if (p[2] === 'photo' && ok(p[3]) && p[4] === 'preview' && p.length === 5) return { name: 'preview', job, photo: p[3]! };
+    if (p[2] === 'quote' && p.length === 4 && (QUOTE_STEPS as readonly string[]).includes(p[3]!)) return { name: 'quote', job, step: p[3] as QuoteStep };
   }
   return { name: 'jobs' };
 }
@@ -129,14 +136,17 @@ export function routeHash(r: Route): string {
     case 'processing': return `#/jobs/${r.job}/processing`;
     case 'editor': return `#/jobs/${r.job}/photo/${r.photo}/map`;
     case 'preview': return `#/jobs/${r.job}/photo/${r.photo}/preview`;
+    case 'quote': return `#/jobs/${r.job}/quote/${r.step}`;
+    case 'quoteSettings': return '#/settings/quote';
   }
 }
 
 /** The step of a job a route belongs to (the job's step bar). */
-export function stepOf(r: Route): 'photos' | 'map' | 'preview' | null {
+export function stepOf(r: Route): 'photos' | 'map' | 'preview' | 'quote' | null {
   if (r.name === 'photos') return 'photos';
   if (r.name === 'processing' || r.name === 'editor') return 'map';
   if (r.name === 'preview') return 'preview';
+  if (r.name === 'quote') return 'quote';
   return null;
 }
 

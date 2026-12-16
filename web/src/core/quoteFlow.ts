@@ -1,0 +1,422 @@
+// Quote flow (T-016b): carpenter quote settings, the per-job quote (simple or calculated), scale per photo with the
+// floor-tile cross-check (D-111), front labels, the simple quote (D-132), the measurer sheet (D-90 stage 2, D-112),
+// the signed snapshot and the elevation shapes (D-91, D-113). Pure logic, no DOM; all prices come from the carpenter.
+// Formulas stay in pricing.ts (D-114); this file only feeds them and reads their results.
+import type { Front, MapSpec, Pt } from './schema';
+import { centroid, quad } from './geom';
+import { quoteClass } from './classes';
+import { frontKind, type FrontKind } from './ops';
+import {
+  areaOf, computeQuote, DECIDED_DEFAULTS, frontsFromMap, money, pixelSize, taxAndPayments, withinAllowance,
+  type CustomerView, type Discount, type ExtraLine, type Milestone, type PricingSettings, type ProjectQuote,
+  type QuotedFront, type QuoteResult, type TaxRule,
+} from './pricing';
+
+// ---------------------------------------------------------------- settings
+
+export type QuoteKind = 'simple' | 'calculated';
+/** How the protected price screen opens (undecided: code or a plain confirm; code is the default). */
+export type GateMode = 'pin' | 'confirm';
+export type Currency = 'ILS' | 'USD';
+
+export interface QuoteSettings extends PricingSettings {
+  defaultKind: QuoteKind;        // §11.3-3: the default is set here; each job can switch on the protected screen
+  business: string;              // shown at the top of the customer estimate
+  currency: Currency;
+  exclusions: string[];          // "not included", ticked by default on each new job
+  gate: GateMode;
+}
+
+/** Texts the defaults need, in the carpenter's language (the UI passes them from web/messages). */
+export interface DefaultTexts { taxLabel: string; payments: [string, string, string]; exclusions: string[] }
+
+/**
+ * A new carpenter's settings: no money at all (every price is the carpenter's), the decided defaults (allowance 5 %,
+ * rounding to 10, area method) and editable starting points for tax and the payment split.
+ */
+export function emptySettings(t: DefaultTexts): QuoteSettings {
+  return {
+    method: DECIDED_DEFAULTS.method, areaUnit: 'm2', materials: [], activeMaterial: '', perFrontFee: null,
+    delivery: { mode: 'flat', amount: 0 }, install: { mode: 'daily', dayRate: 0, frontsPerDay: FRONTS_PER_DAY },
+    hardware: { hingesPerDoor: null, handlePerFront: null },
+    bufferPct: 0, profitPct: 0, minProfit: 0,
+    tax: { label: t.taxLabel, ratePct: 18, mode: 'add' },
+    payments: [{ label: t.payments[0], pct: 30 }, { label: t.payments[1], pct: 40 }, { label: t.payments[2], pct: 30 }],
+    allowancePct: DECIDED_DEFAULTS.allowancePct, roundTo: DECIDED_DEFAULTS.roundTo,
+    defaultKind: 'calculated', business: '', currency: 'ILS', exclusions: [...t.exclusions], gate: 'pin',
+  };
+}
+/** Install days are suggested from the front count (one day per this many quoted fronts; the carpenter changes it). */
+export const FRONTS_PER_DAY = 10;
+export const MIN_PAYMENTS = 2;
+export const MAX_PAYMENTS = 4;
+export const paymentsTotal = (ms: Milestone[]) => money(ms.reduce((a, m) => a + (Number.isFinite(m.pct) ? m.pct : 0), 0));
+
+// ---------------------------------------------------------------- the job's quote
+
+/** D-111: one known width per photo, optionally checked against a floor tile. */
+export interface PhotoScale { frontId: string; widthMm: number; tile?: TileMark | null }
+/** A floor tile marked on the photo: two taps across one whole tile (photo px) and its real size along that line. */
+export interface TileMark { a: Pt; b: Pt; mm: number }
+
+export interface SimpleQuote {
+  lines: ExtraLine[];
+  discount?: Discount | null;
+  tax?: TaxRule;                 // the job's own tax, else the settings'
+}
+
+export interface Measure { w?: number; h?: number; from?: string }   // mm; `from` = copied from this front
+export interface Signed {
+  at: string;                    // ISO time
+  name: string;
+  kind: QuoteKind;
+  strokes: Pt[][];               // the signature (pad coordinates 0..1)
+  beforeTax: number;
+  total: number;
+  package: number | null;        // calculated only
+  area: number | null;           // estimated area (settings unit) when the scale was known
+}
+
+export interface JobQuote {
+  kind?: QuoteKind;              // undefined = the settings' default
+  scales: Record<string, PhotoScale>;           // photo id → scale
+  calc: ProjectQuote;
+  simple: SimpleQuote;
+  exclusions?: string[];         // undefined = the settings' list
+  signed?: Signed | null;
+  measures: Record<string, Measure>;            // `${photo}/${front}` → measured mm
+  siteNote?: string;
+  measuredAt?: string | null;
+}
+
+export const emptyJobQuote = (): JobQuote => ({ scales: {}, calc: {}, simple: { lines: [] }, measures: {} });
+export const kindOf = (s: QuoteSettings, q: JobQuote): QuoteKind => q.kind ?? s.defaultKind;
+export const exclusionsOf = (s: QuoteSettings, q: JobQuote): string[] => q.exclusions ?? s.exclusions;
+
+export type QuoteStep = 'scale' | 'price' | 'estimate' | 'measure' | 'elevation';
+/** Where the job's quote step opens: the simple quote has no scale step; the calculated one needs a scale first. */
+export function quoteEntry(kind: QuoteKind, scaled: number): QuoteStep {
+  if (kind === 'simple') return 'price';
+  return scaled > 0 ? 'price' : 'scale';
+}
+/** The sub-steps the flow bar shows (no bar on the customer's estimate, §11.3-6). */
+export const flowSteps = (kind: QuoteKind): QuoteStep[] =>
+  kind === 'simple' ? ['price', 'estimate', 'measure'] : ['scale', 'price', 'estimate', 'measure'];
+
+// ---------------------------------------------------------------- fronts and labels
+
+export type LabelKind = 'door' | 'drawer' | 'panel' | 'plinth' | 'glass' | 'other';
+export interface FrontLabel { kind: LabelKind; n: number }
+
+const labelKind = (k: FrontKind): LabelKind =>
+  k === 'door' || k === 'drawer' || k === 'panel' || k === 'plinth' || k === 'glass' ? k : 'other';
+
+/**
+ * Numbers per kind (door 1, 2 …, drawer 1 …) in reading order of the drawing: left to right, then top to bottom.
+ * Appliances and openings get no number (they are not parts of the quote).
+ */
+export function frontLabels(map: MapSpec): Map<string, FrontLabel> {
+  const items: { id: string; kind: LabelKind; c: Pt }[] = [];
+  for (const f of map.fronts) {
+    const k = frontKind(f);
+    if (k === 'appliance' || k === 'opening') continue;
+    const q = quad(map, f);
+    if (q) items.push({ id: f.id, kind: labelKind(k), c: centroid(q) });
+  }
+  items.sort((a, b) => a.c[0] - b.c[0] || a.c[1] - b.c[1]);
+  const n: Partial<Record<LabelKind, number>> = {};
+  const out = new Map<string, FrontLabel>();
+  for (const it of items) { n[it.kind] = (n[it.kind] ?? 0) + 1; out.set(it.id, { kind: it.kind, n: n[it.kind]! }); }
+  return out;
+}
+
+export interface PhotoMap { photo: string; map: MapSpec; w: number; h: number }
+export interface JobFront extends QuotedFront { photo: string; label: FrontLabel | null; key: string; sizeLike?: string }
+export interface JobFronts { fronts: JobFront[]; scaled: string[]; unscaled: string[]; errors: string[] }
+
+export const measureKey = (photo: string, front: string) => `${photo}/${front}`;
+
+/**
+ * Every front of the job's photos that have a scale (D-111), with real-size estimates. A front already counted in
+ * another photo is marked "paint, don't quote" in the editor (D-96), so photos simply add up. Photos without a scale
+ * are listed and not counted.
+ */
+export function jobFronts(maps: PhotoMap[], scales: Record<string, PhotoScale>): JobFronts {
+  const out: JobFronts = { fronts: [], scaled: [], unscaled: [], errors: [] };
+  for (const pm of maps) {
+    const sc = scales[pm.photo];
+    if (!sc) { out.unscaled.push(pm.photo); continue; }
+    const r = frontsFromMap(pm.map, { frontId: sc.frontId, widthMm: sc.widthMm });
+    if (!r.ok) { out.errors.push(...r.errors.map((e) => `${e}@${pm.photo}`)); out.unscaled.push(pm.photo); continue; }
+    out.scaled.push(pm.photo);
+    const labels = frontLabels(pm.map);
+    const byId = new Map(pm.map.fronts.map((f) => [f.id, f] as const));
+    for (const f of r.fronts) {
+      out.fronts.push({ ...f, photo: pm.photo, label: labels.get(f.id) ?? null, key: measureKey(pm.photo, f.id),
+        ...(byId.get(f.id)?.size_like ? { sizeLike: byId.get(f.id)!.size_like } : {}) });
+    }
+  }
+  return out;
+}
+
+/** Counts from the map for the carpenter (simple quote, §11.3-4): quoted fronts, without needing a scale. */
+export function mapCounts(maps: PhotoMap[]): { quoted: number; doors: number; drawers: number } {
+  let quoted = 0, doors = 0, drawers = 0;
+  for (const pm of maps) {
+    for (const f of pm.map.fronts) {
+      if (quoteClass(f) !== 'quoted') continue;
+      quoted++;
+      const k = frontKind(f);
+      if (k === 'door') doors++;
+      if (k === 'drawer') drawers++;
+    }
+  }
+  return { quoted, doors, drawers };
+}
+
+export const quotedArea = (fs: QuotedFront[], s: PricingSettings) =>
+  fs.filter((f) => f.cls === 'quoted').reduce((a, f) => a + areaOf(f, s.areaUnit), 0);
+
+// ---------------------------------------------------------------- scale and the floor tile (D-111)
+
+/** Warn when the tile and the typed width disagree by more than this (TENTATIVE: the threshold is not decided). */
+export const TILE_WARN_PCT = 3;
+
+export interface TileCheck { byWidth: number; byTile: number; diffPct: number; agree: boolean }
+
+/** The scale front's width worked out from the tile, against the typed width. Null when it can't be measured. */
+export function tileCheck(map: MapSpec, sc: PhotoScale): TileCheck | null {
+  const t = sc.tile;
+  if (!t || !(t.mm > 0) || !(sc.widthMm > 0)) return null;
+  const px = Math.hypot(t.b[0] - t.a[0], t.b[1] - t.a[1]);
+  const f = map.fronts.find((x) => x.id === sc.frontId);
+  const src = f?.size_like ? map.fronts.find((x) => x.id === f.size_like) ?? f : f;
+  const q = src && quad(map, src);
+  if (!q || !(px > 0)) return null;
+  const byTile = (pixelSize(q).w * t.mm) / px;
+  const diffPct = ((byTile - sc.widthMm) / sc.widthMm) * 100;
+  return { byWidth: sc.widthMm, byTile: Math.round(byTile), diffPct, agree: Math.abs(diffPct) <= TILE_WARN_PCT };
+}
+
+/** "Use the tiles": the width the tile gives becomes the typed width. */
+export function tileWidth(sc: PhotoScale, map: MapSpec): PhotoScale {
+  const c = tileCheck(map, sc);
+  return c ? { ...sc, widthMm: c.byTile } : sc;
+}
+
+/** mm per photo px of the scale (for the scale screen's summary). */
+export function mmPerPx(map: MapSpec, sc: PhotoScale): number | null {
+  const r = frontsFromMap(map, { frontId: sc.frontId, widthMm: sc.widthMm });
+  return r.ok ? r.mmPerPx : null;
+}
+
+// ---------------------------------------------------------------- the calculated quote
+
+export function calcQuote(s: QuoteSettings, fronts: JobFront[], q: JobQuote): QuoteResult {
+  return computeQuote(s, fronts, { ...q.calc, mode: q.calc.mode ?? 'detailed' });
+}
+
+/** One-number mode check (carpenter only): what the number leaves as profit against the floor and the cost. */
+export interface OneCheck { cost: number; extras: number; costAndExtras: number; profit: number; floor: number;
+  state: 'ok' | 'belowFloor' | 'belowCost'; detailedBeforeTax: number | null }
+export function oneNumberCheck(one: QuoteResult, detailed: QuoteResult, minProfit: number): OneCheck | null {
+  if (!one.ok) return null;
+  const i = one.internal;
+  const cost = money(i.base + i.buffer);
+  const w = i.warnings;
+  return {
+    cost, extras: i.extras, costAndExtras: money(i.base + i.extras), profit: i.profitAfterDiscount, floor: minProfit,
+    state: w.includes('belowCost') ? 'belowCost' : w.includes('belowMinProfit') ? 'belowFloor' : 'ok',
+    detailedBeforeTax: detailed.ok ? detailed.customer.beforeTax : null,
+  };
+}
+
+/** Suggested install days from the front count (shown beside the job's own number). */
+export function suggestedDays(s: PricingSettings, quoted: number): number | null {
+  if (s.install.mode !== 'daily' || !(s.install.frontsPerDay > 0)) return null;
+  return quoted ? Math.ceil(quoted / s.install.frontsPerDay) : 0;
+}
+
+// ---------------------------------------------------------------- the simple quote (D-132)
+
+export interface SimpleView extends CustomerView { linesTotal: number; discount: number }
+
+/** The carpenter's own lines: no cost, buffer, profit, floor, suggestion or warning. Discount on the lines' total. */
+export function simpleQuote(s: QuoteSettings, sq: SimpleQuote): { ok: true; view: SimpleView } | { ok: false; errors: string[] } {
+  const errors: string[] = [];
+  const lines = sq.lines.filter((l) => l.label.trim() || l.amount);
+  if (lines.some((l) => !(l.amount >= 0))) errors.push('EXTRA_INVALID');
+  const d = sq.discount;
+  if (d && (!(d.value >= 0) || (d.kind === 'percent' && d.value > 100))) errors.push('DISCOUNT_INVALID');
+  const tax = sq.tax ?? s.tax;
+  if (!(tax.ratePct >= 0)) errors.push('TAX_RATE_INVALID');
+  if (Math.abs(paymentsTotal(s.payments) - 100) > 1e-9) errors.push('PAYMENTS_NOT_100');
+  if (errors.length) return { ok: false, errors };
+  const linesTotal = money(lines.reduce((a, l) => a + l.amount, 0));
+  let discount = d ? (d.kind === 'amount' ? money(d.value) : money((linesTotal * d.value) / 100)) : 0;
+  discount = Math.min(discount, linesTotal);
+  const beforeTax = money(linesTotal - discount);
+  const tp = taxAndPayments(beforeTax, tax, s.payments);
+  return {
+    ok: true,
+    view: {
+      mode: 'detailed', linesTotal, discount,
+      lines: [...lines.map((l) => ({ kind: 'extra' as const, label: l.label, amount: money(l.amount) })),
+        ...(discount > 0 ? [{ kind: 'discount' as const, amount: -discount }] : [])],
+      beforeTax, tax: { label: tax.label, ratePct: tax.ratePct, mode: tax.mode, amount: tp.tax }, total: tp.total,
+      payments: tp.payments, allowancePct: s.allowancePct,
+    },
+  };
+}
+
+// ---------------------------------------------------------------- signing
+
+export function signSnapshot(kind: QuoteKind, view: CustomerView, calc: QuoteResult | null, area: number | null,
+  name: string, strokes: Pt[][], at: Date): Signed {
+  return {
+    at: at.toISOString(), name: name.trim(), kind, strokes, beforeTax: view.beforeTax, total: view.total,
+    package: calc?.ok ? calc.internal.package : null, area,
+  };
+}
+export const canSign = (name: string, strokes: Pt[][], agreed: boolean) =>
+  name.trim().length > 0 && strokes.some((s) => s.length > 1) && agreed;
+
+/** Signature strokes (0..1 pad coordinates) as an SVG path in a w × h box. */
+export function strokesPath(strokes: Pt[][], w: number, h: number): string {
+  const r = (x: number) => Math.round(x * 10) / 10;
+  return strokes.filter((s) => s.length).map((s) =>
+    s.map((p, i) => `${i ? 'L' : 'M'}${r(p[0] * w)} ${r(p[1] * h)}`).join('')).join('');
+}
+
+// ---------------------------------------------------------------- the measurer sheet
+
+/** Fronts with the measured sizes in place of the photo estimate; unmeasured ones stay estimated. */
+export function measuredFronts(fronts: JobFront[], ms: Record<string, Measure>): JobFront[] {
+  return fronts.map((f) => {
+    const m = ms[f.key];
+    return m ? { ...f, widthMm: m.w && m.w > 0 ? m.w : f.widthMm, heightMm: m.h && m.h > 0 ? m.h : f.heightMm } : f;
+  });
+}
+
+export const isMeasured = (m: Measure | undefined) => !!m && !!m.w && m.w > 0 && !!m.h && m.h > 0;
+
+/** Fronts to measure: the quoted ones (the sheet lists only what the job prices). */
+export const sheetFronts = (fronts: JobFront[]) => fronts.filter((f) => f.cls === 'quoted');
+
+/** Same-size groups on one photo: "same size as" links, or the same kind within SAME_MM on both sides. */
+export const SAME_MM = 10;
+export function identicalGroups(fronts: JobFront[]): string[][] {
+  const fs = sheetFronts(fronts);
+  const parent = new Map(fs.map((f) => [f.key, f.key] as const));
+  const find = (k: string): string => { let r = k; while (parent.get(r) !== r) r = parent.get(r)!; return r; };
+  const join = (a: string, b: string) => { const ra = find(a), rb = find(b); if (ra !== rb) parent.set(rb, ra); };
+  for (let i = 0; i < fs.length; i++) {
+    for (let j = i + 1; j < fs.length; j++) {
+      const a = fs[i]!, b = fs[j]!;
+      if (a.photo !== b.photo) continue;
+      const linked = a.sizeLike === b.id || b.sizeLike === a.id;
+      const near = a.kind === b.kind && Math.abs(a.widthMm - b.widthMm) <= SAME_MM && Math.abs(a.heightMm - b.heightMm) <= SAME_MM;
+      if (linked || near) join(a.key, b.key);
+    }
+  }
+  const groups = new Map<string, string[]>();
+  for (const f of fs) { const r = find(f.key); groups.set(r, [...(groups.get(r) ?? []), f.key]); }
+  return [...groups.values()].filter((g) => g.length > 1);
+}
+
+/** Copy one front's measured size to the others of its group; returns the new measures and the keys it filled. */
+export function copyToIdentical(ms: Record<string, Measure>, fronts: JobFront[], key: string): { measures: Record<string, Measure>; copied: string[] } {
+  const src = ms[key];
+  const g = identicalGroups(fronts).find((x) => x.includes(key));
+  if (!g || !isMeasured(src)) return { measures: ms, copied: [] };
+  const from = key.split('/')[1]!;
+  const out = { ...ms };
+  const copied: string[] = [];
+  for (const k of g) if (k !== key) { out[k] = { w: src!.w, h: src!.h, from }; copied.push(k); }
+  return { measures: out, copied };
+}
+
+export interface VarianceRow { id: 'area' | 'package' | 'beforeTax'; est: number; now: number; pct: number }
+export interface Variance { rows: VarianceRow[]; measured: number; total: number; ok: boolean | null }
+
+const pctChange = (a: number, b: number) => (a ? ((b - a) / a) * 100 : 0);
+
+/**
+ * Estimate (the signed snapshot) against the measured sizes. Calculated: area, package and price before tax, and
+ * whether it stays within the allowance (D-112). Simple (§11.3-5): the area change only; the carpenter decides any
+ * price difference by hand (ok = null).
+ */
+export function variance(s: QuoteSettings, fronts: JobFront[], q: JobQuote): Variance | null {
+  const sg = q.signed;
+  const list = sheetFronts(fronts);
+  const measured = list.filter((f) => isMeasured(q.measures[f.key])).length;
+  if (!sg) return null;
+  const mf = measuredFronts(fronts, q.measures);
+  const rows: VarianceRow[] = [];
+  const areaNow = quotedArea(mf, s);
+  if (sg.area !== null) rows.push({ id: 'area', est: sg.area, now: areaNow, pct: pctChange(sg.area, areaNow) });
+  let ok: boolean | null = null;
+  if (sg.kind === 'calculated') {
+    const r = calcQuote(s, mf, q);
+    if (r.ok && sg.package !== null) {
+      rows.push({ id: 'package', est: sg.package, now: r.internal.package, pct: pctChange(sg.package, r.internal.package) });
+      rows.push({ id: 'beforeTax', est: sg.beforeTax, now: r.customer.beforeTax, pct: pctChange(sg.beforeTax, r.customer.beforeTax) });
+      ok = withinAllowance(sg.beforeTax, r.customer.beforeTax, s.allowancePct);
+    }
+  }
+  return { rows, measured, total: list.length, ok };
+}
+
+// ---------------------------------------------------------------- PIN gate
+
+export const PIN_LENGTH = 4;
+export const pinOk = (pin: string) => new RegExp(`^\\d{${PIN_LENGTH}}$`).test(pin);
+/** The protected screen locks again after this long without a touch (proposal, not decided). */
+export const GATE_IDLE_MS = 2 * 60 * 1000;
+
+// ---------------------------------------------------------------- elevation drawing (no mm, D-91 / D-113)
+
+export interface ElevationFrontIn { id: string; label: string | null; category: string; box: number[] }
+export interface ElevationWallIn {
+  drawn: boolean; fronts: ElevationFrontIn[]; holes: { name: string; box: number[] }[];
+  base: Record<string, number | null> | null; counts: Record<string, number>;
+}
+/** Legend fills (§11.3-1): doors light blue, drawers white, plinth green, side panel pink; the editor's colours stay. */
+export type Fill = 'door' | 'drawer' | 'plinth' | 'panel' | 'glass' | 'other';
+export interface ElevRect { id: string; x: number; y: number; w: number; h: number; fill: Fill; label: FrontLabel | null }
+export interface ElevDrawing {
+  view: [number, number, number, number];
+  rects: ElevRect[];
+  counter: { x: number; y: number; w: number; h: number } | null;
+  holes: { name: string; x: number; y: number; w: number; h: number }[];
+  counts: Partial<Record<Fill, number>>;
+}
+
+/** Shapes of one wall from the engine's relative boxes, coloured by the map's own front kinds. */
+export function elevationDrawing(wall: ElevationWallIn, map: MapSpec): ElevDrawing | null {
+  const byId = new Map<string, Front>(map.fronts.map((f) => [f.id, f] as const));
+  const labels = frontLabels(map);
+  const rects: ElevRect[] = [];
+  const counts: Partial<Record<Fill, number>> = {};
+  for (const f of wall.fronts) {
+    const [x0, y0, x1, y1] = f.box as [number, number, number, number];
+    if (![x0, y0, x1, y1].every(Number.isFinite)) continue;
+    const mf = byId.get(f.id);
+    const k = mf ? frontKind(mf) : f.category === 'P' ? 'panel' : f.category === 'G' ? 'glass' : 'door';
+    if (k === 'appliance' || k === 'opening') continue;
+    const fill: Fill = k === 'door' || k === 'drawer' || k === 'plinth' || k === 'panel' || k === 'glass' ? k : 'other';
+    counts[fill] = (counts[fill] ?? 0) + 1;
+    rects.push({ id: f.id, x: x0, y: y0, w: x1 - x0, h: y1 - y0, fill, label: labels.get(f.id) ?? null });
+  }
+  if (!rects.length) return null;
+  const b = wall.base;
+  const counter = b && b.ct_y != null && b.ct_x0 != null && b.ct_x1 != null && (b.ct_t ?? 0) > 0
+    ? { x: b.ct_x0, y: b.ct_y - b.ct_t!, w: b.ct_x1 - b.ct_x0, h: b.ct_t! } : null;
+  const holes = wall.holes.filter((h) => h.box.length === 4 && h.name !== 'open')
+    .map((h) => ({ name: h.name, x: h.box[0]!, y: h.box[1]!, w: h.box[2]! - h.box[0]!, h: h.box[3]! - h.box[1]! }));
+  const xs = rects.flatMap((r) => [r.x, r.x + r.w]).concat(counter ? [counter.x, counter.x + counter.w] : []);
+  const ys = rects.flatMap((r) => [r.y, r.y + r.h]).concat(counter ? [counter.y] : []);
+  const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+  const pad = Math.max(maxX - minX, maxY - minY) * 0.04;
+  return { view: [minX - pad, minY - pad, maxX - minX + 2 * pad, maxY - minY + 2 * pad], rects, counter, holes, counts };
+}

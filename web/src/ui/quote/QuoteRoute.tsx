@@ -1,0 +1,61 @@
+// Step 4 of a job, "quote": scale → price (behind the gate, or the simple quote) → the customer's estimate → measuring,
+// plus the numbered drawing. The customer's estimate has no step bar and no flow bar (§11.3-6).
+import { useEffect, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Settings as Gear } from 'lucide-react';
+import { go } from '../../adapters/nav';
+import type { QuoteStep } from '../../core/quoteFlow';
+import { ReasonBanner, Stepper, TopBar } from '../shell/parts';
+import { QuoteFlow, useJobQuote } from './common';
+import Elevation from './Elevation';
+import Estimate from './Estimate';
+import Gate from './Gate';
+import { lockPrice, unlockPrice, usePriceLock } from './lock';
+import Measure from './Measure';
+import Price from './Price';
+import Scale from './Scale';
+import Simple from './Simple';
+import './quote.css';
+
+export default function QuoteRoute({ job, step }: { job: string; step: QuoteStep }) {
+  const { t } = useTranslation();
+  const jq = useJobQuote(job);
+  const unlocked = usePriceLock();
+  const firstPhoto = jq.photos[0]?.photo_id ?? null;
+  const customer = step === 'estimate';
+  useEffect(() => { if (step !== 'price') lockPrice(); }, [step]);
+  // the calculated quote starts with the scale (D-111)
+  useEffect(() => {
+    if (!jq.loading && step === 'price' && jq.kind === 'calculated' && jq.q && jq.maps.length && !Object.keys(jq.q.scales).length) {
+      go({ name: 'quote', job, step: 'scale' });
+    }
+  }, [jq.loading, step, jq.kind, jq.q, jq.maps.length, job]);
+  const leave = () => (firstPhoto ? go({ name: 'preview', job, photo: firstPhoto }) : go({ name: 'jobs' }));
+
+  let body: ReactNode = <div className="content"><span className="spin" /></div>;
+  if (jq.error) body = <div className="content"><div className="wrap"><ReasonBanner r={{ reason: jq.error }} /></div></div>;
+  else if (!jq.loading && jq.s && jq.q && jq.fronts) {
+    const p = { job, s: jq.s, q: jq.q, maps: jq.maps, fronts: jq.fronts.fronts, update: jq.update };
+    if (step === 'scale') body = <Scale {...p} />;
+    else if (step === 'price') {
+      body = jq.kind === 'simple' ? <Simple {...p} firstPhoto={firstPhoto} />
+        : unlocked ? <Price {...p} />
+        : <><div className="content"><div className="ghost blurred" aria-hidden="true"><div className="card" /><div className="card" /></div></div>
+          <Gate mode={jq.s.gate} onOpen={unlockPrice} onCancel={leave} /></>;
+    } else if (step === 'estimate') body = <Estimate {...p} title={jq.title} kind={jq.kind} firstPhoto={firstPhoto} />;
+    else if (step === 'measure') body = <Measure {...p} />;
+    else body = <Elevation job={job} maps={jq.maps} />;
+  }
+
+  return (
+    <div className="quote-screen">
+      <TopBar title={customer ? t('quote.flow.estimate') : t('shell.steps.quote')} screen={`quote-${step}`} context={{ job }}
+        onBack={customer ? undefined : leave}>
+        {!customer && <button type="button" className="btn btn-outline" aria-label={t('quote.settings.title')} onClick={() => go({ name: 'quoteSettings' })}><Gear size={20} /></button>}
+      </TopBar>
+      {!customer && <Stepper job={job} on="quote" photos={jq.photos.length} firstPhoto={firstPhoto ?? undefined} />}
+      {!customer && jq.q && jq.s && <QuoteFlow job={job} kind={jq.kind} on={step} signed={!!jq.q.signed} />}
+      {body}
+    </div>
+  );
+}

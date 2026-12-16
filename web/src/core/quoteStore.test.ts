@@ -1,0 +1,94 @@
+// Quote store + quote routes (T-016b). Fake engine client and an in-memory backend; synthetic map only.
+import { describe, expect, it } from 'vitest';
+import { EngineError, type CloudClient, type Photo, type Project } from './cloud';
+import type { JobQuote, QuoteSettings } from './quoteFlow';
+import { createQuoteStore, withDefaults, type QuoteBackend } from './quoteStore';
+import { parseRoute, routeHash, stepOf, type Route } from './shell';
+
+const TEXTS = { taxLabel: 'VAT', payments: ['a', 'b', 'c'] as [string, string, string], exclusions: ['x'] };
+const MAP = {
+  lines: { T: [[0, 0], [1000, 0]], B: [[0, 400], [1000, 400]], L: [[0, 0], [0, 1000]], R: [[300, 0], [300, 1000]] },
+  fronts: [{ id: 'D1', type: 'front', kind: 'door', sides: ['T', 'R', 'B', 'L'] },
+    { id: 'A', type: 'appliance', sides: ['T', 'R', 'B', 'L'], quote: true }],
+};
+const photo = (id: string, t: string): Photo => ({ photo_id: id, project_id: 'j1', width: 1800, height: 1200, small_override: false, created_at: t });
+
+function setup(o: { fail?: boolean } = {}) {
+  const project: Project = { project_id: 'j1', title: 'Kitchen', training_consent: false, created_at: '',
+    photos: [photo('p2', '2026-12-16T00:00:02Z'), photo('p1', '2026-12-16T00:00:01Z'), photo('p3', '2026-12-16T00:00:03Z')] };
+  const client = {
+    project: async () => { if (o.fail) throw new EngineError('ENGINE_DOWN', 0); return project; },
+    getMap: async (id: string) => (id === 'p3' ? null : { photo_id: id, version: 1, source: 'auto', saved_at: '', map: MAP }),
+  } as unknown as CloudClient;
+  const data = new Map<string, unknown>();
+  let pin: string | null = null;
+  const backend: QuoteBackend = {
+    loadSettings: async () => (data.get('s') as QuoteSettings) ?? null,
+    saveSettings: async (s) => void data.set('s', s),
+    loadJob: async (j) => (data.get(j) as JobQuote) ?? null,
+    saveJob: async (j, q) => void data.set(j, q),
+    hasPin: async () => !!pin, setPin: async (p) => { pin = p; }, checkPin: async (p) => p === pin, clearPin: async () => { pin = null; },
+  };
+  return { store: createQuoteStore({ client, backend }), data };
+}
+
+describe('quote store', () => {
+  it('opens a job: settings seeded, photos in the order taken, only mapped photos, maps migrated (D-119)', async () => {
+    const { store } = setup();
+    await store.getState().openJob('j1', TEXTS);
+    const s = store.getState();
+    expect(s.error).toBeNull();
+    expect(s.title).toBe('Kitchen');
+    expect(s.photos.map((p) => p.photo_id)).toEqual(['p1', 'p2', 'p3']);
+    expect(s.maps.map((m) => m.photo)).toEqual(['p1', 'p2']);
+    expect(s.maps[0]!.map.fronts.find((f) => f.id === 'A')!.quote).toBeUndefined();   // old appliance mark removed
+    expect(s.settings!.tax.label).toBe('VAT');
+    expect(s.quote).toEqual({ scales: {}, calc: {}, simple: { lines: [] }, measures: {} });
+  });
+
+  it('every change is saved at once and comes back when the job is opened again', async () => {
+    const { store, data } = setup();
+    await store.getState().openJob('j1', TEXTS);
+    await store.getState().update((q) => ({ ...q, scales: { p1: { frontId: 'D1', widthMm: 600 } } }));
+    expect((data.get('j1') as JobQuote).scales.p1!.widthMm).toBe(600);
+    await store.getState().openJob('j1', TEXTS);
+    expect(store.getState().quote!.scales.p1).toEqual({ frontId: 'D1', widthMm: 600 });
+  });
+
+  it('settings: saved, and older saved settings get the fields added since', async () => {
+    const { store, data } = setup();
+    const s = await store.getState().loadSettings(TEXTS);
+    await store.getState().saveSettings({ ...s, bufferPct: 7 });
+    expect((data.get('s') as QuoteSettings).bufferPct).toBe(7);
+    expect(withDefaults({ bufferPct: 3 }, TEXTS)).toMatchObject({ bufferPct: 3, gate: 'pin', allowancePct: 5 });
+  });
+
+  it('settings are read again on every open (a new login on the device never sees the previous one\'s)', async () => {
+    const { store, data } = setup();
+    await store.getState().openJob('j1', TEXTS);
+    expect(store.getState().settings!.bufferPct).toBe(0);
+    data.set('s', { ...store.getState().settings!, bufferPct: 12 });   // what the backend holds for the login now
+    await store.getState().openJob('j1', TEXTS);
+    expect(store.getState().settings!.bufferPct).toBe(12);
+  });
+
+  it('an engine refusal is kept as its reason code', async () => {
+    const { store } = setup({ fail: true });
+    await store.getState().openJob('j1', TEXTS);
+    expect(store.getState().error).toBe('ENGINE_DOWN');
+    expect(store.getState().loading).toBe(false);
+  });
+});
+
+describe('quote routes', () => {
+  const all: Route[] = [
+    { name: 'quote', job: 'a1', step: 'scale' }, { name: 'quote', job: 'a1', step: 'price' }, { name: 'quote', job: 'a1', step: 'estimate' },
+    { name: 'quote', job: 'a1', step: 'measure' }, { name: 'quote', job: 'a1', step: 'elevation' }, { name: 'quoteSettings' },
+  ];
+  it('round trip, the job step and unknown steps', () => {
+    for (const r of all) expect(parseRoute(routeHash(r))).toEqual(r);
+    expect(all.map(stepOf)).toEqual(['quote', 'quote', 'quote', 'quote', 'quote', null]);
+    for (const h of ['#/jobs/a1/quote', '#/jobs/a1/quote/final', '#/jobs/a1/quote/price/x', '#/settings', '#/settings/quote/x'])
+      expect(parseRoute(h)).toEqual({ name: 'jobs' });
+  });
+});

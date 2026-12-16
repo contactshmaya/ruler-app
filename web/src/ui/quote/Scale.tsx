@@ -1,0 +1,157 @@
+// @NATIVE_MIGRATION photo: SVG <image> + getBoundingClientRect to turn a tap into photo pixels (maths in core/view.ts); native: react-native-svg + onLayout.
+// Scale step (D-111): the carpenter taps one front and types its real width; optionally marks a floor tile (two taps
+// across one whole tile) and its size, and the app cross-checks the two. One scale per photo. No how-to text (D-131).
+import { useMemo, useState, type PointerEvent } from 'react';
+import { useTranslation } from 'react-i18next';
+import { AlertTriangle, ArrowLeft, Coins, Grid2x2 } from 'lucide-react';
+import { go } from '../../adapters/nav';
+import { quads, centroid } from '../../core/geom';
+import { fitView, toImage } from '../../core/view';
+import type { Pt } from '../../core/schema';
+import {
+  frontLabels, jobFronts, mmPerPx, quotedArea, tileCheck, tileWidth, type JobQuote, type PhotoMap, type PhotoScale, type QuoteSettings,
+} from '../../core/quoteFlow';
+import { client } from '../shell/deps';
+import { useEngineImage } from '../shell/parts';
+import { ActionBar, labelText, NumField, useFmt } from './common';
+
+export default function Scale({ job, s, q, maps, update }:
+  { job: string; s: QuoteSettings; q: JobQuote; maps: PhotoMap[]; update: (f: (q: JobQuote) => JobQuote) => Promise<void> }) {
+  const { t } = useTranslation();
+  const f = useFmt();
+  const [photo, setPhoto] = useState<string | null>(maps[0]?.photo ?? null);
+  const [marking, setMarking] = useState<Pt[] | null>(null);
+  const [tileMm, setTileMm] = useState<number | null>(null);   // typed before the tile is marked
+  const pm = maps.find((m) => m.photo === photo) ?? maps[0] ?? null;
+  const sc: PhotoScale | null = pm ? q.scales[pm.photo] ?? null : null;
+  const labels = useMemo(() => (pm ? frontLabels(pm.map) : new Map()), [pm]);
+  const qs = useMemo(() => (pm ? quads(pm.map) : new Map<string, Pt[]>()), [pm]);
+  const img = useEngineImage(pm ? client.photoImagePath(pm.photo) : null);
+  const tc = pm && sc ? tileCheck(pm.map, sc) : null;
+  const all = useMemo(() => jobFronts(maps, q.scales), [maps, q.scales]);
+  const area = all.fronts.length ? quotedArea(all.fronts, s) : null;
+  const ratio = pm && sc ? mmPerPx(pm.map, sc) : null;
+  const selLabel = sc ? labelText(t, labels.get(sc.frontId), sc.frontId) : '';
+
+  const setScale = (p: Partial<PhotoScale> | null) => pm && void update((x) => {
+    const scales = { ...x.scales };
+    if (p === null) delete scales[pm.photo];
+    else scales[pm.photo] = { frontId: '', widthMm: 0, ...scales[pm.photo], ...p };
+    return { ...x, scales };
+  });
+
+  function tap(e: PointerEvent<SVGSVGElement>) {
+    if (!pm) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    const v = fitView(pm.w, pm.h, r.width, r.height, 0);
+    const p = toImage(v, [e.clientX - r.left, e.clientY - r.top]);
+    if (marking) {
+      const pts = [...marking, p];
+      if (pts.length === 2) { setScale({ tile: { a: pts[0]!, b: pts[1]!, mm: sc?.tile?.mm || tileMm || 0 } }); setMarking(null); }
+      else setMarking(pts);
+      return;
+    }
+    const id = (e.target as Element).getAttribute('data-front');
+    if (id) setScale({ frontId: id });
+  }
+
+  return (
+    <>
+      <div className="content">
+        {maps.length > 1 && (
+          <div className="hstack tabs" role="tablist">
+            {maps.map((m, i) => (
+              <button key={m.photo} type="button" role="tab" aria-selected={m.photo === pm?.photo} className={`chip chip-tap${m.photo === pm?.photo ? ' on' : ''}`}
+                onClick={() => { setPhoto(m.photo); setMarking(null); }}>
+                {t('shell.photo', { n: i + 1 })}{q.scales[m.photo] ? ' ✓' : ''}</button>
+            ))}
+          </div>
+        )}
+        {!pm ? <div className="banner banner-info"><div className="banner-text">{t('quote.scale.noMap')}</div></div> : (
+          <div className="qgrid">
+            <section className="cv" aria-label={t('quote.scale.photoAria', { n: maps.indexOf(pm) + 1 })}>
+              <svg className="scale-svg" viewBox={`0 0 ${pm.w} ${pm.h}`} preserveAspectRatio="xMidYMid meet" onPointerDown={tap}>
+                {img.url && <image href={img.url} x={0} y={0} width={pm.w} height={pm.h} />}
+                {[...qs].map(([id, qd]) => {
+                  const l = labels.get(id);
+                  if (!l || l.kind === 'other') return null;
+                  const on = sc?.frontId === id;
+                  return <polygon key={id} data-front={id} points={qd.map((p) => p.join(',')).join(' ')}
+                    className={on ? 'fr on' : 'fr'} vectorEffect="non-scaling-stroke" />;
+                })}
+                {[...qs].map(([id, qd]) => {
+                  const l = labels.get(id);
+                  if (!l || l.kind === 'other') return null;
+                  const c = centroid(qd);
+                  const fs = Math.max(pm.w, pm.h) / 40;
+                  return <text key={`t${id}`} x={c[0]} y={c[1] + fs / 3} fontSize={fs} className="fr-label">{labelText(t, l)}</text>;
+                })}
+                {(marking ?? (sc?.tile ? [sc.tile.a, sc.tile.b] : [])).map((p, i) => (
+                  <circle key={i} cx={p[0]} cy={p[1]} r={Math.max(pm.w, pm.h) / 160} className="tile-pt" />
+                ))}
+                {!marking && sc?.tile && <line x1={sc.tile.a[0]} y1={sc.tile.a[1]} x2={sc.tile.b[0]} y2={sc.tile.b[1]} className="tile-ln" vectorEffect="non-scaling-stroke" />}
+              </svg>
+              <span className="chip chip-est tag">{t('label.preview')}</span>
+            </section>
+
+            <aside className="vstack">
+              <div className="card vstack">
+                <h2>{t('quote.scale.title')}</h2>
+                <div className="hstack" style={{ alignItems: 'flex-start' }}><span className="step-n">1</span>
+                  <div className="vstack" style={{ gap: 8, flex: 1 }}>
+                    <b>{t('quote.scale.front')}</b>
+                    <span>{sc?.frontId ? t('quote.scale.selected', { label: selLabel }) : t('quote.scale.none')}</span>
+                    {sc?.frontId && <label className="field"><span>{t('quote.scale.width', { label: selLabel })}</span>
+                      <NumField label={t('quote.scale.width', { label: selLabel })} unit={t('quote.mm')} step="int" width={96}
+                        value={sc.widthMm || null} onChange={(v) => setScale({ widthMm: v ?? 0 })} /></label>}
+                  </div>
+                </div>
+                <div className="hstack" style={{ alignItems: 'flex-start' }}><span className="step-n opt">2</span>
+                  <div className="vstack" style={{ gap: 8, flex: 1 }}>
+                    <b>{t('quote.scale.tile')} <span className="muted">{t('quote.scale.optional')}</span></b>
+                    <NumField label={t('quote.scale.tileSize')} unit={t('quote.mm')} step="int" width={72}
+                      value={sc?.tile?.mm || tileMm} onChange={(v) => { setTileMm(v); if (sc?.tile) setScale({ tile: { ...sc.tile, mm: v ?? 0 } }); }} />
+                    <div className="hstack">
+                      <button type="button" className={`chip chip-tap${marking || sc?.tile ? ' on' : ''}`} disabled={!sc?.frontId}
+                        aria-pressed={!!marking} onClick={() => setMarking(marking ? null : [])}>
+                        <Grid2x2 size={18} />{marking ? t('quote.scale.tilePoints', { n: marking.length }) : sc?.tile ? t('quote.scale.tileMarked') : t('quote.scale.markTile')}</button>
+                      <button type="button" className="btn btn-outline" disabled={!sc?.tile} onClick={() => { setMarking(null); setScale({ tile: null }); }}>{t('quote.scale.noTiles')}</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {tc && !tc.agree && (
+                <div className="banner banner-warn" role="status"><AlertTriangle size={20} />
+                  <div className="banner-text vstack" style={{ gap: 8 }}>
+                    <b>{t('quote.scale.disagree')}</b>
+                    <span>{t('quote.scale.byTiles', { label: selLabel, a: f.mm(tc.byTile), b: f.mm(tc.byWidth) })}</span>
+                    <div className="hstack">
+                      <button type="button" className="btn btn-outline" onClick={() => setScale({ tile: null })}>{t('quote.scale.useWidth', { label: selLabel })}</button>
+                      <button type="button" className="btn btn-outline" onClick={() => sc && pm && setScale(tileWidth(sc, pm.map))}>{t('quote.scale.useTiles')}</button>
+                      <button type="button" className="btn btn-outline" onClick={() => { setScale({ tile: null }); setMarking([]); }}>{t('quote.scale.again')}</button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className="card res">
+                <span className="muted">{t('quote.scale.result')}</span><span>{ratio ? t('quote.scale.mmPerPx', { n: f.area(ratio) }) : '—'}</span>
+                <span className="muted">{t('quote.scale.area')}</span>
+                <span>{area !== null ? <><span className="estv">≈ {f.area(area)}</span> {t(`quote.unit.${s.areaUnit}`)} <span className="chip chip-est">{t('quote.est')}</span></> : '—'}</span>
+                <span className="muted">{t('quote.scale.photos')}</span><span className="num">{all.scaled.length} / {maps.length}</span>
+              </div>
+            </aside>
+          </div>
+        )}
+      </div>
+      <ActionBar>
+        <button type="button" className="btn btn-outline btn-lg" disabled={!pm} onClick={() => pm && go({ name: 'editor', job, photo: pm.photo })}>
+          <ArrowLeft size={20} className="rtl-flip" /><span className="hide-phone">{t('quote.scale.backMap')}</span></button>
+        <span className="spacer" />
+        <button type="button" className="btn btn-primary btn-lg" disabled={!all.scaled.length}
+          onClick={() => go({ name: 'quote', job, step: 'price' })}><Coins size={20} />{t('quote.scale.next')}</button>
+      </ActionBar>
+    </>
+  );
+}

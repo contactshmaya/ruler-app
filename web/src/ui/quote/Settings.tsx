@@ -1,0 +1,209 @@
+// The carpenter's pricing defaults (D-89): set once, copied into each job and changeable there. Plain labels only,
+// no field explanations or decision numbers (D-131; help drafts in the design report §11.2). Saved at once.
+import { useEffect, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+import { useStore } from 'zustand';
+import { Check, Plus, X } from 'lucide-react';
+import { go } from '../../adapters/nav';
+import { MAX_MATERIALS, type PricingSettings, type TaxMode } from '../../core/pricing';
+import { FRONTS_PER_DAY, MAX_PAYMENTS, MIN_PAYMENTS, paymentsTotal, type GateMode, type QuoteKind, type QuoteSettings } from '../../core/quoteFlow';
+import { TopBar } from '../shell/parts';
+import { defaultTexts, NumField, Seg, useFmt } from './common';
+import { quoteBackend, quoteStore } from './deps';
+import Gate from './Gate';
+import './quote.css';
+
+export default function Settings() {
+  const { t } = useTranslation();
+  const f = useFmt();
+  const s = useStore(quoteStore, (x) => x.settings);
+  const [more, setMore] = useState(false);
+  const [newPin, setNewPin] = useState(false);
+  useEffect(() => { void quoteStore.getState().loadSettings(defaultTexts(t)); }, []);   // the texts only seed new settings
+  if (!s) return <div className="content muted">{t('shell.loading')}</div>;
+  const save = (p: Partial<QuoteSettings>) => void quoteStore.getState().saveSettings({ ...s, ...p });
+  const cur = f.sign(s.currency);
+  const unit = t(`quote.unit.${s.areaUnit}`);
+  const free = Array.from({ length: MAX_MATERIALS * 2 }, (_, i) => `m${i + 1}`).filter((id) => !s.materials.some((m) => m.id === id));
+  const slots = Array.from({ length: MAX_MATERIALS }, (_, i) => s.materials[i] ?? { id: free[i - s.materials.length]!, name: '', ratePerArea: 0 });
+  const shown = more ? slots : slots.slice(0, Math.max(5, s.materials.length + 1));
+  const cur0: QuoteSettings = s;
+  function setMat(i: number, p: Partial<PricingSettings['materials'][number]>) {
+    const ms = slots.map((m, j) => (j === i ? { ...m, ...p } : m));
+    const keep = ms.filter((m) => m.name.trim() || m.ratePerArea);
+    const active = keep.some((m) => m.id === cur0.activeMaterial) ? cur0.activeMaterial : keep[0]?.id ?? '';
+    save({ materials: keep, activeMaterial: active });
+  }
+  const total = paymentsTotal(s.payments);
+
+  return (
+    <>
+      <TopBar title={t('quote.settings.title')} screen="quote-settings" onBack={() => go({ name: 'jobs' })}>
+        <span className="chip chip-ok"><Check size={16} />{t('quote.settings.saved')}</span>
+      </TopBar>
+      <div className="content">
+        <div className="set">
+          <div className="list-card">
+            <Frow label={t('quote.settings.type')}>
+              <Seg<QuoteKind> label={t('quote.settings.type')} value={s.defaultKind} onChange={(k) => save({ defaultKind: k })}
+                options={[{ id: 'simple', label: t('quote.settings.simple') }, { id: 'calculated', label: t('quote.settings.calculated') }]} />
+            </Frow>
+            <Frow label={t('quote.settings.business')}>
+              <input className="input" aria-label={t('quote.settings.business')} value={s.business} onChange={(e) => save({ business: e.target.value })} />
+            </Frow>
+          </div>
+
+          <h3 className="section-h">{t('quote.settings.materials', { unit })}</h3>
+          <div className="list-card">
+            <Frow label={t('quote.settings.method')}>
+              <Seg label={t('quote.settings.method')} value={s.perFrontFee === null ? 'area' : 'fee'}
+                onChange={(m) => save({ perFrontFee: m === 'area' ? null : s.perFrontFee ?? 0 })}
+                options={[{ id: 'area', label: t('quote.settings.areaOnly') }, { id: 'fee', label: t('quote.settings.areaFee') }]} />
+            </Frow>
+            {s.perFrontFee !== null && (
+              <Frow label={t('quote.settings.perFront')}>
+                <NumField label={t('quote.settings.perFront')} unit={t('quote.settings.perFrontUnit', { cur })} width={64}
+                  value={s.perFrontFee} onChange={(v) => save({ perFrontFee: v ?? 0 })} />
+              </Frow>
+            )}
+            <div className="mats">
+              {shown.map((m, i) => (
+                <div key={m.id} className={`mat${m.name || m.ratePerArea ? '' : ' empty'}`}>
+                  <span className="no num">{i + 1}</span>
+                  <input className="input" aria-label={t('quote.settings.materialName', { n: i + 1 })} value={m.name} onChange={(e) => setMat(i, { name: e.target.value })} />
+                  <NumField label={t('quote.settings.rate', { unit, n: i + 1 })} unit={t('quote.settings.rateUnit', { cur, unit })} width={72}
+                    value={m.ratePerArea || null} onChange={(v) => setMat(i, { ratePerArea: v ?? 0 })} />
+                </div>
+              ))}
+              {!more && shown.length < MAX_MATERIALS && (
+                <div className="mat empty"><span className="no num">{shown.length + 1}–{MAX_MATERIALS}</span>
+                  <span className="muted">{t('quote.settings.moreSlots', { n: MAX_MATERIALS - shown.length })}</span>
+                  <button type="button" className="btn btn-outline" onClick={() => setMore(true)}>{t('quote.settings.show')}</button></div>
+              )}
+            </div>
+          </div>
+
+          <h3 className="section-h">{t('quote.settings.logistics')}</h3>
+          <div className="list-card">
+            <Frow label={t('quote.settings.delivery')}>
+              <Seg label={t('quote.settings.delivery')} value={s.delivery.mode}
+                onChange={(m) => save({ delivery: m === 'flat' ? { mode: 'flat', amount: 0 } : { mode: 'percentOfMaterial', pct: 0 } })}
+                options={[{ id: 'flat', label: t('quote.settings.flat') }, { id: 'percentOfMaterial', label: t('quote.settings.pctMaterial') }]} />
+              {s.delivery.mode === 'flat'
+                ? <NumField label={t('quote.settings.delivery')} unit={cur} width={72} value={s.delivery.amount} onChange={(v) => save({ delivery: { mode: 'flat', amount: v ?? 0 } })} />
+                : <NumField label={t('quote.settings.delivery')} unit="%" width={56} value={s.delivery.pct} onChange={(v) => save({ delivery: { mode: 'percentOfMaterial', pct: v ?? 0 } })} />}
+            </Frow>
+            <Frow label={t('quote.settings.install')}>
+              <Seg label={t('quote.settings.install')} value={s.install.mode}
+                onChange={(m) => save({ install: m === 'daily' ? { mode: 'daily', dayRate: 0, frontsPerDay: FRONTS_PER_DAY } : { mode: 'perFront', rate: 0 } })}
+                options={[{ id: 'daily', label: t('quote.settings.daily') }, { id: 'perFront', label: t('quote.settings.perFrontInstall') }]} />
+              {s.install.mode === 'daily'
+                ? <NumField label={t('quote.settings.install')} unit={t('quote.settings.perDay', { cur })} width={72} value={s.install.dayRate}
+                  onChange={(v) => save({ install: { ...(s.install as Extract<PricingSettings['install'], { mode: 'daily' }>), dayRate: v ?? 0 } })} />
+                : <NumField label={t('quote.settings.install')} unit={t('quote.settings.perFrontUnit', { cur })} width={72} value={s.install.rate}
+                  onChange={(v) => save({ install: { mode: 'perFront', rate: v ?? 0 } })} />}
+            </Frow>
+            {s.install.mode === 'daily' && (
+              <Frow label={t('quote.settings.frontsPerDay')}>
+                <NumField label={t('quote.settings.frontsPerDay')} width={56} step="int" value={s.install.frontsPerDay}
+                  onChange={(v) => save({ install: { ...(s.install as Extract<PricingSettings['install'], { mode: 'daily' }>), frontsPerDay: v ?? 0 } })} />
+              </Frow>
+            )}
+            <Frow label={t('quote.settings.hinges')}>
+              <Seg label={t('quote.settings.hinges')} value={s.hardware.hingesPerDoor === null ? 'reuse' : 'new'}
+                onChange={(m) => save({ hardware: { ...s.hardware, hingesPerDoor: m === 'reuse' ? null : 0 } })}
+                options={[{ id: 'reuse', label: t('quote.settings.reuseHinges') }, { id: 'new', label: t('quote.settings.newHinges') }]} />
+              {s.hardware.hingesPerDoor !== null && <NumField label={t('quote.settings.hinges')} unit={t('quote.settings.perDoor', { cur })} width={56}
+                value={s.hardware.hingesPerDoor} onChange={(v) => save({ hardware: { ...s.hardware, hingesPerDoor: v ?? 0 } })} />}
+            </Frow>
+            <Frow label={t('quote.settings.handles')}>
+              <Seg label={t('quote.settings.handles')} value={s.hardware.handlePerFront === null ? 'reuse' : 'budget'}
+                onChange={(m) => save({ hardware: { ...s.hardware, handlePerFront: m === 'reuse' ? null : 0 } })}
+                options={[{ id: 'reuse', label: t('quote.settings.reuseHandles') }, { id: 'budget', label: t('quote.settings.handleBudget') }]} />
+              {s.hardware.handlePerFront !== null && <NumField label={t('quote.settings.handles')} unit={t('quote.settings.perFrontUnit', { cur })} width={56}
+                value={s.hardware.handlePerFront} onChange={(v) => save({ hardware: { ...s.hardware, handlePerFront: v ?? 0 } })} />}
+            </Frow>
+          </div>
+
+          <h3 className="section-h">{t('quote.settings.margins')}</h3>
+          <div className="list-card">
+            <Frow label={t('quote.settings.buffer')}><NumField label={t('quote.settings.buffer')} unit="%" width={56} value={s.bufferPct} onChange={(v) => save({ bufferPct: v ?? 0 })} /></Frow>
+            <Frow label={t('quote.settings.profit')}><NumField label={t('quote.settings.profit')} unit="%" width={56} value={s.profitPct} onChange={(v) => save({ profitPct: v ?? 0 })} /></Frow>
+            <Frow label={t('quote.settings.floor')}><NumField label={t('quote.settings.floor')} unit={cur} width={80} value={s.minProfit} onChange={(v) => save({ minProfit: v ?? 0 })} /></Frow>
+            <Frow label={t('quote.settings.allowance')}><NumField label={t('quote.settings.allowance')} unit="%" width={56} value={s.allowancePct} onChange={(v) => save({ allowancePct: v ?? 0 })} /></Frow>
+            <Frow label={t('quote.settings.rounding')}><span className="chip">{t('quote.settings.roundFixed', { n: f.whole(s.roundTo, s.currency) })}</span></Frow>
+          </div>
+
+          <h3 className="section-h">{t('quote.settings.taxPay')}</h3>
+          <div className="list-card">
+            <Frow label={t('quote.settings.taxName')}>
+              <input className="input narrow" aria-label={t('quote.settings.taxLabel')} value={s.tax.label} onChange={(e) => save({ tax: { ...s.tax, label: e.target.value } })} />
+              <NumField label={t('quote.settings.taxRate')} unit="%" width={56} value={s.tax.ratePct} onChange={(v) => save({ tax: { ...s.tax, ratePct: v ?? 0 } })} />
+            </Frow>
+            <Frow label={t('quote.settings.taxMode')}>
+              <Seg<TaxMode> label={t('quote.settings.taxMode')} value={s.tax.mode} onChange={(m) => save({ tax: { ...s.tax, mode: m } })}
+                options={[{ id: 'add', label: t('quote.settings.taxAdd') }, { id: 'included', label: t('quote.settings.taxIncluded') }, { id: 'none', label: t('quote.settings.taxNone') }]} />
+            </Frow>
+            <Frow label={t('quote.settings.payments')} top>
+              <div className="vstack" style={{ gap: 8, width: '100%' }}>
+                {s.payments.map((m, i) => (
+                  <div key={i} className="ms">
+                    <input className="input" aria-label={t('quote.settings.paymentName', { n: i + 1 })} value={m.label}
+                      onChange={(e) => save({ payments: s.payments.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)) })} />
+                    <NumField label={t('quote.settings.paymentPct', { n: i + 1 })} unit="%" width={48} value={m.pct}
+                      onChange={(v) => save({ payments: s.payments.map((x, j) => (j === i ? { ...x, pct: v ?? 0 } : x)) })} />
+                    <button type="button" className="btn btn-outline" aria-label={t('quote.settings.remove')} disabled={s.payments.length <= MIN_PAYMENTS}
+                      onClick={() => save({ payments: s.payments.filter((_, j) => j !== i) })}><X size={18} /></button>
+                  </div>
+                ))}
+                <div className="hstack">
+                  <button type="button" className="btn" disabled={s.payments.length >= MAX_PAYMENTS}
+                    onClick={() => save({ payments: [...s.payments, { label: '', pct: 0 }] })}><Plus size={18} />{t('quote.settings.addPayment')}</button>
+                  <span className="spacer" />
+                  <span className={`chip ${total === 100 ? 'chip-ok' : 'chip-warn'}`}>{t('quote.settings.total', { n: total })}</span>
+                </div>
+              </div>
+            </Frow>
+            <Frow label={t('quote.settings.exclusions')} top>
+              <div className="vstack" style={{ gap: 8, width: '100%' }}>
+                {s.exclusions.map((x, i) => (
+                  <div key={i} className="ms ms2">
+                    <input className="input" aria-label={t('quote.settings.exclusionName', { n: i + 1 })} value={x}
+                      onChange={(e) => save({ exclusions: s.exclusions.map((y, j) => (j === i ? e.target.value : y)) })} />
+                    <button type="button" className="btn btn-outline" aria-label={t('quote.settings.remove')}
+                      onClick={() => save({ exclusions: s.exclusions.filter((_, j) => j !== i) })}><X size={18} /></button>
+                  </div>
+                ))}
+                <div><button type="button" className="btn" onClick={() => save({ exclusions: [...s.exclusions, ''] })}><Plus size={18} />{t('quote.settings.add')}</button></div>
+              </div>
+            </Frow>
+            <Frow label={t('quote.settings.gate')}>
+              <Seg<GateMode> label={t('quote.settings.gate')} value={s.gate} onChange={(g) => save({ gate: g })}
+                options={[{ id: 'pin', label: t('quote.settings.gatePin') }, { id: 'confirm', label: t('quote.settings.gateConfirm') }]} />
+              {s.gate === 'pin' && <button type="button" className="btn btn-outline" onClick={() => setNewPin(true)}>{t('quote.settings.newPin')}</button>}
+            </Frow>
+          </div>
+        </div>
+      </div>
+      {newPin && <NewPin onDone={() => setNewPin(false)} />}
+    </>
+  );
+}
+
+/** A new code: the old one first (if there is one), then the new one twice. */
+function NewPin({ onDone }: { onDone: () => void }) {
+  const [stage, setStage] = useState<'old' | 'new' | null>(null);
+  useEffect(() => { void quoteBackend.hasPin().then((h) => setStage(h ? 'old' : 'new')); }, []);
+  if (!stage) return null;
+  if (stage === 'old') return <Gate mode="pin" onCancel={onDone} onOpen={() => { void quoteBackend.clearPin().then(() => setStage('new')); }} />;
+  return <Gate key="new" mode="pin" onCancel={onDone} onOpen={onDone} />;
+}
+
+function Frow({ label, top, children }: { label: string; top?: boolean; children: ReactNode }) {
+  return (
+    <div className="frow" style={top ? { alignItems: 'start' } : undefined}>
+      <span className="t">{label}</span>
+      <div className="ctl">{children}</div>
+    </div>
+  );
+}

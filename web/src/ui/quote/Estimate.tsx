@@ -1,0 +1,164 @@
+// @NATIVE_MIGRATION photo: Pointer Events + getBoundingClientRect on the signature pad; native: react-native-gesture-handler Pan + react-native-svg.
+// The customer's page (estimate or simple quote + signature). Customer-safe (D-131): one rolled-up package price, the
+// extras, discount, tax, schedule, exclusions; no margins, floor, allowance, how-to text or flow bar (§11.3-6).
+// The terms block is a placeholder with no text until the owner and the lawyer decide the wording (§11.3-2).
+import { useMemo, useRef, useState, type PointerEvent } from 'react';
+import { useTranslation } from 'react-i18next';
+import { useStore } from 'zustand';
+import { ArrowLeft, CircleCheck, Eraser, LayoutTemplate, PenLine, Printer, Ruler } from 'lucide-react';
+import { printPage } from '../../adapters/download';
+import { go } from '../../adapters/nav';
+import type { Pt } from '../../core/schema';
+import type { CustomerView } from '../../core/pricing';
+import {
+  calcQuote, canSign, exclusionsOf, quotedArea, signSnapshot, simpleQuote, strokesPath,
+  type JobFront, type JobQuote, type QuoteKind, type QuoteSettings,
+} from '../../core/quoteFlow';
+import { client, shellStore } from '../shell/deps';
+import { useEngineImage } from '../shell/parts';
+import { ActionBar, useFmt } from './common';
+import { Row } from './Price';
+import { Exclusions } from './Simple';
+
+export default function Estimate({ job, title, s, q, kind, fronts, firstPhoto, update }:
+  { job: string; title: string; s: QuoteSettings; q: JobQuote; kind: QuoteKind; fronts: JobFront[]; firstPhoto: string | null;
+    update: (f: (q: JobQuote) => JobQuote) => Promise<void> }) {
+  const { t } = useTranslation();
+  const f = useFmt();
+  const cur = s.currency;
+  const calc = useMemo(() => (kind === 'calculated' ? calcQuote(s, fronts, q) : null), [kind, s, fronts, q]);
+  const simple = useMemo(() => (kind === 'simple' ? simpleQuote(s, q.simple) : null), [kind, s, q.simple]);
+  const view: CustomerView | null = calc ? (calc.ok ? calc.customer : null) : simple?.ok ? simple.view : null;
+  const area = fronts.length ? quotedArea(fronts, s) : null;
+  const ex = exclusionsOf(s, q);
+  const [name, setName] = useState('');
+  const [strokes, setStrokes] = useState<Pt[][]>([]);
+  const [agreed, setAgreed] = useState(false);
+  const signed = q.signed ?? null;
+  const tax = view?.tax.label ?? s.tax.label;
+  const material = s.materials.find((m) => m.id === (q.calc.override?.activeMaterial ?? s.activeMaterial));
+
+  const previews = useStore(shellStore, (x) => x.previews);
+  const pv = firstPhoto ? previews[firstPhoto] : undefined;
+  const today = useEngineImage(firstPhoto ? client.photoImagePath(firstPhoto) : null);
+  const render = useEngineImage(pv?.job?.status === 'done' ? client.jobImagePath(pv.job.job_id) : null);
+
+  function sign() {
+    if (!view || !canSign(name, strokes, agreed)) return;
+    const snap = signSnapshot(kind, view, calc, area, name, strokes, new Date());
+    void update((x) => ({ ...x, signed: snap }));
+  }
+
+  const back = () => go({ name: 'quote', job, step: 'price' });
+  return (
+    <>
+      <div className="content">
+        <div className="qgrid doc">
+          <div className="vstack" style={{ gap: 'var(--s-4)' }}>
+            <section className="card vstack">
+              <div className="doc-h">
+                <div className="logo">{t('quote.estimate.logo')}</div>
+                <div className="vstack" style={{ gap: 2, minWidth: 0 }}>
+                  <h2>{kind === 'simple' ? t('quote.estimate.titleSimple') : t('quote.estimate.titleCalc')}</h2>
+                  <span className="muted">{[s.business.trim(), title && t('quote.estimate.for', { name: title }), f.day(signed ? new Date(signed.at) : new Date())].filter(Boolean).join(' · ')}</span>
+                </div>
+                <span className="spacer" />
+                <span className="chip chip-est">{t('quote.est')}</span>
+              </div>
+              {view && (
+                <>
+                  <table className="ledger big"><tbody>
+                    {view.lines.map((l, i) => l.kind === 'package'
+                      ? (view.mode === 'oneNumber'
+                        ? <Row key={i} k={t('quote.estimate.oneLine')} v={f.money(l.amount)} />
+                        : <Row key={i} cls="strong" k={t('quote.estimate.packageLine')} v={f.money(l.amount)}
+                          why={t('quote.estimate.packageWhy', { n: fronts.filter((x) => x.cls === 'quoted').length, material: material?.name ?? '' })} />)
+                      : l.kind === 'extra' ? <Row key={i} k={l.label} v={f.money(l.amount)} />
+                      : <Row key={i} k={kind === 'calculated' && q.calc.discount?.kind === 'percent' ? t('quote.estimate.discountPct', { pct: q.calc.discount.value }) : t('quote.estimate.discount')} v={f.money(l.amount)} />)}
+                    <Row cls="sub" k={t('quote.price.l.beforeTax', { tax })} v={f.money(view.beforeTax)} />
+                    {view.tax.mode !== 'none' && <Row k={view.tax.mode === 'included' ? t('quote.price.l.taxIncl', { tax, pct: view.tax.ratePct }) : t('quote.price.l.tax', { tax, pct: view.tax.ratePct })} v={f.money(view.tax.amount)} />}
+                    <Row cls="total-row" k={t('quote.estimate.total')} v={f.money(view.total, cur)} />
+                  </tbody></table>
+                  <h3>{t('quote.estimate.payments')}</h3>
+                  <table className="ledger big"><tbody>
+                    {view.payments.map((p, i) => <Row key={i} k={`${p.label} · ${p.pct}%`} v={f.money(p.amount)} />)}
+                  </tbody></table>
+                </>
+              )}
+            </section>
+
+            <section className="card vstack">
+              <h3>{t('quote.estimate.notIncluded')}</h3>
+              <Exclusions all={ex} on={ex} readOnly />
+              <div className="banner banner-info"><Ruler size={20} /><div className="banner-text"><b>{t('quote.estimate.finalAfter')}</b></div></div>
+              <div className="terms" data-terms="pending" />
+            </section>
+          </div>
+
+          <aside className="vstack" style={{ gap: 'var(--s-4)' }}>
+            {firstPhoto && (
+              <section className="card pics">
+                <figure>{today.url ? <img src={today.url} alt={t('quote.estimate.today')} draggable={false} /> : <div className="ph-empty" />}
+                  <figcaption>{t('quote.estimate.today')}</figcaption></figure>
+                <figure>{(render.url ?? today.url) ? <img src={render.url ?? today.url!} alt={t('quote.estimate.previewPic')} draggable={false} /> : <div className="ph-empty" />}
+                  <figcaption>{t('quote.estimate.previewPic')} <span className="chip chip-est sm">{t('quote.estimate.notExact')}</span></figcaption></figure>
+              </section>
+            )}
+            <button type="button" className="card elev-link" onClick={() => go({ name: 'quote', job, step: 'elevation' })}>
+              <LayoutTemplate size={40} /><b>{t('quote.estimate.elevation')}</b>
+            </button>
+
+            <section className="card vstack" aria-labelledby="sg">
+              <h3 id="sg">{t('quote.estimate.sign')}</h3>
+              {signed ? (
+                <>
+                  <div className="banner banner-ok"><CircleCheck size={20} /><div className="banner-text"><b>{t('quote.estimate.signed', { at: f.date(signed.at) })}</b> {signed.name}</div></div>
+                  <svg className="sig-done" viewBox="0 0 340 160" aria-label={t('quote.estimate.sigArea')}><path d={strokesPath(signed.strokes, 340, 160)} /></svg>
+                </>
+              ) : (
+                <>
+                  <label className="field"><span>{t('quote.estimate.fullName')}</span>
+                    <input className="input" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" /></label>
+                  <SignaturePad strokes={strokes} onChange={setStrokes} label={t('quote.estimate.sigArea')} hint={t('quote.estimate.sigHint')} />
+                  <div className="hstack"><button type="button" className="btn btn-outline" disabled={!strokes.length} onClick={() => setStrokes([])}>
+                    <Eraser size={18} />{t('quote.estimate.clear')}</button></div>
+                  <label className="check"><input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
+                    <span>{kind === 'simple' ? t('quote.estimate.agreeSimple') : t('quote.estimate.agree')}</span></label>
+                  <button type="button" className="btn btn-primary btn-lg btn-block" disabled={!view || !canSign(name, strokes, agreed)} onClick={sign}>
+                    <PenLine size={20} />{t('quote.estimate.signBtn')}</button>
+                </>
+              )}
+            </section>
+          </aside>
+        </div>
+      </div>
+      <ActionBar>
+        <button type="button" className="btn btn-outline btn-lg" aria-label={t('quote.estimate.back')} onClick={back}><ArrowLeft size={20} className="rtl-flip" /></button>
+        <span className="spacer" />
+        {signed && <button type="button" className="btn btn-outline btn-lg" onClick={() => go({ name: 'quote', job, step: 'measure' })}><Ruler size={20} />{t('quote.flow.measure')}</button>}
+        <button type="button" className="btn btn-lg" onClick={printPage}><Printer size={20} />{t('quote.estimate.pdf')}</button>
+      </ActionBar>
+    </>
+  );
+}
+
+/** Finger / pen signature: strokes kept as 0..1 pad coordinates (drawn the same at any size). */
+function SignaturePad({ strokes, onChange, label, hint }: { strokes: Pt[][]; onChange: (s: Pt[][]) => void; label: string; hint: string }) {
+  const ref = useRef<SVGSVGElement>(null);
+  const drawing = useRef(false);
+  const at = (e: PointerEvent<SVGSVGElement>): Pt => {
+    const r = e.currentTarget.getBoundingClientRect();
+    return [Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (e.clientY - r.top) / r.height))];
+  };
+  return (
+    <div className="sigpad">
+      <svg ref={ref} viewBox="0 0 340 180" preserveAspectRatio="none" role="img" aria-label={label}
+        onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); drawing.current = true; onChange([...strokes, [at(e)]]); }}
+        onPointerMove={(e) => { if (!drawing.current) return; const s = strokes.slice(); s[s.length - 1] = [...(s[s.length - 1] ?? []), at(e)]; onChange(s); }}
+        onPointerUp={() => { drawing.current = false; }} onPointerCancel={() => { drawing.current = false; }}>
+        <path d={strokesPath(strokes, 340, 180)} />
+      </svg>
+      <span className="line" /><span className="hint">{hint}</span>
+    </div>
+  );
+}

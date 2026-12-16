@@ -58,7 +58,7 @@ export function TopBar({ title, onBack, screen, context, children }:
   );
 }
 
-export type Step = 'photos' | 'map' | 'preview';
+export type Step = 'photos' | 'map' | 'preview' | 'quote';
 
 export function Stepper({ job, on, photos, firstPhoto }: { job: string; on: Step; photos: number; firstPhoto?: string }) {
   const { t } = useTranslation();
@@ -66,6 +66,7 @@ export function Stepper({ job, on, photos, firstPhoto }: { job: string; on: Step
     { id: 'photos', go: () => go({ name: 'photos', job }), ok: true },
     { id: 'map', go: () => go({ name: 'processing', job }), ok: photos > 0 },
     { id: 'preview', go: () => firstPhoto && go({ name: 'preview', job, photo: firstPhoto }), ok: !!firstPhoto },
+    { id: 'quote', go: () => go({ name: 'quote', job, step: 'price' }), ok: !!firstPhoto },
   ];
   return (
     <nav className="stepper no-select" aria-label={t('shell.steps.title')}>

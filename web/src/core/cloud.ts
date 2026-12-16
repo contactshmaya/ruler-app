@@ -1,6 +1,7 @@
 // Client for the cloud engine API v1 (server/openapi/v1.json). No DOM: the HTTP function and the login token come
 // from adapters. Every refusal becomes an EngineError with the server's reason code (D-13); the UI shows its own text.
 import type { HttpResponse } from './api';
+import type { ElevationWallIn } from './quoteFlow';
 
 export interface CloudHttpInit { method?: string; headers?: Record<string, string>; body?: string | Uint8Array }
 export type CloudHttp = (url: string, init?: CloudHttpInit) => Promise<HttpResponse>;
@@ -25,6 +26,9 @@ export class EngineError extends Error {
     public params: Record<string, unknown> = {}) { super(reason); }
 }
 
+/** Elevation without measurements (D-91): relative boxes per wall, never mm (server/openapi/v1.json ElevationOut). */
+export interface Elevation { photo_id: string; map_version: number; measurements: false; to_scale: boolean; walls: ElevationWallIn[] }
+
 export interface UploadOptions { requestId: string; homeownerConsent: boolean; allowSmall: boolean }
 
 export interface CloudClient {
@@ -40,6 +44,10 @@ export interface CloudClient {
   autoMap(photoId: string, requestId: string): Promise<Job>;
   render(photoId: string, requestId: string, color: string, mapVersion?: number): Promise<Job>;
   job(id: string): Promise<Job>;
+  /** The numbered elevation of a photo's latest map, no mm ($0, computed on the server). */
+  elevation(photoId: string): Promise<Elevation>;
+  /** The customer PDF of that elevation (POST with this body; the download adapter fetches it with the login header). */
+  elevationPdf(photoId: string, lang: 'he' | 'en'): { path: string; body: string };
   /** Paths of the owner-only images (they need the login header: the image adapter fetches them). */
   photoImagePath(photoId: string): string;
   jobImagePath(jobId: string): string;
@@ -106,6 +114,8 @@ export function createCloudClient(o: CloudClientOptions): CloudClient {
     render: (photoId, requestId, color, mapVersion) => call('/jobs/render',
       json('POST', { photo_id: photoId, request_id: requestId, color, ...(mapVersion ? { map_version: mapVersion } : {}) })),
     job: (id) => call(`/jobs/${enc(id)}`),
+    elevation: (photoId) => call(`/photos/${enc(photoId)}/elevation`, json('POST', {})),
+    elevationPdf: (photoId, lang) => ({ path: `${o.root}/photos/${enc(photoId)}/elevation/pdf`, body: JSON.stringify({ lang }) }),
     photoImagePath: (photoId) => `${o.root}/photos/${enc(photoId)}/image`,
     jobImagePath: (jobId) => `${o.root}/jobs/${enc(jobId)}/image`,
     authHeaders: headers,

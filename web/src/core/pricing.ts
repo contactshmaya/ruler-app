@@ -19,6 +19,7 @@ import type { Front, MapSpec, Pt } from './schema';
 import { len, quad, sub } from './geom';
 import { frontKind } from './ops';
 import { quoteClass, type QuoteClass } from './classes';
+import { neverQuoted } from './quote';
 
 // ---------- settings ----------
 
@@ -80,7 +81,7 @@ export interface ProjectQuote {
 /**
  * D-96: (1) quoted; (2) paintOnly – a real front that can't be quoted from this photo; (3) notReplaced – the client
  * keeps it; (4) notFront – appliance etc., never painted or quoted (D-119). Only 'quoted' fronts are priced.
- * The class of each front is classes.ts `quoteClass` (the editor's own marks); `classOf` can still override it.
+ * The class of each front is classes.ts `quoteClass` (the editor's own marks); `classOf` can override it, except that an appliance / other part is never quoted (D-119).
  */
 export type { QuoteClass };
 export type PricedKind = 'door' | 'drawer' | 'panel' | 'plinth';
@@ -130,7 +131,9 @@ export function frontsFromMap(map: MapSpec, scale: Scale, classOf: (f: Front) =>
   const errors: string[] = [];
   const fronts: QuotedFront[] = [];
   for (const f of map.fronts) {
-    const cls = classOf(f);
+    // D-119 (T-015 QA): an appliance / other part is never quoted, whatever `classOf` says
+    const own = classOf(f);
+    const cls: QuoteClass = neverQuoted(f) && own === 'quoted' ? 'notFront' : own;
     const q = quad(map, sizeSource(f));
     if (!q) { if (cls === 'quoted') errors.push(`FRONT_SHAPE:${f.id}`); continue; }
     const s = pixelSize(q);
@@ -326,14 +329,7 @@ export function computeQuote(defaults: PricingSettings, fronts: QuotedFront[], p
   if (profitAfterDiscount < s.minProfit) warnings.push('belowMinProfit');
   if (profitAfterDiscount + buffer < 0) warnings.push('belowCost');
 
-  let tax = 0, total: number;
-  if (s.tax.mode === 'add') { tax = pct(beforeTax, s.tax.ratePct); total = money(beforeTax + tax); }
-  else if (s.tax.mode === 'included') { tax = money(beforeTax - beforeTax / (1 + s.tax.ratePct / 100)); total = beforeTax; }
-  else total = beforeTax;
-
-  const payments = s.payments.map((m) => ({ label: m.label, pct: m.pct, amount: pct(total, m.pct) }));
-  const last = payments[payments.length - 1]!;
-  last.amount = money(total - payments.slice(0, -1).reduce((a, m) => a + m.amount, 0));   // cents add up exactly
+  const { tax, total, payments } = taxAndPayments(beforeTax, s.tax, s.payments);
 
   return {
     ok: true,
@@ -348,6 +344,18 @@ export function computeQuote(defaults: PricingSettings, fronts: QuotedFront[], p
       tax: { label: s.tax.label, ratePct: s.tax.ratePct, mode: s.tax.mode, amount: tax }, total, payments,
       allowancePct: s.allowancePct },
   };
+}
+
+/** Tax by mode (add / included / none) and the payment schedule as % of the total; the last payment takes the cents. */
+export function taxAndPayments(beforeTax: number, t: TaxRule, ms: Milestone[]): { tax: number; total: number; payments: CustomerView['payments'] } {
+  let tax = 0, total: number;
+  if (t.mode === 'add') { tax = pct(beforeTax, t.ratePct); total = money(beforeTax + tax); }
+  else if (t.mode === 'included') { tax = money(beforeTax - beforeTax / (1 + t.ratePct / 100)); total = beforeTax; }
+  else total = beforeTax;
+  const payments = ms.map((m) => ({ label: m.label, pct: m.pct, amount: pct(total, m.pct) }));
+  const last = payments[payments.length - 1];
+  if (last) last.amount = money(total - payments.slice(0, -1).reduce((a, m) => a + m.amount, 0));   // cents add up exactly
+  return { tax, total, payments };
 }
 
 /** D-112 / D-90: the estimate still binds when the final total is at most `allowancePct` above it. */
