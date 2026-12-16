@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from cloud.config import ConfigError, Settings  # noqa: E402
 from cloud.providers import (_YUVAL_LOCK, FakeRenderEngine, RenderTimeout, YuvalRenderEngine,  # noqa: E402
                              EDGE_SD_REACH, engine_map, hidden_mask, lift_light_edges, make_render_engine,
-                             near_polys, signed_dist_polys, soften_edges, standing_occluders)
+                             near_polys, signed_dist_polys, soften_edges, standing_occluders, strip_edges)
 from engine.qa import BleedError, assert_no_bleed, exterior_bleed_pct  # noqa: E402
 from engine.quads import quads  # noqa: E402
 from tests.test_cloud_api import ApiCase, rid, synthetic_kitchen  # noqa: E402
@@ -930,6 +930,126 @@ class TestOddFrontNoStep(unittest.TestCase):
         self.assertTrue(np.all(out[2:8, 2:10] == np.float32(-0.7)))
         self.assertTrue(np.allclose(out[2:8, 15:22], v[2:8, 22][:, None]))   # nearest reached pixel, same row
         self.assertTrue(np.array_equal(out[reach], v[reach]))
+
+
+class TestStripEdges(unittest.TestCase):
+    """t010-strip (owner-eye review f, hp10, rule C4): two dark old fronts on either side of a light 5 px strip whose
+    real edges run at a slight slant; the map lines are 0.9 px off the real edges (one into the strip, one into the
+    front). The stand-in engine paints the map quads at pixel centres (hard 1 px stair steps), as the real one does."""
+    H, W = 40, 400
+    SLOPE = 0.015
+
+    def edges(self, x):
+        return 15.0 + self.SLOPE * x, 15.0 + self.sw + self.SLOPE * x  # real top / bottom edge of the strip
+
+    def build(self, door=40, strip=200, paint=(70, 95, 60), ss=8, sw=5.0, ot=0.9, ob=0.9):
+        import cv2
+        self.sw = sw
+        Hs, Ws = self.H * ss, self.W * ss
+        yy, xx = np.mgrid[0:Hs, 0:Ws]
+        x, y = (xx + 0.5) / ss - 0.5, (yy + 0.5) / ss - 0.5            # pixel i spans [i - 0.5, i + 0.5]
+        t, b = self.edges(x)
+        hi = np.where((y > t) & (y < b), float(strip), float(door))
+        photo = cv2.resize(hi, (self.W, self.H), interpolation=cv2.INTER_AREA)
+        self.photo = np.repeat(np.round(photo)[..., None], 3, axis=2).astype(np.uint8)
+        t0, t1 = self.edges(0.0)[0] + ot, self.edges(self.W - 1.0)[0] + ot      # upper front's line: into the strip
+        b0, b1 = self.edges(0.0)[1] + ob, self.edges(self.W - 1.0)[1] + ob      # lower front's line: into the front
+        self.q = [np.array([[0.0, 0.0], [self.W - 1.0, 0.0], [self.W - 1.0, t1], [0.0, t0]]),
+                  np.array([[0.0, b0], [self.W - 1.0, b1], [self.W - 1.0, self.H - 1.0], [0.0, self.H - 1.0]])]
+        self.mask = near_polys(self.photo.shape, self.q, 1.0)
+        out = self.photo.copy()
+        yy, xx = np.mgrid[0:self.H, 0:self.W].astype(float)                 # pixel centre inside a quad: painted
+        hard = (yy <= t0 + (t1 - t0) * xx / (self.W - 1.0)) | (yy >= b0 + (b1 - b0) * xx / (self.W - 1.0))
+        out[hard] = paint
+        self.out, self.paint = out, np.array(paint, float)
+
+    def luma(self, a):
+        import cv2
+        return cv2.cvtColor(a, cv2.COLOR_BGR2GRAY).astype(float)
+
+    def door_rows(self, a):
+        """Per column, the luma of the old-front pixels whose centre lies >= 0.5 px from the real edge, within 2.5 px."""
+        v = []
+        for x in range(10, self.W - 10):
+            t, b = self.edges(float(x))
+            for y in range(self.H):
+                if (t - 2.5 <= y <= t - 0.5) or (b + 0.5 <= y <= b + 2.5):
+                    v.append(a[y, x])
+        return np.array(v)
+
+    def edge_resid(self, a, top=True):
+        """The rendered edge, sub-pixel per column (strip share summed over the rows by the edge), minus a straight fit:
+        its SD. Stair steps give ~0.29 px (a 1 px saw-tooth), a smooth edge ~0."""
+        pl = float(self.luma(self.paint.astype(np.uint8)[None, None])[0, 0])
+        pts = []
+        for x in range(10, self.W - 10):
+            t, b = self.edges(float(x))
+            ys = np.arange(int(t) - 3, int(t) + 2) if top else np.arange(int(b), int(b) + 5)
+            share = np.clip((a[ys, x] - pl) / (200.0 - pl), 0, 1).sum()
+            pts.append((ys[-1] + 0.5 - share) if top else (ys[0] - 0.5 + share))
+        p = np.array(pts)
+        xs = np.arange(10, self.W - 10, dtype=float)
+        return float(np.std(p - np.polyval(np.polyfit(xs, p, 1), xs)))
+
+    def test_stand_in_has_the_problem(self):                                # control: the test sees the steps
+        self.build()
+        lo = self.luma(self.out)
+        self.assertGreater(self.edge_resid(lo, True), 0.2)                    # line in the strip: paint steps
+        self.assertGreater(int((np.abs(self.door_rows(lo) - lo[2, 200]) > 20).sum()), 50)   # old colour by the strip
+
+    def test_edges_follow_the_photo(self):
+        self.build()
+        res, px = strip_edges(self.photo, self.out, self.mask, self.q)
+        self.assertGreater(px, 0)
+        lr = self.luma(res)
+        self.assertLess(self.edge_resid(lr, True), 0.1)                       # no stair steps
+        self.assertLess(self.edge_resid(lr, False), 0.1)
+        self.assertLess(float(np.abs(self.door_rows(lr) - self.luma(self.out)[2, 200]).max()), 6)   # no old colour
+        lp = self.luma(self.photo)
+        for x in range(10, self.W - 10):                                      # the strip is not painted over
+            t, b = self.edges(float(x))
+            for y in range(self.H):
+                if t + 0.5 <= y <= b - 0.5:
+                    self.assertLessEqual(abs(lr[y, x] - lp[y, x]), 6, (x, y))
+
+    def test_never_past_one_px_and_no_bleed(self):
+        self.build()
+        res, _ = strip_edges(self.photo, self.out, self.mask, self.q)
+        sd = signed_dist_polys(self.photo.shape, self.q, EDGE_SD_REACH)
+        changed = (res != self.out).any(axis=2)
+        self.assertFalse(changed[sd > 1.0 + 1e-9].any())                    # D-115: at most 1 px past the line
+        self.assertTrue(np.array_equal(res[~self.mask], self.photo[~self.mask]))
+        assert_no_bleed(self.photo, res, self.mask)
+        self.assertEqual(exterior_bleed_pct(self.photo, res, self.mask), 0.0)
+        self.assertFalse(changed[sd < -4.0].any())                          # deep inside: the engine's paint
+
+    def test_dark_gap_and_low_contrast_unchanged(self):
+        for door, strip in ((200, 40), (60, 85)):                           # joint shadow / strip like the front
+            self.build(door=door, strip=strip)
+            res, px = strip_edges(self.photo, self.out, self.mask, self.q)
+            self.assertEqual(px, 0)
+            self.assertTrue(np.array_equal(res, self.out))
+
+    def test_thin_lit_joint_unchanged(self):
+        """A joint gap that catches light (a ~1.5 px light line between dark fronts, hp03 / hp04; map gap
+        3.7 px) is not a strip: the engine's joint line stays."""
+        self.build(sw=1.5, ot=-1.1, ob=1.1)
+        res, px = strip_edges(self.photo, self.out, self.mask, self.q)
+        self.assertEqual(px, 0)
+        self.assertTrue(np.array_equal(res, self.out))
+
+    def test_photo_shadow_stays_darker(self):
+        """D-137: no brightening beyond the photo's own light - an old-front pixel darker than its surroundings in
+        the photo stays darker than the paint by the same amount."""
+        self.build()
+        x = 200
+        t, _ = self.edges(float(x))
+        y = int(np.floor(t - 1.0))                                          # old front, < 2.5 px in
+        self.photo[y, x - 2:x + 3] = 20                                     # 20 below the old front (40)
+        res, _ = strip_edges(self.photo, self.out, self.mask, self.q)
+        lr = self.luma(res)
+        ref = self.luma(self.out)[2, x]
+        self.assertTrue(np.all(np.abs(lr[y, x - 2:x + 3] - (ref - 20)) <= 3))
 
 
 if __name__ == "__main__":

@@ -17,6 +17,8 @@ Render
   areas + 3 px) computed from that map. Inside that, a front's paint ends at most 1 px past the map's line
   (`edge_limit`, D-115: one pixel out rather than an old-colour rim in); the bleed check still uses D-47. On outer
   edges that last pixel is paint and photo mixed by coverage (`soften_edges`, fix4: soft edges like the photo's).
+  Along a narrow light strip between fronts the edge is re-mixed by the photo's own coverage (`strip_edges`,
+  t010-strip: no stair steps, no old-colour rows, the strip's own rows not painted over).
 - Both engines: the part of a front hidden behind another front (`behind`, I8) is never painted (`keep_hidden`).
   When the covering front is painted too, its face comes from a second render without the hidden front, so the
   hidden front's estimated edges and joint lines never land on it (`covered_by_painted`).
@@ -416,6 +418,85 @@ def lift_light_edges(image_bgr, out, mask, fronts_q, reach=EDGE_LIFT_IN_PX, sd=N
     return res, int(moved.sum())
 
 
+STRIP_IN_PX = (2.5, 4.0)   # t010-strip: pixels this far inside a front's line: fully / not at all re-mixed
+STRIP_GAP_SD = 1.0         # t010-strip: strip (gap) reference pixels lie at least this far from every front's line
+STRIP_MIN_CONTRAST = 40.0  # t010-strip: the strip must be this much lighter (luma) than the old front beside it
+STRIP_BOX = 15             # t010-strip: box (px) of the local strip / old-front / paint references
+STRIP_MIN_WIDTH_PX = 3.0   # t010-strip: the photo's strip must be at least this wide (a lit joint gap is ~1-2 px)
+
+
+def strip_edges(image_bgr, out, mask, fronts_q, named=None, sd=None):
+    """t010-strip (owner-eye review f, hp10 rule C4): a front's edge along a narrow unpainted strip (a light
+    decorative strip or trim between two fronts, narrower than EDGE_JOINT_PX, so soften_edges leaves it alone) is
+    re-mixed by the PHOTO's own sub-pixel coverage instead of the map line's hard pixel steps.
+    Why: the engine fills a front's quad at pixel centres, so along a long, slightly slanted line its paint ends in
+    1 px stair steps (one step every 1/slope px); where the map line is up to a pixel or two off the real edge, the
+    strip's rows under the paint are covered (grey / green blocks on the strip) and old-colour rows between the line
+    and the real edge stay (dark pieces that start and stop at the steps). The engine's joint shading also draws a
+    dark band on the front along the strip that the photo does not show (D-137).
+    How: per pixel of the paint mask from STRIP_IN_PX[1] px inside the line to 1 px past it (D-115: never further
+    out), with local references S = the strip's photo colour (unpainted gap pixels >= STRIP_GAP_SD px from every
+    line, lighter half), D = the old front's photo colour (3-7 px inside), P = the rendered paint (4-9 px inside):
+        c = clip((S - photo) / (S - D), 0, 1)        (the old front's share of the pixel, from the photo)
+        new = photo + c x (P - D)                     (the old front's share becomes paint, the strip's share stays)
+    blended in with weight max(1 - c, ramp(depth)): strip pixels always, front pixels fully up to STRIP_IN_PX[0]
+    inside, fading to none at STRIP_IN_PX[1]. Only where S is at least STRIP_MIN_CONTRAST lighter than D and the
+    photo's strip is at least STRIP_MIN_WIDTH_PX wide (strip share summed over a STRIP_BOX box / STRIP_BOX): dark
+    joint gaps and thin lit joint gaps keep the engine's joint lines; a strip the photo cannot tell from the front is
+    left alone. Only
+    pixels inside the mask change (bleed stays 0.00 %); a darker spot in the photo stays darker by the same amount
+    (no brightening beyond the photo's own light). `sd` = the shared signed_dist_polys (reach >= 9). Returns
+    (out, px changed by > 0.5)."""
+    if not fronts_q or not mask.any():
+        return out, 0
+    if sd is None:
+        sd = signed_dist_polys(image_bgr.shape, fronts_q, EDGE_SD_REACH)
+    body = sd <= 0
+    if named is not None:
+        body = body | named
+    k = np.ones((EDGE_JOINT_PX, EDGE_JOINT_PX), np.uint8)
+    gap = (cv2.morphologyEx(body.astype(np.uint8), cv2.MORPH_CLOSE, k) > 0) & ~body
+    unpainted = ~(out != image_bgr).any(axis=2)
+    cand = gap & unpainted & (sd >= STRIP_GAP_SD) & np.isfinite(sd)
+    band = mask & (sd >= -STRIP_IN_PX[1]) & (sd <= 1.0 + 1e-9)
+    if not cand.any() or not band.any():
+        return out, 0
+    L = lambda a: cv2.cvtColor(a, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    lp = L(image_bgr)
+    pf = image_bgr.astype(np.float32)
+    s1, sw = _local_mean(lp[..., None], cand, STRIP_BOX)          # strip: mean, then the mean of its lighter half
+    cand2 = cand & (lp >= s1[..., 0] - 1e-3)
+    S, sw2 = _local_mean(lp[..., None], cand2, STRIP_BOX)
+    dsrc = (sd <= -3.0) & (sd >= -7.0)
+    D, dw = _local_mean(pf, dsrc, STRIP_BOX)
+    psrc = mask & (sd <= -4.0) & (sd >= -9.0)
+    P, pw = _local_mean(out.astype(np.float32), psrc, STRIP_BOX)
+    band &= (sw2 > 1e-3) & (dw > 1e-3) & (pw > 1e-3)
+    if not band.any():
+        return out, 0
+    Dmap = D @ np.array([0.114, 0.587, 0.299], np.float32)
+    share = np.clip((lp - Dmap) / np.maximum(S[..., 0] - Dmap, 1.0), 0.0, 1.0)   # the strip's share of each pixel
+    near = (gap | band) & (sw2 > 1e-3) & (dw > 1e-3) & (S[..., 0] - Dmap >= STRIP_MIN_CONTRAST)
+    width = cv2.boxFilter((share * near).astype(np.float32), -1, (STRIP_BOX, STRIP_BOX), normalize=False,
+                          borderType=cv2.BORDER_CONSTANT) / STRIP_BOX    # strip px per px of edge in the box
+    ys, xs = np.nonzero(band)
+    Dl = Dmap[ys, xs]
+    Sl = S[ys, xs, 0]
+    ok = (Sl - Dl >= STRIP_MIN_CONTRAST) & (width[ys, xs] >= STRIP_MIN_WIDTH_PX)
+    if not ok.any():
+        return out, 0
+    ys, xs, Dl, Sl = ys[ok], xs[ok], Dl[ok], Sl[ok]
+    c = np.clip((Sl - lp[ys, xs]) / (Sl - Dl), 0.0, 1.0)[:, None]
+    matte = pf[ys, xs] + c * (P[ys, xs] - D[ys, xs])
+    depth = np.clip((sd[ys, xs] + STRIP_IN_PX[1]) / (STRIP_IN_PX[1] - STRIP_IN_PX[0]), 0.0, 1.0)[:, None]
+    w = np.maximum(1.0 - c, depth)
+    o = out[ys, xs].astype(np.float32)
+    new = np.clip(np.round(o + w * (matte - o)), 0, 255).astype(np.uint8)
+    res = out.copy()
+    res[ys, xs] = new
+    return res, int((np.abs(new.astype(np.float32) - o).max(1) > 0.5).sum())
+
+
 OCC_ON_FRONT_SHARE = 0.7   # = render._tighten_occluders: an occluder with >= this share on one front hangs on it
 
 
@@ -699,10 +780,11 @@ class YuvalRenderEngine:
             mask = mask & ~occ
         out, lift_px = lift_light_edges(image_bgr, out, mask, areas[2], sd=sd)   # fix5: light paint, dark leftovers
         out, soft_px = soften_edges(image_bgr, out, mask, areas[2], areas[1], sd=sd)   # fix4: soft outer edges
+        out, strip_px = strip_edges(image_bgr, out, mask, areas[2], areas[1], sd=sd)   # t010-strip: strip edges
         out, mask, hidden_px = keep_hidden(image_bgr, out, mask, map_doc)
         info = {k: r.get(k) for k in ("engine", "handles", "seconds", "raw_diff_outside", "warning")}
         info.update(painted_px=int(mask.sum()), d47_clipped_px=int(wide.sum()), edge_cut_px=int(far.sum()),
-                    hidden_px=hidden_px, cover_px=cover_px, edge_soft_px=soft_px, edge_lift_px=lift_px, occluder_px=occ_px)
+                    hidden_px=hidden_px, cover_px=cover_px, edge_soft_px=soft_px, edge_lift_px=lift_px, edge_strip_px=strip_px, occluder_px=occ_px)
         return out, mask, info
 
 

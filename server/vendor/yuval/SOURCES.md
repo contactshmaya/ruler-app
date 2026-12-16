@@ -52,6 +52,19 @@ to a copy is listed in its row (what and why).
   one `signed_dist_polys` per render (reach `EDGE_SD_REACH` = 9 px) is shared by `edge_limit`, `lift_light_edges` and
   `soften_edges` (was three). Same pixels: tested against the old code, and the 6 bench kitchens × 2 colours render
   `array_equal` (image and mask) to api-v1.
+- 2026-12-16 (T-010 `t010-strip`, owner-eye review f, hp10 rule C4): `server/cloud/providers.py` `strip_edges` –
+  where a front borders a narrow unpainted strip (a gap < 7 px between painted areas, so `soften_edges` skips it)
+  that the photo shows at least 40 luma lighter than the old front and at least 3 px wide (a lit joint gap, ~1–2 px,
+  is not a strip: hp03 / hp04 joints keep the engine's lines), the mask pixels from 4 px inside the map line to
+  1 px past it are re-mixed by the photo's own coverage: c = clip((S − photo) / (S − D), 0, 1), new = photo +
+  c × (P − D) (S = strip photo, lighter half of the gap pixels ≥ 1 px from every line; D = old front 3–7 px in;
+  P = rendered paint 4–9 px in; 15 px boxes), weight max(1 − c, depth ramp 1 at 2.5 px in → 0 at 4 px in). Why: the
+  engine fills a quad at pixel centres, so along a long, slightly slanted line (hp10: slope 0.012–0.014) its paint
+  ends in 1 px stair steps every ~70–85 px; with the map line up to 1–2 px off the real edge that left old-colour
+  rows that start and stop at each step and painted over the strip's own rows, and the engine's joint shading drew
+  a dark band along the strip that the photo does not show (D-137). Dark joint gaps (strip darker than the front)
+  and strips the photo cannot tell apart keep the engine's output. Only mask pixels change (bleed 0.00 %), nothing
+  past 1 px out (D-115), a darker spot in the photo stays darker by the same amount (no brightening).
 
 ## Yuval's renderer (T-010, D-105, 2026-12-14)
 Source: `Ruler/output/yuval_08/A1-A2-מנוע/agent/` (our local, git-ignored copy of delivery 08; never modified).
