@@ -5,8 +5,8 @@ import he from '../messages/he.json';
 import en from '../messages/en.json';
 import serverEn from '../../server/cloud/messages/en.json';
 import { REASONS, REASON_PARAMS, type Reason } from './core/shell';
-import { createFakeAuth } from './adapters/auth';
-import { AuthError, pickAuthMode } from './core/auth';
+import { createFakeAuth, createSupabaseAuth } from './adapters/auth';
+import { AUTH_ERRORS, AuthError, authErrorFrom, buildAuthMode, loginErrorText, pickAuthMode } from './core/auth';
 
 const reasons = (m: object) => (m as { reason: Record<string, string> }).reason;
 
@@ -65,6 +65,111 @@ describe('login adapters', () => {
     expect(pickAuthMode('supabase', undefined, 'k')).toBe('misconfigured');
     expect(pickAuthMode('supabase', 'https://x.supabase.co', '')).toBe('misconfigured');
   });
+
+  it('a production build never falls back to the fake login', () => {
+    expect(pickAuthMode(undefined, undefined, undefined, true)).toBe('misconfigured');
+    expect(pickAuthMode('fake', 'https://x.supabase.co', 'k', true)).toBe('misconfigured');
+    expect(pickAuthMode('supabase', 'https://x.supabase.co', 'k', true)).toBe('supabase');
+    const prod = { command: 'build' as const, mode: 'production', hasUrl: true, hasAnonKey: true };
+    // no AUTH_MODE: the real login
+    expect(buildAuthMode({ ...prod, authMode: undefined })).toEqual({ authMode: 'supabase', production: true });
+    expect(buildAuthMode({ ...prod, authMode: '' })).toEqual({ authMode: 'supabase', production: true });
+    // the build fails: fake asked for, or the real login's settings missing (message names the variables only)
+    expect(() => buildAuthMode({ ...prod, authMode: 'fake' })).toThrow(/AUTH_MODE=fake is refused/);
+    expect(() => buildAuthMode({ ...prod, authMode: undefined, hasAnonKey: false })).toThrow(/VITE_SUPABASE_ANON_KEY/);
+    expect(() => buildAuthMode({ ...prod, authMode: undefined, hasUrl: false })).toThrow(/VITE_SUPABASE_URL/);
+    expect(() => buildAuthMode({ ...prod, authMode: 'supabse' })).toThrow(/AUTH_MODE must be/);
+    // dev server, tests and local builds keep the test login by default
+    expect(buildAuthMode({ authMode: undefined, command: 'serve', mode: 'development', hasUrl: false, hasAnonKey: false }))
+      .toEqual({ authMode: 'fake', production: false });
+    expect(buildAuthMode({ authMode: undefined, command: 'build', mode: 'localtest', hasUrl: false, hasAnonKey: false }))
+      .toEqual({ authMode: 'fake', production: false });
+    expect(buildAuthMode({ authMode: 'supabase', command: 'serve', mode: 'development', hasUrl: true, hasAnonKey: true }).authMode).toBe('supabase');
+  });
+
+  it('the build config wires the production rule (vite.config.ts)', () => {
+    const cfg = Object.values(import.meta.glob('../vite.config.ts', { query: '?raw', import: 'default', eager: true }))[0] as string;
+    expect(cfg).toMatch(/buildAuthMode\(\{ authMode: process\.env\.AUTH_MODE, command, mode/);
+    expect(cfg).toMatch(/__PRODUCTION_BUILD__: JSON\.stringify\(auth\.production\)/);
+    expect(cfg).not.toMatch(/AUTH_MODE === 'supabase' \? 'supabase' : 'fake'/);
+  });
+});
+
+describe('login refusals (Supabase): each failure gets its exact reason', () => {
+  const api = (code: string, status = 400, message = 'x') => ({ name: 'AuthApiError', code, status, message });
+  it('maps library errors to reasons', () => {
+    const cases: [unknown, 'send' | 'verify', string, Record<string, number>?][] = [
+      [api('otp_expired', 403), 'verify', 'CODE_INVALID'],
+      [api('validation_failed'), 'send', 'EMAIL_INVALID'],
+      [api('validation_failed'), 'verify', 'CODE_INVALID'],
+      [api('email_address_invalid'), 'send', 'EMAIL_INVALID'],
+      [api('over_email_send_rate_limit', 429, 'For security purposes, you can only request this after 42 seconds.'), 'send', 'RATE_LIMIT_EMAIL', { seconds: 42 }],
+      [api('over_email_send_rate_limit', 429, 'Email rate limit exceeded'), 'send', 'RATE_LIMIT_EMAIL', {}],
+      [api('over_request_rate_limit', 429), 'verify', 'TOO_MANY_TRIES'],
+      [api('signup_disabled', 422), 'send', 'EMAIL_NOT_ALLOWED'],
+      [api('email_address_not_authorized', 400), 'send', 'EMAIL_NOT_ALLOWED'],
+      [api('otp_disabled', 422), 'send', 'LOGIN_OFF'],
+      [api('email_provider_disabled', 422), 'send', 'LOGIN_OFF'],
+      [api('user_banned', 403), 'verify', 'ACCOUNT_BLOCKED'],
+      [api('request_timeout', 504), 'send', 'UNAVAILABLE'],
+      [{ name: 'AuthRetryableFetchError', status: 0, message: 'Failed to fetch' }, 'send', 'OFFLINE'],
+      [{ name: 'AuthRetryableFetchError', status: 503, message: 'x' }, 'verify', 'UNAVAILABLE'],
+      [new TypeError('Failed to fetch dynamically imported module'), 'send', 'OFFLINE'],
+      [api('', 429), 'send', 'RATE_LIMIT_EMAIL', {}],
+      [api('', 429), 'verify', 'TOO_MANY_TRIES'],
+      [api('', 403), 'verify', 'CODE_INVALID'],
+      [api('', 500), 'send', 'UNAVAILABLE'],
+      [api('something_new', 400), 'send', 'UNEXPECTED'],
+      [null, 'send', 'UNEXPECTED'],
+    ];
+    for (const [e, step, code, params] of cases) {
+      const r = authErrorFrom(e, step);
+      expect(r.code, JSON.stringify(e)).toBe(code);
+      if (params) expect(r.params).toEqual(params);
+    }
+    expect(authErrorFrom(new AuthError('NOT_CONFIGURED'), 'send').code).toBe('NOT_CONFIGURED');
+  });
+
+  it('every reason has its text in both languages; a missing number picks the text without it', () => {
+    for (const m of [he, en]) {
+      const err = (m as { login: { error: Record<string, string> } }).login.error;
+      for (const c of AUTH_ERRORS) expect(err[c], c).toBeTruthy();
+      expect(err.RATE_LIMIT_EMAIL).toContain('{{seconds}}');
+      expect(err.RATE_LIMIT_EMAIL_short).not.toMatch(/\{\{/);
+    }
+    expect(loginErrorText(new AuthError('RATE_LIMIT_EMAIL', { seconds: 30 }))).toEqual({ key: 'login.error.RATE_LIMIT_EMAIL', params: { seconds: 30 } });
+    expect(loginErrorText(new AuthError('RATE_LIMIT_EMAIL'))).toEqual({ key: 'login.error.RATE_LIMIT_EMAIL_short', params: {} });
+    expect(loginErrorText(new AuthError('OFFLINE')).key).toBe('login.error.OFFLINE');
+  });
+
+  it('the Supabase adapter passes each failure through as its reason', async () => {
+    let send: () => Promise<unknown> = async () => ({ error: null });
+    let verify: () => Promise<unknown> = async () => ({ data: { user: null, session: null }, error: null });
+    const client = { auth: { signInWithOtp: () => send(), verifyOtp: () => verify(), getSession: async () => ({ data: { session: null } }) } };
+    let loads = 0;
+    const a = createSupabaseAuth('https://x.supabase.co', 'k', async () => {
+      if (loads++ === 0) throw new TypeError('Failed to fetch dynamically imported module');
+      return client as never;
+    });
+    await expect(a.sendCode('c@example.com')).rejects.toMatchObject({ code: 'OFFLINE' });          // library did not load
+    send = async () => ({ error: api('over_email_send_rate_limit', 429, 'only request this after 17 seconds') });
+    await expect(a.sendCode('c@example.com')).rejects.toMatchObject({ code: 'RATE_LIMIT_EMAIL', params: { seconds: 17 } });
+    send = async () => ({ error: api('signup_disabled', 422) });
+    await expect(a.sendCode('c@example.com')).rejects.toMatchObject({ code: 'EMAIL_NOT_ALLOWED' });
+    send = async () => ({ error: null });
+    await expect(a.sendCode('c@example.com')).resolves.toBeUndefined();
+    verify = async () => ({ data: { user: null, session: null }, error: { name: 'AuthRetryableFetchError', status: 0 } });
+    await expect(a.verifyCode('c@example.com', '123456')).rejects.toMatchObject({ code: 'OFFLINE' });
+    verify = async () => ({ data: { user: null, session: null }, error: api('over_request_rate_limit', 429) });
+    await expect(a.verifyCode('c@example.com', '123456')).rejects.toMatchObject({ code: 'TOO_MANY_TRIES' });
+    verify = async () => ({ data: { user: null, session: null }, error: api('otp_expired', 403) });
+    await expect(a.verifyCode('c@example.com', '123456')).rejects.toMatchObject({ code: 'CODE_INVALID' });
+    await expect(a.verifyCode('c@example.com', '12')).rejects.toMatchObject({ code: 'CODE_INVALID' });
+    verify = async () => { throw new Error('boom'); };
+    await expect(a.verifyCode('c@example.com', '123456')).rejects.toMatchObject({ code: 'UNEXPECTED' });
+    verify = async () => ({ data: { user: { id: '11111111-2222-4333-8444-555555555555', email: 'c@example.com' } }, error: null });
+    await expect(a.verifyCode('c@example.com', '123456')).resolves.toMatchObject({ email: 'c@example.com' });
+  });
 });
 
 const sources = import.meta.glob(['./ui/shell/**/*.{ts,tsx}', './adapters/**/*.ts', './core/**/*.ts', '!./**/*.test.ts'], {
@@ -85,5 +190,11 @@ describe('shell layer rules', () => {
     const shellText = JSON.stringify([(he as Record<string, unknown>).shell, (en as Record<string, unknown>).shell,
       (he as Record<string, unknown>).login, (en as Record<string, unknown>).login, reasons(he), reasons(en)]);
     expect(shellText).not.toMatch(/\bD-\d+/);
+  });
+
+  it('refusal and login texts read as plain carpenter wording, no developer words (D-131)', () => {
+    const texts = (m: object) => [...Object.values(reasons(m)), ...Object.values((m as { login: { error: Record<string, string> } }).login.error)];
+    for (const x of texts(en)) expect(x).not.toMatch(/\bpilot\b|UUID|request id|RRGGBB|\bversion \{\{|JPEG|HEIC|font|switched on for|\bthe app should\b|settings are missing|work image|quality check/i);
+    for (const x of texts(he)) expect(x).not.toMatch(/פיילוט|UUID|מזהה|RRGGBB|גרסה \{\{|JPEG|HEIC|גופן|צריכה ליצור|הגדרות הכניסה|בדיקת האיכות/);
   });
 });

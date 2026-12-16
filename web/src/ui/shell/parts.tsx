@@ -31,14 +31,14 @@ export function TopBar({ title, onBack, screen, context, children }:
   }
 
   return (
-    <header className="topbar no-select">
+    <header className={`topbar no-select${children ? '' : ' one-row'}`}>
       {onBack && <button type="button" className="btn btn-outline" onClick={onBack} aria-label={t('shell.back')}>
         <ArrowLeft size={20} className="rtl-flip" /><span className="hide-phone">{t('shell.back')}</span></button>}
       <h1>{title}</h1>
       <span className="spacer" />
       {children}
       <button type="button" className="btn btn-outline" onClick={() => setLang(lang === 'he' ? 'en' : 'he')}>
-        <Languages size={20} /><span>{lang === 'he' ? 'English' : 'עברית'}</span></button>
+        <Languages size={20} /><span>{t('lang.other')}</span></button>
       <button type="button" className="btn btn-outline" onClick={() => setFb('')} aria-label={t('feedback.button')}>
         <MessageSquare size={20} /><span className="hide-phone">{t('feedback.button')}</span></button>
       {fb !== null && (

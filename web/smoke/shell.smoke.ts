@@ -20,7 +20,7 @@ const http: CloudHttp = (url, init) => fetch(URL_ + url, { method: init?.method,
 const user = crypto.randomUUID();
 const client = createCloudClient({ http, root: '/api/v1', token: async () => fakeToken(user), lang: () => 'en' });
 const kvData = new Map<string, string>();
-const kv: Kv = { get: (k) => kvData.get(k) ?? null, set: (k, v) => void kvData.set(k, v) };
+const kv: Kv = { get: (k) => kvData.get(k) ?? null, set: (k, v) => void kvData.set(k, v), del: (k) => void kvData.delete(k) };
 const shell = createShellStore({ client, kv, uuid: () => crypto.randomUUID(), sleep: (ms) => new Promise((r) => setTimeout(r, ms)), pollMs: 200 });
 const st = () => shell.getState();
 
@@ -48,7 +48,8 @@ describe('app shell smoke (local cloud engine, synthetic kitchen)', () => {
     expect(await st().upload(PHOTO, 'image/jpeg', { homeownerConsent: true, allowSmall: false, longSide: 1800 })).toBe(false);
     expect(st().refusal).toMatchObject({ reason: 'PHOTO_LIMIT' });
     await st().loadProjects();
-    expect(st().projects?.[0]?.photos).toHaveLength(8);
+    expect(st().projects?.[0]?.project_id).toBe(p!.project_id);
+    expect(st().photoCounts[p!.project_id]).toBe(8);          // known from this session: no extra read needed
   });
 
   it('automatic maps up to the daily limit; the next is refused with reason and reset time', async () => {
@@ -108,6 +109,17 @@ describe('app shell smoke (local cloud engine, synthetic kitchen)', () => {
     expect(r.status).toBe(200);
     const b = new Uint8Array(await r.arrayBuffer());
     expect([b[0], b[1]]).toEqual([0xff, 0xd8]);
+  });
+
+  it('colour preview: two fast taps make one render job (same request id)', async () => {
+    const photo = Object.entries(st().maps).find(([, v]) => v != null)![0];
+    await Promise.all([st().preview(photo, '#4F7A6A'), st().preview(photo, '#4F7A6A')]);
+    const pv = st().previews[photo]!;
+    expect(pv.error).toBeNull();
+    expect(pv.job?.status).toBe('done');
+    // the engine knows that id as exactly one job: sending it again returns the same job, not a new render
+    const again = await client.render(photo, pv.job!.request_id, '#4F7A6A');
+    expect(again.job_id).toBe(pv.job!.job_id);
   });
 
   it('another user sees none of it', async () => {

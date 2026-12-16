@@ -19,10 +19,53 @@ export interface Auth {
   token(): Promise<string | null>;
 }
 
-/** Login refusals the login screen explains (message keys `login.error.*`). */
-export type AuthErrorCode = 'EMAIL_INVALID' | 'CODE_INVALID' | 'NOT_CONFIGURED' | 'UNAVAILABLE';
+/** Login refusals the login screen explains (message keys `login.error.*`), one per reason (app-CLAUDE §6). */
+export const AUTH_ERRORS = [
+  'EMAIL_INVALID', 'CODE_INVALID', 'NOT_CONFIGURED', 'UNAVAILABLE', 'OFFLINE', 'RATE_LIMIT_EMAIL', 'TOO_MANY_TRIES',
+  'EMAIL_NOT_ALLOWED', 'LOGIN_OFF', 'ACCOUNT_BLOCKED', 'UNEXPECTED',
+] as const;
+export type AuthErrorCode = (typeof AUTH_ERRORS)[number];
 export class AuthError extends Error {
-  constructor(public code: AuthErrorCode) { super(code); }
+  constructor(public code: AuthErrorCode, public params: Record<string, number> = {}) { super(code); }
+}
+
+/** Message key + numbers for a login refusal; a missing number picks the text without it (`…_short`). */
+export function loginErrorText(e: AuthError): { key: string; params: Record<string, number> } {
+  if (e.code === 'RATE_LIMIT_EMAIL' && e.params.seconds === undefined) return { key: 'login.error.RATE_LIMIT_EMAIL_short', params: {} };
+  return { key: `login.error.${e.code}`, params: e.params };
+}
+
+/** What a login library error carries (Supabase Auth: name, code, status, message). Only these fields are read. */
+interface AuthFailure { name?: unknown; code?: unknown; status?: unknown; message?: unknown }
+
+/** Turn any failure of a login step into its exact reason. The library's text is never shown or logged; only the
+ * "after N seconds" number of the per-email code limit is read from it. */
+export function authErrorFrom(e: unknown, step: 'send' | 'verify'): AuthError {
+  if (e instanceof AuthError) return e;
+  const f = (e && typeof e === 'object' ? e : {}) as AuthFailure;
+  const code = typeof f.code === 'string' ? f.code : '';
+  const status = typeof f.status === 'number' ? f.status : undefined;
+  const retryable = f.name === 'AuthRetryableFetchError';
+  switch (code) {
+    case 'otp_expired': case 'invalid_credentials': return new AuthError('CODE_INVALID');
+    case 'email_address_invalid': return new AuthError('EMAIL_INVALID');
+    case 'validation_failed': return new AuthError(step === 'send' ? 'EMAIL_INVALID' : 'CODE_INVALID');
+    case 'over_email_send_rate_limit': {
+      const m = typeof f.message === 'string' ? /(\d{1,5})\s*sec/i.exec(f.message) : null;
+      return new AuthError('RATE_LIMIT_EMAIL', m ? { seconds: Number(m[1]) } : {});
+    }
+    case 'over_request_rate_limit': return new AuthError('TOO_MANY_TRIES');
+    case 'signup_disabled': case 'email_address_not_authorized': case 'user_not_found': return new AuthError('EMAIL_NOT_ALLOWED');
+    case 'email_provider_disabled': case 'otp_disabled': case 'provider_disabled': return new AuthError('LOGIN_OFF');
+    case 'user_banned': return new AuthError('ACCOUNT_BLOCKED');
+    case 'request_timeout': case 'hook_timeout': case 'hook_timeout_after_retry': case 'unexpected_failure':
+      return new AuthError('UNAVAILABLE');
+  }
+  if (status === 429) return new AuthError(step === 'send' ? 'RATE_LIMIT_EMAIL' : 'TOO_MANY_TRIES');
+  if ((retryable && !status) || e instanceof TypeError) return new AuthError('OFFLINE');   // no answer at all
+  if (retryable || (status !== undefined && status >= 500)) return new AuthError('UNAVAILABLE');
+  if (step === 'verify' && (status === 401 || status === 403)) return new AuthError('CODE_INVALID');
+  return new AuthError('UNEXPECTED');
 }
 
 export const FAKE_PREFIX = 'fake:';
@@ -33,8 +76,27 @@ export const isUuid = (s: string) => UUID.test(s);
 
 export const emailOk = (s: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s.trim());
 
-/** Which login to use: fake unless the build says supabase AND both public Supabase settings are there. */
-export function pickAuthMode(mode: string | undefined, url: string | undefined, anonKey: string | undefined): AuthMode | 'misconfigured' {
-  if (mode !== 'supabase') return 'fake';
+/** Which login to use: fake unless the build says supabase AND both public Supabase settings are there.
+ * A production build never uses the fake login: without supabase it refuses every login instead. */
+export function pickAuthMode(mode: string | undefined, url: string | undefined, anonKey: string | undefined,
+  production = false): AuthMode | 'misconfigured' {
+  if (mode !== 'supabase') return production ? 'misconfigured' : 'fake';
   return url && anonKey ? 'supabase' : 'misconfigured';
+}
+
+/** Build-time choice of the login (vite.config.ts). A production build (`vite build`, mode production) without
+ * AUTH_MODE gets the real login, never the fake; it fails when the real login's two public settings are missing or
+ * AUTH_MODE=fake is asked for. Local builds use another mode (`npm run build:local`). Messages name variables only. */
+export function buildAuthMode(o: { authMode: string | undefined; command: 'build' | 'serve'; mode: string;
+  hasUrl: boolean; hasAnonKey: boolean }): { authMode: AuthMode; production: boolean } {
+  const production = o.command === 'build' && o.mode === 'production';
+  const asked = o.authMode?.trim() || undefined;
+  if (asked !== undefined && asked !== 'fake' && asked !== 'supabase') throw new Error(`AUTH_MODE must be fake or supabase`);
+  if (!production) return { authMode: asked === 'supabase' ? 'supabase' : 'fake', production };
+  if (asked === 'fake') throw new Error('AUTH_MODE=fake is refused in a production build (use npm run build:local for local work)');
+  if (!o.hasUrl || !o.hasAnonKey) {
+    throw new Error('production build: the real login needs VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY '
+      + '(or use npm run build:local for a local build with the test login)');
+  }
+  return { authMode: 'supabase', production };
 }

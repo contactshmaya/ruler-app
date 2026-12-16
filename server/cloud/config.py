@@ -76,7 +76,7 @@ class Settings:
     render_engine: str = "off"              # off | fake | yuval
     render_assets_dir: str = ""             # yuval: colours + textures folder (never in git); dev falls back to Ruler
     cors_origins: tuple = ()
-    max_photos_per_project: int = 5         # architecture §2
+    max_photos_per_project: int = 8         # architecture §2; D-98 (5-8 photos per job), D-140
     max_upload_mb: float = 25.0
     job_workers: int = 2
     map_timeout_s: float | None = None      # None → 300 s for the agent (T7: up to 209 s, T-011 QA 5), 180 s otherwise
@@ -112,7 +112,7 @@ class Settings:
             render_engine=_choice(env, "RENDER_ENGINE", ("off", "fake", "yuval"), "off"),
             render_assets_dir=_get(env, "RENDER_ASSETS_DIR", ""),
             cors_origins=tuple(o.strip() for o in _get(env, "CORS_ORIGINS", "").split(",") if o.strip()),
-            max_photos_per_project=_num(env, "MAX_PHOTOS_PER_PROJECT", 5, int),
+            max_photos_per_project=_num(env, "MAX_PHOTOS_PER_PROJECT", 8, int),
             max_upload_mb=_num(env, "MAX_UPLOAD_MB", 25.0),
             job_workers=_num(env, "JOB_WORKERS", 2, int),
             map_timeout_s=_num(env, "MAP_TIMEOUT_S", None) if _get(env, "MAP_TIMEOUT_S") else None,

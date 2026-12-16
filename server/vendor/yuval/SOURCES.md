@@ -19,7 +19,7 @@ to a copy is listed in its row (what and why).
 | `agent/magazine_fast.py` | `Ruler/output/yuval_08/A1-A2-מנוע/agent/magazine_fast.py` | `ae3a064e53f59a2ecabcda19c20a76848dd97ca11dfb6cdd6e471a97445db7d0` | none (copied 2026-12-14, byte for byte) |
 | `agent/magazine_live.py` | `Ruler/output/yuval_08/A1-A2-מנוע/agent/magazine_live.py` | `59deee117b4c93e8ad742aaac4702a4add4acc2bb25aa58d6989b1d3bbf65aa1` | 2026-12-14: `MAT_DIR` = `_assets.root()/materials` instead of the file's folder. Customer / lead names in comments replaced by `kitchen-H/B/E/N` (`מטבח-H/B/E/N`) – privacy (review 2026-11-29 item 5); code unchanged. |
 | `agent/photo_base.py` | `Ruler/output/yuval_08/A1-A2-מנוע/agent/photo_base.py` | `1f3fddf98fa3d9d8fb25f9e59377f0e84683d87c0e70db7b970451dcae7c88c7` | 2026-12-14: Customer / lead names in comments replaced by `kitchen-H/B/E/N` (`מטבח-H/B/E/N`) – privacy (review 2026-11-29 item 5); code unchanged. |
-| `agent/real_look.py` | `Ruler/output/yuval_08/A1-A2-מנוע/agent/real_look.py` | `ab359c9f9bb43fe8b6d684d3afd9c9c0f4bc57848adcdc62e45b4f22ec3cd159` | none (copied 2026-12-14, byte for byte) |
+| `agent/real_look.py` | `Ruler/output/yuval_08/A1-A2-מנוע/agent/real_look.py` | `ab359c9f9bb43fe8b6d684d3afd9c9c0f4bc57848adcdc62e45b4f22ec3cd159` | copied 2026-12-14 byte for byte. 2026-12-16 (T-010 follow-up, D-137 "light must make sense", hp03): in `light_field` a front whose old face is > 0.5 ln off its run ("odd") takes its neighbours' light only where they reach (`d2 > 0.01`); past that line Yuval's code put ONE constant (the run's median), a hard straight step across the front that the photo does not have (hp03 F1 above the fridge: 178 vs 193 luma light, 60 vs 65 green; photo smooth there). Now (`RULER_ODD_CONTINUOUS = True`, new helper `_odd_fill`, marked `RULER-APP`) the part past the line takes the value of the nearest reached pixel of the same front; a front not reached at all keeps the run's median as before. Why it showed only in our renders: with Yuval's exposure lift (off in ours, D-115) F1 is < 0.5 ln off its run and not "odd". `False` = Yuval's behaviour. |
 | `agent/render.py` | `Ruler/output/yuval_08/A1-A2-מנוע/agent/render.py` | `397b87dc22fa93df9ff0db3326e1651e63b3963a6a1c00985698f21e79d33a0d` | 2026-12-14: `_material_root()` = `_assets.root()/materials` instead of the file's folder. Customer / lead names in comments replaced by `kitchen-H/B/E/N` (`מטבח-H/B/E/N`) – privacy (review 2026-11-29 item 5); code unchanged. 2026-12-15 (T-010 fix4, owner "Yes. Build it" after review set c): `_edge_profile` draws **no line on a front's outer sides** and **no top-edge highlight** (switches `RULER_EDGE_OUTER_LINE = False`, `RULER_EDGE_HIGHLIGHT = False`, marked `RULER-APP`; Yuval's behaviour = both `True`). Why: the outer sides were darkened to ×0.71 (`0.5 × (1 + edge_gap)`) over ~2 px and the top got a light row ~2.4 px in; on the bench this drew a darker band 1–2 px inside every outer front edge that is not in the photo, and (sh08) a 1-px light streak along the photo's bright bevel; our edge fill only replaces pixels ≥ 25 luma darker than the paint, so the band survived. Joints between fronts (shared sides) keep Yuval's dark line unchanged. |
 | `agent/tools.py` | `Ruler/output/yuval_08/A1-A2-מנוע/agent/tools.py` | `53d519c90bf87fd8c7816803c873058ac196bc12627b517f3a5206e5a9b83604` | 2026-12-14 (T-011): `from geom import fill, intersect` → `from engine.quads import intersect` (`fill` was unused; `engine.quads.intersect` is the same maths, see `server/engine/SOURCES.md`; his 1950-line `geom.py` not copied); `from autosnap …` / `from evaluate …` made package-relative. Behaviour unchanged. Copy SHA-256 `1f3326d3…3d696a`. 2026-12-15 (merge of T-010 into api-v1): the package-relative imports fall back to plain-name imports (`try: from .x … except ImportError: from x …`), because the renderer loads `agent/` by plain name (`export_web` does `import tools`); the same file serves both. |
 | `agent/switches.json` | `Ruler/output/yuval_08/A1-A2-מנוע/agent/switches.json` | `61210794d73110a7ece7bd68a72ecbb04424c7136018b9b41e9a4849ce9a3263` | none (copied 2026-12-14, byte for byte) |
@@ -47,6 +47,24 @@ to a copy is listed in its row (what and why).
   the photo and the pixels leave the paint mask. Why: the engine never paints there, but Yuval's joint lines
   (`_edge_profile`) and Ruler patch 3 (`_ruler_shade_lines`) drew the drawers' joint lines across the person.
   Occluders hanging on one front (towel, traced handle) are left to the engine.
+- 2026-12-16 (T-010 follow-up, speed, D-137): `standing_occluders` draws each occluder only inside its own box and
+  each front only inside the occluder∩front box (was one full-size mask per occluder and per occluder-front pair);
+  one `signed_dist_polys` per render (reach `EDGE_SD_REACH` = 9 px) is shared by `edge_limit`, `lift_light_edges` and
+  `soften_edges` (was three). Same pixels: tested against the old code, and the 6 bench kitchens × 2 colours render
+  `array_equal` (image and mask) to api-v1.
+- 2026-12-16 (T-010 `t010-strip`, owner-eye review f, hp10 rule C4): `server/cloud/providers.py` `strip_edges` –
+  where a front borders a narrow unpainted strip (a gap < 7 px between painted areas, so `soften_edges` skips it)
+  that the photo shows at least 40 luma lighter than the old front and at least 3 px wide (a lit joint gap, ~1–2 px,
+  is not a strip: hp03 / hp04 joints keep the engine's lines), the mask pixels from 4 px inside the map line to
+  1 px past it are re-mixed by the photo's own coverage: c = clip((S − photo) / (S − D), 0, 1), new = photo +
+  c × (P − D) (S = strip photo, lighter half of the gap pixels ≥ 1 px from every line; D = old front 3–7 px in;
+  P = rendered paint 4–9 px in; 15 px boxes), weight max(1 − c, depth ramp 1 at 2.5 px in → 0 at 4 px in). Why: the
+  engine fills a quad at pixel centres, so along a long, slightly slanted line (hp10: slope 0.012–0.014) its paint
+  ends in 1 px stair steps every ~70–85 px; with the map line up to 1–2 px off the real edge that left old-colour
+  rows that start and stop at each step and painted over the strip's own rows, and the engine's joint shading drew
+  a dark band along the strip that the photo does not show (D-137). Dark joint gaps (strip darker than the front)
+  and strips the photo cannot tell apart keep the engine's output. Only mask pixels change (bleed 0.00 %), nothing
+  past 1 px out (D-115), a darker spot in the photo stays darker by the same amount (no brightening).
 
 ## Yuval's renderer (T-010, D-105, 2026-12-14)
 Source: `Ruler/output/yuval_08/A1-A2-מנוע/agent/` (our local, git-ignored copy of delivery 08; never modified).

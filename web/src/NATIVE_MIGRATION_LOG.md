@@ -11,7 +11,7 @@
 | `adapters/image.ts` | photo: reads the work image's pixels through a 2D canvas (keep-from-photo fill); native: Skia readPixels. |
 | `adapters/nav.ts` | navigation: window.location.hash + hashchange for the app's screens; native: React Navigation stack. |
 | `adapters/pagezoom.ts` | zoom: window wheel / Safari gesture events (block browser page zoom outside the photo, D-80); native: not needed (no page zoom in a native app) |
-| `adapters/photo.ts` | photo: File input + createImageBitmap (EXIF orientation) + canvas JPEG re-encode to the ≤ 2016 px work image; native: expo-image-picker + expo-image-manipulator. |
+| `adapters/photo.ts` | photo: File input + createImageBitmap (EXIF orientation, decode straight to the work size) + canvas JPEG re-encode to the ≤ 2016 px work image; native: expo-image-picker + expo-image-manipulator. |
 | `adapters/quoteStore.ts` | storage: localStorage + crypto.subtle (SHA-256 of the price-screen code) for quote settings, job quotes and the code; native: the engine routes below with SecureStore for the code. |
 | `adapters/storage.ts` | storage: localStorage for small device values (request ids, feedback outbox); native: AsyncStorage / MMKV. |
 | `main.tsx` | navigation: mounts into the DOM with react-dom; native: AppRegistry / Expo root component. |

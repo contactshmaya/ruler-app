@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5173 --strictPort",
     "build": "tsc -p tsconfig.json --noEmit && vite build && node ../scripts/privacy-check.mjs --dir dist",
+    "build:local": "tsc -p tsconfig.json --noEmit && vite build --mode localtest && node ../scripts/privacy-check.mjs --dir dist",
     "test": "vitest run",
     "check:core": "tsc -p tsconfig.core.json --noEmit",
     "check": "node scripts/native-tags.mjs && npm run check:core && tsc -p tsconfig.json --noEmit && vitest run",

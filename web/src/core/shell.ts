@@ -40,7 +40,6 @@ export const REASON_PARAMS: Partial<Record<Reason, readonly string[]>> = {
   ELEVATION_TOO_MANY: ['max'],
   PHOTO_TOO_SMALL: ['long_side', 'min_side'],
   PHOTO_LIMIT: ['max'],
-  MAP_CONFLICT: ['current'],
 };
 
 export interface ReasonLike { reason: string; resetsAt?: string | null; params?: Record<string, unknown> | null }

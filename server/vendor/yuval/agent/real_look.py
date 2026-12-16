@@ -95,6 +95,33 @@ def front_layers(img_shape, spec, keep, front_mask):
     return lbl, grp, quads
 
 
+# RULER-APP (T-010 follow-up 2026-12-16, D-137 "light must make sense", hp03): an "odd" front (its old face > 0.5 ln
+# off its run) takes the light its neighbours carry over it - but only where they reach (d2 > 0.01); past that line
+# Yuval's code switched to ONE constant (the run's median), so a front reaching far from its neighbours got a hard,
+# straight step in brightness across its face that the photo does not have (hp03 F1 above the fridge: -0.055 vs
+# +0.113 ln, 178 vs 193 luma; the photo is smooth there). With the switch on, the part past the line takes the value of
+# the nearest pixel of the same front that the neighbours reach (no step, no new light); a front they do not reach at
+# all keeps the run's median, as before. False = Yuval's behaviour.
+RULER_ODD_CONTINUOUS = True
+
+
+def _odd_fill(v, reach, lbl, odd, om, gm_):
+    """v where `reach`; elsewhere on each odd front the v of its nearest reached pixel (same front); gm_ if none."""
+    out = np.where(reach, v, gm_).astype(np.float32)
+    for i in odd:
+        m = om & (lbl == i)
+        ok = m & reach
+        if not ok.any() or not (m & ~ok).any():
+            continue
+        _, lab = cv2.distanceTransformWithLabels((~ok).astype(np.uint8), cv2.DIST_L2, 5,
+                                                 labelType=cv2.DIST_LABEL_PIXEL)
+        lut = np.zeros(int(lab.max()) + 1, np.float32)
+        lut[lab[ok]] = v[ok]
+        fill = m & ~ok
+        out[fill] = lut[lab[fill]]
+    return out
+
+
 def light_field(yP, lbl, grp, P):
     """האור של הצילום על החזיתות: log-shade (טבעי) לכל פיקסל חזית.
     yP: בהירות ליניארית של הצילום (אחרי החשיפה).  שדה חלק ורציף בתוך כל רצף חזיתות (לא לכל דלת בנפרד);
@@ -145,7 +172,10 @@ def light_field(yP, lbl, grp, P):
             d2 = cv2.GaussianBlur(mk, (0, 0), 3.0 * sig)
             om = np.isin(lbl_s, odd) & (mg > 0)
             a_ = np.clip(d1 / 0.25, 0.0, 1.0)
-            f = np.where(om, np.where(d2 > 0.01, a_ * f + (1 - a_) * f2, gm_), f)
+            if RULER_ODD_CONTINUOUS:                               # RULER-APP (T-010 follow-up, D-137, hp03)
+                f = np.where(om, _odd_fill(a_ * f + (1 - a_) * f2, d2 > 0.01, lbl_s, odd, om, gm_), f)
+            else:
+                f = np.where(om, np.where(d2 > 0.01, a_ * f + (1 - a_) * f2, gm_), f)
         else:
             f = _mblur(lw, mg, sig)
         s_lo[mg > 0] = f[mg > 0]

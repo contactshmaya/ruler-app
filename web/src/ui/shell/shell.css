@@ -115,7 +115,7 @@
 .shell .spin { width: 16px; height: 16px; border-radius: 50%; border: 2px solid currentColor; border-inline-end-color: transparent; animation: shell-spin .9s linear infinite; display: inline-block; }
 @keyframes shell-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .shell .spin { animation: none; } }
-.shell .login { max-width: 440px; margin: 10dvh auto 0; }
+.shell .login { max-width: 440px; margin: 0 auto; }   /* content starts at the top (owner's eye 12-16, A4) */
 
 @media (max-width: 599px) {
   .shell .job { grid-template-columns: 88px 1fr; }
@@ -123,4 +123,9 @@
   .shell .job .acts .btn { flex: 1; }
   .shell .photos { grid-template-columns: repeat(2, 1fr); }
   .shell .hide-phone { display: none; }
+  /* owner's eye 12-16 (A4): a top bar without extra buttons stays on one row at 390 pt; a long title ends in … */
+  .shell .topbar.one-row { flex-wrap: nowrap; padding-inline: var(--s-3); }
+  .shell .topbar.one-row h1 { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .shell .topbar.one-row .spacer { display: none; }
+  .shell .topbar.one-row .btn { flex: none; padding-inline: var(--s-3); }
 }

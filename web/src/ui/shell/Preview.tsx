@@ -10,12 +10,13 @@ import { client, shellStore } from './deps';
 import { ReasonBanner, Stepper, TopBar, useEngineImage } from './parts';
 
 // neutral swatches only (no supplier catalogue colours without permission) – same set as the editor's preview
-const SWATCHES = ['#4F7A6A', '#2F3E4E', '#E8E4DA', '#8A6F55', '#B85C4A', '#7D8590'];
+const SWATCHES: readonly (readonly [string, string])[] = [['#4F7A6A', 'green'], ['#2F3E4E', 'navy'], ['#E8E4DA', 'cream'],
+  ['#8A6F55', 'brown'], ['#B85C4A', 'brick'], ['#7D8590', 'grey']];
 
 export default function Preview({ job, photo }: { job: string; photo: string }) {
   const { t } = useTranslation();
   const s = useStore(shellStore);
-  const [color, setColor] = useState(SWATCHES[0]!);
+  const [color, setColor] = useState(SWATCHES[0]![0]);
   useEffect(() => {
     void shellStore.getState().loadHealth();
     if (shellStore.getState().project?.project_id !== job) void shellStore.getState().openProject(job);
@@ -25,7 +26,8 @@ export default function Preview({ job, photo }: { job: string; photo: string }) 
   const photos = p?.photos ?? [];
   const n = photos.findIndex((x) => x.photo_id === photo) + 1;
   const pv = s.previews[photo];
-  const running = jobOpen(pv?.job ?? undefined);
+  // asked (request on its way) or running on the server: the button waits (the store also starts only one)
+  const running = jobOpen(pv?.job ?? undefined) || (!!pv && !pv.job && !pv.error);
   const done = pv?.job?.status === 'done' ? pv.job : null;
   const render = useEngineImage(done ? client.jobImagePath(done.job_id) : null);
   const base = useEngineImage(client.photoImagePath(photo));
@@ -49,8 +51,8 @@ export default function Preview({ job, photo }: { job: string; photo: string }) 
           </div>
           <div className="card hstack">
             <div className="swatches" role="group" aria-label={t('shell.preview.colour')}>
-              {SWATCHES.map((c) => (
-                <button key={c} type="button" className="swatch" style={{ background: c }} aria-label={c} aria-pressed={color === c}
+              {SWATCHES.map(([c, name]) => (
+                <button key={c} type="button" className="swatch" style={{ background: c }} aria-label={t(`swatch.${name}`)} aria-pressed={color === c}
                   onClick={() => setColor(c)} />
               ))}
             </div>

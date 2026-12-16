@@ -17,6 +17,8 @@ Render
   areas + 3 px) computed from that map. Inside that, a front's paint ends at most 1 px past the map's line
   (`edge_limit`, D-115: one pixel out rather than an old-colour rim in); the bleed check still uses D-47. On outer
   edges that last pixel is paint and photo mixed by coverage (`soften_edges`, fix4: soft edges like the photo's).
+  Along a narrow light strip between fronts the edge is re-mixed by the photo's own coverage (`strip_edges`,
+  t010-strip: no stair steps, no old-colour rows, the strip's own rows not painted over).
 - Both engines: the part of a front hidden behind another front (`behind`, I8) is never painted (`keep_hidden`).
   When the covering front is painted too, its face comes from a second render without the hidden front, so the
   hidden front's estimated edges and joint lines never land on it (`covered_by_painted`).
@@ -317,10 +319,11 @@ def near_polys(shape, polys, reach: float) -> np.ndarray:
 
 
 EDGE_SOFT_OUT_PX = 1.0  # fix4: the paint area = the front grown by this (D-115: paint up to 1 px past the line)
+EDGE_SD_REACH = 9.0    # one signed distance map per render (speed follow-up), reach = the widest user (lift: 9 px)
 EDGE_JOINT_PX = 7      # gaps narrower than this between painted areas are joints: never blended (= RULER_EDGE close_px)
 
 
-def soften_edges(image_bgr, out, mask, fronts_q, named=None, grow=EDGE_SOFT_OUT_PX):
+def soften_edges(image_bgr, out, mask, fronts_q, named=None, grow=EDGE_SOFT_OUT_PX, sd=None):
     """T-010 fix4 (owner 2026-12-15): soft outer edges like the photo's (its 20-80 % edge width is 0.5-0.75 px; a hard
     pixel edge is 0.1-0.5 px), by sub-pixel coverage. On a front's OUTER edge (no other painted front / named area
     within EDGE_JOINT_PX across it), a pixel just outside the map line becomes paint x c + photo x (1 - c), where
@@ -328,11 +331,13 @@ def soften_edges(image_bgr, out, mask, fronts_q, named=None, grow=EDGE_SOFT_OUT_
     (D-115: paint up to 1 px past the line), i.e. c = clip(grow + 0.5 - d, 0, 1) for the centre's distance d past the
     line. Inside the line and up to grow - 0.5 px out the paint stays full (no old-colour rim); the next pixel fades
     (20-80 % width 0.6 px). Only pixels inside the paint mask change, and only toward the photo: the area that may
-    change never grows (bleed stays 0). Joints between fronts are left as they are. Returns (out, px)."""
+    change never grows (bleed stays 0). Joints between fronts are left as they are. `sd` = a shared
+    signed_dist_polys of the same fronts with reach >= grow + 1 (same values where they matter). Returns (out, px)."""
     if not fronts_q:
         return out, 0
     H, W = image_bgr.shape[:2]
-    sd = signed_dist_polys(image_bgr.shape, fronts_q, grow + 1)
+    if sd is None:
+        sd = signed_dist_polys(image_bgr.shape, fronts_q, grow + 1)
     ring = mask & (sd > grow - 0.5) & (sd <= grow + 1e-9)   # the front's own last pixel, not a named area's band
     if not ring.any():
         return out, 0
@@ -367,7 +372,7 @@ def _local_mean(values, valid, k):
     return s / np.maximum(w, 1e-6)[..., None], w
 
 
-def lift_light_edges(image_bgr, out, mask, fronts_q, reach=EDGE_LIFT_IN_PX):
+def lift_light_edges(image_bgr, out, mask, fronts_q, reach=EDGE_LIFT_IN_PX, sd=None):
     """T-010 fix5 (owner 2026-12-15, D-128): on LIGHT paint, dark leftovers of the old colour near a front's outer edge
     (and under a strip) show; Yuval's shrink-and-enlarge blur mixes them into the paint. Here, only inside the paint
     mask and only for pixels whose centre is at most `reach` px inside the map line (up to 0.5 px past it, the last
@@ -377,10 +382,12 @@ def lift_light_edges(image_bgr, out, mask, fronts_q, reach=EDGE_LIFT_IN_PX):
     outside the mask (11 x 11 box). gate = 0 at paint luma <= 110 (dark paint: nothing changes), 1 at >= 160. The
     pixel must also be darker than what lies beyond the edge: a dark gap / joint line or a shadow beyond the edge is
     real and stays; where nothing lies beyond (fronts touching) nothing changes. Only pixels inside the mask change
-    (bleed stays 0.00 %); nothing paints outward. Returns (out, px changed by > 0.5 luma)."""
+    (bleed stays 0.00 %); nothing paints outward. `sd` = a shared signed_dist_polys of the same fronts with
+    reach >= EDGE_SD_REACH. Returns (out, px changed by > 0.5 luma)."""
     if not fronts_q or not mask.any():
         return out, 0
-    sd = signed_dist_polys(image_bgr.shape, fronts_q, 9.0)
+    if sd is None:
+        sd = signed_dist_polys(image_bgr.shape, fronts_q, EDGE_SD_REACH)
     band = mask & (sd >= -reach - 1e-9) & (sd <= 0.5)
     if not band.any():
         return out, 0
@@ -411,6 +418,85 @@ def lift_light_edges(image_bgr, out, mask, fronts_q, reach=EDGE_LIFT_IN_PX):
     return res, int(moved.sum())
 
 
+STRIP_IN_PX = (2.5, 4.0)   # t010-strip: pixels this far inside a front's line: fully / not at all re-mixed
+STRIP_GAP_SD = 1.0         # t010-strip: strip (gap) reference pixels lie at least this far from every front's line
+STRIP_MIN_CONTRAST = 40.0  # t010-strip: the strip must be this much lighter (luma) than the old front beside it
+STRIP_BOX = 15             # t010-strip: box (px) of the local strip / old-front / paint references
+STRIP_MIN_WIDTH_PX = 3.0   # t010-strip: the photo's strip must be at least this wide (a lit joint gap is ~1-2 px)
+
+
+def strip_edges(image_bgr, out, mask, fronts_q, named=None, sd=None):
+    """t010-strip (owner-eye review f, hp10 rule C4): a front's edge along a narrow unpainted strip (a light
+    decorative strip or trim between two fronts, narrower than EDGE_JOINT_PX, so soften_edges leaves it alone) is
+    re-mixed by the PHOTO's own sub-pixel coverage instead of the map line's hard pixel steps.
+    Why: the engine fills a front's quad at pixel centres, so along a long, slightly slanted line its paint ends in
+    1 px stair steps (one step every 1/slope px); where the map line is up to a pixel or two off the real edge, the
+    strip's rows under the paint are covered (grey / green blocks on the strip) and old-colour rows between the line
+    and the real edge stay (dark pieces that start and stop at the steps). The engine's joint shading also draws a
+    dark band on the front along the strip that the photo does not show (D-137).
+    How: per pixel of the paint mask from STRIP_IN_PX[1] px inside the line to 1 px past it (D-115: never further
+    out), with local references S = the strip's photo colour (unpainted gap pixels >= STRIP_GAP_SD px from every
+    line, lighter half), D = the old front's photo colour (3-7 px inside), P = the rendered paint (4-9 px inside):
+        c = clip((S - photo) / (S - D), 0, 1)        (the old front's share of the pixel, from the photo)
+        new = photo + c x (P - D)                     (the old front's share becomes paint, the strip's share stays)
+    blended in with weight max(1 - c, ramp(depth)): strip pixels always, front pixels fully up to STRIP_IN_PX[0]
+    inside, fading to none at STRIP_IN_PX[1]. Only where S is at least STRIP_MIN_CONTRAST lighter than D and the
+    photo's strip is at least STRIP_MIN_WIDTH_PX wide (strip share summed over a STRIP_BOX box / STRIP_BOX): dark
+    joint gaps and thin lit joint gaps keep the engine's joint lines; a strip the photo cannot tell from the front is
+    left alone. Only
+    pixels inside the mask change (bleed stays 0.00 %); a darker spot in the photo stays darker by the same amount
+    (no brightening beyond the photo's own light). `sd` = the shared signed_dist_polys (reach >= 9). Returns
+    (out, px changed by > 0.5)."""
+    if not fronts_q or not mask.any():
+        return out, 0
+    if sd is None:
+        sd = signed_dist_polys(image_bgr.shape, fronts_q, EDGE_SD_REACH)
+    body = sd <= 0
+    if named is not None:
+        body = body | named
+    k = np.ones((EDGE_JOINT_PX, EDGE_JOINT_PX), np.uint8)
+    gap = (cv2.morphologyEx(body.astype(np.uint8), cv2.MORPH_CLOSE, k) > 0) & ~body
+    unpainted = ~(out != image_bgr).any(axis=2)
+    cand = gap & unpainted & (sd >= STRIP_GAP_SD) & np.isfinite(sd)
+    band = mask & (sd >= -STRIP_IN_PX[1]) & (sd <= 1.0 + 1e-9)
+    if not cand.any() or not band.any():
+        return out, 0
+    L = lambda a: cv2.cvtColor(a, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    lp = L(image_bgr)
+    pf = image_bgr.astype(np.float32)
+    s1, sw = _local_mean(lp[..., None], cand, STRIP_BOX)          # strip: mean, then the mean of its lighter half
+    cand2 = cand & (lp >= s1[..., 0] - 1e-3)
+    S, sw2 = _local_mean(lp[..., None], cand2, STRIP_BOX)
+    dsrc = (sd <= -3.0) & (sd >= -7.0)
+    D, dw = _local_mean(pf, dsrc, STRIP_BOX)
+    psrc = mask & (sd <= -4.0) & (sd >= -9.0)
+    P, pw = _local_mean(out.astype(np.float32), psrc, STRIP_BOX)
+    band &= (sw2 > 1e-3) & (dw > 1e-3) & (pw > 1e-3)
+    if not band.any():
+        return out, 0
+    Dmap = D @ np.array([0.114, 0.587, 0.299], np.float32)
+    share = np.clip((lp - Dmap) / np.maximum(S[..., 0] - Dmap, 1.0), 0.0, 1.0)   # the strip's share of each pixel
+    near = (gap | band) & (sw2 > 1e-3) & (dw > 1e-3) & (S[..., 0] - Dmap >= STRIP_MIN_CONTRAST)
+    width = cv2.boxFilter((share * near).astype(np.float32), -1, (STRIP_BOX, STRIP_BOX), normalize=False,
+                          borderType=cv2.BORDER_CONSTANT) / STRIP_BOX    # strip px per px of edge in the box
+    ys, xs = np.nonzero(band)
+    Dl = Dmap[ys, xs]
+    Sl = S[ys, xs, 0]
+    ok = (Sl - Dl >= STRIP_MIN_CONTRAST) & (width[ys, xs] >= STRIP_MIN_WIDTH_PX)
+    if not ok.any():
+        return out, 0
+    ys, xs, Dl, Sl = ys[ok], xs[ok], Dl[ok], Sl[ok]
+    c = np.clip((Sl - lp[ys, xs]) / (Sl - Dl), 0.0, 1.0)[:, None]
+    matte = pf[ys, xs] + c * (P[ys, xs] - D[ys, xs])
+    depth = np.clip((sd[ys, xs] + STRIP_IN_PX[1]) / (STRIP_IN_PX[1] - STRIP_IN_PX[0]), 0.0, 1.0)[:, None]
+    w = np.maximum(1.0 - c, depth)
+    o = out[ys, xs].astype(np.float32)
+    new = np.clip(np.round(o + w * (matte - o)), 0, 255).astype(np.uint8)
+    res = out.copy()
+    res[ys, xs] = new
+    return res, int((np.abs(new.astype(np.float32) - o).max(1) > 0.5).sum())
+
+
 OCC_ON_FRONT_SHARE = 0.7   # = render._tighten_occluders: an occluder with >= this share on one front hangs on it
 
 
@@ -421,7 +507,11 @@ def standing_occluders(shape, occluders, fronts_q) -> np.ndarray | None:
     lines run along the map's front edges straight across them. Occluders hanging on a front (a towel, a traced
     handle) are left to the engine, which paints their old-colour part on purpose. None when there are none."""
     H, W = shape[:2]
-    fq = [np.asarray(q, float) for q in fronts_q or []]
+    fq = []
+    for q in fronts_q or []:
+        q = np.asarray(q, float).reshape(-1, 2)
+        if len(q) and np.isfinite(q).all():
+            fq.append((np.round(q * 16).astype(np.int32), _poly_box(q, H, W)))
     keep = np.zeros((H, W), bool)
     for o in occluders or []:
         try:
@@ -430,19 +520,44 @@ def standing_occluders(shape, occluders, fronts_q) -> np.ndarray | None:
             continue
         if len(p) < 3 or not np.isfinite(p).all():
             continue
-        om = np.zeros((H, W), np.uint8)
-        cv2.fillPoly(om, [np.round(p * 16).astype(np.int32)], 1, cv2.LINE_8, 4)
+        ob = _poly_box(p, H, W)                   # speed (T-010 follow-up): draw only inside the boxes, not full-size
+        if ob is None:
+            continue
+        ox0, oy0, ox1, oy1 = ob
+        om = _fill_in_box(np.round(p * 16).astype(np.int32), ob)
         area = int(om.sum())
         if area < 30:
             continue
         best = 0
-        for q in fq:
-            fm = np.zeros((H, W), np.uint8)
-            cv2.fillPoly(fm, [np.round(q * 16).astype(np.int32)], 1, cv2.LINE_8, 4)
-            best = max(best, int((om & fm).sum()))
+        for q16, fb in fq:
+            if fb is None:
+                continue
+            x0, y0, x1, y1 = max(ox0, fb[0]), max(oy0, fb[1]), min(ox1, fb[2]), min(oy1, fb[3])
+            if x1 < x0 or y1 < y0:                # the boxes do not meet: no shared pixel
+                continue
+            fm = _fill_in_box(q16, (x0, y0, x1, y1))
+            best = max(best, int((om[y0 - oy0:y1 - oy0 + 1, x0 - ox0:x1 - ox0 + 1] & fm).sum()))
         if best < OCC_ON_FRONT_SHARE * area:
-            keep |= om > 0
+            keep[oy0:oy1 + 1, ox0:ox1 + 1] |= om > 0
     return keep if keep.any() else None
+
+
+def _poly_box(p, H, W):
+    """Inclusive pixel box (x0, y0, x1, y1) holding every pixel cv2.fillPoly can set for polygon p, cut to the image;
+    None when it lies outside. One pixel of slack on each side (fillPoly's rounding never reaches further)."""
+    x0, y0 = np.floor(p.min(axis=0)).astype(int) - 1
+    x1, y1 = np.ceil(p.max(axis=0)).astype(int) + 1
+    x0, y0, x1, y1 = max(int(x0), 0), max(int(y0), 0), min(int(x1), W - 1), min(int(y1), H - 1)
+    return None if x1 < x0 or y1 < y0 else (x0, y0, x1, y1)
+
+
+def _fill_in_box(p16, box):
+    """cv2.fillPoly of a 4-bit fixed-point polygon (p16 = round(p x 16)), drawn only inside `box` (inclusive pixel box):
+    the same pixels as a full-size fillPoly cut to the box (a whole-pixel shift does not change the rasterisation)."""
+    x0, y0, x1, y1 = box
+    m = np.zeros((y1 - y0 + 1, x1 - x0 + 1), np.uint8)
+    cv2.fillPoly(m, [p16 - np.array([x0 * 16, y0 * 16], np.int32)], 1, cv2.LINE_8, 4)
+    return m
 
 
 def hidden_mask(map_doc: dict, shape, s: int = 4):
@@ -584,12 +699,14 @@ class YuvalRenderEngine:
         g = 2 * self.grow + 1
         return cv2.dilate((fronts | named).astype(np.uint8), np.ones((g, g), np.uint8)) > 0
 
-    def edge_limit(self, shape, map_path, areas=None):
+    def edge_limit(self, shape, map_path, areas=None, sd=None):
         """D-115: a front's paint reaches its edge and goes at most EDGE_OUT_PX (1 px) past it (pixel centre within
-        1 px of the map's line); the named areas keep their D-47 band. Always inside d47_mask."""
+        1 px of the map's line); the named areas keep their D-47 band. Always inside d47_mask. `sd` = a shared
+        signed_dist_polys of the fronts with reach >= EDGE_OUT_PX (equal values up to reach + 1 px)."""
         fronts, named, q = areas or self._areas(shape, map_path)
         g = 2 * self.grow + 1
-        lim = near_polys(shape, q, self.EDGE_OUT_PX) \
+        near = near_polys(shape, q, self.EDGE_OUT_PX) if sd is None else sd <= self.EDGE_OUT_PX + 1e-9
+        lim = near \
             | (cv2.dilate(named.astype(np.uint8), np.ones((g, g), np.uint8)) > 0)
         return lim & self.d47_mask(shape, map_path, (fronts, named, q))
 
@@ -620,7 +737,8 @@ class YuvalRenderEngine:
                 json.dump(engine_map(map_doc), fh)
             areas = self._areas(image_bgr.shape, mp)
             allowed = self.d47_mask(image_bgr.shape, mp, areas)
-            limit = self.edge_limit(image_bgr.shape, mp, areas)
+            sd = signed_dist_polys(image_bgr.shape, areas[2], max(EDGE_SD_REACH, self.EDGE_OUT_PX))   # once per render
+            limit = self.edge_limit(image_bgr.shape, mp, areas, sd)
             if cov is not None:                          # I8: the covering front's face without the hidden lines
                 with open(os.path.join(tmp, "map_cover.json"), "w", encoding="utf-8") as fh:
                     json.dump(engine_map(map_doc, drop=cov[0]), fh)
@@ -660,12 +778,13 @@ class YuvalRenderEngine:
             out = out.copy()
             out[occ] = image_bgr[occ]
             mask = mask & ~occ
-        out, lift_px = lift_light_edges(image_bgr, out, mask, areas[2])      # fix5: light paint, dark leftovers
-        out, soft_px = soften_edges(image_bgr, out, mask, areas[2], areas[1])   # fix4: soft outer edges
+        out, lift_px = lift_light_edges(image_bgr, out, mask, areas[2], sd=sd)   # fix5: light paint, dark leftovers
+        out, soft_px = soften_edges(image_bgr, out, mask, areas[2], areas[1], sd=sd)   # fix4: soft outer edges
+        out, strip_px = strip_edges(image_bgr, out, mask, areas[2], areas[1], sd=sd)   # t010-strip: strip edges
         out, mask, hidden_px = keep_hidden(image_bgr, out, mask, map_doc)
         info = {k: r.get(k) for k in ("engine", "handles", "seconds", "raw_diff_outside", "warning")}
         info.update(painted_px=int(mask.sum()), d47_clipped_px=int(wide.sum()), edge_cut_px=int(far.sum()),
-                    hidden_px=hidden_px, cover_px=cover_px, edge_soft_px=soft_px, edge_lift_px=lift_px, occluder_px=occ_px)
+                    hidden_px=hidden_px, cover_px=cover_px, edge_soft_px=soft_px, edge_lift_px=lift_px, edge_strip_px=strip_px, occluder_px=occ_px)
         return out, mask, info
 
 
