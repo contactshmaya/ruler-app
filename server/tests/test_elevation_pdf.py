@@ -43,14 +43,26 @@ def pdf_strings(pdf: bytes) -> list[str]:
     reportlab writes streams as ASCII85 + Flate."""
     out = []
     for raw in re.findall(rb"stream\r?\n(.*?)\s*endstream", pdf, re.S):
-        try:
-            raw = zlib.decompress(a85decode(re.sub(rb"\s", b"", raw).removesuffix(b"~>"), adobe=False))
-        except (ValueError, zlib.error):
-            pass
+        raw = decode_stream(raw)
         for s in re.findall(rb"\(((?:\\.|[^\\)])*)\)\s*Tj", raw):
             s = re.sub(rb"\\([0-7]{1,3}|.)", lambda m: bytes([int(m[1], 8)]) if m[1][:1].isdigit() else m[1], s)
             out.append(s.decode("cp1252"))                  # Helvetica = WinAnsiEncoding
     return out
+
+
+def decode_stream(raw: bytes) -> bytes:
+    """One stream's content: reportlab writes ASCII85 + Flate; a stream that does not decode is returned as is."""
+    try:
+        return zlib.decompress(a85decode(re.sub(rb"\s", b"", raw).removesuffix(b"~>"), adobe=False))
+    except (ValueError, zlib.error):
+        return raw
+
+
+def pdf_plain(pdf: bytes) -> str:
+    """The whole PDF with each stream replaced by its decoded content, so a search sees metadata, objects and page
+    operators, never chance letters inside the compressed bytes."""
+    return re.sub(rb"(stream\r?\n)(.*?)(\s*endstream)", lambda m: m[1] + decode_stream(m[2]) + m[3], pdf,
+                  flags=re.S).decode("latin-1")
 
 
 EXPECTED_LABELS = ["W1", "W2", "W3", "W4", "B1", "B2", "B3", "B4"]
@@ -71,7 +83,9 @@ class TestBuildPdf(unittest.TestCase):
         self.assertEqual(sorted(shown), sorted(texts))             # the log is what the page shows
         self.assertFalse([t for t in shown if MM.search(t)], shown)
         self.assertFalse([t for t in shown if "×" in t])            # no W×H size captions
-        self.assertNotRegex(pdf.decode("latin-1"), r"\bmm\b")      # not in the raw file either
+        for raw in re.findall(rb"stream\r?\n(.*?)\s*endstream", pdf, re.S):   # every stream decodes, so the
+            self.assertNotEqual(decode_stream(raw), raw)                      # search below reads plain text only
+        self.assertNotRegex(pdf_plain(pdf), r"\bmm\b")            # not in metadata or page operators either
 
     def test_numbering(self):
         _, texts = self.build()
