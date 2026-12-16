@@ -12,12 +12,12 @@ import {
   Languages, Layers, Magnet, Maximize, MessageSquare, MousePointer2, RectangleHorizontal, Redo2, RotateCcw, Rows2, Rows3,
   PaintBucket, Ruler, Scaling, SlidersHorizontal, Split, SquarePlus, Trash2, Undo2, X, ZoomIn,
 } from 'lucide-react';
-import { createApi, MAP_SOURCES, type MapSource } from '../core/api';
-import { createEditorStore, type Tool } from '../core/store';
+import { createApi, MAP_SOURCES, type Api, type MapSource } from '../core/api';
+import { createEditorStore, type EditorStore, type Tool } from '../core/store';
 import { frontKind, SETTABLE_KINDS } from '../core/ops';
 import { inQuote, neverQuoted, partsToCheck, sizeSettled } from '../core/quote';
 import { classChoices, quoteClass } from '../core/classes';
-import { editionFrom, featuresOf, messageFor } from '../core/edition';
+import { editionFrom, featuresOf, messageFor, type Edition } from '../core/edition';
 import { appliancesOver, floorHints, isPlinth, missingAppliances, pairOf, sizePairs, towerGaps } from '../core/rules';
 import { canSplitSeam, nudgeAxis, seamGap, seamOf, splittableSeams } from '../core/seams';
 import { INSPECT_MARGINS } from '../core/view';
@@ -28,11 +28,17 @@ import EditorCanvas from './EditorCanvas';
 import SetDialog from './SetDialog';
 import { setLang, type Lang } from './i18n';
 
-const api = createApi(browserHttp);
-// D-97: internal (every development option) or carpenter (only the carpenter's flow)
-const edition = editionFrom(window.location.search);
-const feat = featuresOf(edition);
-const store = createEditorStore(api, undefined, { preciseFor: feat.preciseFor });
+// The local editor (this PC's server, /api): made on first use, so the cloud app never builds it.
+let local: { api: Api; store: EditorStore; edition: Edition } | null = null;
+function localEditor() {
+  if (!local) {
+    const api = createApi(browserHttp);
+    // D-97: internal (every development option) or carpenter (only the carpenter's flow)
+    const edition = editionFrom(window.location.search);
+    local = { api, edition, store: createEditorStore(api, undefined, { preciseFor: featuresOf(edition).preciseFor }) };
+  }
+  return local;
+}
 // neutral swatches only (no supplier catalogue colours without permission)
 const SWATCHES = ['#4f7a6a', '#2f3e4e', '#e8e4da', '#8a6f55', '#b85c4a', '#7d8590'];
 
@@ -66,6 +72,23 @@ function RailBtn(p: { on?: boolean; disabled?: boolean; onClick: () => void; lab
 }
 
 export default function App() {
+  return <EditorScreen {...localEditor()} />;
+}
+
+export interface EditorProps {
+  api: Api;
+  store: EditorStore;
+  edition: Edition;
+  /** Cloud app: back to the job (replaces the kitchen picker) and the screen's title. */
+  onBack?: () => void;
+  title?: string;
+  /** Extra buttons at the end of the top bar (cloud app: the job's next step). */
+  extra?: React.ReactNode;
+}
+
+/** The map editor (D-80) on any Api: the local server's kitchens or one photo of a cloud job. */
+export function EditorScreen({ api, store, edition, onBack, title, extra }: EditorProps) {
+  const feat = featuresOf(edition);
   const { t, i18n } = useTranslation();
   const s = useStore(store);
   const [fit, setFit] = useState(0);
@@ -163,13 +186,14 @@ export default function App() {
     <div className="flex h-full flex-col overflow-hidden bg-slate-900 text-slate-100">
       {/* ---- top bar: kitchen, map, status, undo / redo, the forward steps ---- */}
       <header className="no-select flex flex-wrap items-center gap-2 border-b border-slate-700 px-3 py-2">
-        <span className="me-1 font-semibold">{t('app.title')}</span>
+        {onBack && <Btn onClick={onBack} label={t('shell.back')}><ArrowLeft size={18} className="rtl-flip" /></Btn>}
+        <span className="me-1 font-semibold">{title ?? t('app.title')}</span>
         {edition === 'internal' && <span className="rounded bg-indigo-900 px-1.5 py-0.5 text-xs">{t('edition.internal')}</span>}
         {feat.folders && <button type="button" className="flex min-h-11 max-w-56 items-center gap-1 rounded-lg bg-slate-700 px-2"
           disabled={s.busy} onClick={() => setFolders(true)} aria-label={t('set.button')} title={s.setInfo?.path}>
           <FolderOpen size={18} /><span className="truncate">{s.setInfo?.name ?? t('set.button')}</span>
         </button>}
-        <select
+        {!onBack && <select
           className="min-h-11 rounded-lg bg-slate-700 px-2"
           value={s.kitchen ?? ''}
           onChange={(e) => e.target.value && void s.open(e.target.value, s.base)}
@@ -179,7 +203,7 @@ export default function App() {
           {s.kitchens.map((k) => (
             <option key={k.id} value={k.id}>{k.id}{k.edits.length ? ' ✎' : ''}{k.checked?.length ? ' ✓' : ''}</option>
           ))}
-        </select>
+        </select>}
         {feat.mapSource && <div className="flex gap-1" role="group" aria-label={t('top.map')}>
           {MAP_SOURCES.map((m: MapSource) => (
             <Btn key={m} on={s.base === m} disabled={!s.kitchen || !info?.maps.includes(m)}
@@ -202,6 +226,7 @@ export default function App() {
           <Btn onClick={() => setLang(lang === 'he' ? 'en' : 'he')} label={lang === 'he' ? 'English' : 'עברית'}><Languages size={18} /></Btn>
           <Btn onClick={() => setHelp(true)} label={t('help.button')}><CircleHelp size={18} /></Btn>
           <Btn onClick={() => setFeedback('')} label={t('feedback.button')}><MessageSquare size={18} /></Btn>
+          {extra}
         </div>
       </header>
 

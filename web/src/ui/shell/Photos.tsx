@@ -1,0 +1,102 @@
+// @NATIVE_MIGRATION photo: <input type="file"> picks camera or library photos (the OS offers both); native: expo-image-picker / camera.
+// Photo upload: 5–8 photos per kitchen (D-98). Each is reduced on the device to the work image (≤ 2016 px), a photo
+// under 1600 px on its long side is held back with the reason and "use it anyway" (D-37), then uploaded.
+import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { useStore } from 'zustand';
+import { Camera, ChevronRight } from 'lucide-react';
+import { go } from '../../adapters/nav';
+import { toWorkImage, type WorkImage } from '../../adapters/photo';
+import { deviceKv } from '../../adapters/storage';
+import { MIN_LONG_SIDE, photoCount } from '../../core/shell';
+import { client, shellStore } from './deps';
+import { EngineImage, ReasonBanner, Stepper, TopBar } from './parts';
+
+const consentKey = (job: string) => `ruler.consent.${job}`;
+
+export default function Photos({ job }: { job: string }) {
+  const { t } = useTranslation();
+  const s = useStore(shellStore);
+  const input = useRef<HTMLInputElement>(null);
+  const [consent, setConsent] = useState(() => deviceKv.get(consentKey(job)) === '1');
+  const [small, setSmall] = useState<WorkImage[]>([]);           // waiting for "use it anyway" / skip
+  const [working, setWorking] = useState(0);
+  const [bad, setBad] = useState(false);
+
+  useEffect(() => { void shellStore.getState().openProject(job); }, [job]);
+  const p = s.project?.project_id === job ? s.project : null;
+  const photos = p?.photos ?? [];
+  const c = photoCount(photos.length);
+
+  async function add(files: FileList | null) {
+    if (!files?.length) return;
+    setBad(false);
+    const list = [...files].slice(0, Math.max(0, c.max - photos.length - small.length));
+    setWorking(list.length);
+    for (const f of list) {
+      try {
+        const w = await toWorkImage(f);
+        if (w.longSide < MIN_LONG_SIDE) setSmall((x) => [...x, w]);
+        else await shellStore.getState().upload(w.bytes, w.contentType, { homeownerConsent: consent, allowSmall: false, longSide: w.longSide });
+      } catch {
+        setBad(true);
+      }
+      setWorking((n) => n - 1);
+    }
+    if (input.current) input.current.value = '';
+  }
+
+  async function useAnyway(w: WorkImage) {
+    setSmall((x) => x.filter((y) => y !== w));
+    await shellStore.getState().upload(w.bytes, w.contentType, { homeownerConsent: consent, allowSmall: true, longSide: w.longSide });
+  }
+
+  return (
+    <>
+      <TopBar title={p?.title || t('shell.photos.title')} screen="photos" context={{ job }} onBack={() => go({ name: 'jobs' })} />
+      <Stepper job={job} on="photos" photos={photos.length} firstPhoto={photos[0]?.photo_id} />
+      <div className="content">
+        <div className="wrap">
+          <div className="hstack">
+            <h2>{t('shell.photos.heading')}</h2>
+            <span className={`chip ${c.enough ? 'chip-ok' : 'chip-warn'} num`}>{t('shell.photos.count', { n: c.n, min: c.min, max: c.max })}</span>
+            <span className="spacer" />
+            <button type="button" className="btn btn-primary btn-lg" disabled={!c.enough || working > 0 || s.busy}
+              onClick={() => go({ name: 'processing', job })}>{t('shell.photos.next')}<ChevronRight size={20} className="rtl-flip" /></button>
+          </div>
+          <label className="check"><input type="checkbox" checked={consent}
+            onChange={(e) => { setConsent(e.target.checked); deviceKv.set(consentKey(job), e.target.checked ? '1' : '0'); }} />
+            {t('shell.photos.consent')}</label>
+          {s.refusal?.at === 'upload' && <ReasonBanner r={s.refusal} />}
+          {s.refusal?.at === 'project' && <ReasonBanner r={s.refusal} />}
+          {bad && <ReasonBanner r={{ reason: 'PHOTO_TYPE' }} />}
+          {small.map((w, i) => (
+            <ReasonBanner key={i} r={{ reason: 'PHOTO_TOO_SMALL' }} extra={{ long_side: w.longSide }}>
+              <div className="hstack">
+                <button type="button" className="btn btn-outline" disabled={!consent || s.busy} onClick={() => void useAnyway(w)}>{t('shell.photos.useAnyway')}</button>
+                <button type="button" className="btn btn-outline" onClick={() => setSmall((x) => x.filter((y) => y !== w))}>{t('shell.photos.skip')}</button>
+              </div>
+            </ReasonBanner>
+          ))}
+          <div className="photos">
+            {photos.map((ph, i) => (
+              <div key={ph.photo_id} className="ph">
+                <EngineImage path={client.photoImagePath(ph.photo_id)} alt={t('shell.photo', { n: i + 1 })} />
+                <span className="no num">{i + 1}</span>
+              </div>
+            ))}
+            {working > 0 && <div className="ph" style={{ display: 'grid', placeItems: 'center' }}><span className="spin" aria-label={t('shell.loading')} /></div>}
+            {!c.full && (
+              <button type="button" className="ph add" disabled={!consent || working > 0} onClick={() => input.current?.click()}
+                style={!consent ? { opacity: 0.4 } : undefined}>
+                <span className="vstack" style={{ alignItems: 'center', gap: 4 }}><Camera size={28} />{t('shell.photos.add')}</span>
+              </button>
+            )}
+          </div>
+          <input ref={input} type="file" accept="image/jpeg,image/png,image/heic,image/heif" multiple hidden
+            onChange={(e) => void add(e.target.files)} />
+        </div>
+      </div>
+    </>
+  );
+}

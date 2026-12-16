@@ -1,0 +1,113 @@
+// Client for the cloud engine API v1 (server/openapi/v1.json). No DOM: the HTTP function and the login token come
+// from adapters. Every refusal becomes an EngineError with the server's reason code (D-13); the UI shows its own text.
+import type { HttpResponse } from './api';
+
+export interface CloudHttpInit { method?: string; headers?: Record<string, string>; body?: string | Uint8Array }
+export type CloudHttp = (url: string, init?: CloudHttpInit) => Promise<HttpResponse>;
+
+export interface ServiceState { available: boolean; reason?: string | null; paused_until?: string | null }
+export interface Health { ok: boolean; api: string; env: string; auto_map: ServiceState; render: ServiceState }
+export interface Limits { maps_left_today: number; maps_per_day: number; maps_reset_at: string; paused?: string | null; paused_until?: string | null }
+export interface Me { user_id: string; tz: string; lang: 'he' | 'en'; limits: Limits }
+export interface Photo { photo_id: string; project_id: string; width: number; height: number; small_override: boolean; created_at: string }
+export interface Project { project_id: string; title: string; training_consent: boolean; created_at: string; photos: Photo[] }
+export interface MapVersion { photo_id: string; version: number; source: 'auto' | 'edit'; saved_at: string; map?: unknown }
+export interface JobError { reason: string; message: string; resets_at?: string | null; params?: Record<string, unknown> | null }
+export interface Job {
+  job_id: string; kind: 'auto_map' | 'render'; status: 'queued' | 'running' | 'done' | 'failed'; request_id: string;
+  photo_id: string; attempts: number; created_at: string; started_at?: string | null; finished_at?: string | null;
+  result?: Record<string, unknown> | null; error?: JobError | null; maps_left_today?: number | null;
+}
+
+/** A refusal or outage from the engine: reason code, when it ends (ISO, where known) and the public numbers. */
+export class EngineError extends Error {
+  constructor(public reason: string, public status: number, public resetsAt: string | null = null,
+    public params: Record<string, unknown> = {}) { super(reason); }
+}
+
+export interface UploadOptions { requestId: string; homeownerConsent: boolean; allowSmall: boolean }
+
+export interface CloudClient {
+  health(): Promise<Health>;
+  me(): Promise<Me>;
+  projects(): Promise<Project[]>;
+  project(id: string): Promise<Project>;
+  createProject(title: string, trainingConsent: boolean): Promise<Project>;
+  uploadPhoto(projectId: string, bytes: Uint8Array, contentType: string, o: UploadOptions): Promise<Photo>;
+  /** The latest map, or null when the photo has none yet. */
+  getMap(photoId: string): Promise<MapVersion | null>;
+  putMap(photoId: string, map: unknown, baseVersion: number | null): Promise<MapVersion>;
+  autoMap(photoId: string, requestId: string): Promise<Job>;
+  render(photoId: string, requestId: string, color: string, mapVersion?: number): Promise<Job>;
+  job(id: string): Promise<Job>;
+  /** Paths of the owner-only images (they need the login header: the image adapter fetches them). */
+  photoImagePath(photoId: string): string;
+  jobImagePath(jobId: string): string;
+  authHeaders(): Promise<Record<string, string>>;
+}
+
+export interface CloudClientOptions {
+  http: CloudHttp;
+  root: string;                          // e.g. '/cloud/api/v1'
+  token: () => Promise<string | null>;   // the login adapter's current access token
+  lang: () => string;                    // he | en (Accept-Language: the server's fallback text matches the screen)
+}
+
+const enc = encodeURIComponent;
+
+export function createCloudClient(o: CloudClientOptions): CloudClient {
+  async function headers(): Promise<Record<string, string>> {
+    const t = await o.token();
+    if (!t) throw new EngineError('AUTH_REQUIRED', 401);
+    return { Authorization: `Bearer ${t}`, 'Accept-Language': o.lang() };
+  }
+
+  async function call<T>(path: string, init: CloudHttpInit = {}, auth = true): Promise<T> {
+    const h = { ...(auth ? await headers() : {}), ...(init.headers ?? {}) };
+    let r: HttpResponse;
+    try {
+      r = await o.http(o.root + path, { ...init, headers: h });
+    } catch {
+      throw new EngineError('ENGINE_DOWN', 0);
+    }
+    if (r.status === 204) return undefined as T;
+    const body = (await r.json().catch(() => null)) as Record<string, unknown> | null;
+    if (!r.ok) {
+      const reason = typeof body?.reason === 'string' ? body.reason : r.status >= 502 ? 'ENGINE_DOWN' : 'SERVER_ERROR';
+      const resets = typeof body?.resets_at === 'string' ? body.resets_at : null;
+      const params = body?.params && typeof body.params === 'object' ? (body.params as Record<string, unknown>) : {};
+      throw new EngineError(reason, r.status, resets, params);
+    }
+    return body as T;
+  }
+
+  const json = (method: string, data: unknown): CloudHttpInit =>
+    ({ method, body: JSON.stringify(data), headers: { 'Content-Type': 'application/json' } });
+
+  return {
+    health: () => call('/health', {}, false),
+    me: () => call('/me'),
+    projects: () => call('/projects'),
+    project: (id) => call(`/projects/${enc(id)}`),
+    createProject: (title, trainingConsent) => call('/projects', json('POST', { title, training_consent: trainingConsent })),
+    uploadPhoto: (projectId, bytes, contentType, u) => call(
+      `/projects/${enc(projectId)}/photos?request_id=${enc(u.requestId)}&homeowner_consent=${u.homeownerConsent}&allow_small=${u.allowSmall}`,
+      { method: 'POST', body: bytes, headers: { 'Content-Type': contentType } }),
+    async getMap(photoId) {
+      try {
+        return await call<MapVersion>(`/photos/${enc(photoId)}/map`);
+      } catch (e) {
+        if (e instanceof EngineError && e.reason === 'NOT_FOUND') return null;
+        throw e;
+      }
+    },
+    putMap: (photoId, map, baseVersion) => call(`/photos/${enc(photoId)}/map`, json('PUT', { map, base_version: baseVersion })),
+    autoMap: (photoId, requestId) => call('/jobs/auto-map', json('POST', { photo_id: photoId, request_id: requestId })),
+    render: (photoId, requestId, color, mapVersion) => call('/jobs/render',
+      json('POST', { photo_id: photoId, request_id: requestId, color, ...(mapVersion ? { map_version: mapVersion } : {}) })),
+    job: (id) => call(`/jobs/${enc(id)}`),
+    photoImagePath: (photoId) => `${o.root}/photos/${enc(photoId)}/image`,
+    jobImagePath: (jobId) => `${o.root}/jobs/${enc(jobId)}/image`,
+    authHeaders: headers,
+  };
+}

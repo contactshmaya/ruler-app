@@ -9,9 +9,11 @@
     "test": "vitest run",
     "check:core": "tsc -p tsconfig.core.json --noEmit",
     "check": "node scripts/native-tags.mjs && npm run check:core && tsc -p tsconfig.json --noEmit && vitest run",
-    "check:native": "node scripts/native-tags.mjs"
+    "check:native": "node scripts/native-tags.mjs",
+    "smoke": "node scripts/smoke.mjs"
   },
   "dependencies": {
+    "@supabase/supabase-js": "2.119.0",
     "i18next": "26.7.1",
     "lucide-react": "1.66.0",
     "react": "19.1.10",

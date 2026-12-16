@@ -2,10 +2,16 @@
 
 | File | Category: what it uses now; native replacement |
 |---|---|
+| `adapters/auth.ts` | auth: localStorage + crypto.randomUUID (fake login) and @supabase/supabase-js with browser session storage (real login); native: supabase-js with AsyncStorage / SecureStore session storage. |
+| `adapters/authImage.ts` | photo: fetch with the login header + Blob + URL.createObjectURL for owner-only images; native: expo-image with request headers (or a signed URL ≤ 10 min). |
+| `adapters/cloudHttp.ts` | network: the browser's fetch for the cloud engine API (same-origin path, dev proxy /cloud); native: React Native's fetch with the engine's full URL. |
 | `adapters/http.ts` | network: uses the browser's fetch (same-origin /api via the Vite proxy); native: React Native's fetch with the engine's full URL. |
 | `adapters/image.ts` | photo: decodes the work image with the browser's Image element; native: expo-image / Skia image loader. |
 | `adapters/image.ts` | photo: reads the work image's pixels through a 2D canvas (keep-from-photo fill); native: Skia readPixels. |
+| `adapters/nav.ts` | navigation: window.location.hash + hashchange for the app's screens; native: React Navigation stack. |
 | `adapters/pagezoom.ts` | zoom: window wheel / Safari gesture events (block browser page zoom outside the photo, D-80); native: not needed (no page zoom in a native app) |
+| `adapters/photo.ts` | photo: File input + createImageBitmap (EXIF orientation) + canvas JPEG re-encode to the ≤ 2016 px work image; native: expo-image-picker + expo-image-manipulator. |
+| `adapters/storage.ts` | storage: localStorage for small device values (request ids, feedback outbox); native: AsyncStorage / MMKV. |
 | `main.tsx` | navigation: mounts into the DOM with react-dom; native: AppRegistry / Expo root component. |
 | `ui/App.tsx` | navigation: window keyboard shortcuts (undo / redo / nudge); native: on-screen buttons only (already present). |
 | `ui/App.tsx` | navigation: window.location.search picks the editor version (D-97, ?edition=); native: build-time app config. |
@@ -15,3 +21,4 @@
 | `ui/draw.ts` | canvas: draws with CanvasRenderingContext2D; native: @shopify/react-native-skia with the same core geometry. |
 | `ui/EditorCanvas.tsx` | canvas: HTML canvas + Pointer Events + ResizeObserver + devicePixelRatio; native: Skia canvas + react-native-gesture-handler. |
 | `ui/i18n.ts` | navigation: sets <html dir/lang> for RTL; native: I18nManager.forceRTL + app restart. |
+| `ui/shell/Photos.tsx` | photo: <input type="file"> picks camera or library photos (the OS offers both); native: expo-image-picker / camera. |

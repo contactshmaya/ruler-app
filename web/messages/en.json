@@ -1,6 +1,7 @@
 {
   "app": {
-    "title": "Ruler – map editor"
+    "title": "Ruler – map editor",
+    "name": "Ruler"
   },
   "top": {
     "kitchen": "Kitchen",
@@ -272,5 +273,125 @@
   },
   "edition": {
     "internal": "Internal version"
+  },
+  "reason": {
+    "USER_DAILY": "You've used your {{limit}} automatic maps for today. They reset at 00:00 (in {{hours}} h {{minutes}} min). You can still mark fronts by hand, recolour and quote.",
+    "APP_DAILY": "Automatic maps are paused for everyone until 00:00 (daily pilot limit reached). Marking by hand, recolour and quote still work.",
+    "APP_MONTHLY": "Automatic maps are paused until the 1st of next month (monthly pilot limit reached). We've been notified.",
+    "KILL": "Automatic maps are switched off for maintenance. We've been notified.",
+    "ENGINE_DOWN": "The image server isn't answering right now. Your photos and work are saved. We're checking it.",
+    "PROVIDER_DOWN": "The automatic map service isn't answering. Mark fronts by hand, or try the automatic map again in a few minutes.",
+    "AUTO_MAP_OFF": "Automatic maps aren't switched on for this app yet. You can mark fronts by hand, recolour and quote.",
+    "RENDER_OFF": "Recolouring isn't switched on for this app yet. Your map is saved; the map, elevation and quote still work.",
+    "TIMEOUT": "This took too long ({{seconds}} s) and was stopped. Your photo and map are saved. Try again in a few minutes, or mark fronts by hand.",
+    "JOB_FAILED": "The server couldn't save the result after {{attempts}} tries. Your photo and map are saved. Try again in a few minutes.",
+    "RENDER_QA_FAILED": "The recoloured image failed our quality check (paint outside the fronts), so it isn't shown. Check the map's edges and try again; the map and quote still work.",
+    "ELEVATION_TOO_FEW": "An elevation needs at least 2 fronts in the map. Add the fronts and try again.",
+    "ELEVATION_FAILED": "The elevation couldn't be drawn from this map. Check that the fronts' sides are in the right places and try again; the quote still works.",
+    "ELEVATION_FONT_MISSING": "The Hebrew elevation PDF isn't switched on for this server yet (no Hebrew font set up). The English PDF and the on-screen elevation still work.",
+    "ELEVATION_MM_LOCKED": "The elevation with sizes is given only after the customer signs the final quote. You can send the elevation without sizes now.",
+    "ELEVATION_MM_OFF": "The elevation with sizes isn't switched on yet: it needs the signed final quote recorded on the server first. You can send the elevation without sizes now.",
+    "ELEVATION_TOO_MANY": "This map has more than {{max}} fronts, too many for one elevation PDF. Split the photo's map or remove extra fronts; the on-screen map and quote still work.",
+    "ELEVATION_SCALE_REQUIRED": "Type the real width of one front first; the other sizes are worked out from it.",
+    "ELEVATION_SCALE_INVALID": "The front chosen for the size isn't in a drawn wall of this elevation, or its width isn't valid. Choose another front.",
+    "AUTH_REQUIRED": "Please log in to continue.",
+    "AUTH_INVALID": "Your login isn't valid. Please log in again.",
+    "AUTH_EXPIRED": "Your login has expired. Please log in again; your work is saved.",
+    "NOT_FOUND": "This item doesn't exist or isn't yours.",
+    "PHOTO_TOO_SMALL": "This photo is {{long_side}} px on its long side; {{min_side}} px or more is needed. Take a bigger photo, or choose \"use it anyway\" (the result may have visual mistakes).",
+    "PHOTO_TOO_LARGE": "This file is too large for the server. Send the reduced work image the app makes.",
+    "PHOTO_TYPE": "This file isn't a photo the server can read (JPEG, PNG or HEIC). Take the photo again with the app.",
+    "PHOTO_LIMIT": "A job can have up to {{max}} photos. Start another job for more.",
+    "CONSENT_REQUIRED": "Confirm that the homeowner agreed to this photo before uploading it.",
+    "REQUEST_ID_REUSED": "This request id was already used for a different request. The app should make a new one.",
+    "REQUEST_ID_INVALID": "A request id (UUID) is required for this action.",
+    "MAP_INVALID": "The map isn't valid, so it wasn't saved. Your earlier saved version is kept.",
+    "MAP_CONFLICT": "The map was changed elsewhere (now version {{current}}). Reload it and make your change again.",
+    "COLOR_INVALID": "The colour must look like #RRGGBB.",
+    "TZ_INVALID": "Unknown time zone. Choose one from the list.",
+    "SERVER_ERROR": "Something went wrong on the server. Your work is saved. We've been notified.",
+    "REQUEST_INVALID": "The app sent a request the server can't read. Update the app and try again; your work is saved.",
+    "USER_DAILY_short": "You've used all your automatic maps for today. They reset at 00:00. You can still mark fronts by hand, recolour and quote.",
+    "TIMEOUT_short": "This took too long and was stopped. Your photo and map are saved. Try again in a few minutes, or mark fronts by hand.",
+    "JOB_FAILED_short": "The server couldn't save the result. Your photo and map are saved. Try again in a few minutes.",
+    "ELEVATION_TOO_MANY_short": "This map has too many fronts for one elevation PDF. Split the photo's map or remove extra fronts; the on-screen map and quote still work.",
+    "PHOTO_TOO_SMALL_short": "This photo is smaller than {{min_side}} px on its long side. Take a bigger photo, or choose \"use it anyway\" (the result may have visual mistakes).",
+    "PHOTO_LIMIT_short": "This job has as many photos as it can take. Start another job for more.",
+    "MAP_CONFLICT_short": "The map was changed elsewhere. Reload it and make your change again."
+  },
+  "shell": {
+    "back": "Back",
+    "loading": "Loading…",
+    "signOut": "Log out",
+    "photo": "Photo {{n}}",
+    "steps": {
+      "title": "Job steps",
+      "photos": "Photos",
+      "map": "Map",
+      "preview": "Preview"
+    },
+    "jobs": {
+      "title": "My jobs",
+      "new": "New job",
+      "empty": "No jobs yet.",
+      "untitled": "Job {{date}}",
+      "photos": "Photos: {{n}}",
+      "ready": "Ready to map",
+      "needPhotos": "{{n}} more photos"
+    },
+    "newJob": {
+      "title": "New job",
+      "name": "Job name (optional)",
+      "training": "The photos may also be used to improve the app",
+      "create": "Start the job"
+    },
+    "photos": {
+      "title": "Photos",
+      "heading": "Photos",
+      "count": "{{n}} / {{min}}–{{max}}",
+      "next": "Map the photos",
+      "consent": "The homeowner agreed to these photos",
+      "add": "Add a photo",
+      "useAnyway": "Use it anyway",
+      "skip": "Skip this photo"
+    },
+    "processing": {
+      "title": "Map",
+      "heading": "Mapping the kitchen",
+      "done": "{{n}} of {{total}} mapped",
+      "retry": "Try again",
+      "openMap": "Open the map",
+      "markByHand": "Mark by hand"
+    },
+    "stage": {
+      "uploaded": "Uploaded",
+      "queued": "Waiting to map",
+      "mapping": "Mapping the fronts…",
+      "mapped": "Mapped",
+      "failed": "Not mapped"
+    },
+    "preview": {
+      "colour": "Colour",
+      "running": "Making the preview…",
+      "make": "Show the preview"
+    },
+    "feedback": {
+      "saved": "Feedback saved on this device. It will be sent once the app can send feedback."
+    }
+  },
+  "login": {
+    "title": "Log in",
+    "fake": "Local test login",
+    "email": "Email",
+    "code": "Code from the email",
+    "send": "Send me a code",
+    "verify": "Log in",
+    "otherEmail": "Use another email",
+    "error": {
+      "EMAIL_INVALID": "This doesn't look like an email address.",
+      "CODE_INVALID": "This code is wrong or has expired. Ask for a new code.",
+      "NOT_CONFIGURED": "Login isn't set up in this version of the app (its login settings are missing). Nothing was sent.",
+      "UNAVAILABLE": "The login service isn't answering right now. Nothing was sent; your work on the server is saved."
+    }
   }
 }

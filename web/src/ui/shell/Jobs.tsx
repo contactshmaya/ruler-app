@@ -1,0 +1,81 @@
+// Job list (newest first) and the new-job form.
+import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { useStore } from 'zustand';
+import { ChevronRight, LogOut, Plus } from 'lucide-react';
+import { go } from '../../adapters/nav';
+import { photoCount } from '../../core/shell';
+import { auth, shellStore } from './deps';
+import { ReasonBanner, TopBar } from './parts';
+
+const date = (iso: string, lang: string) => new Date(iso).toLocaleDateString(lang === 'he' ? 'he-IL' : 'en-GB');
+
+export function Jobs({ onSignOut }: { onSignOut: () => void }) {
+  const { t, i18n } = useTranslation();
+  const s = useStore(shellStore);
+  useEffect(() => { void shellStore.getState().loadProjects(); }, []);
+
+  return (
+    <>
+      <TopBar title={t('shell.jobs.title')} screen="jobs">
+        <button type="button" className="btn btn-primary" onClick={() => go({ name: 'newJob' })}><Plus size={20} />{t('shell.jobs.new')}</button>
+        <button type="button" className="btn btn-outline" onClick={() => void auth.signOut().then(onSignOut)} aria-label={t('shell.signOut')}>
+          <LogOut size={20} className="rtl-flip" /><span className="hide-phone">{t('shell.signOut')}</span></button>
+      </TopBar>
+      <div className="content">
+        <div className="wrap">
+          {s.refusal?.at === 'jobs' && <ReasonBanner r={s.refusal} />}
+          {s.projects === null && !s.refusal && <span className="muted"><span className="spin" /> {t('shell.loading')}</span>}
+          {s.projects?.length === 0 && <div className="card muted">{t('shell.jobs.empty')}</div>}
+          <div className="list">
+            {s.projects?.map((p) => {
+              const c = photoCount(p.photos.length);
+              return (
+                <button key={p.project_id} type="button" className="li"
+                  onClick={() => go(c.enough ? { name: 'processing', job: p.project_id } : { name: 'photos', job: p.project_id })}>
+                  <span className="vstack" style={{ gap: 2, minWidth: 0 }}>
+                    <span className="t">{p.title || t('shell.jobs.untitled', { date: date(p.created_at, i18n.language) })}</span>
+                    <span className="s">{t('shell.jobs.photos', { n: p.photos.length })} · {date(p.created_at, i18n.language)}</span>
+                  </span>
+                  <span className="spacer" />
+                  <span className={`chip ${c.enough ? 'chip-info' : 'chip-warn'}`}>
+                    {c.enough ? t('shell.jobs.ready') : t('shell.jobs.needPhotos', { n: c.min - c.n })}
+                  </span>
+                  <ChevronRight size={20} className="rtl-flip" aria-hidden />
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}
+
+export function NewJob() {
+  const { t } = useTranslation();
+  const s = useStore(shellStore);
+  const [title, setTitle] = useState('');
+  const [training, setTraining] = useState(false);     // off by default (consent is opt-in)
+
+  async function create() {
+    const p = await shellStore.getState().createProject(title, training);
+    if (p) go({ name: 'photos', job: p.project_id });
+  }
+
+  return (
+    <>
+      <TopBar title={t('shell.newJob.title')} screen="new-job" onBack={() => go({ name: 'jobs' })} />
+      <div className="content">
+        <form className="wrap card vstack" style={{ maxWidth: 560 }} onSubmit={(e) => { e.preventDefault(); void create(); }}>
+          <label className="field"><span>{t('shell.newJob.name')}</span>
+            <input className="input" value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} autoFocus /></label>
+          <label className="check"><input type="checkbox" checked={training} onChange={(e) => setTraining(e.target.checked)} />
+            {t('shell.newJob.training')}</label>
+          {s.refusal?.at === 'project' && <ReasonBanner r={s.refusal} />}
+          <button type="submit" className="btn btn-primary btn-lg" disabled={s.busy}>{t('shell.newJob.create')}</button>
+        </form>
+      </div>
+    </>
+  );
+}

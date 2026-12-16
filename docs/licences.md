@@ -48,3 +48,12 @@ these files and can still point elsewhere (a custom regular font without a bold 
   sold on their own. If we ever change the font files, the changed font must not be called "Noto". We don't change them.
 - Permissive, so it is not on the exceptions list.
 - **Before a sale or handover:** keep `OFL.txt` beside the fonts and list this row with the dependencies.
+
+## Web: Supabase browser library (T-013, approved D-138, 2026-12-16)
+- `@supabase/supabase-js` **2.119.0**, exact pin, MIT, publisher Supabase (official). Published 2026-11-04 (42 days
+  before install; the newer 2.119.1 / 2.120.x were under 30 days old). Pulls in its own packages at the same version
+  (`@supabase/auth-js`, `postgrest-js`, `realtime-js`, `storage-js`, `functions-js` 2.119.0, all MIT),
+  `@supabase/phoenix` 0.4.5 (MIT), `iceberg-js` 0.8.1 (MIT), `tslib` 2.8.1 (0BSD).
+- Used only in `web/src/adapters/auth.ts` (email-code login), loaded only when the build asks for Supabase login; a
+  test keeps it out of every other file. Native twin: the same library runs in React Native (with AsyncStorage).
+- Permissive, so it is not on the exceptions list.

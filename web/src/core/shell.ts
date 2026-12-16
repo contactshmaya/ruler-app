@@ -1,0 +1,144 @@
+// App shell logic (no DOM): routes, the photo-count rule, reason texts, job stages, polling.
+import type { Job, Photo } from './cloud';
+
+/** D-98: 5–8 photos per kitchen for front verification; about 3 (up to 5) of them for the colour demo. */
+export const PHOTO_MIN = 5;
+export const PHOTO_MAX = 8;
+/** D-37: long side under 1600 px → ask for a bigger photo ("use it anyway" allowed, logged); work image ≤ 2016 px. */
+export const MIN_LONG_SIDE = 1600;
+export const WORK_LONG_SIDE = 2016;
+
+export function photoCount(n: number) {
+  return { n, min: PHOTO_MIN, max: PHOTO_MAX, enough: n >= PHOTO_MIN, full: n >= PHOTO_MAX };
+}
+
+/** Size of the reduced work image for a photo of w × h (never scaled up). */
+export function workSize(w: number, h: number, limit = WORK_LONG_SIDE): { w: number; h: number; scale: number } {
+  const long = Math.max(w, h);
+  const scale = long > limit ? limit / long : 1;
+  return { w: Math.max(1, Math.round(w * scale)), h: Math.max(1, Math.round(h * scale)), scale };
+}
+
+// ---------------------------------------------------------------- reasons (D-13, app-CLAUDE §6)
+/** Every reason code the engine sends (server/cloud/errors.py); a test keeps the two lists and the texts in step. */
+export const REASONS = [
+  'USER_DAILY', 'APP_DAILY', 'APP_MONTHLY', 'KILL', 'ENGINE_DOWN', 'PROVIDER_DOWN', 'AUTO_MAP_OFF', 'RENDER_OFF',
+  'TIMEOUT', 'JOB_FAILED', 'RENDER_QA_FAILED', 'ELEVATION_TOO_FEW', 'ELEVATION_FAILED', 'ELEVATION_FONT_MISSING',
+  'ELEVATION_MM_LOCKED', 'ELEVATION_MM_OFF', 'ELEVATION_TOO_MANY', 'ELEVATION_SCALE_REQUIRED', 'ELEVATION_SCALE_INVALID',
+  'AUTH_REQUIRED', 'AUTH_INVALID', 'AUTH_EXPIRED', 'NOT_FOUND', 'PHOTO_TOO_SMALL', 'PHOTO_TOO_LARGE', 'PHOTO_TYPE',
+  'PHOTO_LIMIT', 'CONSENT_REQUIRED', 'REQUEST_ID_REUSED', 'REQUEST_ID_INVALID', 'MAP_INVALID', 'MAP_CONFLICT',
+  'COLOR_INVALID', 'TZ_INVALID', 'REQUEST_INVALID', 'SERVER_ERROR',
+] as const;
+export type Reason = (typeof REASONS)[number];
+
+/** Numbers each reason's text may use: the engine's public params, or ones the app works out itself. */
+export const REASON_PARAMS: Partial<Record<Reason, readonly string[]>> = {
+  USER_DAILY: ['limit', 'hours', 'minutes'],
+  TIMEOUT: ['seconds'],
+  JOB_FAILED: ['attempts'],
+  ELEVATION_TOO_MANY: ['max'],
+  PHOTO_TOO_SMALL: ['long_side', 'min_side'],
+  PHOTO_LIMIT: ['max'],
+  MAP_CONFLICT: ['current'],
+};
+
+export interface ReasonLike { reason: string; resetsAt?: string | null; params?: Record<string, unknown> | null }
+export interface ReasonText { key: string; params: Record<string, string | number> }
+
+/** Message key + numbers for a refusal. Unknown codes show the server-error text; a missing number never shows as
+ * a placeholder (the reason's text without that number is chosen instead: `reason.X_short`). */
+export function reasonText(r: ReasonLike, now: Date, extra: Record<string, number> = {}): ReasonText {
+  const reason = (REASONS as readonly string[]).includes(r.reason) ? (r.reason as Reason) : 'SERVER_ERROR';
+  const params: Record<string, string | number> = {};
+  for (const [k, v] of Object.entries({ ...(r.params ?? {}), ...extra })) {
+    if (typeof v === 'number' || typeof v === 'string') params[k] = v;
+  }
+  if (reason === 'USER_DAILY' && r.resetsAt) {
+    const mins = Math.max(0, Math.floor((Date.parse(r.resetsAt) - now.getTime()) / 60000));
+    params.hours = Math.floor(mins / 60);
+    params.minutes = mins % 60;
+  }
+  if (reason === 'PHOTO_TOO_SMALL' && params.min_side === undefined) params.min_side = MIN_LONG_SIDE;
+  const need = REASON_PARAMS[reason] ?? [];
+  const complete = need.every((k) => params[k] !== undefined);
+  return { key: complete ? `reason.${reason}` : `reason.${reason}_short`, params };
+}
+
+/** Reasons that need a new login (the screen goes back to the login). */
+export const isLoginReason = (reason: string) => reason === 'AUTH_REQUIRED' || reason === 'AUTH_INVALID' || reason === 'AUTH_EXPIRED';
+
+// ---------------------------------------------------------------- photo stages on the processing screen
+export type Stage = 'uploaded' | 'queued' | 'mapping' | 'mapped' | 'failed';
+
+export function photoStage(hasMap: boolean, job: Job | undefined): Stage {
+  if (hasMap) return 'mapped';
+  if (!job) return 'uploaded';
+  if (job.status === 'failed') return 'failed';
+  if (job.status === 'done') return 'mapped';
+  return job.status === 'running' ? 'mapping' : 'queued';
+}
+
+/** A job that still runs on the server. */
+export const jobOpen = (j: Job | undefined) => !!j && (j.status === 'queued' || j.status === 'running');
+
+// ---------------------------------------------------------------- polling (status reads only: $0, never a new paid call)
+export async function pollJob(get: (id: string) => Promise<Job>, id: string, sleep: (ms: number) => Promise<void>,
+  o: { intervalMs?: number; maxPolls?: number; onUpdate?: (j: Job) => void } = {}): Promise<Job> {
+  const interval = o.intervalMs ?? 1500;
+  const max = o.maxPolls ?? 400;
+  let j = await get(id);
+  for (let i = 0; jobOpen(j) && i < max; i++) {
+    o.onUpdate?.(j);
+    await sleep(interval);
+    j = await get(id);
+  }
+  o.onUpdate?.(j);
+  return j;
+}
+
+// ---------------------------------------------------------------- routes (hash: #/jobs, #/jobs/<id>/photos, …)
+export type Route =
+  | { name: 'jobs' }
+  | { name: 'newJob' }
+  | { name: 'photos'; job: string }
+  | { name: 'processing'; job: string }
+  | { name: 'editor'; job: string; photo: string }
+  | { name: 'preview'; job: string; photo: string };
+
+const ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+export function parseRoute(hash: string): Route {
+  const p = hash.replace(/^#?\/?/, '').split('/').filter(Boolean);
+  const ok = (...xs: (string | undefined)[]) => xs.every((x) => !!x && ID.test(x));
+  if (p[0] === 'jobs' && p[1] === 'new' && p.length === 2) return { name: 'newJob' };
+  if (p[0] === 'jobs' && ok(p[1])) {
+    const job = p[1]!;
+    if (p[2] === 'photos' && p.length === 3) return { name: 'photos', job };
+    if (p[2] === 'processing' && p.length === 3) return { name: 'processing', job };
+    if (p[2] === 'photo' && ok(p[3]) && p[4] === 'map' && p.length === 5) return { name: 'editor', job, photo: p[3]! };
+    if (p[2] === 'photo' && ok(p[3]) && p[4] === 'preview' && p.length === 5) return { name: 'preview', job, photo: p[3]! };
+  }
+  return { name: 'jobs' };
+}
+
+export function routeHash(r: Route): string {
+  switch (r.name) {
+    case 'jobs': return '#/jobs';
+    case 'newJob': return '#/jobs/new';
+    case 'photos': return `#/jobs/${r.job}/photos`;
+    case 'processing': return `#/jobs/${r.job}/processing`;
+    case 'editor': return `#/jobs/${r.job}/photo/${r.photo}/map`;
+    case 'preview': return `#/jobs/${r.job}/photo/${r.photo}/preview`;
+  }
+}
+
+/** The step of a job a route belongs to (the job's step bar). */
+export function stepOf(r: Route): 'photos' | 'map' | 'preview' | null {
+  if (r.name === 'photos') return 'photos';
+  if (r.name === 'processing' || r.name === 'editor') return 'map';
+  if (r.name === 'preview') return 'preview';
+  return null;
+}
+
+/** Photos sorted oldest first (the order the carpenter took them). */
+export const photoOrder = (ps: Photo[]) => [...ps].sort((a, b) => a.created_at.localeCompare(b.created_at));
