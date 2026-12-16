@@ -102,8 +102,6 @@ export interface EditorActions {
   setQuote(on: boolean): void;
   /** D-96: put the selected door / drawer / panel in a class; 'notFront' turns it into an appliance (D-74). */
   setClass(cls: QuoteClass): void;
-  /** D-119: the carpenter has seen the map's `quote_moved_out` note (parts to add as extra lines): clear it. */
-  dismissMovedOut(): void;
   setChecked(on: boolean): void;
   square(): void;
   behindOf(frontId: string): void;
@@ -510,14 +508,6 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
           return;
         }
         commit(setQuoteClass(map, f.id, cls), 'quote', { target: [f.id], detail: { class: cls } });
-      },
-
-      dismissMovedOut() {
-        const { map } = get();
-        if (!map?.quote_moved_out) return;
-        const next: MapSpec = { ...map };
-        delete next.quote_moved_out;
-        commit(next, 'quote', { target: map.quote_moved_out, detail: { moved_out_seen: true } });
       },
 
       setChecked(on) {

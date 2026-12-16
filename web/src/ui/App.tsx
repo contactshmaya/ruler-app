@@ -338,14 +338,6 @@ export default function App() {
             </section>
           )}
 
-          {/* D-119: parts an older map had in the quote that are never quoted now – the carpenter adds them as extras */}
-          {!!s.map?.quote_moved_out?.length && (
-            <section role="status" className="flex flex-col gap-1.5 rounded-lg bg-amber-900/40 p-2 text-sm">
-              <span>{t('movedOut.text', { n: s.map.quote_moved_out.length, ids: s.map.quote_moved_out.join(', ') })}</span>
-              <Btn small onClick={s.dismissMovedOut} label={t('movedOut.ok')} />
-            </section>
-          )}
-
           {front ? (
             <section className="flex flex-col gap-1.5 rounded-lg bg-slate-800 p-2">
               <div className="flex items-center gap-2 text-base font-semibold">

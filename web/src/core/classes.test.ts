@@ -160,7 +160,7 @@ describe('store: classes, migration on open, precise default per version', () =>
     expect(s.getState().map!.fronts[1]!.not_quoted).toBe('paint_only');
   });
 
-  it('D-119: opening an old map lists the moved-out parts; the note is dismissed as one edit; no quote switch for them', async () => {
+  it('D-119/D-139: opening an old map records the moved-out parts in the data note (no banner, no dismiss); no quote switch for them', async () => {
     const { api, saved } = fakeApi({ lines: LINES, fronts: [door('A'), { id: 'F', type: 'appliance', kind: 'appliance', sides: SIDES, quote: true }] });
     const s = createEditorStore(api, () => 0);
     await s.getState().loadKitchens();
@@ -171,13 +171,10 @@ describe('store: classes, migration on open, precise default per version', () =>
     const before = s.getState().map;
     s.getState().setQuote(true);                                  // no switch for an appliance: nothing happens
     expect(s.getState().map).toBe(before);
-    s.getState().dismissMovedOut();
-    expect(s.getState().map!.quote_moved_out).toBeUndefined();
+    expect('dismissMovedOut' in s.getState()).toBe(false);       // D-139: no "Got it" action
     await new Promise((r) => setTimeout(r, 0));
-    expect(saved.length).toBe(1);
-    expect(saved[0]!.quote_moved_out).toBeUndefined();
-    s.getState().undo();
-    expect(s.getState().map!.quote_moved_out).toEqual(['F']);
+    expect(saved.length).toBe(0);                                 // opening alone writes nothing
+    expect(s.getState().map!.quote_moved_out).toEqual(['F']);    // the data note stays
   });
 
   it('D-119: making a quoted door an appliance clears its mark without a moved-out note', async () => {
