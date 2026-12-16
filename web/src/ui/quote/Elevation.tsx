@@ -70,9 +70,13 @@ export default function Elevation({ job, maps }: { job: string; maps: PhotoMap[]
                       {d.counter && <rect x={d.counter.x} y={d.counter.y} width={d.counter.w} height={d.counter.h} className="counter" />}
                       {d.rects.map((r) => <rect key={r.id} x={r.x} y={r.y} width={r.w} height={r.h} className={`sw-${r.fill}`} vectorEffect="non-scaling-stroke" />)}
                       <rect x={d.view[0]} y={d.view[1]} width={d.view[2]} height={d.view[3]} fill={`url(#wm${wi})`} />
-                      {d.rects.map((r) => r.label && (
-                        <text key={`t${r.id}`} x={r.x + r.w / 2} y={r.y + r.h / 2 + fs / 3} fontSize={Math.min(fs, r.h * 0.6, r.w * 0.5)} className="lbl">{labelText(t, r.label)}</text>
-                      ))}
+                      {d.rects.map((r) => {
+                        if (!r.label) return null;
+                        const size = Math.min(fs, r.h * 0.6, r.w * 0.5);
+                        // a label on a thin strip (side panel) is too small to read on a phone: there it is left to the legend
+                        return <text key={`t${r.id}`} x={r.x + r.w / 2} y={r.y + r.h / 2 + size / 3} fontSize={size}
+                          className={size < fs * 0.5 ? 'lbl lbl-thin' : 'lbl'}>{labelText(t, r.label)}</text>;
+                      })}
                     </svg>
                   )}
                 </section>

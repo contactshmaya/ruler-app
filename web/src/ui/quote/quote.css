@@ -75,6 +75,8 @@
 /* private screen */
 .shell .ov { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-3); }
 .shell .ov .changed { color: var(--c-primary); font-size: var(--fs-cap); }
+/* a quote line's text: one line on wide screens, it grows with its text where the row is narrow */
+.shell textarea.input.line-text { min-height: var(--t-std); resize: none; field-sizing: content; padding-block: 11px; line-height: 1.4; overflow: hidden; }
 .shell .xrow { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--s-2); align-items: center; }
 .shell .chk { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; font-size: var(--fs-label); }
 .shell .bigin { display: inline-flex; align-items: center; border: 2px solid var(--c-primary); border-radius: var(--r-md); min-height: 72px; overflow: hidden; background: var(--c-surface); }
@@ -140,6 +142,8 @@
 .shell .var { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 6px 10px; font-size: var(--fs-label); align-items: baseline; }
 .shell .var .h { color: var(--c-text-3); font-size: var(--fs-cap); }
 .shell .toast.hstack { flex-wrap: nowrap; }
+/* the quote screens' toast sits above the bottom action bar, never on its buttons */
+.shell .quote-screen .toast { inset-block-end: calc(88px + env(safe-area-inset-bottom)); }
 .shell .toast .btn { background: transparent; color: #fff; border-color: #fff; }
 
 /* elevation: legend fills = the drawing's fills (§11.3-1) */
@@ -154,6 +158,7 @@
 .shell .elev .hole { fill: none; stroke: #1B1A18; stroke-width: 2; stroke-dasharray: 8 6; }
 .shell .elev .wm { fill: rgba(0, 0, 0, .07); font-weight: 700; }
 .shell .elev .lbl { fill: #1B1A18; font-weight: 700; text-anchor: middle; }
+@media (max-width: 599px) { .shell .elev .lbl-thin { display: none; } }
 .shell .cnt { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px 10px; align-items: center; font-size: var(--fs-label); }
 .shell .sw { display: inline-grid; place-items: center; min-width: 26px; height: 26px; padding-inline: 3px; border-radius: 7px; border: 1.5px solid #1B1A18; color: #1B1A18; font-size: 13px; font-weight: 700; }
 
@@ -177,7 +182,8 @@
 @media (max-width: 599px) {
   .shell .frow { grid-template-columns: minmax(0, 1fr); } .shell .frow .ctl { justify-content: flex-start; }
   /* phone: a line's text gets the whole row, its amount and remove button go under it */
-  .shell .xrow { grid-template-columns: minmax(0, 1fr) auto; } .shell .xrow > .input:first-child { grid-column: 1 / -1; } .shell .xrow > .unit-input { justify-self: start; }
+  .shell .xrow { grid-template-columns: minmax(0, 1fr) auto; } .shell .xrow > .input:first-child { grid-column: 1 / -1; }
+  .shell .xrow > textarea.line-text { min-height: var(--t-std); } .shell .xrow > .unit-input { justify-self: start; }
   /* phone: the measuring table becomes one card per part, the sizes stacked under its name */
   .shell .mtable thead { display: none; }
   .shell .mtable, .shell .mtable tbody { display: block; }
@@ -191,7 +197,7 @@
   /* phone: the header keeps one row on the quote screens (the title gives way) */
   .shell .quote-screen .topbar { flex-wrap: nowrap; padding-inline: var(--s-3); }
   .shell .quote-screen .topbar h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .shell .quote-screen .topbar .btn { padding-inline: var(--s-2); }
+  .shell .quote-screen .topbar .btn { padding-inline: var(--s-2); flex-shrink: 0; }
   .shell .ledger tr.total-row td { font-size: var(--fs-body); }
 }
 

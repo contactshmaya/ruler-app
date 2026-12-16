@@ -14,6 +14,7 @@ import Preview from './Preview';
 import Processing from './Processing';
 import QuoteRoute from '../quote/QuoteRoute';
 import QuoteSettings from '../quote/Settings';
+import CodeSetup from '../quote/CodeSetup';
 import './shell.css';
 
 export default function Shell() {
@@ -21,6 +22,7 @@ export default function Shell() {
   const [session, setSession] = useState<Session | null | undefined>(undefined);
   const [route, setRoute] = useState<Route>(currentRoute);
   const refusal = useStore(shellStore, (x) => x.refusal);
+  const [justIn, setJustIn] = useState(false);   // the email login just finished in this visit: first-login setup
 
   useEffect(() => onRoute(setRoute), []);
   useEffect(() => { auth.session().then(setSession, () => setSession(null)); }, []);
@@ -33,7 +35,8 @@ export default function Shell() {
   return (
     <div className="shell">
       {session === undefined ? <div className="content muted">{t('shell.loading')}</div>
-        : !session ? <Login onDone={setSession} />
+        : !session ? <Login onDone={(s) => { setSession(s); setJustIn(true); }} />
+        : justIn ? <CodeSetup onDone={() => setJustIn(false)} />
         : route.name === 'jobs' ? <Jobs onSignOut={() => setSession(null)} />
         : route.name === 'newJob' ? <NewJob />
         : route.name === 'photos' ? <Photos key={route.job} job={route.job} />

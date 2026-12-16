@@ -41,8 +41,10 @@ export default function Simple({ job, s, q, fronts, maps, firstPhoto, update }:
               <h2 id="sq-lines">{t('quote.simple.lines')}</h2>
               {lines.map((l, i) => (
                 <div key={i} className="xrow">
-                  <input className="input" aria-label={t('quote.simple.lineDesc', { n: i + 1 })} value={l.label}
-                    onChange={(e) => setLines(lines.map((y, j) => (j === i ? { ...y, label: e.target.value } : y)))} />
+                  {/* a textarea so a long line wraps on the phone; one line of text (Enter does not break it) */}
+                  <textarea className="input line-text" rows={1} aria-label={t('quote.simple.lineDesc', { n: i + 1 })} value={l.label}
+                    onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }}
+                    onChange={(e) => setLines(lines.map((y, j) => (j === i ? { ...y, label: e.target.value.replace(/\s*\n\s*/g, ' ') } : y)))} />
                   <NumField label={t('quote.simple.lineAmount', { n: i + 1 })} unit={f.sign(cur)} width={96} value={l.amount || null}
                     onChange={(v) => setLines(lines.map((y, j) => (j === i ? { ...y, amount: v ?? 0 } : y)))} />
                   <button type="button" className="btn btn-outline" aria-label={t('quote.price.removeLine')} disabled={lines.length < 2}

@@ -1,11 +1,12 @@
 // The gate of the protected screens: a code pad (or a plain confirm for the price screen, settings). No text explains
 // what is behind it (D-131). "Forgot" ends the login: after the email login the carpenter sets a new code (the customer
 // can't do that). After PIN_FREE_TRIES wrong codes the pad shuts for a growing wait (core/quoteFlow pinWaitMs).
-// fresh: set a new code (twice) even if one exists — only after the old code was given (settings, change the code).
+// fresh: set a new code (twice) — only right after the email login (CodeSetup) or after the old code (settings).
+// With no code yet every gate is locked (also the plain confirm) and only offers the login (core gateView).
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Delete } from 'lucide-react';
-import { pinOk, PIN_LENGTH, type GateMode } from '../../core/quoteFlow';
+import { gateView, pinOk, PIN_LENGTH, type GateMode } from '../../core/quoteFlow';
 import { useFmt } from './common';
 import { shellStore } from '../shell/deps';
 import { quoteBackend } from './deps';
@@ -21,10 +22,10 @@ export default function Gate({ mode, onOpen, onCancel, fresh }: {
   const [first, setFirst] = useState<string | null>(null);   // new code: the first entry, waiting for the repeat
   const [wrong, setWrong] = useState(false);
   useEffect(() => {
-    if (mode !== 'pin') return;
-    if (fresh) setHasPin(false); else void quoteBackend.hasPin().then(setHasPin);
-    void quoteBackend.pinWait().then(setWait);
-  }, [mode, fresh]);
+    void quoteBackend.hasPin().then(setHasPin);
+    if (!fresh) void quoteBackend.pinWait().then(setWait);
+  }, [fresh]);
+  const view = hasPin === null ? null : gateView({ mode, hasPin, setting: !!fresh });
   useEffect(() => {   // count the wait down once a second
     if (!wait) return;
     const id = setTimeout(() => setWait((w) => Math.max(0, w - 1000)), Math.min(1000, wait));
@@ -33,12 +34,13 @@ export default function Gate({ mode, onOpen, onCancel, fresh }: {
 
   async function full(p: string) {
     if (!pinOk(p)) return;
-    if (hasPin) {
+    if (view === 'enter') {
       const r = await quoteBackend.checkPin(p);
       if (r.ok) onOpen('pin');
       else { setWrong(true); setPin(''); setWait(r.waitMs); }
       return;
     }
+    if (view !== 'set') return;   // a code is never set from a locked gate
     if (first === null) { setFirst(p); setPin(''); return; }
     if (first === p) { await quoteBackend.setPin(p); onOpen('pin'); return; }
     setWrong(true); setFirst(null); setPin('');
@@ -54,13 +56,26 @@ export default function Gate({ mode, onOpen, onCancel, fresh }: {
 
   async function forgot() {
     await quoteBackend.clearPin();
+    toLogin();
+  }
+
+  /** Back to the email login; after it the carpenter sets the code (CodeSetup). */
+  function toLogin() {
     shellStore.setState({ refusal: { at: 'project', reason: 'AUTH_REQUIRED' } });   // the shell goes back to the login
   }
 
   return (
     <div className="scrim" role="dialog" aria-modal="true" aria-labelledby="gate-t">
       <div className="dialog dlg-gate">
-        {mode === 'confirm' ? (
+        {view === null ? <span className="spin" /> : view === 'locked' ? (
+          <>
+            <h2 id="gate-t">{t('quote.gate.lockedTitle')}</h2>
+            <div className="hstack" style={{ justifyContent: 'center' }}>
+              <button type="button" className="btn btn-outline btn-lg" onClick={onCancel}>{t('quote.gate.cancel')}</button>
+              <button type="button" className="btn btn-primary btn-lg" onClick={toLogin}>{t('quote.gate.toSetup')}</button>
+            </div>
+          </>
+        ) : view === 'confirm' ? (
           <>
             <h2 id="gate-t">{t('quote.gate.title')}</h2>
             <div className="hstack" style={{ justifyContent: 'center' }}>
@@ -68,9 +83,9 @@ export default function Gate({ mode, onOpen, onCancel, fresh }: {
               <button type="button" className="btn btn-primary btn-lg" onClick={() => onOpen('confirm')}>{t('quote.gate.continue')}</button>
             </div>
           </>
-        ) : hasPin === null ? <span className="spin" /> : (
+        ) : (
           <>
-            <h2 id="gate-t">{hasPin ? t('quote.gate.title') : first === null ? t('quote.gate.newTitle') : t('quote.gate.again')}</h2>
+            <h2 id="gate-t">{view === 'enter' ? t('quote.gate.title') : first === null ? t('quote.gate.newTitle') : t('quote.gate.again')}</h2>
             <div className={`pin-dots${wrong ? ' wrong' : ''}`} role="img" aria-label={t('quote.gate.dots', { n: pin.length, max: PIN_LENGTH })}>
               {Array.from({ length: PIN_LENGTH }, (_, i) => <i key={i} className={i < pin.length ? 'f' : ''} />)}
             </div>
@@ -85,7 +100,7 @@ export default function Gate({ mode, onOpen, onCancel, fresh }: {
             </div>
             <div className="hstack" style={{ justifyContent: 'center' }}>
               <button type="button" className="btn btn-outline" onClick={onCancel}>{t('quote.gate.cancel')}</button>
-              {hasPin && <button type="button" className="btn btn-outline" onClick={() => void forgot()}>{t('quote.gate.forgot')}</button>}
+              {view === 'enter' && <button type="button" className="btn btn-outline" onClick={() => void forgot()}>{t('quote.gate.forgot')}</button>}
             </div>
           </>
         )}

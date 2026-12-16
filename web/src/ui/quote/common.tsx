@@ -1,6 +1,7 @@
+// @NATIVE_MIGRATION navigation: window resize + scrollIntoView keep the open quote step in view in the scrolling step bar; native: ScrollView.scrollTo on layout.
 // Shared pieces of the quote screens: the job's quote hook, money / size formatting, number field, segmented
 // control, the quote flow bar (carpenter screens only, never on the customer's estimate) and the action bar.
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { useStore } from 'zustand';
@@ -57,8 +58,8 @@ export function useFmt() {
       mm: (v: number) => n0.format(Math.round(v)),
       pct: (v: number) => `${v > 0 ? '+' : ''}${n1.format(Math.round(v * 10) / 10)}%`,
       sign,
-      // one date format on every quote screen: the full year (en-US 12/16/2026, he-IL 16.12.2026)
-      date: (iso: string) => new Date(iso).toLocaleString(locale(lang), { ...DAY, hour: '2-digit', minute: '2-digit' }),
+      // one date format on every quote screen: the full year (en-US 12/16/2026, 4:22 PM; he-IL 16.12.2026, 16:22)
+      date: (iso: string) => new Date(iso).toLocaleString(locale(lang), { ...DAY, hour: 'numeric', minute: '2-digit' }),
       day: (d: Date) => d.toLocaleDateString(locale(lang), DAY),
     };
   }, [lang]);
@@ -111,8 +112,16 @@ export function QuoteFlow({ job, kind, on, signed }: { job: string; kind: QuoteK
   const { t } = useTranslation();
   const steps = flowSteps(kind);
   const idx = steps.indexOf(on);
+  const nav = useRef<HTMLElement>(null);
+  // a narrow screen scrolls the bar: keep the open step in view (also after the screen turns)
+  useEffect(() => {
+    const show = () => nav.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    show();
+    window.addEventListener('resize', show);
+    return () => window.removeEventListener('resize', show);
+  }, [on]);
   return (
-    <nav className="qflow no-select" aria-label={t('quote.flow.title')}>
+    <nav ref={nav} className="qflow no-select" aria-label={t('quote.flow.title')}>
       {steps.map((s, i) => (
         <button key={s} type="button" className={s === on ? 'on' : idx >= 0 && i < idx ? 'done' : ''}
           aria-current={s === on ? 'step' : undefined} disabled={s === 'measure' && !signed}

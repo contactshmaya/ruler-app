@@ -52,9 +52,9 @@ function SettingsBody() {
   const total = paymentsTotal(s.payments);
 
   return (
-    <>
+    <div className="quote-screen">
       <TopBar title={t('quote.settings.title')} screen="quote-settings" onBack={() => go({ name: 'jobs' })}>
-        <span className="chip chip-ok"><Check size={16} />{t('quote.settings.saved')}</span>
+        <span className="chip chip-ok hide-phone"><Check size={16} />{t('quote.settings.saved')}</span>
       </TopBar>
       <div className="content">
         <div className="set">
@@ -202,14 +202,15 @@ function SettingsBody() {
       </div>
       {newPin && <NewPin onDone={() => setNewPin(false)} />}
       {gateTo && <Gate mode="pin" onCancel={() => setGateTo(null)} onOpen={() => { save({ gate: gateTo }); setGateTo(null); }} />}
-    </>
+    </div>
   );
 }
 
 /** A new code: the old one first (if there is one), then the new one twice. */
 function NewPin({ onDone }: { onDone: () => void }) {
   const [stage, setStage] = useState<'old' | 'new' | null>(null);
-  useEffect(() => { void quoteBackend.hasPin().then((h) => setStage(h ? 'old' : 'new')); }, []);
+  // no code: nothing to change here (a first code is only set after the email login, CodeSetup)
+  useEffect(() => { void quoteBackend.hasPin().then((h) => (h ? setStage('old') : onDone())); }, []);
   if (!stage) return null;
   // the old code stays until the new one is set twice: cancelling half-way keeps the old code
   if (stage === 'old') return <Gate mode="pin" onCancel={onDone} onOpen={() => setStage('new')} />;

@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import he from '../messages/he.json';
 import en from '../messages/en.json';
+import { gateView } from './core/quoteFlow';
 
 const src = import.meta.glob(['./ui/quote/*.tsx'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
 const code = (f: string) => src[`./ui/quote/${f}`]!.replace(/\/\/.*$/gm, '');
@@ -68,5 +69,38 @@ describe('the protected screens need the code (Vera, T-016b)', () => {
     expect(shell).toMatch(/route\.name === 'quoteSettings' \? <QuoteSettings \/>/);
     expect(shell).toMatch(/import QuoteSettings from '\.\.\/quote\/Settings'/);
     expect(code('Estimate.tsx')).not.toMatch(/quoteSettings/);
+  });
+});
+
+describe('the first code is set by the carpenter after the email login only (CTO blocker, T-016b)', () => {
+  it('core: no code = locked, for the code pad and the plain confirm; a code is only set in setting mode', () => {
+    expect(gateView({ mode: 'pin', hasPin: false, setting: false })).toBe('locked');
+    expect(gateView({ mode: 'confirm', hasPin: false, setting: false })).toBe('locked');
+    expect(gateView({ mode: 'pin', hasPin: true, setting: false })).toBe('enter');
+    expect(gateView({ mode: 'confirm', hasPin: true, setting: false })).toBe('confirm');
+    expect(gateView({ mode: 'pin', hasPin: true, setting: true })).toBe('set');
+  });
+
+  it('the gate sets a code only in setting mode; a locked gate only offers the login', () => {
+    const g = code('Gate.tsx');
+    const full = g.slice(g.indexOf('async function full'), g.indexOf('function press'));
+    expect(full.indexOf("if (view !== 'set') return;")).toBeGreaterThan(-1);
+    expect(full.indexOf("if (view !== 'set') return;")).toBeLessThan(full.indexOf('quoteBackend.setPin('));
+    expect(g).toMatch(/setting: !!fresh/);
+    const locked = g.slice(g.indexOf("view === 'locked' ? ("), g.indexOf("view === 'confirm' ? ("));
+    expect(locked).toMatch(/onClick=\{toLogin\}/);
+    expect(locked).not.toMatch(/onOpen/);
+  });
+
+  it('fresh (set a code) is used only right after the login and after the old code in settings', () => {
+    const all = import.meta.glob(['./ui/**/*.tsx'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+    const users = Object.entries(all).filter(([, v]) => /<Gate[^>]*\bfresh\b/.test(v)).map(([k]) => k).sort();
+    expect(users).toEqual(['./ui/quote/CodeSetup.tsx', './ui/quote/Settings.tsx']);
+    const shell = all['./ui/shell/Shell.tsx']!;
+    expect(shell).toMatch(/<Login onDone=\{\(s\) => \{ setSession\(s\); setJustIn\(true\); \}\} \/>/);
+    expect(shell).toMatch(/justIn \? <CodeSetup/);
+    const st = code('Settings.tsx');
+    expect(st).toMatch(/h \? setStage\('old'\) : onDone\(\)/);
+    expect(st).toMatch(/stage === 'old'\) return <Gate mode="pin" onCancel=\{onDone\} onOpen=\{\(\) => setStage\('new'\)\}/);
   });
 });

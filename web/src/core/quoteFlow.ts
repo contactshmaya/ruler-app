@@ -390,6 +390,12 @@ export const afterPinTry = (t: PinTries, ok: boolean, now: number): PinTries => 
   const wait = pinWaitMs(fails);
   return { fails, until: wait ? now + wait : 0 };
 };
+/** What the gate shows. A code is only ever set right after the carpenter's own email login (first-login setup,
+ * "forgot", or changing it in settings after the old code): with no code yet the protected screens stay locked
+ * and send to the login, so whoever first opens them can never set the code. */
+export type GateView = 'set' | 'enter' | 'confirm' | 'locked';
+export const gateView = (o: { mode: GateMode; hasPin: boolean; setting: boolean }): GateView =>
+  o.setting ? 'set' : !o.hasPin ? 'locked' : o.mode === 'confirm' ? 'confirm' : 'enter';
 /** checkPin's answer: open, or wrong / not checked with the wait before the next try. */
 export type PinCheck = { ok: true } | { ok: false; waitMs: number };
 /** The protected screen locks again after this long without a touch (proposal, not decided). */

@@ -568,7 +568,9 @@
       "dots": "{{n}} of {{max}} digits entered",
       "pad": "Keypad",
       "del": "Delete digit",
-      "wait": "Try again in {{s}} s"
+      "wait": "Try again in {{s}} s",
+      "lockedTitle": "No code yet",
+      "toSetup": "Log in to set it"
     },
     "price": {
       "band": "Price",
