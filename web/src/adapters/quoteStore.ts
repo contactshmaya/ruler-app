@@ -5,7 +5,9 @@
 //   POST     /projects/{id}/quote/sign   – the signed snapshot (time-stamped on the server; e-signature not yet legal-checked)
 //   POST     /me/quote-pin, /me/quote-pin/verify – the price-screen code, kept hashed on the server
 // Until then everything stays on this device for this login only (key prefix = the login's user id).
-import type { JobQuote, QuoteSettings } from '../core/quoteFlow';
+// Logout removes the job quotes and signatures (forgetJobs); the settings and the code's salted hash stay for the
+// next login of the same user. Wrong codes are counted under the same prefix, so a reload does not reset the wait.
+import { afterPinTry, NO_TRIES, pinBlockedMs, type JobQuote, type PinTries, type QuoteSettings } from '../core/quoteFlow';
 import type { QuoteBackend } from '../core/quoteStore';
 import { deviceKv } from './storage';
 
@@ -29,11 +31,28 @@ export function createDeviceQuoteBackend(user: () => Promise<string | null>): Qu
     async setPin(pin) {
       const salt = crypto.randomUUID();
       deviceKv.set(await key('pin'), JSON.stringify({ salt, hash: await sha256(`${salt}:${pin}`) }));
+      deviceKv.set(await key('pinTries'), JSON.stringify(NO_TRIES));
     },
     async checkPin(pin) {
+      const tk = await key('pinTries');
+      const tries = read<PinTries>(tk) ?? NO_TRIES;
+      const wait = pinBlockedMs(tries, Date.now());
+      if (wait) return { ok: false, waitMs: wait };
       const p = read<{ salt: string; hash: string }>(await key('pin'));
-      return !!p && (await sha256(`${p.salt}:${pin}`)) === p.hash;
+      const ok = !!p && (await sha256(`${p.salt}:${pin}`)) === p.hash;
+      const next = afterPinTry(tries, ok, Date.now());
+      deviceKv.set(tk, JSON.stringify(next));
+      return ok ? { ok: true } : { ok: false, waitMs: pinBlockedMs(next, Date.now()) };
     },
+    pinWait: async () => pinBlockedMs(read<PinTries>(await key('pinTries')) ?? NO_TRIES, Date.now()),
     clearPin: async () => deviceKv.set(await key('pin'), ''),
+    async forgetJobs() {
+      const prefix = await key('job.');
+      try {
+        const gone: string[] = [];
+        for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k?.startsWith(prefix)) gone.push(k); }
+        gone.forEach((k) => localStorage.removeItem(k));
+      } catch { /* storage blocked: nothing was kept */ }
+    },
   };
 }

@@ -120,8 +120,8 @@ export default function Simple({ job, s, q, fronts, maps, firstPhoto, update }:
         <button type="button" className="btn btn-primary btn-lg" disabled={!r.ok || !(r.view.beforeTax > 0)}
           onClick={() => go({ name: 'quote', job, step: 'estimate' })}><PenLine size={20} />{t('quote.simple.toSign')}</button>
       </ActionBar>
-      {gate && <Gate mode={s.gate} onCancel={() => setGate(false)} onOpen={() => {
-        setGate(false); unlockPrice();
+      {gate && <Gate mode={s.gate} onCancel={() => setGate(false)} onOpen={(how) => {
+        setGate(false); unlockPrice(how);
         void update((x) => ({ ...x, kind: 'calculated' }));
         go({ name: 'quote', job, step: Object.keys(q.scales).length ? 'price' : 'scale' });
       }} />}

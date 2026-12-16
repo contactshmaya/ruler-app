@@ -76,9 +76,9 @@ export default function Price({ job, s, q, fronts, maps, update }:
                   <span className="muted">{t('quote.price.extrasAsIs')}</span><span className="num">{f.whole(one.extras, cur)}</span>
                   <span className="muted">{t('quote.price.profitFrom')}</span><span className="num">{f.whole(one.profit, cur)}</span>
                   <span className="muted">{t('quote.price.floor')}</span><span className="num">{f.whole(one.floor, cur)}</span>
+                  {one.detailedBeforeTax !== null && <><span className="muted">{t('quote.price.detailedRow')}</span><span className="num">{f.whole(one.detailedBeforeTax, cur)}</span></>}
                 </div>
-                {one.state === 'ok' && <div className="banner banner-ok"><CircleCheck size={20} /><div className="banner-text"><b>{t('quote.price.ok')}</b>{' '}
-                  {one.detailedBeforeTax !== null && t('quote.price.detailedWas', { n: f.whole(one.detailedBeforeTax, cur) })}</div></div>}
+                {one.state === 'ok' && <div className="banner banner-ok"><CircleCheck size={20} /><div className="banner-text"><b>{t('quote.price.ok')}</b></div></div>}
                 {one.state === 'belowFloor' && <div className="banner banner-warn" role="status"><AlertTriangle size={20} /><div className="banner-text">
                   <b>{t('quote.price.belowFloor')}</b> {t('quote.price.belowFloorText', { p: f.whole(one.profit, cur), f: f.whole(one.floor, cur) })}</div></div>}
                 {one.state === 'belowCost' && <div className="banner banner-err" role="status"><AlertTriangle size={20} /><div className="banner-text">

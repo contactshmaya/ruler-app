@@ -425,7 +425,8 @@
       "plinth": "צוקל",
       "panel": "פנל צד",
       "glass": "זכוכית",
-      "other": "אחר"
+      "other": "אחר",
+      "counter": "משטח"
     },
     "defaults": {
       "taxLabel": "מע״מ",
@@ -551,7 +552,8 @@
       "continue": "המשך",
       "dots": "הוזנו {{n}} מתוך {{max}} ספרות",
       "pad": "מקלדת קוד",
-      "del": "מחק ספרה"
+      "del": "מחק ספרה",
+      "wait": "נסו שוב בעוד {{s}} שנ׳"
     },
     "price": {
       "band": "מחיר",
@@ -623,12 +625,12 @@
       "yourPrice": "המחיר שלך",
       "beforeTax": "לפני {{tax}}",
       "checkTitle": "בדיקה",
-      "baseBuffer": "עלות בסיס + מקדם ביטחון",
-      "extrasAsIs": "תוספות (כמו שהן)",
-      "profitFrom": "רווח שיוצא מהמספר",
+      "baseBuffer": "עלות + ביטחון",
+      "extrasAsIs": "תוספות",
+      "profitFrom": "רווח",
       "ok": "תקין",
-      "detailedWas": "מפורט: {{n}}",
-      "inEstimate": "באומדן"
+      "inEstimate": "באומדן",
+      "detailedRow": "מפורט"
     },
     "simple": {
       "lines": "שורות ההצעה",

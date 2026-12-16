@@ -85,6 +85,7 @@ export default function Elevation({ job, maps }: { job: string; maps: PhotoMap[]
                         <span key={`n${k}`}>{t(`quote.fill.${k}`)}</span>,
                         <span key={`c${k}`} className="num">{d.counts[k]}</span>,
                       ])}
+                      {d.counter && <><span className="sw sw-counter" aria-hidden="true" /><span>{t('quote.fill.counter')}</span><span /></>}
                     </div>
                   </aside>
                 )}

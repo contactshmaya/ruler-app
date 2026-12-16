@@ -31,9 +31,9 @@
     "join": "Tap the neighbouring front to join it with the selected one.",
     "line": "Round handle at a line end: moves only that end (the other end stays). Anywhere else on the line: moves the whole line.",
     "behind": "Tap the front that stands in front of the selected one (it hides part of it). Tap it again later to undo.",
-    "copy": "Tap where another front like the selected one should go. The copy has exactly its shape, centred on the tap. Hold Ctrl or Shift while tapping to make another copy.",
+    "copy": "Tap where another front like the selected one should go. The copy has exactly its shape, centered on the tap. Hold Ctrl or Shift while tapping to make another copy.",
     "like": "Tap the front that is the same size as the selected one. The quote will use its size.",
-    "fill": "Tap the object in front of the door (for example a chair back you can see through). Pixels of a similar colour stay as in the photo; the rest of the door is painted. Esc to finish."
+    "fill": "Tap the object in front of the door (for example a chair back you can see through). Pixels of a similar color stay as in the photo; the rest of the door is painted. Esc to finish."
   },
   "tool": {
     "add": "Add front",
@@ -52,7 +52,7 @@
     "rowMode": "Move whole row",
     "snap": "Snap to photo",
     "snapRange": "Snap range {{n}} px",
-    "preview": "Colour preview",
+    "preview": "Color preview",
     "precise": "Precise mapping: two edges at every seam"
   },
   "move": {
@@ -94,7 +94,7 @@
     "panel": "Panel",
     "glass": "Glass (kept)",
     "other": "Other part",
-    "plinth": "Plinth",
+    "plinth": "Toe kick",
     "opening": "Opening",
     "appliance": "Appliance (not painted)"
   },
@@ -154,7 +154,7 @@
     "none": "Nothing to check.",
     "outside": "{{n}} corner(s) outside the photo: size estimated",
     "behind": "partly hidden: size estimated",
-    "noPlinth": "No plinth mapped: add a front and set it to Plinth (or \"No plinth\")",
+    "noPlinth": "No toe kick mapped: add a front and set it to Toe kick (or \"No toe kick\")",
     "opening": "Opening: missing front or space for an appliance?",
     "appliance": "overlaps an appliance: is it behind it?"
   },
@@ -163,17 +163,17 @@
     "reopen": "Finished – press to reopen"
   },
   "legend": {
-    "title": "Colours",
+    "title": "Colors",
     "out": "Hatched, crossed-out name: left out of the quote",
     "outside": "Dashed white: beyond the photo edge (estimated)",
     "behind": "Orange dashes: partly behind another front"
   },
   "plinth": {
-    "replace": "Plinth: replace",
-    "keep": "Plinth: keep",
-    "none": "No plinth in this kitchen",
-    "tile": "Tile plinth (in line with the floor tiles, not replaced)",
-    "hint": "Tapping switches between \"replace\" and \"keep\" for every plinth part."
+    "replace": "Toe kick: replace",
+    "keep": "Toe kick: keep",
+    "none": "No toe kick in this kitchen",
+    "tile": "Tile toe kick (in line with the floor tiles, not replaced)",
+    "hint": "Tapping switches between \"replace\" and \"keep\" for every toe kick part."
   },
   "opening": {
     "paint": "Missing front: paint it",
@@ -212,7 +212,7 @@
     },
     "overhang": {
       "title": "Counter overhang hides the real edge",
-      "text": "Where the worktop overhangs, the true top edge of the fronts below is hidden, mostly in angled photos. The painting stays right, but the size is an estimate: allow for it in the price."
+      "text": "Where the countertop overhangs, the true top edge of the fronts below is hidden, mostly in angled photos. The painting stays right, but the size is an estimate: allow for it in the price."
     }
   },
   "rail": {
@@ -275,17 +275,17 @@
     "internal": "Internal version"
   },
   "reason": {
-    "USER_DAILY": "You've used your {{limit}} automatic maps for today. They reset at 00:00 (in {{hours}} h {{minutes}} min). You can still mark fronts by hand, recolour and quote.",
-    "APP_DAILY": "Automatic maps are paused for everyone until 00:00 (daily pilot limit reached). Marking by hand, recolour and quote still work.",
+    "USER_DAILY": "You've used your {{limit}} automatic maps for today. They reset at 00:00 (in {{hours}} h {{minutes}} min). You can still mark fronts by hand, recolor and quote.",
+    "APP_DAILY": "Automatic maps are paused for everyone until 00:00 (daily pilot limit reached). Marking by hand, recolor and quote still work.",
     "APP_MONTHLY": "Automatic maps are paused until the 1st of next month (monthly pilot limit reached). We've been notified.",
     "KILL": "Automatic maps are switched off for maintenance. We've been notified.",
     "ENGINE_DOWN": "The image server isn't answering right now. Your photos and work are saved. We're checking it.",
     "PROVIDER_DOWN": "The automatic map service isn't answering. Mark fronts by hand, or try the automatic map again in a few minutes.",
-    "AUTO_MAP_OFF": "Automatic maps aren't switched on for this app yet. You can mark fronts by hand, recolour and quote.",
-    "RENDER_OFF": "Recolouring isn't switched on for this app yet. Your map is saved; the map, elevation and quote still work.",
+    "AUTO_MAP_OFF": "Automatic maps aren't switched on for this app yet. You can mark fronts by hand, recolor and quote.",
+    "RENDER_OFF": "Recoloring isn't switched on for this app yet. Your map is saved; the map, elevation and quote still work.",
     "TIMEOUT": "This took too long ({{seconds}} s) and was stopped. Your photo and map are saved. Try again in a few minutes, or mark fronts by hand.",
     "JOB_FAILED": "The server couldn't save the result after {{attempts}} tries. Your photo and map are saved. Try again in a few minutes.",
-    "RENDER_QA_FAILED": "The recoloured image failed our quality check (paint outside the fronts), so it isn't shown. Check the map's edges and try again; the map and quote still work.",
+    "RENDER_QA_FAILED": "The recolored image failed our quality check (paint outside the fronts), so it isn't shown. Check the map's edges and try again; the map and quote still work.",
     "ELEVATION_TOO_FEW": "An elevation needs at least 2 fronts in the map. Add the fronts and try again.",
     "ELEVATION_FAILED": "The elevation couldn't be drawn from this map. Check that the fronts' sides are in the right places and try again; the quote still works.",
     "ELEVATION_FONT_MISSING": "The Hebrew elevation PDF isn't switched on for this server yet (no Hebrew font set up). The English PDF and the on-screen elevation still work.",
@@ -307,11 +307,11 @@
     "REQUEST_ID_INVALID": "A request id (UUID) is required for this action.",
     "MAP_INVALID": "The map isn't valid, so it wasn't saved. Your earlier saved version is kept.",
     "MAP_CONFLICT": "The map was changed elsewhere (now version {{current}}). Reload it and make your change again.",
-    "COLOR_INVALID": "The colour must look like #RRGGBB.",
+    "COLOR_INVALID": "The color must look like #RRGGBB.",
     "TZ_INVALID": "Unknown time zone. Choose one from the list.",
     "SERVER_ERROR": "Something went wrong on the server. Your work is saved. We've been notified.",
     "REQUEST_INVALID": "The app sent a request the server can't read. Update the app and try again; your work is saved.",
-    "USER_DAILY_short": "You've used all your automatic maps for today. They reset at 00:00. You can still mark fronts by hand, recolour and quote.",
+    "USER_DAILY_short": "You've used all your automatic maps for today. They reset at 00:00. You can still mark fronts by hand, recolor and quote.",
     "TIMEOUT_short": "This took too long and was stopped. Your photo and map are saved. Try again in a few minutes, or mark fronts by hand.",
     "JOB_FAILED_short": "The server couldn't save the result. Your photo and map are saved. Try again in a few minutes.",
     "ELEVATION_TOO_MANY_short": "This map has too many fronts for one elevation PDF. Split the photo's map or remove extra fronts; the on-screen map and quote still work.",
@@ -372,7 +372,7 @@
       "failed": "Not mapped"
     },
     "preview": {
-      "colour": "Colour",
+      "colour": "Color",
       "running": "Making the preview…",
       "make": "Show the preview"
     },
@@ -415,26 +415,27 @@
       "door": "D",
       "drawer": "Dr",
       "panel": "P",
-      "plinth": "K",
+      "plinth": "T",
       "glass": "G",
       "other": "X"
     },
     "fill": {
       "door": "Doors",
       "drawer": "Drawers",
-      "plinth": "Plinth",
+      "plinth": "Toe kick",
       "panel": "Side panel",
       "glass": "Glass",
-      "other": "Other"
+      "other": "Other",
+      "counter": "Countertop"
     },
     "defaults": {
       "taxLabel": "VAT",
       "pay1": "Deposit on signing",
       "pay2": "On material delivery",
       "pay3": "When installed",
-      "ex1": "Worktop",
-      "ex2": "Plumbing and electrics",
-      "ex3": "Cabinet insides"
+      "ex1": "Countertop",
+      "ex2": "Plumbing and electrical",
+      "ex3": "Cabinet interiors"
     },
     "settings": {
       "open": "Pricing",
@@ -551,7 +552,8 @@
       "continue": "Continue",
       "dots": "{{n}} of {{max}} digits entered",
       "pad": "Keypad",
-      "del": "Delete digit"
+      "del": "Delete digit",
+      "wait": "Try again in {{s}} s"
     },
     "price": {
       "band": "Price",
@@ -623,12 +625,12 @@
       "yourPrice": "Your price",
       "beforeTax": "Before {{tax}}",
       "checkTitle": "Check",
-      "baseBuffer": "Base cost + buffer",
-      "extrasAsIs": "Extras (as they are)",
-      "profitFrom": "Profit from your number",
+      "baseBuffer": "Cost + buffer",
+      "extrasAsIs": "Extras",
+      "profitFrom": "Profit",
       "ok": "OK",
-      "detailedWas": "Detailed: {{n}}",
-      "inEstimate": "In the estimate"
+      "inEstimate": "In the estimate",
+      "detailedRow": "Detailed"
     },
     "simple": {
       "lines": "Quote lines",
@@ -669,7 +671,7 @@
       "terms": "Terms",
       "today": "Today",
       "previewPic": "Preview",
-      "notExact": "Colour not exact",
+      "notExact": "Color not exact",
       "elevation": "Numbered drawing",
       "sign": "Approval and signature",
       "fullName": "Full name",

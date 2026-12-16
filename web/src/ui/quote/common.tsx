@@ -38,6 +38,8 @@ export function useJobQuote(job: string) {
 const locale = (lang: string) => (lang === 'en' ? 'en-US' : 'he-IL');
 
 /** Money with 2 decimals; `sym` adds the currency sign (totals). Figures are estimates: screens label them so. */
+const DAY: Intl.DateTimeFormatOptions = { year: 'numeric', month: 'numeric', day: 'numeric' };
+
 export function useFmt() {
   const { i18n } = useTranslation();
   const lang = i18n.language;
@@ -55,8 +57,9 @@ export function useFmt() {
       mm: (v: number) => n0.format(Math.round(v)),
       pct: (v: number) => `${v > 0 ? '+' : ''}${n1.format(Math.round(v * 10) / 10)}%`,
       sign,
-      date: (iso: string) => new Date(iso).toLocaleString(locale(lang), { dateStyle: 'short', timeStyle: 'short' }),
-      day: (d: Date) => d.toLocaleDateString(locale(lang)),
+      // one date format on every quote screen: the full year (en-US 12/16/2026, he-IL 16.12.2026)
+      date: (iso: string) => new Date(iso).toLocaleString(locale(lang), { ...DAY, hour: '2-digit', minute: '2-digit' }),
+      day: (d: Date) => d.toLocaleDateString(locale(lang), DAY),
     };
   }, [lang]);
 }

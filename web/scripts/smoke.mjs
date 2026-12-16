@@ -1,7 +1,7 @@
 // npm run smoke – the app shell's core against a real local cloud engine, $0, synthetic kitchen only.
 // Starts server/cloud_app.py (AUTH_MODE=fake, fake map + render providers, in-memory data, temp storage) on
 // 127.0.0.1:RULER_SMOKE_PORT (8799), makes the synthetic photos (server/make_synthetic.py), runs smoke/*.smoke.ts,
-// stops the engine. Python: RULER_PYTHON or server/.venv. No keys are read or needed.
+// stops the engine. Python: RULER_PYTHON, server/.venv, or the main checkout's server/.venv. No keys are read or needed.
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -10,8 +10,14 @@ import { fileURLToPath } from 'node:url';
 
 const web = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const server = resolve(web, '..', 'server');
-const py = process.env.RULER_PYTHON || join(server, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
-if (!existsSync(py)) { console.error('smoke: no Python found (set RULER_PYTHON to the server venv python)'); process.exit(2); }
+// the venv: RULER_PYTHON, else this checkout's server/.venv, else the main checkout's (a git worktree has no venv)
+const venvPy = (srv) => join(srv, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
+function mainServer() {
+  const r = spawnSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: web, encoding: 'utf8' });
+  return r.status === 0 && r.stdout.trim() ? join(dirname(r.stdout.trim()), 'server') : null;
+}
+const py = [process.env.RULER_PYTHON, venvPy(server), mainServer() && venvPy(mainServer())].find((p) => p && existsSync(p));
+if (!py) { console.error('smoke: no Python found (set RULER_PYTHON to the server venv python)'); process.exit(2); }
 const port = process.env.RULER_SMOKE_PORT || '8799';
 const cap = '5';
 const tmp = mkdtempSync(join(tmpdir(), 'ruler-smoke-'));

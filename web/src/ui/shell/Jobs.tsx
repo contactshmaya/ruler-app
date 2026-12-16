@@ -5,7 +5,8 @@ import { useStore } from 'zustand';
 import { ChevronRight, Coins, LogOut, Plus } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import { photoCount } from '../../core/shell';
-import { auth, shellStore } from './deps';
+import { signOutAndForget } from '../quote/deps';
+import { shellStore } from './deps';
 import { ReasonBanner, TopBar } from './parts';
 
 const date = (iso: string, lang: string) => new Date(iso).toLocaleDateString(lang === 'he' ? 'he-IL' : 'en-GB');
@@ -20,7 +21,7 @@ export function Jobs({ onSignOut }: { onSignOut: () => void }) {
       <TopBar title={t('shell.jobs.title')} screen="jobs">
         <button type="button" className="btn btn-primary" onClick={() => go({ name: 'newJob' })}><Plus size={20} />{t('shell.jobs.new')}</button>
         <button type="button" className="btn btn-outline" onClick={() => go({ name: 'quoteSettings' })}><Coins size={20} /><span className="hide-phone">{t('quote.settings.open')}</span></button>
-        <button type="button" className="btn btn-outline" onClick={() => void auth.signOut().then(onSignOut)} aria-label={t('shell.signOut')}>
+        <button type="button" className="btn btn-outline" onClick={() => void signOutAndForget().then(onSignOut)} aria-label={t('shell.signOut')}>
           <LogOut size={20} className="rtl-flip" /><span className="hide-phone">{t('shell.signOut')}</span></button>
       </TopBar>
       <div className="content">

@@ -371,6 +371,27 @@ export function variance(s: QuoteSettings, fronts: JobFront[], q: JobQuote): Var
 
 export const PIN_LENGTH = 4;
 export const pinOk = (pin: string) => new RegExp(`^\\d{${PIN_LENGTH}}$`).test(pin);
+
+/** Wrong codes: the first PIN_FREE_TRIES are free, then each wrong code makes the next try wait longer (30 s, 1 min,
+ * 2 min, ... up to PIN_MAX_WAIT_MS). The count survives a reload; a right code clears it. */
+export const PIN_FREE_TRIES = 5;
+export const PIN_FIRST_WAIT_MS = 30 * 1000;
+export const PIN_MAX_WAIT_MS = 15 * 60 * 1000;
+export interface PinTries { fails: number; until: number }   // until: epoch ms before which no code is checked
+export const NO_TRIES: PinTries = { fails: 0, until: 0 };
+export const pinWaitMs = (fails: number): number =>
+  fails < PIN_FREE_TRIES ? 0 : Math.min(PIN_FIRST_WAIT_MS * 2 ** (fails - PIN_FREE_TRIES), PIN_MAX_WAIT_MS);
+/** How long the pad stays shut now (0 = a code may be tried). */
+export const pinBlockedMs = (t: PinTries, now: number): number => Math.max(0, t.until - now);
+/** The count after one checked code. */
+export const afterPinTry = (t: PinTries, ok: boolean, now: number): PinTries => {
+  if (ok) return NO_TRIES;
+  const fails = t.fails + 1;
+  const wait = pinWaitMs(fails);
+  return { fails, until: wait ? now + wait : 0 };
+};
+/** checkPin's answer: open, or wrong / not checked with the wait before the next try. */
+export type PinCheck = { ok: true } | { ok: false; waitMs: number };
 /** The protected screen locks again after this long without a touch (proposal, not decided). */
 export const GATE_IDLE_MS = 2 * 60 * 1000;
 

@@ -27,12 +27,27 @@ function setup(o: { fail?: boolean } = {}) {
     saveSettings: async (s) => void data.set('s', s),
     loadJob: async (j) => (data.get(j) as JobQuote) ?? null,
     saveJob: async (j, q) => void data.set(j, q),
-    hasPin: async () => !!pin, setPin: async (p) => { pin = p; }, checkPin: async (p) => p === pin, clearPin: async () => { pin = null; },
+    hasPin: async () => !!pin, setPin: async (p) => { pin = p; },
+    checkPin: async (p) => (p === pin ? { ok: true } : { ok: false, waitMs: 0 }), pinWait: async () => 0, clearPin: async () => { pin = null; },
+    forgetJobs: async () => { for (const k of [...data.keys()]) if (k !== 's') data.delete(k); },
   };
   return { store: createQuoteStore({ client, backend }), data };
 }
 
 describe('quote store', () => {
+  it('logout forgets the job quotes (device and memory); the settings stay', async () => {
+    const { store, data } = setup();
+    await store.getState().openJob('j1', TEXTS);
+    await store.getState().update((q) => ({ ...q, siteNote: 'x' }));
+    await store.getState().saveSettings(store.getState().settings!);
+    expect(data.has('j1')).toBe(true);
+    await store.getState().forget();
+    expect(data.has('j1')).toBe(false);
+    expect(data.has('s')).toBe(true);
+    expect(store.getState().quote).toBeNull();
+    expect(store.getState().job).toBeNull();
+  });
+
   it('opens a job: settings seeded, photos in the order taken, only mapped photos, maps migrated (D-119)', async () => {
     const { store } = setup();
     await store.getState().openJob('j1', TEXTS);

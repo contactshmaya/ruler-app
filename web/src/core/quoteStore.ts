@@ -7,7 +7,7 @@ import { migrateMap } from './classes';
 import { parseMap } from './schema';
 import { photoOrder } from './shell';
 import {
-  emptyJobQuote, emptySettings, type DefaultTexts, type JobQuote, type PhotoMap, type QuoteSettings,
+  emptyJobQuote, emptySettings, type DefaultTexts, type JobQuote, type PhotoMap, type PinCheck, type QuoteSettings,
 } from './quoteFlow';
 
 export interface QuoteBackend {
@@ -17,8 +17,13 @@ export interface QuoteBackend {
   saveJob(job: string, q: JobQuote): Promise<void>;
   hasPin(): Promise<boolean>;
   setPin(pin: string): Promise<void>;
-  checkPin(pin: string): Promise<boolean>;
+  /** Checks the code unless the pad is shut after too many wrong codes (counted per login). */
+  checkPin(pin: string): Promise<PinCheck>;
+  /** How long the pad stays shut now (ms, 0 = open). */
+  pinWait(): Promise<number>;
   clearPin(): Promise<void>;
+  /** Logout: removes this login's job quotes and signatures from the device (settings and the code hash stay). */
+  forgetJobs(): Promise<void>;
 }
 
 export interface QuoteState {
@@ -38,6 +43,8 @@ export interface QuoteActions {
   openJob(job: string, t: DefaultTexts): Promise<void>;
   /** Change the job's quote (saved at once). */
   update(f: (q: JobQuote) => JobQuote): Promise<void>;
+  /** Logout: forget every job quote of this login, on the device and in memory. */
+  forget(): Promise<void>;
 }
 
 export type QuoteStore = ReturnType<typeof createQuoteStore>;
@@ -86,6 +93,11 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
       const next = f(quote);
       set({ quote: next });
       await d.backend.saveJob(job, next);
+    },
+
+    async forget() {
+      set({ settings: null, job: null, title: '', quote: null, photos: [], maps: [], error: null });
+      await d.backend.forgetJobs();
     },
   }));
 }

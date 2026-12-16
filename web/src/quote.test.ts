@@ -38,3 +38,35 @@ describe('customer-safe quote screens (D-131)', () => {
     expect(code('Price.tsx')).toMatch(/t\('quote\.price\.floor'\)/);
   });
 });
+
+describe('the protected screens need the code (Vera, T-016b)', () => {
+  it('settings open only with the code (not a plain confirm), and leaving them shuts them', () => {
+    const s = code('Settings.tsx');
+    expect(s).toMatch(/if \(open !== 'pin'\) \{[\s\S]*?<Gate mode="pin" onOpen=\{unlockPrice\}/);
+    expect(s).toMatch(/useEffect\(\(\) => \(\) => lockPrice\(\), \[\]\)/);
+    // the body with the margins is a separate component, only reached past the gate
+    expect(s.match(/<SettingsBody \/>/g)?.length).toBe(1);
+  });
+
+  it('changing the gate or the code asks for the current code; a half-done change keeps the old code', () => {
+    const s = code('Settings.tsx');
+    expect(s).not.toMatch(/save\(\{ gate: g \}\)/);
+    expect(s).toMatch(/gateTo && <Gate mode="pin"/);
+    expect(s).toMatch(/stage === 'old'\) return <Gate mode="pin"/);
+    expect(s).not.toMatch(/clearPin/);
+  });
+
+  it('the price screen renders only once the gate is passed', () => {
+    const r = code('QuoteRoute.tsx');
+    expect(r).toMatch(/unlocked \? <Price/);
+    expect(code('Gate.tsx')).toMatch(/if \(wait\) return;/);   // no tries while the pad is shut
+  });
+
+  it('every way to settings lands on the gated settings screen', () => {
+    const all = import.meta.glob(['./ui/**/*.tsx'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+    const shell = all['./ui/shell/Shell.tsx']!;
+    expect(shell).toMatch(/route\.name === 'quoteSettings' \? <QuoteSettings \/>/);
+    expect(shell).toMatch(/import QuoteSettings from '\.\.\/quote\/Settings'/);
+    expect(code('Estimate.tsx')).not.toMatch(/quoteSettings/);
+  });
+});

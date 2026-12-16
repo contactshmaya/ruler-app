@@ -55,7 +55,7 @@ export default function Measure({ job, s, q, fronts, maps, update }:
             {q.measuredAt && <span> · {t('quote.measure.finished', { at: f.date(q.measuredAt) })}</span>}</div></div>
         <div className="qgrid">
           <section className="card tw">
-            <table className="table">
+            <table className="table mtable">
               <thead><tr><th>{t('quote.measure.part')}</th><th>{t('quote.measure.fromPhoto')} <span className="chip chip-est sm">{t('quote.est')}</span></th>
                 <th>{t('quote.measure.realW')}</th><th>{t('quote.measure.realH')}</th><th>{t('quote.measure.note')}</th></tr></thead>
               <tbody>
@@ -73,9 +73,9 @@ export default function Measure({ job, s, q, fronts, maps, update }:
                         <tr key={x.key}>
                           <td><span className="hstack"><span className={`kind k-${x.label?.kind ?? 'other'}`}>{t(`quote.kindShort.${x.label?.kind ?? 'other'}`)}</span>{l}
                             {lead && <span className="same">{t('quote.measure.same', { list: g.map((k) => lab(byKey.get(k))).join(', ') })}</span>}</span></td>
-                          <td><span className="estv">≈ {f.mm(x.widthMm)} × {f.mm(x.heightMm)}</span></td>
-                          <td><MmInput label={t('quote.measure.widthOf', { label: l })} value={m?.w} copied={!!m?.from} onChange={(w) => setM(x.key, { w })} /></td>
-                          <td><MmInput label={t('quote.measure.heightOf', { label: l })} value={m?.h} copied={!!m?.from} onChange={(h) => setM(x.key, { h })} /></td>
+                          <td data-h={t('quote.measure.fromPhoto')}><span className="estv" dir="ltr">≈ {f.mm(x.widthMm)} × {f.mm(x.heightMm)}</span></td>
+                          <td data-h={t('quote.measure.realW')}><MmInput label={t('quote.measure.widthOf', { label: l })} value={m?.w} copied={!!m?.from} onChange={(w) => setM(x.key, { w })} /></td>
+                          <td data-h={t('quote.measure.realH')}><MmInput label={t('quote.measure.heightOf', { label: l })} value={m?.h} copied={!!m?.from} onChange={(h) => setM(x.key, { h })} /></td>
                           <td>{lead ? <button type="button" className="btn" disabled={!isMeasured(m)} onClick={() => copy(x.key)}><Copy size={18} />{t('quote.measure.copy')}</button>
                             : m?.from ? <span className="rem">{t('quote.measure.copiedFrom', { label: lab(byKey.get(`${x.photo}/${m.from}`)) })}</span>
                             : !isMeasured(m) ? <span className="chip chip-warn">{t('quote.measure.missing')}</span> : null}</td>

@@ -1,5 +1,7 @@
 // The carpenter's pricing defaults (D-89): set once, copied into each job and changeable there. Plain labels only,
 // no field explanations or decision numbers (D-131; help drafts in the design report §11.2). Saved at once.
+// Behind the code (always the code, also when the price screen only asks for a confirm): it shows the margins.
+// Changing the gate or the code asks for the current code again.
 import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from 'zustand';
@@ -11,14 +13,27 @@ import { TopBar } from '../shell/parts';
 import { defaultTexts, NumField, Seg, useFmt } from './common';
 import { quoteBackend, quoteStore } from './deps';
 import Gate from './Gate';
+import { lockPrice, unlockPrice, usePriceLock } from './lock';
 import './quote.css';
 
 export default function Settings() {
+  const { t } = useTranslation();
+  const open = usePriceLock();
+  useEffect(() => () => lockPrice(), []);   // leaving settings shuts the protected screens
+  if (open !== 'pin') {
+    return <><div className="content"><div className="ghost blurred" aria-hidden="true"><div className="card" /><div className="card" /></div></div>
+      <Gate mode="pin" onOpen={unlockPrice} onCancel={() => go({ name: 'jobs' })} /></>;
+  }
+  return <SettingsBody />;
+}
+
+function SettingsBody() {
   const { t } = useTranslation();
   const f = useFmt();
   const s = useStore(quoteStore, (x) => x.settings);
   const [more, setMore] = useState(false);
   const [newPin, setNewPin] = useState(false);
+  const [gateTo, setGateTo] = useState<GateMode | null>(null);   // a gate change waiting for the current code
   useEffect(() => { void quoteStore.getState().loadSettings(defaultTexts(t)); }, []);   // the texts only seed new settings
   if (!s) return <div className="content muted">{t('shell.loading')}</div>;
   const save = (p: Partial<QuoteSettings>) => void quoteStore.getState().saveSettings({ ...s, ...p });
@@ -178,7 +193,7 @@ export default function Settings() {
               </div>
             </Frow>
             <Frow label={t('quote.settings.gate')}>
-              <Seg<GateMode> label={t('quote.settings.gate')} value={s.gate} onChange={(g) => save({ gate: g })}
+              <Seg<GateMode> label={t('quote.settings.gate')} value={s.gate} onChange={(g) => { if (g !== s.gate) setGateTo(g); }}
                 options={[{ id: 'pin', label: t('quote.settings.gatePin') }, { id: 'confirm', label: t('quote.settings.gateConfirm') }]} />
               {s.gate === 'pin' && <button type="button" className="btn btn-outline" onClick={() => setNewPin(true)}>{t('quote.settings.newPin')}</button>}
             </Frow>
@@ -186,6 +201,7 @@ export default function Settings() {
         </div>
       </div>
       {newPin && <NewPin onDone={() => setNewPin(false)} />}
+      {gateTo && <Gate mode="pin" onCancel={() => setGateTo(null)} onOpen={() => { save({ gate: gateTo }); setGateTo(null); }} />}
     </>
   );
 }
@@ -195,8 +211,9 @@ function NewPin({ onDone }: { onDone: () => void }) {
   const [stage, setStage] = useState<'old' | 'new' | null>(null);
   useEffect(() => { void quoteBackend.hasPin().then((h) => setStage(h ? 'old' : 'new')); }, []);
   if (!stage) return null;
-  if (stage === 'old') return <Gate mode="pin" onCancel={onDone} onOpen={() => { void quoteBackend.clearPin().then(() => setStage('new')); }} />;
-  return <Gate key="new" mode="pin" onCancel={onDone} onOpen={onDone} />;
+  // the old code stays until the new one is set twice: cancelling half-way keeps the old code
+  if (stage === 'old') return <Gate mode="pin" onCancel={onDone} onOpen={() => setStage('new')} />;
+  return <Gate key="new" mode="pin" fresh onCancel={onDone} onOpen={onDone} />;
 }
 
 function Frow({ label, top, children }: { label: string; top?: boolean; children: ReactNode }) {

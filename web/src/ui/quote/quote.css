@@ -149,6 +149,7 @@
 .shell .sw-door { fill: #D4E6F4; background: #D4E6F4; } .shell .sw-drawer { fill: #FFFFFF; background: #FFFFFF; }
 .shell .sw-plinth { fill: #9ED9C4; background: #9ED9C4; } .shell .sw-panel { fill: #F5E6EF; background: #F5E6EF; }
 .shell .sw-glass { fill: #EEF5F8; background: #EEF5F8; } .shell .sw-other { fill: #EEECE7; background: #EEECE7; }
+.shell .sw.sw-counter { background: #EEECE7; height: 10px; align-self: center; }   /* the countertop: a strip, like in the drawing */
 .shell .elev .counter { fill: #EEECE7; stroke: #1B1A18; stroke-width: .004; }
 .shell .elev .hole { fill: none; stroke: #1B1A18; stroke-width: 2; stroke-dasharray: 8 6; }
 .shell .elev .wm { fill: rgba(0, 0, 0, .07); font-weight: 700; }
@@ -175,7 +176,22 @@
 @media (max-width: 1199px) { .shell .mats { grid-template-columns: 1fr; } .shell .mat:nth-child(odd) { border-inline-end: 0; } }
 @media (max-width: 599px) {
   .shell .frow { grid-template-columns: minmax(0, 1fr); } .shell .frow .ctl { justify-content: flex-start; }
-  .shell .xrow { grid-template-columns: minmax(0, 1fr) auto; } .shell .xrow > .btn { display: none; }
+  /* phone: a line's text gets the whole row, its amount and remove button go under it */
+  .shell .xrow { grid-template-columns: minmax(0, 1fr) auto; } .shell .xrow > .input:first-child { grid-column: 1 / -1; } .shell .xrow > .unit-input { justify-self: start; }
+  /* phone: the measuring table becomes one card per part, the sizes stacked under its name */
+  .shell .mtable thead { display: none; }
+  .shell .mtable, .shell .mtable tbody { display: block; }
+  .shell .mtable tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s-2) var(--s-3);
+    padding: var(--s-3); border-block-end: 1px solid var(--c-border); }
+  .shell .mtable td { display: block; height: auto; padding: 0; border: 0; }
+  .shell .mtable td:first-child, .shell .mtable td:nth-child(2), .shell .mtable td:nth-child(5), .shell .mtable tr.grp td { grid-column: 1 / -1; }
+  .shell .mtable tr.grp { padding-block: var(--s-2); }
+  .shell .mtable td[data-h]::before { content: attr(data-h); display: block; color: var(--c-text-2); font-size: var(--fs-label); margin-block-end: var(--s-1); }
+  .shell .mtable td:nth-child(5):empty { display: none; }
+  /* phone: the header keeps one row on the quote screens (the title gives way) */
+  .shell .quote-screen .topbar { flex-wrap: nowrap; padding-inline: var(--s-3); }
+  .shell .quote-screen .topbar h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .shell .quote-screen .topbar .btn { padding-inline: var(--s-2); }
   .shell .ledger tr.total-row td { font-size: var(--fs-body); }
 }
 

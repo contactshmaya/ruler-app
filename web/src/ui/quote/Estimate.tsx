@@ -112,7 +112,7 @@ export default function Estimate({ job, title, s, q, kind, fronts, firstPhoto, u
               <h3 id="sg">{t('quote.estimate.sign')}</h3>
               {signed ? (
                 <>
-                  <div className="banner banner-ok"><CircleCheck size={20} /><div className="banner-text"><b>{t('quote.estimate.signed', { at: f.date(signed.at) })}</b> {signed.name}</div></div>
+                  <div className="banner banner-ok"><CircleCheck size={20} /><div className="banner-text"><b>{t('quote.estimate.signed', { at: f.date(signed.at) })}</b> <bdi>{signed.name}</bdi></div></div>
                   <svg className="sig-done" viewBox="0 0 340 160" aria-label={t('quote.estimate.sigArea')}><path d={strokesPath(signed.strokes, 340, 160)} /></svg>
                 </>
               ) : (
