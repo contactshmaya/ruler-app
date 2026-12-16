@@ -59,7 +59,7 @@ export default function Photos({ job }: { job: string }) {
         <div className="wrap">
           <div className="hstack">
             <h2>{t('shell.photos.heading')}</h2>
-            <span className={`chip ${c.enough ? 'chip-ok' : 'chip-warn'} num`}>{t('shell.photos.count', { n: c.n, min: c.min, max: c.max })}</span>
+            <span className={`chip ${c.enough ? 'chip-ok' : 'chip-warn'} num`}><bdi dir="ltr">{t('shell.photos.count', { n: c.n, min: c.min, max: c.max })}</bdi></span>
             <span className="spacer" />
             <button type="button" className="btn btn-primary btn-lg" disabled={!c.enough || working > 0 || s.busy}
               onClick={() => go({ name: 'processing', job })}>{t('shell.photos.next')}<ChevronRight size={20} className="rtl-flip" /></button>

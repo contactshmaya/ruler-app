@@ -1,4 +1,5 @@
-// Email-code login (owner 2026-11-28). The fake login (local work) takes any 6 digits; it is marked on the screen.
+// Email-code login (owner 2026-11-28). The fake login (local work and local builds only, never production) takes any
+// 6 digits; it carries no on-screen developer label (owner's eye 12-16, A3).
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { authErrorFrom, loginErrorText, type AuthError, type Session } from '../../core/auth';
@@ -28,7 +29,6 @@ export default function Login({ onDone }: { onDone: (s: Session) => void }) {
           void run(async () => { if (!sent) { await auth.sendCode(email); setSent(true); } else onDone(await auth.verifyCode(email, code)); });
         }}>
           <h2>{t('login.title')}</h2>
-          {auth.mode === 'fake' && <span className="chip chip-info" style={{ alignSelf: 'flex-start' }}>{t('login.fake')}</span>}
           <label className="field"><span>{t('login.email')}</span>
             <input className="input" type="email" autoComplete="email" inputMode="email" dir="ltr" value={email} disabled={sent}
               onChange={(e) => setEmail(e.target.value)} required /></label>

@@ -8,7 +8,10 @@ import { photoCount } from '../../core/shell';
 import { auth, shellStore } from './deps';
 import { ReasonBanner, TopBar } from './parts';
 
-const date = (iso: string, lang: string) => new Date(iso).toLocaleDateString(lang === 'he' ? 'he-IL' : 'en-GB');
+// Hebrew: 16.12.2026; English: US style MM/DD/YYYY (D-125, US pilot)
+const date = (iso: string, lang: string) => (lang === 'he'
+  ? new Date(iso).toLocaleDateString('he-IL')
+  : new Date(iso).toLocaleDateString('en-US', { year: 'numeric', month: '2-digit', day: '2-digit' }));
 
 export function Jobs({ onSignOut }: { onSignOut: () => void }) {
   const { t, i18n } = useTranslation();

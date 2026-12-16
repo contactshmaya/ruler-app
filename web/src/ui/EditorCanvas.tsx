@@ -28,7 +28,8 @@ type Gesture =
   | { kind: 'pinch'; a: Pt; b: Pt }
   | { kind: 'add'; p0: Pt; p1: Pt; start: Pt; last: Pt };
 
-export default function EditorCanvas({ store, photoUrl, fitSignal }: { store: EditorStore; photoUrl: string | null; fitSignal: number }) {
+export default function EditorCanvas({ store, photoUrl, fitSignal, idOf = (id) => id }:
+  { store: EditorStore; photoUrl: string | null; fitSignal: number; idOf?: (id: string) => string }) {
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ w: 800, h: 600 });
@@ -131,10 +132,10 @@ export default function EditorCanvas({ store, photoUrl, fitSignal }: { store: Ed
       photo: s.photo, toCheck: new Set(s.map ? partsToCheck(s.map, s.photo).map((x) => x.id) : []),
       label: (f) => {
         const p = pairOf(pairs, f.id);
-        return `${f.id} · ${t(`kind.${frontKind(f)}`)}${p ? ` ${p.sure ? '=' : '≈'}${p.other}` : ''}`;
+        return `${idOf(f.id)} · ${t(`kind.${frontKind(f)}`)}${p ? ` ${p.sure ? '=' : '≈'}${idOf(p.other)}` : ''}`;
       },
     });
-  }, [s.map, s.selectedFront, s.selectedLine, s.preview, s.previewColor, s.photo, s.inspect, img, view, size, highlight, addRect, grab, addPts, t]);
+  }, [s.map, s.selectedFront, s.selectedLine, s.preview, s.previewColor, s.photo, s.inspect, img, view, size, highlight, addRect, grab, addPts, t, idOf]);
 
   const local = (e: React.PointerEvent): Pt => {
     const r = canvas.current!.getBoundingClientRect();
