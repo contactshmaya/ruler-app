@@ -94,7 +94,7 @@
     "panel": "Panel",
     "glass": "Glass (kept)",
     "other": "Other part",
-    "plinth": "Plinth",
+    "plinth": "Toe kick",
     "opening": "Opening",
     "appliance": "Appliance (not painted)"
   },
@@ -154,7 +154,7 @@
     "none": "Nothing to check.",
     "outside": "{{n}} corner(s) outside the photo: size estimated",
     "behind": "partly hidden: size estimated",
-    "noPlinth": "No plinth mapped",
+    "noPlinth": "No toe kick mapped",
     "opening": "Opening: missing front or space for an appliance?",
     "appliance": "overlaps an appliance: is it behind it?"
   },
@@ -169,11 +169,11 @@
     "behind": "Orange dashes: partly behind another front"
   },
   "plinth": {
-    "replace": "Plinth: replace",
-    "keep": "Plinth: keep",
-    "none": "No plinth in this kitchen",
-    "tile": "Tile plinth",
-    "hint": "Tapping switches between \"replace\" and \"keep\" for every plinth part."
+    "replace": "Toe kick: replace",
+    "keep": "Toe kick: keep",
+    "none": "No toe kick in this kitchen",
+    "tile": "Tile toe kick",
+    "hint": "Tapping switches between \"replace\" and \"keep\" for every toe kick part."
   },
   "opening": {
     "paint": "Missing front: paint it",
@@ -205,15 +205,15 @@
     },
     "recessed": {
       "title": "Built-in fridge set back from the counter",
-      "text": "A front around a recessed fridge, or a whole unit set back from the counter line, can confuse the map. Check those fronts and their edges."
+      "text": "A front around a recessed fridge, or a whole cabinet set back from the counter line, can confuse the map. Check those fronts and their edges."
     },
     "shortTop": {
-      "title": "Wall units that stop short of the ceiling",
-      "text": "The map may stretch the doors up to the shadow line above the units, making them taller than the cabinet. Check the top edge of each wall unit."
+      "title": "Wall cabinets that stop short of the ceiling",
+      "text": "The map may stretch the doors up to the shadow line above the cabinets, making them taller than the cabinet. Check the top edge of each wall cabinet."
     },
     "plinth": {
-      "title": "Plinth",
-      "text": "When no front is set to Plinth, add a front and set it to Plinth, or choose \"No plinth\". A tile plinth is a plinth in line with the floor tiles; it isn't replaced."
+      "title": "Toe kick",
+      "text": "When no front is set to Toe kick, add a front and set it to Toe kick, or choose \"No toe kick\". A tile toe kick is a toe kick in line with the floor tiles; it isn't replaced."
     },
     "gaps": {
       "title": "Close gaps",
