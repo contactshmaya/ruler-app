@@ -4,7 +4,7 @@
 // end-side inspector (only what fits the selection) · Advanced drawer for the precision tools.
 import { fillsOf } from '../core/fill';
 import { currentPixels } from './pixels';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from 'zustand';
 import {
@@ -21,6 +21,7 @@ import { editionFrom, featuresOf, messageFor, type Edition } from '../core/editi
 import { appliancesOver, floorHints, isPlinth, missingAppliances, pairOf, sizePairs, towerGaps } from '../core/rules';
 import { canSplitSeam, nudgeAxis, seamGap, seamOf, splittableSeams } from '../core/seams';
 import { INSPECT_MARGINS } from '../core/view';
+import { displayIds } from '../core/frontIds';
 import { KIND_TINT } from './draw';
 import { browserHttp } from '../adapters/http';
 import { blockPageZoom } from '../adapters/pagezoom';
@@ -43,7 +44,7 @@ function localEditor() {
 const SWATCHES: readonly (readonly [string, string])[] = [['#4f7a6a', 'green'], ['#2f3e4e', 'navy'], ['#e8e4da', 'cream'],
   ['#8a6f55', 'brown'], ['#b85c4a', 'brick'], ['#7d8590', 'grey']];
 
-function Btn(p: { on?: boolean; disabled?: boolean; onClick: () => void; label: string; children?: React.ReactNode; small?: boolean }) {
+function Btn(p: { on?: boolean; disabled?: boolean; onClick: () => void; label: string; children?: React.ReactNode; small?: boolean; ltr?: boolean }) {
   return (
     <button
       type="button"
@@ -55,7 +56,7 @@ function Btn(p: { on?: boolean; disabled?: boolean; onClick: () => void; label: 
         ${p.small ? 'text-xs' : 'text-sm'} ${p.on ? 'bg-amber-400 text-slate-900' : 'bg-slate-700 text-slate-100'} disabled:opacity-40`}
     >
       {p.children}
-      <span>{p.label}</span>
+      <span dir={p.ltr ? 'ltr' : undefined}>{p.label}</span>
     </button>
   );
 }
@@ -160,13 +161,16 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
   const splittable = !!s.map && !!line && canSplitSeam(s.map, line);
   const allSeams = useMemo(() => (s.map ? splittableSeams(s.map).length : 0), [s.map]);
   const axis = s.map && line ? nudgeAxis(s.map, line) : null;
+  // carpenter version: fronts are named by number only (owner's eye 12-16, B2); the internal version keeps map ids
+  const shownIds = useMemo(() => displayIds(s.map), [s.map]);
+  const idOf = useCallback((id: string) => (feat.numberIds ? shownIds.get(id) ?? id : id), [feat.numberIds, shownIds]);
 
   function finish() {
     // owner 2026-12-05: "after approving a kitchen, I can't go back" – a second press reopens it
     if (s.finished) { s.reopen(); store.setState({ message: { code: 'info.reopened' } }); return; }
     const open = s.finish(false);
     if (!open.length) { store.setState({ message: { code: 'info.finished' } }); return; }
-    if (!confirmReset(t('confirm.finish', { n: open.length, ids: open.map((x) => x.id).join(', ') }))) return;
+    if (!confirmReset(t('confirm.finish', { n: open.length, ids: open.map((x) => idOf(x.id)).join(', ') }))) return;
     s.finish(true);
     store.setState({ message: { code: 'info.finishedOpen', params: { n: open.length } } });
   }
@@ -249,10 +253,10 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
         {/* ---- photo + view bar ---- */}
         <main className="relative flex min-w-0 flex-1 flex-col">
           <div className="relative min-h-0 flex-1">
-            <EditorCanvas store={store} photoUrl={photoUrl} fitSignal={fit} />
+            <EditorCanvas store={store} photoUrl={photoUrl} fitSignal={fit} idOf={idOf} />
             {!s.kitchen && <p className="absolute inset-0 flex items-center justify-center text-slate-400">{t('hint.pick')}</p>}
             <div className="pointer-events-none absolute start-2 top-2 rounded bg-black/60 px-2 py-1 text-xs">
-              {t('label.preview')}{s.inspect !== null ? ` · ${t('view.inspecting', { id: s.selectedFront ?? '' })}` : ''}
+              {t('label.preview')}{s.inspect !== null ? ` · ${t('view.inspecting', { id: s.selectedFront ? idOf(s.selectedFront) : '' })}` : ''}
             </div>
             {s.tool !== 'select' && (
               <div className="pointer-events-none absolute end-2 top-2 rounded bg-black/70 px-2 py-1 text-xs text-amber-300">{t(`hint.${s.tool}`)}</div>
@@ -270,7 +274,7 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
               <ZoomIn size={16} className="text-slate-400" />
               {INSPECT_MARGINS.map((m) => (
                 <Btn small key={m} on={s.inspect === m} disabled={!front}
-                  onClick={() => s.set({ inspect: s.inspect === m ? null : m })} label={t('view.margin', { pct: Math.round(m * 100) })} />
+                  onClick={() => s.set({ inspect: s.inspect === m ? null : m })} label={t('view.margin', { pct: Math.round(m * 100) })} ltr />
               ))}
             </span>
             <Btn small on={s.snapOn} onClick={() => s.set({ snapOn: !s.snapOn })} label={t('opt.snap')}><Magnet size={16} /></Btn>
@@ -368,7 +372,7 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
             <section className="flex flex-col gap-1.5 rounded-lg bg-slate-800 p-2">
               <div className="flex items-center gap-2 text-base font-semibold">
                 <span className="inline-block h-4 w-4 rounded border border-slate-400" style={{ background: KIND_TINT[frontKind(front)].replace(/[\d.]+\)$/, '0.8)') }} />
-                {t('front.selected', { id: front.id })} · {t(`kind.${frontKind(front)}`)}
+                {t('front.selected', { id: idOf(front.id) })} · {t(`kind.${frontKind(front)}`)}
                 <button type="button" className="ms-auto min-h-11 min-w-11" onClick={() => s.selectFront(null)} aria-label={t('front.deselect')}><X size={18} /></button>
               </div>
               <div className={`text-xs ${undecided ? 'text-amber-300' : inQuote(front) ? 'text-emerald-300' : 'text-slate-400'}`}>
@@ -380,10 +384,10 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
                   {frontCheck && <span>{frontCheck.reasons.map((r) => t(`check.${r}`, { n: frontCheck.outside })).join(' · ')}</span>}
                   {estimated && !sizeSettled(front) && <span className="text-slate-200">{t('front.estimated')}</span>}
                   {s.map && appliancesOver(s.map, front.id).map((a) => (
-                    <Btn key={a} onClick={() => s.behindOf(a)} label={t('appliance.behind', { id: a })}><Layers size={18} /></Btn>
+                    <Btn key={a} onClick={() => s.behindOf(a)} label={t('appliance.behind', { id: idOf(a) })}><Layers size={18} /></Btn>
                   ))}
                   {front.size_like ? (
-                    <Btn on onClick={() => s.sizeLike(null)} label={`${t('front.sizeLike', { id: front.size_like })} ✕`}><Scaling size={18} /></Btn>
+                    <Btn on onClick={() => s.sizeLike(null)} label={`${t('front.sizeLike', { id: front.size_like ? idOf(front.size_like) : '' })} ✕`}><Scaling size={18} /></Btn>
                   ) : (
                     <>
                       <Btn on={!!front.checked} onClick={() => s.setChecked(!front.checked)} label={t(front.checked ? 'front.checked' : 'front.sizeOpen')}>
@@ -451,17 +455,17 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
               )}
               {isPlinth(front) && <p className="text-xs text-slate-400">{t('plinth.hint')}</p>}
               {floorHint && (
-                <Btn onClick={() => s.reachFloorLike(floorHint.like)} label={t('front.reachFloor', { id: floorHint.like })}><Rows2 size={18} /></Btn>
+                <Btn onClick={() => s.reachFloorLike(floorHint.like)} label={t('front.reachFloor', { id: idOf(floorHint.like) })}><Rows2 size={18} /></Btn>
               )}
               {pair && (
                 <Btn on={!front.own_size} onClick={() => s.setSameSize(!!front.own_size)}
-                  label={t(pair.axis === 'w' ? 'front.sameWidth' : pair.sure ? 'front.sameSize' : 'front.sameSizeLikely', { id: pair.other, pct: Math.round(pair.diff * 100) })}><Equal size={18} /></Btn>
+                  label={t(pair.axis === 'w' ? 'front.sameWidth' : pair.sure ? 'front.sameSize' : 'front.sameSizeLikely', { id: idOf(pair.other), pct: Math.round(pair.diff * 100) })}><Equal size={18} /></Btn>
               )}
               {!!front.behind?.length && (
                 <div className="flex flex-wrap items-center gap-1.5 text-xs">
                   {t('front.behindList')}
                   {front.behind.map((id) => (
-                    <Btn key={id} onClick={() => s.behindOf(id)} label={`${id} ✕`} />
+                    <Btn key={id} onClick={() => s.behindOf(id)} label={`${idOf(id)} ✕`} />
                   ))}
                 </div>
               )}
@@ -473,12 +477,12 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
               {toCheck.map((x) => (
                 <button key={x.id || 'kitchen'} type="button" onClick={() => { if (x.id) s.selectFront(x.id); }}
                   className="min-h-11 rounded bg-amber-900/50 px-2 text-start">
-                  {x.id && <><span dir="ltr">{x.id}</span>: </>}{x.reasons.map((r) => t(`check.${r}`, { n: x.outside })).join(' · ')}
+                  {x.id && <><span dir="ltr">{idOf(x.id)}</span>: </>}{x.reasons.map((r) => t(`check.${r}`, { n: x.outside })).join(' · ')}
                 </button>
               ))}
               {!hasPlinth && <Btn small on={!!s.map.no_plinth} onClick={() => s.setNoPlinth(!s.map?.no_plinth)} label={t('plinth.none')} />}
               {!hasPlinth && <Btn small on={!!s.map.tile_plinth} onClick={() => s.setTilePlinth(!s.map?.tile_plinth)} label={t('plinth.tile')} />}
-              {gaps > 0 && <Btn small onClick={s.closeGaps} label={t('tower.closeGaps', { n: gaps })} />}
+              {gaps > 0 && <Btn small onClick={s.closeGaps} label={gaps === 1 ? t('tower.closeGap') : t('tower.closeGaps', { n: gaps })} />}
               {feat.agentAppliances && appliances > 0 && <Btn small onClick={s.addAgentAppliances} label={t('appliance.addFound', { n: appliances })} />}
             </section>
           )}
@@ -526,7 +530,7 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
 }
 
 // help notes approved by the owner (D-69: I10, I17, I20, I21, I25)
-const HELP_ITEMS = ['stylus', 'cornerPanels', 'recessed', 'shortTop', 'overhang'] as const;
+const HELP_ITEMS = ['stylus', 'cornerPanels', 'recessed', 'shortTop', 'plinth', 'gaps', 'overhang'] as const;
 
 // @NATIVE_MIGRATION navigation: window.confirm; native: Alert.alert
 function confirmReset(text: string): boolean {

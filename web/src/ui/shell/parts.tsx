@@ -31,7 +31,7 @@ export function TopBar({ title, onBack, screen, context, children }:
   }
 
   return (
-    <header className="topbar no-select">
+    <header className={`topbar no-select${children ? '' : ' one-row'}`}>
       {onBack && <button type="button" className="btn btn-outline" onClick={onBack} aria-label={t('shell.back')}>
         <ArrowLeft size={20} className="rtl-flip" /><span className="hide-phone">{t('shell.back')}</span></button>}
       <h1>{title}</h1>
