@@ -15,8 +15,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from cloud.config import ConfigError, Settings  # noqa: E402
 from cloud.providers import (_YUVAL_LOCK, FakeRenderEngine, RenderTimeout, YuvalRenderEngine,  # noqa: E402
-                             engine_map, hidden_mask, lift_light_edges, make_render_engine, near_polys,
-                             soften_edges, standing_occluders)
+                             EDGE_SD_REACH, engine_map, hidden_mask, lift_light_edges, make_render_engine,
+                             near_polys, signed_dist_polys, soften_edges, standing_occluders)
 from engine.qa import BleedError, assert_no_bleed, exterior_bleed_pct  # noqa: E402
 from engine.quads import quads  # noqa: E402
 from tests.test_cloud_api import ApiCase, rid, synthetic_kitchen  # noqa: E402
@@ -626,9 +626,14 @@ class TestRenderLock(ApiCase):
         j = self.a.get(f"/api/v1/jobs/{r.json()['job_id']}").json()
         self.assertEqual((j["status"], j["error"]["reason"]), ("failed", "TIMEOUT"), j)
         self.assertTrue(wait_unlocked(), "render lock still held after the timeout")
-        self.app.state.runner.render_engine = QuickYuval(timeout_s=60)
+        # The next render gets a generous limit (the 3 s limit was for the slow render only; under load the quick
+        # render's own process start could pass 3 s and fail this test for the wrong reason). Still checked: the
+        # first job timed out and freed the lock, and the next render runs to "done".
+        import dataclasses
+        self.app.state.runner.s = dataclasses.replace(self.app.state.runner.s, render_timeout_s=120.0)
+        self.app.state.runner.render_engine = QuickYuval(timeout_s=120)
         r = self.a.post("/api/v1/jobs/render", json={"photo_id": ph["photo_id"], "request_id": rid(), "color": "#3b536b"})
-        self.app.state.runner.drain(60)
+        self.app.state.runner.drain(180)
         j = self.a.get(f"/api/v1/jobs/{r.json()['job_id']}").json()
         self.assertEqual(j["status"], "done", j)
 
@@ -725,6 +730,206 @@ class TestStandingOccluders(unittest.TestCase):
         self.assertFalse((mask & occ).any())
         assert_no_bleed(img, out, mask)
         self.assertTrue(np.all(out[inner(q, img.shape, pad=3) & ~occ] == (107, 83, 59)))   # rest of U1 painted
+
+
+def standing_occluders_full_size(shape, occluders, fronts_q):
+    """The api-v1 (fix5) standing_occluders, verbatim: one full-size mask per occluder and per occluder-front pair.
+    Reference for the speed follow-up (the box version must give the very same pixels)."""
+    import cv2
+    from cloud.providers import OCC_ON_FRONT_SHARE
+    H, W = shape[:2]
+    fq = [np.asarray(q, float) for q in fronts_q or []]
+    keep = np.zeros((H, W), bool)
+    for o in occluders or []:
+        try:
+            p = np.asarray(o, float).reshape(-1, 2)
+        except (TypeError, ValueError):
+            continue
+        if len(p) < 3 or not np.isfinite(p).all():
+            continue
+        om = np.zeros((H, W), np.uint8)
+        cv2.fillPoly(om, [np.round(p * 16).astype(np.int32)], 1, cv2.LINE_8, 4)
+        area = int(om.sum())
+        if area < 30:
+            continue
+        best = 0
+        for q in fq:
+            fm = np.zeros((H, W), np.uint8)
+            cv2.fillPoly(fm, [np.round(q * 16).astype(np.int32)], 1, cv2.LINE_8, 4)
+            best = max(best, int((om & fm).sum()))
+        if best < OCC_ON_FRONT_SHARE * area:
+            keep |= om > 0
+    return keep if keep.any() else None
+
+
+def random_polys(rng, n, W, H, k=4, spread=1.4):
+    """Random sub-pixel polygons, some partly or fully off the image."""
+    out = []
+    for _ in range(n):
+        c = rng.uniform([-0.2 * W, -0.2 * H], [spread * W * 0.85, spread * H * 0.85])
+        r = rng.uniform(3, 0.35 * min(W, H))
+        a = np.sort(rng.uniform(0, 2 * np.pi, k))
+        out.append(np.stack([c[0] + r * np.cos(a), c[1] + r * np.sin(a)], 1))
+    return out
+
+
+class TestSpeedFollowupSameOutput(unittest.TestCase):
+    """T-010 follow-up (owner 12-16, D-137): the speed changes give the very same pixels as before."""
+
+    def test_standing_occluders_box_equals_full_size(self):
+        rng = np.random.default_rng(7)
+        for trial in range(40):
+            W_, H_ = int(rng.integers(40, 160)), int(rng.integers(40, 160))
+            fronts = random_polys(rng, int(rng.integers(0, 6)), W_, H_)
+            occ = [p.tolist() for p in random_polys(rng, int(rng.integers(1, 5)), W_, H_, k=int(rng.integers(3, 9)))]
+            occ.append([[2.3, 2.7], [9.6, 2.2], [9.1, 8.8]])                 # small, < 30 px
+            occ.append([[1, 1], [2, 2]])                                     # not a polygon
+            occ.append([[-50, -50], [-10, -50], [-10, -10]])                 # off the image
+            if fronts:                                                       # one hanging on a front
+                f = fronts[0]
+                c = f.mean(axis=0)
+                occ.append((c + 0.3 * (f - c)).tolist())
+            a = standing_occluders((H_, W_, 3), occ, fronts)
+            b = standing_occluders_full_size((H_, W_, 3), occ, fronts)
+            self.assertEqual(a is None, b is None, trial)
+            if a is not None:
+                self.assertTrue(np.array_equal(a, b), trial)
+
+    def test_standing_occluders_on_the_synthetic_kitchen(self):
+        mp = synthetic_map()
+        q = list(quads(mp).values())
+        x0 = float(q[0][:, 0].min())
+        occ = [[[x0 + 20, 40.0], [x0 + 60.5, 40.0], [x0 + 60.5, 590.0], [x0 + 20, 590.0]],
+               [[x0 + 30.25, 100.5], [x0 + 50.75, 100.5], [x0 + 50.75, 150.5], [x0 + 30.25, 150.5]]]
+        a = standing_occluders((H, W, 3), occ, q)
+        b = standing_occluders_full_size((H, W, 3), occ, q)
+        self.assertIsNotNone(a)
+        self.assertTrue(np.array_equal(a, b))
+
+    def test_shared_distance_map_gives_the_same_values_where_used(self):
+        rng = np.random.default_rng(11)
+        for trial in range(20):
+            W_, H_ = 120, 90
+            fronts = random_polys(rng, 4, W_, H_, spread=1.0)
+            big = signed_dist_polys((H_, W_), fronts, EDGE_SD_REACH)
+            for r in (1.0, 2.0):                                             # edge_limit, soften_edges
+                small = signed_dist_polys((H_, W_), fronts, r)
+                use = small <= r + 1
+                self.assertTrue(np.array_equal(big[use], small[use]), (trial, r))
+                self.assertFalse((big[~use] <= r + 1).any(), (trial, r))
+                self.assertTrue(np.array_equal(big <= r + 1e-9, near_polys((H_, W_), fronts, r)))
+
+    def test_edge_steps_same_with_shared_distance_map(self):
+        rng = np.random.default_rng(3)
+        photo = rng.integers(0, 255, (70, 100, 3)).astype(np.uint8)
+        q = [np.array([[10.3, 10.6], [40.2, 11.1], [40.0, 50.4], [10.1, 49.8]]),
+             np.array([[43.5, 10.0], [80.0, 10.0], [80.0, 50.0], [43.5, 50.0]])]
+        mask = near_polys(photo.shape, q, 1.0)
+        out = photo.copy()
+        out[mask] = (190, 196, 200)
+        out[10:12, 14:38] = (90, 92, 95)
+        sd = signed_dist_polys(photo.shape, q, EDGE_SD_REACH)
+        a, pa = lift_light_edges(photo, out, mask, q)
+        b, pb = lift_light_edges(photo, out, mask, q, sd=sd)
+        self.assertGreater(pa, 0)
+        self.assertEqual(pa, pb)
+        self.assertTrue(np.array_equal(a, b))
+        a2, sa = soften_edges(photo, a, mask, q)
+        b2, sb = soften_edges(photo, b, mask, q, sd=sd)
+        self.assertGreater(sa, 0)
+        self.assertEqual(sa, sb)
+        self.assertTrue(np.array_equal(a2, b2))
+
+    def test_one_distance_map_per_render(self):
+        import cloud.providers as P
+        calls = []
+        real = P.signed_dist_polys
+
+        def counted(*a, **kw):
+            calls.append(a[2] if len(a) > 2 else kw.get("reach"))
+            return real(*a, **kw)
+        P.signed_dist_polys = counted
+        try:
+            img = synthetic_kitchen(W, H)
+            out, mask, info = LinesYuval(timeout_s=120).render(img, synthetic_map(), "#3B536B")
+        finally:
+            P.signed_dist_polys = real
+        self.assertEqual(len(calls), 1, calls)
+        self.assertGreater(info["edge_soft_px"] + info["painted_px"], 0)
+        assert_no_bleed(img, out, mask)
+
+
+class TestOddFrontNoStep(unittest.TestCase):
+    """T-010 follow-up (D-137, hp03): a front whose old face is much lighter than its run ("odd") takes its neighbours'
+    light where they reach; past that reach Yuval's code switched to one constant, a hard straight step across the
+    front that the photo does not have. Our copy carries the last reached value on instead (no step, no new light)."""
+
+    @staticmethod
+    def scene():
+        H_, W_ = 200, 600                                  # long side <= field_px: the field is computed at this size
+        yP = np.full((H_, W_), 0.05, np.float32)
+        lbl = np.zeros((H_, W_), np.int32)
+        lbl[90:110, 20:420] = 1                            # long, thin, light front reaching far from its neighbours
+        lbl[60:140, 440:510] = 2                           # its neighbour: lighter than the run, not "odd"
+        lbl[0:200, 520:590] = 3                            # the biggest: sets the run's area-weighted median
+        yP[lbl == 1] = 0.30
+        yP[lbl == 2] = 0.098
+        yP[lbl == 3] = 0.06
+        xs = np.arange(W_, dtype=np.float32)[None, :]
+        yP = (yP * (1.0 + 0.05 * np.sin(xs / 37.0))).astype(np.float32)   # a soft light in the photo, no step
+        grp = (lbl > 0).astype(np.int32)
+        return yP, lbl, grp
+
+    def field(self, on):
+        from cloud.providers import _yuval_engine
+        _yuval_engine()
+        import real_look as K
+        old = K.RULER_ODD_CONTINUOUS
+        K.RULER_ODD_CONTINUOUS = on
+        try:
+            yP, lbl, grp = self.scene()
+            sh, _ = K.light_field(yP, lbl, grp, dict(K.R10))
+        finally:
+            K.RULER_ODD_CONTINUOUS = old
+        return sh, lbl
+
+    def test_no_step_on_the_odd_front(self):
+        sh, lbl = self.field(True)
+        row = sh[100, 22:418]
+        self.assertLess(float(np.abs(np.diff(row)).max()), 0.01)
+
+    def test_yuval_behaviour_has_the_step(self):         # control: the test sees the problem
+        sh, lbl = self.field(False)
+        row = sh[100, 22:418]
+        self.assertGreater(float(np.abs(np.diff(row)).max()), 0.05)
+
+    def test_only_a_run_level_shift_elsewhere(self):
+        """Outside the filled part the field only moves by one constant (the run's median / 70th-percentile reference
+        now see the filled values), never by a local change."""
+        on, lbl = self.field(True)
+        off, _ = self.field(False)
+        d = on - off
+        other = (lbl > 0) & (lbl != 1)
+        self.assertLess(float(d[other].std()), 1e-3)                          # 0.1 % light: float noise only
+        self.assertLess(float(np.abs(d[lbl == 0]).max()), 1e-6)               # background: no light at all
+        reached = np.zeros_like(other)
+        reached[90:110, 400:420] = True                                       # front 1 beside its neighbour
+        self.assertLess(float(np.abs(d[reached] - d[other].mean()).max()), 1e-3)
+
+    def test_unreached_front_keeps_run_median(self):
+        from cloud.providers import _yuval_engine
+        _yuval_engine()
+        import real_look as K
+        lbl = np.zeros((10, 30), np.int32)
+        lbl[2:8, 2:10], lbl[2:8, 15:28] = 1, 2
+        v = np.linspace(0, 1, 300, dtype=np.float32).reshape(10, 30)
+        reach = np.zeros_like(lbl, bool)
+        reach[2:8, 22:28] = True                           # front 2 partly reached, front 1 not at all
+        om = lbl > 0
+        out = K._odd_fill(v, reach, lbl, [1, 2], om, -0.7)
+        self.assertTrue(np.all(out[2:8, 2:10] == np.float32(-0.7)))
+        self.assertTrue(np.allclose(out[2:8, 15:22], v[2:8, 22][:, None]))   # nearest reached pixel, same row
+        self.assertTrue(np.array_equal(out[reach], v[reach]))
 
 
 if __name__ == "__main__":
