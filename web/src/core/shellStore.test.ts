@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { EngineError, type CloudClient, type Job, type Photo, type Project } from './cloud';
-import { createShellStore, requestKey, type Kv } from './shellStore';
+import { COUNT_READS_AT_ONCE, COUNT_READS_MAX, createShellStore, requestKey, type Kv } from './shellStore';
 
 const photo = (id: string): Photo => ({ photo_id: id, project_id: 'j1', width: 1800, height: 1200, small_override: false, created_at: `2026-12-16T00:00:0${id.slice(1)}Z` });
 const job = (photoId: string, status: Job['status'], rid = 'r'): Job =>
@@ -32,17 +32,18 @@ function setup(o: { photos?: number; autoMap?: (photoId: string, rid: string) =>
     uploadPhoto: async () => photo('p9'),
   } as unknown as CloudClient;
   const kvData = new Map<string, string>();
-  const kv: Kv = { get: (k) => kvData.get(k) ?? null, set: (k, v) => void kvData.set(k, v) };
+  const kv: Kv = { get: (k) => kvData.get(k) ?? null, set: (k, v) => void kvData.set(k, v), del: (k) => void kvData.delete(k) };
   let n = 0;
   const store = createShellStore({ client, kv, uuid: () => `u${++n}`, sleep: async () => {}, pollMs: 0 });
   return { store, submitted, kvData, maps };
 }
 
 describe('shell store', () => {
-  it('job list: each job read for its photos', async () => {
+  it('job list: photo counts read for the jobs, newest first', async () => {
     const { store } = setup({ photos: 3 });
     await store.getState().loadProjects();
-    expect(store.getState().projects?.[0]?.photos).toHaveLength(3);
+    expect(store.getState().projects?.map((p) => p.project_id)).toEqual(['j1']);
+    expect(store.getState().photoCounts).toEqual({ j1: 3 });
   });
 
   it('maps every photo without a map; one request id per photo, kept on the device', async () => {
@@ -110,5 +111,92 @@ describe('shell store', () => {
     await store.getState().openProject('j1');
     await store.getState().preview('p1', '#4F7A6A');
     expect(store.getState().previews.p1).toMatchObject({ color: '#4F7A6A', error: null, job: { status: 'done' } });
+  });
+
+  it('job list: one list request; counts only for unknown jobs, capped, a few at a time', async () => {
+    const list: Project[] = Array.from({ length: 30 }, (_, i) =>
+      ({ project_id: `j${i}`, title: '', training_consent: false, created_at: `2026-12-${String(i % 28 + 1).padStart(2, '0')}`, photos: [] }));
+    let reads = 0, open = 0, peak = 0, listCalls = 0;
+    const client = {
+      projects: async () => { listCalls++; return list; },
+      project: async (id: string) => {
+        reads++; open++; peak = Math.max(peak, open);
+        await new Promise((r) => setTimeout(r, 1));
+        open--;
+        if (id === 'j28') throw new EngineError('ENGINE_DOWN', 0);
+        return { ...list.find((p) => p.project_id === id)!, photos: [photo('p1')] };
+      },
+      getMap: async () => null,
+    } as unknown as CloudClient;
+    const kv: Kv = { get: () => null, set: () => {}, del: () => {} };
+    const store = createShellStore({ client, kv, uuid: () => 'u', sleep: async () => {}, pollMs: 0 });
+    await store.getState().openProject('j29');                          // the open job's count is known already
+    reads = 0;
+    await store.getState().loadProjects();
+    expect(listCalls).toBe(1);
+    expect(store.getState().projects?.[0]?.project_id).toBe('j29');     // newest first
+    expect(reads).toBe(COUNT_READS_MAX);                                 // j29 skipped; only the newest 20 of the rest
+    expect(peak).toBeLessThanOrEqual(COUNT_READS_AT_ONCE);
+    expect(store.getState().photoCounts.j28).toBeUndefined();            // a failed read: count unknown, list kept
+    expect(store.getState().refusal).toBeNull();
+    // a second load reads only the jobs still unknown
+    reads = 0;
+    await store.getState().loadProjects();
+    expect(reads).toBe(10);                                              // j28 again + the 9 older ones
+    expect(Object.keys(store.getState().photoCounts)).toHaveLength(29);  // j28 still unknown (its read fails)
+  });
+
+  it('preview: two fast taps start one render with one request id', async () => {
+    const kvData = new Map<string, string>();
+    const calls: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    // slow render POST: the second tap comes while the first request is still on its way
+    const st = createShellStore({
+      client: {
+        render: async (id: string, rid: string) => { calls.push(rid); await gate; return { ...job(id, 'queued', rid), kind: 'render' }; },
+        job: async (jid: string) => ({ ...job('p1', 'done', jid.split('-')[2]), kind: 'render' }),
+      } as unknown as CloudClient,
+      kv: { get: (k) => kvData.get(k) ?? null, set: (k, v) => void kvData.set(k, v), del: (k) => void kvData.delete(k) },
+      uuid: (() => { let n = 0; return () => `r${++n}`; })(), sleep: async () => {}, pollMs: 0,
+    });
+    const a = st.getState().preview('p1', '#4F7A6A');
+    const b = st.getState().preview('p1', '#4F7A6A');
+    expect(kvData.get(requestKey('render', 'p1'))).toBe(JSON.stringify({ rid: 'r1', color: '#4F7A6A' }));
+    release();
+    await Promise.all([a, b]);
+    expect(calls).toEqual(['r1']);
+    expect(st.getState().previews.p1?.job?.status).toBe('done');
+    expect(kvData.has(requestKey('render', 'p1'))).toBe(false);         // ended: the next tap is a new preview
+    await st.getState().preview('p1', '#4F7A6A');
+    expect(calls).toEqual(['r1', 'r2']);
+  });
+
+  it('preview: no answer keeps the request id, so the resend is the same render; a refusal drops it', async () => {
+    const calls: string[] = [];
+    let mode: 'down' | 'refuse' | 'ok' = 'down';
+    const kvData = new Map<string, string>();
+    let n = 0;
+    const st = createShellStore({
+      client: {
+        render: async (id: string, rid: string) => {
+          calls.push(rid);
+          if (mode === 'down') throw new EngineError('ENGINE_DOWN', 0);
+          if (mode === 'refuse') throw new EngineError('RENDER_OFF', 503);
+          return { ...job(id, 'done', rid), kind: 'render' };
+        },
+        job: async () => ({ ...job('p1', 'done', 'x'), kind: 'render' }),
+      } as unknown as CloudClient,
+      kv: { get: (k) => kvData.get(k) ?? null, set: (k, v) => void kvData.set(k, v), del: (k) => void kvData.delete(k) },
+      uuid: () => `r${++n}`, sleep: async () => {}, pollMs: 0,
+    });
+    await st.getState().preview('p1', '#4F7A6A');
+    expect(st.getState().previews.p1?.error).toMatchObject({ reason: 'ENGINE_DOWN' });
+    mode = 'refuse';
+    await st.getState().preview('p1', '#4F7A6A');                      // same id: the engine treats it as the same job
+    await st.getState().preview('p1', '#2F3E4E');                      // another colour: a new id
+    mode = 'ok';
+    await st.getState().preview('p1', '#2F3E4E');                      // after a refusal: a new id
+    expect(calls).toEqual(['r1', 'r1', 'r2', 'r3']);
   });
 });

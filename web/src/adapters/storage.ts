@@ -4,6 +4,7 @@ import type { Kv } from '../core/shellStore';
 export const deviceKv: Kv = {
   get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
   set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* storage full or blocked: the value lives for this visit only */ } },
+  del: (k) => { try { localStorage.removeItem(k); } catch { /* blocked: nothing stored */ } },
 };
 
 export const newId = (): string => crypto.randomUUID();

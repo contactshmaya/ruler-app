@@ -40,7 +40,8 @@ function localEditor() {
   return local;
 }
 // neutral swatches only (no supplier catalogue colours without permission)
-const SWATCHES = ['#4f7a6a', '#2f3e4e', '#e8e4da', '#8a6f55', '#b85c4a', '#7d8590'];
+const SWATCHES: readonly (readonly [string, string])[] = [['#4f7a6a', 'green'], ['#2f3e4e', 'navy'], ['#e8e4da', 'cream'],
+  ['#8a6f55', 'brown'], ['#b85c4a', 'brick'], ['#7d8590', 'grey']];
 
 function Btn(p: { on?: boolean; disabled?: boolean; onClick: () => void; label: string; children?: React.ReactNode; small?: boolean }) {
   return (
@@ -223,7 +224,7 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
                 label={t(s.map.owner_checked ? 'ownerCheck.on' : 'ownerCheck.off')}><CircleCheck size={18} /></Btn>}
             </>
           )}
-          <Btn onClick={() => setLang(lang === 'he' ? 'en' : 'he')} label={lang === 'he' ? 'English' : 'עברית'}><Languages size={18} /></Btn>
+          <Btn onClick={() => setLang(lang === 'he' ? 'en' : 'he')} label={t('lang.other')}><Languages size={18} /></Btn>
           <Btn onClick={() => setHelp(true)} label={t('help.button')}><CircleHelp size={18} /></Btn>
           <Btn onClick={() => setFeedback('')} label={t('feedback.button')}><MessageSquare size={18} /></Btn>
           {extra}
@@ -278,8 +279,8 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
             <Btn small on={s.preview} onClick={() => s.set({ preview: !s.preview })} label={t('opt.preview')}>
               {s.preview ? <Eye size={16} /> : <EyeOff size={16} />}
             </Btn>
-            {s.preview && SWATCHES.map((c) => (
-              <button key={c} type="button" aria-label={c} onClick={() => s.set({ previewColor: c })}
+            {s.preview && SWATCHES.map(([c, name]) => (
+              <button key={c} type="button" aria-label={t(`swatch.${name}`)} onClick={() => s.set({ previewColor: c })}
                 className={`h-11 w-11 rounded-lg border-2 ${s.previewColor === c ? 'border-amber-400' : 'border-slate-600'}`}
                 style={{ background: c }} />
             ))}

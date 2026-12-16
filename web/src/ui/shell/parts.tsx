@@ -38,7 +38,7 @@ export function TopBar({ title, onBack, screen, context, children }:
       <span className="spacer" />
       {children}
       <button type="button" className="btn btn-outline" onClick={() => setLang(lang === 'he' ? 'en' : 'he')}>
-        <Languages size={20} /><span>{lang === 'he' ? 'English' : 'עברית'}</span></button>
+        <Languages size={20} /><span>{t('lang.other')}</span></button>
       <button type="button" className="btn btn-outline" onClick={() => setFb('')} aria-label={t('feedback.button')}>
         <MessageSquare size={20} /><span className="hide-phone">{t('feedback.button')}</span></button>
       {fb !== null && (

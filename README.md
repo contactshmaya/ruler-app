@@ -32,7 +32,9 @@ Local work, $0, fake login: start the cloud engine on port 8766 with `AUTH_MODE=
 `RENDER_ENGINE=fake`, `MAX_PHOTOS_PER_PROJECT=8` for D-98), then `cd web; npx vite` and open `http://127.0.0.1:5173/app`
 (`/cloud` is proxied to the engine; `RULER_CLOUD_PORT` changes the port). Any email and any 6 digits log in.
 Real login: build with `AUTH_MODE=supabase` and `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` (owner sets them; not
-before Supabase is live, D-105). `ENGINE_ROOT` sets the engine path the browser uses (default `/cloud/api/v1`).
+before Supabase is live, D-105). A production build (`npm run build`) never ships the fake login: without `AUTH_MODE` it
+uses the real login and fails if the two settings are missing; `AUTH_MODE=fake` is refused. Local build with the test
+login: `npm run build:local`. `ENGINE_ROOT` sets the engine path the browser uses (default `/cloud/api/v1`).
 Smoke run against a real local engine: `cd web; $env:RULER_PYTHON="<server venv python>"; npm run smoke`.
 
 ## Layout
@@ -44,7 +46,8 @@ Smoke run against a real local engine: `cd web; $env:RULER_PYTHON="<server venv 
 
 ## Checks
 - Web: `cd web; npm run check` (native-tag check, core no-DOM compile, full type check, unit tests).
-- Build: `npm run build` (also scans the bundle for key patterns).
+- Build: `npm run build` (production: real login only; also scans the bundle for key patterns); `npm run build:local`
+  for a local build with the test login.
 - Smoke: `npm run smoke` (app shell core against a local fake cloud engine, synthetic kitchen).
 - Server: `cd server; .\.venv\Scripts\python -m unittest discover -s tests -v`
 - Before each commit: `node scripts/privacy-check.mjs` (also run by the git pre-commit hook in `.git/hooks/`).

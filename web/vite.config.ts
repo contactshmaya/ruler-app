@@ -1,20 +1,28 @@
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import { buildAuthMode } from './src/core/auth.ts';
 
 // Build-time app settings (not secrets; app-CLAUDE §2: only VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY carry VITE_).
-//   AUTH_MODE    fake (default until Supabase is live, D-105) | supabase
+//   AUTH_MODE    fake (default for dev and local builds, D-105) | supabase. A production build (`npm run build`)
+//                defaults to supabase and fails without its two public settings; it never ships the fake login.
+//                Local build with the test login: `npm run build:local`.
 //   ENGINE_ROOT  cloud engine API v1 root as the browser sees it (default: the dev proxy below)
-const authMode = process.env.AUTH_MODE === 'supabase' ? 'supabase' : 'fake';
 const engineRoot = process.env.ENGINE_ROOT || '/cloud/api/v1';
 
 // Local dev mode only: everything on 127.0.0.1.
 //   /api   → the local map editor's server (server/app.py, port 8765)
 //   /cloud → the cloud engine (server/cloud_app.py, AUTH_MODE=fake, port 8766), path without /cloud
-export default defineConfig({
+export default defineConfig(({ command, mode }) => {
+  // only whether the two public settings exist is read here; their values are never printed
+  const env = { ...loadEnv(mode, process.cwd(), 'VITE_SUPABASE_'), ...process.env };
+  const auth = buildAuthMode({ authMode: process.env.AUTH_MODE, command, mode,
+    hasUrl: !!env.VITE_SUPABASE_URL, hasAnonKey: !!env.VITE_SUPABASE_ANON_KEY });
+  return {
   plugins: [react(), tailwindcss()],
   define: {
-    __AUTH_MODE__: JSON.stringify(authMode),
+    __AUTH_MODE__: JSON.stringify(auth.authMode),
+    __PRODUCTION_BUILD__: JSON.stringify(auth.production),
     __ENGINE_ROOT__: JSON.stringify(engineRoot),
   },
   server: {
@@ -32,4 +40,5 @@ export default defineConfig({
   },
   preview: { host: '127.0.0.1' },
   test: { include: ['src/**/*.test.ts'] },
+  };
 });

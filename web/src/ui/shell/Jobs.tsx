@@ -29,18 +29,19 @@ export function Jobs({ onSignOut }: { onSignOut: () => void }) {
           {s.projects?.length === 0 && <div className="card muted">{t('shell.jobs.empty')}</div>}
           <div className="list">
             {s.projects?.map((p) => {
-              const c = photoCount(p.photos.length);
+              const n = s.photoCounts[p.project_id];                 // unknown until its count is read
+              const c = n === undefined ? null : photoCount(n);
               return (
                 <button key={p.project_id} type="button" className="li"
-                  onClick={() => go(c.enough ? { name: 'processing', job: p.project_id } : { name: 'photos', job: p.project_id })}>
+                  onClick={() => go(c?.enough ? { name: 'processing', job: p.project_id } : { name: 'photos', job: p.project_id })}>
                   <span className="vstack" style={{ gap: 2, minWidth: 0 }}>
                     <span className="t">{p.title || t('shell.jobs.untitled', { date: date(p.created_at, i18n.language) })}</span>
-                    <span className="s">{t('shell.jobs.photos', { n: p.photos.length })} · {date(p.created_at, i18n.language)}</span>
+                    <span className="s">{c && <>{t('shell.jobs.photos', { n: c.n })} · </>}{date(p.created_at, i18n.language)}</span>
                   </span>
                   <span className="spacer" />
-                  <span className={`chip ${c.enough ? 'chip-info' : 'chip-warn'}`}>
+                  {c && <span className={`chip ${c.enough ? 'chip-info' : 'chip-warn'}`}>
                     {c.enough ? t('shell.jobs.ready') : t('shell.jobs.needPhotos', { n: c.min - c.n })}
-                  </span>
+                  </span>}
                   <ChevronRight size={20} className="rtl-flip" aria-hidden />
                 </button>
               );

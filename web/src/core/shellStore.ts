@@ -6,7 +6,7 @@ import { EngineError, type CloudClient, type Health, type Job, type Project } fr
 import { jobOpen, photoCount, photoOrder, pollJob, type ReasonLike } from './shell';
 
 /** Small key–value store on the device (adapters/storage.ts). */
-export interface Kv { get(k: string): string | null; set(k: string, v: string): void }
+export interface Kv { get(k: string): string | null; set(k: string, v: string): void; del(k: string): void }
 
 export interface ShellDeps {
   client: CloudClient;
@@ -20,8 +20,14 @@ export interface Refusal extends ReasonLike { at: 'jobs' | 'project' | 'upload' 
 
 export interface PreviewState { color: string; job: Job | null; error: Refusal | null }
 
+/** Job list: at most this many jobs are read for their photo count per list load, this many at a time (the engine's
+ * list route has no photo counts yet; a `photo_count` there would make it one request). */
+export const COUNT_READS_MAX = 20;
+export const COUNT_READS_AT_ONCE = 4;
+
 export interface ShellState {
-  projects: Project[] | null;
+  projects: Project[] | null;               // the job list (from the list route: without photos)
+  photoCounts: Record<string, number>;      // job → photo count, where known
   project: Project | null;
   maps: Record<string, number | null>;      // photo → latest map version (null = none yet)
   jobs: Record<string, Job>;                // photo → its automatic-map job
@@ -55,9 +61,20 @@ const refusal = (e: unknown, at: Refusal['at'], photo?: string, extra?: Record<s
 
 export const requestKey = (kind: string, id: string) => `ruler.req.${kind}.${id}`;
 
+/** Run `f` over `xs`, `n` at a time. */
+async function inBatches<T>(xs: T[], n: number, f: (x: T) => Promise<void>) {
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(n, xs.length) }, async () => {
+    while (next < xs.length) await f(xs[next++]!);
+  }));
+}
+
 export function createShellStore(d: ShellDeps) {
   const poll = d.pollMs ?? 1500;
   return createStore<ShellState & ShellActions>()((set, get) => {
+    const rendering = new Set<string>();     // photos whose preview request is on its way (a 2nd tap starts nothing)
+    const counted = (p: Project) => set({ photoCounts: { ...get().photoCounts, [p.project_id]: p.photos.length } });
+
     async function follow(photoId: string, job: Job) {
       const end = await pollJob(d.client.job, job.job_id, d.sleep, {
         intervalMs: poll,
@@ -71,6 +88,7 @@ export function createShellStore(d: ShellDeps) {
 
     return {
       projects: null,
+      photoCounts: {},
       project: null,
       maps: {},
       jobs: {},
@@ -80,11 +98,19 @@ export function createShellStore(d: ShellDeps) {
       refusal: null,
 
       async loadProjects() {
+        let list: Project[];
         try {
-          // the list route returns jobs without their photos: each job is read once for its photo count
-          const ps = await Promise.all((await d.client.projects()).map((p) => d.client.project(p.project_id)));
-          set({ projects: [...ps].reverse(), refusal: null });      // newest first
-        } catch (e) { set({ refusal: refusal(e, 'jobs') }); }
+          list = [...(await d.client.projects())].reverse();         // one request; newest first, shown at once
+        } catch (e) { set({ refusal: refusal(e, 'jobs') }); return; }
+        set({ projects: list, refusal: null });
+        // the list route has no photos: counts already known this session are kept; the rest are read for the
+        // newest jobs only, a few at a time (a failed read leaves that count unknown, the list still works)
+        const known = get().photoCounts;
+        const todo = list.filter((p) => known[p.project_id] === undefined).slice(0, COUNT_READS_MAX);
+        await inBatches(todo, COUNT_READS_AT_ONCE, async (p) => {
+          const full = await d.client.project(p.project_id).catch(() => null);
+          if (full) counted(full);
+        });
       },
 
       async createProject(title, trainingConsent) {
@@ -92,6 +118,7 @@ export function createShellStore(d: ShellDeps) {
         try {
           const p = await d.client.createProject(title.trim(), trainingConsent);
           set({ busy: false, project: p, maps: {}, jobs: {}, previews: {}, refusal: null });
+          counted(p);
           return p;
         } catch (e) {
           set({ busy: false, refusal: refusal(e, 'project') });
@@ -109,6 +136,7 @@ export function createShellStore(d: ShellDeps) {
             maps[ph.photo_id] = mv?.version ?? null;
           }));
           set({ project: { ...p, photos: photoOrder(p.photos) }, maps: { ...get().maps, ...maps }, refusal: null });
+          counted(p);
         } catch (e) { set({ refusal: refusal(e, 'project') }); }
       },
 
@@ -126,6 +154,7 @@ export function createShellStore(d: ShellDeps) {
           const cur = get().project;
           const photos = cur && !cur.photos.some((x) => x.photo_id === ph.photo_id) ? [...cur.photos, ph] : cur?.photos ?? [ph];
           set({ busy: false, project: cur ? { ...cur, photos } : cur, maps: { ...get().maps, [ph.photo_id]: null }, refusal: null });
+          if (cur) counted({ ...cur, photos });
           return true;
         } catch (e) {
           set({ busy: false, refusal: refusal(e, 'upload', undefined, { long_side: o.longSide }) });
@@ -167,19 +196,34 @@ export function createShellStore(d: ShellDeps) {
       },
 
       async preview(photoId, color) {
+        // one preview per photo at a time, guarded from the tap itself (before the request leaves), so two fast taps
+        // start one render; the request id is kept on the device until that render ends, so a resend is the same job
+        if (rendering.has(photoId)) return;
         const prev = get().previews[photoId];
-        if (prev?.job && jobOpen(prev.job)) return;                  // one at a time: a double tap starts nothing new
+        if (prev?.job && jobOpen(prev.job)) return;
+        rendering.add(photoId);
         const put = (x: Partial<PreviewState>) =>
           set({ previews: { ...get().previews, [photoId]: { color, job: null, error: null, ...get().previews[photoId], ...x } } });
+        const key = requestKey('render', photoId);
+        const held = ((): { rid?: unknown; color?: unknown } | null => {
+          try { return JSON.parse(d.kv.get(key) ?? 'null') as { rid?: unknown; color?: unknown } | null; } catch { return null; }
+        })();
+        const rid = held && held.color === color && typeof held.rid === 'string' ? held.rid : d.uuid();
+        d.kv.set(key, JSON.stringify({ rid, color }));
         put({ color, job: null, error: null });
         try {
-          const job = await d.client.render(photoId, d.uuid(), color);          // the latest map (edits included)
+          const job = await d.client.render(photoId, rid, color);              // the latest map (edits included)
           put({ job });
           const end = await pollJob(d.client.job, job.job_id, d.sleep, { intervalMs: poll, onUpdate: (j) => put({ job: j }) });
+          if (!jobOpen(end)) d.kv.del(key);                                    // ended: the next tap is a new preview
           put({ job: end, error: end.status === 'failed' && end.error
             ? { at: 'preview', photo: photoId, reason: end.error.reason, resetsAt: end.error.resets_at, params: end.error.params } : null });
         } catch (e) {
+          // refused or no answer: a refusal ends it (new id next time); no answer keeps the id (a resend is the same job)
+          if (e instanceof EngineError && e.status !== 0) d.kv.del(key);
           put({ job: null, error: refusal(e, 'preview', photoId) });
+        } finally {
+          rendering.delete(photoId);
         }
       },
 
