@@ -198,6 +198,12 @@ class TestSettings(unittest.TestCase):
         self.assertEqual((s.cap_daily_usd, s.cap_monthly_usd, s.cap_user_daily_maps), (15.0, 200.0, 20))
         self.assertEqual((s.auto_map_provider, s.render_engine), ("off", "off"))
 
+    def test_photos_per_project_default_is_8(self):                     # D-98: 5-8 photos per job (D-140)
+        self.assertEqual(Settings().max_photos_per_project, 8)
+        self.assertEqual(Settings.from_env({"APP_TZ": "UTC", "DEFAULT_USER_TZ": "UTC"}).max_photos_per_project, 8)
+        self.assertEqual(Settings.from_env({"APP_TZ": "UTC", "DEFAULT_USER_TZ": "UTC",
+                                            "MAX_PHOTOS_PER_PROJECT": "5"}).max_photos_per_project, 5)
+
     def test_bad_numbers(self):
         with self.assertRaises(ConfigError):
             Settings.from_env({"CAP_DAILY_USD": "ten", "APP_TZ": "UTC", "DEFAULT_USER_TZ": "UTC"})
