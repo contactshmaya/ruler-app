@@ -1,0 +1,43 @@
+// The cloud app (/app): login, then the job screens by route. Light UI; the editor keeps its dark canvas.
+import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { useStore } from 'zustand';
+import { currentRoute, onRoute } from '../../adapters/nav';
+import type { Session } from '../../core/auth';
+import { isLoginReason, type Route } from '../../core/shell';
+import { auth, shellStore } from './deps';
+import EditorRoute from './EditorRoute';
+import { Jobs, NewJob } from './Jobs';
+import Login from './Login';
+import Photos from './Photos';
+import Preview from './Preview';
+import Processing from './Processing';
+import './shell.css';
+
+export default function Shell() {
+  const { t } = useTranslation();
+  const [session, setSession] = useState<Session | null | undefined>(undefined);
+  const [route, setRoute] = useState<Route>(currentRoute);
+  const refusal = useStore(shellStore, (x) => x.refusal);
+
+  useEffect(() => onRoute(setRoute), []);
+  useEffect(() => { auth.session().then(setSession, () => setSession(null)); }, []);
+  // the engine refused the login (expired, invalid): back to the login screen; the work is on the server
+  useEffect(() => {
+    if (refusal && isLoginReason(refusal.reason)) { void auth.signOut(); setSession(null); shellStore.getState().clearRefusal(); }
+  }, [refusal]);
+
+  if (route.name === 'editor' && session) return <EditorRoute key={route.photo} job={route.job} photo={route.photo} />;
+  return (
+    <div className="shell">
+      {session === undefined ? <div className="content muted">{t('shell.loading')}</div>
+        : !session ? <Login onDone={setSession} />
+        : route.name === 'jobs' ? <Jobs onSignOut={() => setSession(null)} />
+        : route.name === 'newJob' ? <NewJob />
+        : route.name === 'photos' ? <Photos key={route.job} job={route.job} />
+        : route.name === 'processing' ? <Processing key={route.job} job={route.job} />
+        : route.name === 'preview' ? <Preview key={route.photo} job={route.job} photo={route.photo} />
+        : null}
+    </div>
+  );
+}

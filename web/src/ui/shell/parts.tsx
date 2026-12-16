@@ -1,0 +1,116 @@
+// Shared pieces of the app shell: top bar with feedback (D-101) on every screen, job step bar, reason banner (D-13),
+// owner-only image (fetched with the login header).
+import { useEffect, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+import { AlertTriangle, ArrowLeft, Clock, Languages, MessageSquare } from 'lucide-react';
+import { fetchImageUrl, releaseImageUrl } from '../../adapters/authImage';
+import { saveFeedback } from '../../adapters/feedback';
+import { go } from '../../adapters/nav';
+import { reasonText, type ReasonLike } from '../../core/shell';
+import { setLang, type Lang } from '../i18n';
+import { client } from './deps';
+
+export function TopBar({ title, onBack, screen, context, children }:
+  { title: string; onBack?: () => void; screen: string; context?: { job?: string; photo?: string }; children?: ReactNode }) {
+  const { t, i18n } = useTranslation();
+  const [fb, setFb] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const lang = i18n.language as Lang;
+  useEffect(() => {
+    if (!toast) return;
+    const id = setTimeout(() => setToast(null), 4000);
+    return () => clearTimeout(id);
+  }, [toast]);
+
+  async function send() {
+    if (!fb?.trim()) return;
+    // D-101: the job / photo is attached when there is one, never required; never a photo itself
+    await saveFeedback({ screen, text: fb, t: new Date().toISOString(), ...(context?.photo ?? context?.job ? { kitchen: context?.photo ?? context?.job } : {}) });
+    setFb(null);
+    setToast(t('shell.feedback.saved'));
+  }
+
+  return (
+    <header className="topbar no-select">
+      {onBack && <button type="button" className="btn btn-outline" onClick={onBack} aria-label={t('shell.back')}>
+        <ArrowLeft size={20} className="rtl-flip" /><span className="hide-phone">{t('shell.back')}</span></button>}
+      <h1>{title}</h1>
+      <span className="spacer" />
+      {children}
+      <button type="button" className="btn btn-outline" onClick={() => setLang(lang === 'he' ? 'en' : 'he')}>
+        <Languages size={20} /><span>{lang === 'he' ? 'English' : 'עברית'}</span></button>
+      <button type="button" className="btn btn-outline" onClick={() => setFb('')} aria-label={t('feedback.button')}>
+        <MessageSquare size={20} /><span className="hide-phone">{t('feedback.button')}</span></button>
+      {fb !== null && (
+        <div className="scrim" role="dialog" aria-modal="true" aria-label={t('feedback.title')}>
+          <div className="dialog">
+            <h2>{t('feedback.title')}</h2>
+            <textarea className="input" autoFocus value={fb} maxLength={5000} onChange={(e) => setFb(e.target.value)} aria-label={t('feedback.title')} />
+            <div className="hstack" style={{ justifyContent: 'flex-end' }}>
+              <button type="button" className="btn btn-outline" onClick={() => setFb(null)}>{t('feedback.cancel')}</button>
+              <button type="button" className="btn btn-primary" disabled={!fb.trim()} onClick={() => void send()}>{t('feedback.send')}</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {toast && <div className="toast" role="status">{toast}</div>}
+    </header>
+  );
+}
+
+export type Step = 'photos' | 'map' | 'preview';
+
+export function Stepper({ job, on, photos, firstPhoto }: { job: string; on: Step; photos: number; firstPhoto?: string }) {
+  const { t } = useTranslation();
+  const steps: { id: Step; go: () => void; ok: boolean }[] = [
+    { id: 'photos', go: () => go({ name: 'photos', job }), ok: true },
+    { id: 'map', go: () => go({ name: 'processing', job }), ok: photos > 0 },
+    { id: 'preview', go: () => firstPhoto && go({ name: 'preview', job, photo: firstPhoto }), ok: !!firstPhoto },
+  ];
+  return (
+    <nav className="stepper no-select" aria-label={t('shell.steps.title')}>
+      {steps.map((s, i) => (
+        <button key={s.id} type="button" className={s.id === on ? 'on' : ''} disabled={!s.ok} aria-current={s.id === on ? 'step' : undefined} onClick={s.go}>
+          <span className="n num">{i + 1}</span>{t(`shell.steps.${s.id}`)}
+        </button>
+      ))}
+    </nav>
+  );
+}
+
+/** A refusal or outage: the exact reason, when it ends and what still works (one text per reason code). */
+export function ReasonBanner({ r, extra, children }: { r: ReasonLike; extra?: Record<string, number>; children?: ReactNode }) {
+  const { t } = useTranslation();
+  const rt = reasonText(r, new Date(), extra);
+  const limit = ['USER_DAILY', 'APP_DAILY', 'APP_MONTHLY', 'KILL', 'AUTO_MAP_OFF', 'RENDER_OFF', 'PHOTO_TOO_SMALL'].includes(r.reason);
+  return (
+    <div className={`banner ${limit ? 'banner-warn' : 'banner-err'}`} role={limit ? 'status' : 'alert'} data-reason={r.reason}>
+      {limit ? <Clock size={20} /> : <AlertTriangle size={20} />}
+      <div className="banner-text vstack" style={{ gap: 8 }}>
+        <span>{t(rt.key, rt.params)}</span>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/** An owner-only image from the engine (work image or preview), released when it leaves the screen. */
+export function useEngineImage(path: string | null): { url: string | null; failed: boolean } {
+  const [state, setState] = useState<{ url: string | null; failed: boolean }>({ url: null, failed: false });
+  useEffect(() => {
+    if (!path) { setState({ url: null, failed: false }); return; }
+    let alive = true;
+    let made: string | null = null;
+    client.authHeaders()
+      .then((h) => fetchImageUrl(path, h))
+      .then((u) => { made = u; if (alive) setState({ url: u, failed: false }); else releaseImageUrl(u); })
+      .catch(() => { if (alive) setState({ url: null, failed: true }); });
+    return () => { alive = false; if (made) releaseImageUrl(made); };
+  }, [path]);
+  return state;
+}
+
+export function EngineImage({ path, alt }: { path: string; alt: string }) {
+  const { url } = useEngineImage(path);
+  return url ? <img src={url} alt={alt} draggable={false} /> : null;
+}

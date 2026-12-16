@@ -1,0 +1,55 @@
+// npm run smoke – the app shell's core against a real local cloud engine, $0, synthetic kitchen only.
+// Starts server/cloud_app.py (AUTH_MODE=fake, fake map + render providers, in-memory data, temp storage) on
+// 127.0.0.1:RULER_SMOKE_PORT (8799), makes the synthetic photos (server/make_synthetic.py), runs smoke/*.smoke.ts,
+// stops the engine. Python: RULER_PYTHON or server/.venv. No keys are read or needed.
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const web = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const server = resolve(web, '..', 'server');
+const py = process.env.RULER_PYTHON || join(server, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
+if (!existsSync(py)) { console.error('smoke: no Python found (set RULER_PYTHON to the server venv python)'); process.exit(2); }
+const port = process.env.RULER_SMOKE_PORT || '8799';
+const cap = '5';
+const tmp = mkdtempSync(join(tmpdir(), 'ruler-smoke-'));
+
+// synthetic photos: the generated kitchen (1800 × 1200) and a 1000 px copy for the small-photo rule
+const mk = spawnSync(py, ['-I', '-c', `
+import sys, cv2
+sys.path.insert(0, ${JSON.stringify(server)})
+import make_synthetic as m
+m.main()
+img = cv2.imread(str(m.OUT / "images" / "syn1.jpg"))
+cv2.imwrite(${JSON.stringify(join(tmp, 'syn1.jpg'))}, img)
+cv2.imwrite(${JSON.stringify(join(tmp, 'syn1-small.jpg'))}, cv2.resize(img, (1000, 667)))
+`], { stdio: 'inherit' });
+if (mk.status !== 0) process.exit(mk.status ?? 1);
+
+// a clean environment: nothing from the caller's shell that could hold a key
+const env = {
+  PATH: process.env.PATH, SYSTEMROOT: process.env.SYSTEMROOT, TEMP: process.env.TEMP, TMP: process.env.TMP,
+  RULER_ENV: 'development', AUTH_MODE: 'fake', DATA_MODE: 'memory', SPEND_MODE: 'memory', STORAGE_MODE: 'local',
+  LOCAL_STORAGE_DIR: join(tmp, 'storage'), AUTO_MAP_PROVIDER: 'fake', RENDER_ENGINE: 'fake',
+  MAX_PHOTOS_PER_PROJECT: '8', CAP_USER_DAILY_MAPS: cap, PYTHONIOENCODING: 'utf-8',
+};
+const eng = spawn(py, ['-m', 'uvicorn', 'cloud_app:app', '--host', '127.0.0.1', '--port', port, '--log-level', 'warning'],
+  { cwd: server, env, stdio: ['ignore', 'inherit', 'inherit'] });
+const stop = () => { try { eng.kill(); } catch { /* already gone */ } };
+process.on('exit', () => { stop(); rmSync(tmp, { recursive: true, force: true }); });
+
+const url = `http://127.0.0.1:${port}`;
+let up = false;
+for (let i = 0; i < 60 && !up; i++) {
+  try { up = (await fetch(`${url}/api/v1/health`)).ok; } catch { await new Promise((r) => setTimeout(r, 500)); }
+}
+if (!up) { console.error('smoke: the engine did not start'); stop(); process.exit(1); }
+
+const vitest = spawnSync(process.execPath, [join(web, 'node_modules', 'vitest', 'vitest.mjs'), 'run', '--config', 'vitest.smoke.config.ts'], {
+  cwd: web, stdio: 'inherit',
+  env: { ...process.env, RULER_SMOKE_URL: url, RULER_SMOKE_PHOTO: join(tmp, 'syn1.jpg'), RULER_SMOKE_SMALL: join(tmp, 'syn1-small.jpg'), RULER_SMOKE_CAP: cap },
+});
+stop();
+process.exit(vitest.status ?? 1);
