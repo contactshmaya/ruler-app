@@ -179,6 +179,64 @@
     "paint": "Missing front: paint it",
     "leave": "Appliance space: leave it"
   },
+  "openings": {
+    "opening": {
+      "title": "Opening",
+      "hinge_left": "Hinges left",
+      "hinge_right": "Hinges right",
+      "lift_up": "Lift-up",
+      "drop_down": "Drop-down",
+      "drawer": "Drawer",
+      "fixed": "Fixed"
+    },
+    "hinges": {
+      "title": "Hinges",
+      "byHeight": "By height",
+      "fewer": "Fewer hinges",
+      "more": "More hinges",
+      "cupTop": "Cup {{n}} · from top",
+      "cupBottom": "Cup {{n}} · from bottom",
+      "cupLeft": "Cup {{n}} · from left",
+      "cupRight": "Cup {{n}} · from right",
+      "mm": "mm"
+    },
+    "handle": {
+      "title": "Handle",
+      "none": "None",
+      "knob": "Knob",
+      "bar": "Bar",
+      "profile": "Profile",
+      "push": "Push",
+      "top": "Top",
+      "middle": "Middle",
+      "bottom": "Bottom",
+      "notSet": "Not set"
+    },
+    "row": {
+      "W": "Wall row",
+      "B": "Base row"
+    },
+    "sameForSimilar": "Same for {{n}} similar",
+    "setOn": "Set on {{list}}",
+    "toCheck": "{{n}} to check",
+    "allChecked": "All checked",
+    "confirmed": "Confirmed",
+    "confirmNext": "Confirm · next",
+    "planned": "Planned",
+    "pick": "Tap a door or drawer",
+    "none": "This part has no opening",
+    "estimate": "estimate",
+    "pushMark": "P",
+    "default": "? Default",
+    "handlesNotSet": "Handles not set: {{n}}",
+    "handleForAll": "Use this handle on every front without one ({{n}})",
+    "handleForAllAsk": "Fronts without a handle: {{n}}. Give all {{n}} the handle \"{{handle}}\"?",
+    "handleForAllYes": "Yes, {{n}} fronts",
+    "cancel": "Cancel",
+    "measured": "measured",
+    "drawing": "Fronts, schematic (not to scale)",
+    "warnToCheck": "Openings to check: {{n}}"
+  },
   "tower": {
     "closeGap": "Close 1 gap",
     "closeGaps": "Close {{n}} gaps"
@@ -316,6 +374,7 @@
     "REQUEST_ID_INVALID": "The app couldn't send this action. Update the app and try again; your work is saved.",
     "MAP_INVALID": "This map couldn't be saved. Your last saved map is kept.",
     "MAP_CONFLICT": "This map was changed on another device. Reload it and make your change again.",
+    "OPENINGS_LOCKED": "Openings, hinges and handles can be set once the customer has signed. The map's shape can still be edited.",
     "COLOR_INVALID": "This color can't be used. Choose one of the colors shown.",
     "TZ_INVALID": "Unknown time zone. Choose one from the list.",
     "SERVER_ERROR": "Something went wrong on the server. Your work is saved. We've been notified.",
@@ -425,13 +484,15 @@
       "estimate": "Customer estimate",
       "measure": "Measuring",
       "elevation": "Drawing",
-      "estimateSimple": "Customer estimate"
+      "estimateSimple": "Customer estimate",
+      "openings": "Openings"
     },
     "measurer": {
       "end": "Exit measuring mode"
     },
     "est": "Estimate",
     "estSimple": "Before measuring",
+    "estSize": "Estimate",
     "estPhotos": "≈ estimate from the photos",
     "mm": "mm",
     "unit": {
@@ -761,6 +822,15 @@
       "notDrawn": "Wall not drawn",
       "drawing": "Numbered drawing",
       "backSimple": "To the estimate"
+    },
+    "codesLocal": "The front codes below were worked out on this device; the PDF may number them differently.",
+    "codesNote": "",
+    "codeName": {
+      "W": "Wall",
+      "T": "Tall",
+      "B": "Base",
+      "P": "Panel",
+      "G": "Glass"
     }
   },
   "swatch": {

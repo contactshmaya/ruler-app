@@ -85,6 +85,7 @@ class Settings:
     elevation_font_path: str | None = DEFAULT_FONT_PATH  # TTF with Hebrew, embeddable licence (docs/licences.md); None = no Hebrew PDF
     elevation_font_bold_path: str | None = DEFAULT_FONT_BOLD_PATH
     elevation_mm_enabled: bool = False      # D-113: off until a server-side signed-final-quote record exists
+    elevation_customer_openings: bool = True  # T-009, D-160 (tentative): openings + handles on the customer copy; one switch
     elevation_max_fronts: int = 400         # a real kitchen has < 100; measured 12-15: 400 fronts ≈ 8 s per PDF, 2000 ≈ 37–48 s
     elevation_timeout_s: float = 20.0       # per PDF
 
@@ -123,6 +124,7 @@ class Settings:
             elevation_font_bold_path=_get(env, "ELEVATION_FONT_BOLD_PATH",
                                           None if _get(env, "ELEVATION_FONT_PATH") else DEFAULT_FONT_BOLD_PATH),
             elevation_mm_enabled=_choice(env, "ELEVATION_MM_ENABLED", ("on", "off"), "off") == "on",
+            elevation_customer_openings=_choice(env, "ELEVATION_CUSTOMER_OPENINGS", ("on", "off"), "on") == "on",
             elevation_max_fronts=_num(env, "ELEVATION_MAX_FRONTS", 400, int),
             elevation_timeout_s=_num(env, "ELEVATION_TIMEOUT_S", 20.0),
         )

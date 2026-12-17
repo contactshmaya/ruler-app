@@ -2,6 +2,7 @@
 
 Run from server/:  .venv/Scripts/python -m unittest discover -s tests -v
 """
+import copy
 import io
 import os
 import sys
@@ -279,6 +280,30 @@ class TestMaps(ApiCase):
         r = self.a.put(url, json={"map": doc, "base_version": 1})
         self.assertEqual((r.status_code, r.json()["reason"], r.json()["params"]["current"]), (409, "MAP_CONFLICT", 2))
         self.assertEqual(self.a.get(url, params={"version": 1}).json()["map"]["fronts"][0]["kind"], "door")
+
+    def test_openings_need_the_signed_flag(self):
+        """D-159 on the engine: setting an opening or a handle is refused without the signed flag; guesses and shape
+        edits pass; with the flag it saves (Vera T-009c)."""
+        self.make()
+        ph, _ = self.mapped_photo()
+        url = f"/api/v1/photos/{ph['photo_id']}/map"
+        doc = self.a.get(url).json()["map"]
+        doc["fronts"][0].update(opening="hinge_left", opening_src="guess")          # a guess: allowed
+        r = self.a.put(url, json={"map": doc})
+        self.assertEqual(r.status_code, 200)
+        for change in ({"opening_src": "set", "set_by": "carpenter"}, {"handle": {"type": "knob"}}):
+            d2 = copy.deepcopy(doc)
+            d2["fronts"][0].update(change)
+            r = self.a.put(url, json={"map": d2})
+            self.assertEqual((r.status_code, r.json()["reason"]), (403, "OPENINGS_LOCKED"), change)
+            self.assertIn("signed", r.json()["message"])
+            self.assertEqual(self.a.put(url, json={"map": d2, "openings_signed": True}).status_code, 200, change)
+        d3 = self.a.get(url).json()["map"]
+        d3["fronts"][1]["kind"] = "drawer"                                        # shape edit of a signed map: fine
+        self.assertEqual(self.a.put(url, json={"map": d3}).status_code, 200)
+        d4 = copy.deepcopy(d3)
+        d4["handle_default"] = {"type": "bar"}
+        self.assertEqual(self.a.put(url, json={"map": d4}).json()["reason"], "OPENINGS_LOCKED")
 
     def test_invalid_maps(self):
         self.make()

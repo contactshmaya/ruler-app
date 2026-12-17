@@ -6,10 +6,10 @@ import { useTranslation } from 'react-i18next';
 import { ArrowLeft, Check, CircleCheck, Copy, PenLine } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import {
-  copyToIdentical, identicalGroups, isMeasured, kindOf, sheetFronts, variance, type JobFront, type JobQuote, type Measure as M,
+  copyToIdentical, identicalGroups, isMeasured, kindOf, openingCounts, sheetFronts, variance, type JobFront, type JobQuote, type Measure as M,
   type PhotoMap, type QuoteSettings,
 } from '../../core/quoteFlow';
-import { ActionBar, labelText, NumField, quoteWord, useFmt } from './common';
+import { ActionBar, labelText, NumField, OpeningsWarn, quoteWord, useFmt } from './common';
 
 export default function Measure({ job, s, q, fronts, maps, update, measurer = false }:
   { job: string; s: QuoteSettings; q: JobQuote; fronts: JobFront[]; maps: PhotoMap[]; update: (f: (q: JobQuote) => JobQuote) => Promise<void>;
@@ -21,6 +21,7 @@ export default function Measure({ job, s, q, fronts, maps, update, measurer = fa
   const list = sheetFronts(fronts);
   const groups = useMemo(() => identicalGroups(fronts), [fronts]);
   const v = useMemo(() => variance(s, fronts, q), [s, fronts, q]);
+  const oc = useMemo(() => openingCounts(maps), [maps]);   // D-159: warn above "Finish measuring", never block (Q13)
   const byKey = new Map(list.map((x) => [x.key, x] as const));
   const qk = kindOf(s, q);   // wording only (D-154): the simple quote is «הצעת מחיר»; no money on this sheet (D-146)
   const lab = (x: JobFront | undefined) => (x ? labelText(t, x.label, x.id) : '');
@@ -59,7 +60,7 @@ export default function Measure({ job, s, q, fronts, maps, update, measurer = fa
         <div className="qgrid">
           <section className="card tw">
             <table className="table mtable">
-              <thead><tr><th>{t('quote.measure.part')}</th><th>{t('quote.measure.fromPhoto')} <span className="chip chip-est sm">{t('quote.est')}</span></th>
+              <thead><tr><th>{t('quote.measure.part')}</th><th>{t('quote.measure.fromPhoto')} <span className="chip chip-est sm">{t('quote.estSize')}</span></th>
                 <th>{t('quote.measure.realW')}</th><th>{t('quote.measure.realH')}</th><th>{t('quote.measure.note')}</th></tr></thead>
               <tbody>
                 {maps.map((pm, pi) => {
@@ -76,7 +77,7 @@ export default function Measure({ job, s, q, fronts, maps, update, measurer = fa
                         <tr key={x.key}>
                           <td><span className="hstack"><span className={`kind k-${x.label?.kind ?? 'other'}`}>{t(`quote.kindShort.${x.label?.kind ?? 'other'}`)}</span>{l}
                             {lead && <span className="same">{t('quote.measure.same', { list: g.map((k) => lab(byKey.get(k))).join(', ') })}</span>}</span></td>
-                          <td data-h={t('quote.measure.fromPhoto')}><span className="estv" dir="ltr">≈ {f.mm(x.widthMm)} × {f.mm(x.heightMm)}</span></td>
+                          <td data-h={t('quote.measure.fromPhoto')}><span className="estv" dir="ltr">≈ {f.mm(x.snapWidthMm)} × {f.mm(x.snapHeightMm)}</span></td>
                           <td data-h={t('quote.measure.realW')}><MmInput label={t('quote.measure.widthOf', { label: l })} value={m?.w} copied={!!m?.from} onChange={(w) => setM(x.key, { w })} /></td>
                           <td data-h={t('quote.measure.realH')}><MmInput label={t('quote.measure.heightOf', { label: l })} value={m?.h} copied={!!m?.from} onChange={(h) => setM(x.key, { h })} /></td>
                           <td>{lead ? <button type="button" className="btn" disabled={!isMeasured(m)} onClick={() => copy(x.key)}><Copy size={18} />{t('quote.measure.copy')}</button>
@@ -113,6 +114,7 @@ export default function Measure({ job, s, q, fronts, maps, update, measurer = fa
       <ActionBar>
         {!measurer && <button type="button" className="btn btn-outline btn-lg" onClick={() => go({ name: 'quote', job, step: 'estimate' })}>
           <ArrowLeft size={20} className="rtl-flip" /><span className="hide-phone">{t(quoteWord('quote.measure.backEst', qk))}</span></button>}
+        <OpeningsWarn toCheck={oc.toCheck} noHandle={oc.noHandle} />
         <span className="spacer" />
         <button type="button" className="btn btn-primary btn-lg" onClick={() => void update((x) => ({ ...x, measuredAt: new Date().toISOString() }))}>
           <Check size={20} />{t('quote.measure.finish')}</button>

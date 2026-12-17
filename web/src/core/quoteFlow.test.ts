@@ -56,29 +56,29 @@ describe('settings and the job quote', () => {
     expect(quoteEntry('simple', 0)).toBe('price');
     expect(quoteEntry('calculated', 0)).toBe('scale');
     expect(quoteEntry('calculated', 1)).toBe('price');
-    expect(flowSteps('simple')).toEqual(['price', 'estimate', 'measure']);
-    expect(flowSteps('calculated')).toEqual(['scale', 'price', 'estimate', 'measure']);
+    expect(flowSteps('simple')).toEqual(['price', 'estimate', 'measure', 'openings']);
+    expect(flowSteps('calculated')).toEqual(['scale', 'price', 'estimate', 'measure', 'openings']);
   });
 
   it('measurer mode: neither the price step nor the customer estimate is in the bar, for both kinds (D-131, D-146)', () => {
-    expect(flowSteps('simple', true)).toEqual(['measure']);
-    expect(flowSteps('calculated', true)).toEqual(['scale', 'measure']);
+    expect(flowSteps('simple', true)).toEqual(['measure', 'openings']);         // D-159: the measurer sets openings
+    expect(flowSteps('calculated', true)).toEqual(['scale', 'measure', 'openings']);
     expect(flowSteps('calculated', false)).toContain('price');
     expect(flowSteps('calculated', false)).toContain('estimate');
   });
 
   it('measurer mode: no step that shows money is ever shown, whatever is asked (price links open measuring)', () => {
-    const all: QuoteStep[] = ['scale', 'price', 'estimate', 'measure', 'elevation'];
+    const all: QuoteStep[] = ['scale', 'price', 'estimate', 'measure', 'openings', 'elevation'];
     for (const kind of ['simple', 'calculated'] as const) {
       for (const asked of all) {
-        const c = quoteChrome(kind, true, asked);
+        const c = quoteChrome(kind, true, asked, true);
         expect(MONEY_STEPS.includes(c.show), `${kind} ${asked}`).toBe(false);
         expect(c.steps.some((s) => MONEY_STEPS.includes(s)), `${kind} ${asked}`).toBe(false);
         expect(c.gear).toBe(false);
         expect(c.quoteStep).toBe('measure');
       }
-      expect(quoteChrome(kind, true, 'price').show).toBe('measure');
-      expect(quoteChrome(kind, true, 'estimate').show).toBe('measure');
+      expect(quoteChrome(kind, true, 'price', true).show).toBe('measure');
+      expect(quoteChrome(kind, true, 'estimate', true).show).toBe('measure');
     }
   });
 
@@ -87,11 +87,11 @@ describe('settings and the job quote', () => {
       let m = measurerAfter(false, 'measure');
       expect(m).toBe(true);
       // every tab the measurer can tap (flow tabs + drawing), twice round, in every order the bar offers
-      const tabs = [...quoteChrome(kind, m, 'measure').steps, 'elevation' as const];
+      const tabs = [...quoteChrome(kind, m, 'measure', true).steps, 'elevation' as const];
       for (const round of [tabs, [...tabs].reverse(), tabs]) {
         for (const tab of round) {
           m = measurerAfter(m, tab);
-          const c = quoteChrome(kind, m, tab);
+          const c = quoteChrome(kind, m, tab, true);
           expect(m, `${kind} ${tab}`).toBe(true);
           expect(c.steps, `${kind} ${tab}`).not.toContain('price');
           expect(c.gear, `${kind} ${tab}`).toBe(false);
@@ -100,11 +100,24 @@ describe('settings and the job quote', () => {
         }
       }
       // a typed link to the price step in measurer mode opens measuring instead
-      expect(quoteChrome(kind, true, 'price').show).toBe('measure');
+      expect(quoteChrome(kind, true, 'price', true).show).toBe('measure');
     }
     // the carpenter's own view (not measurer mode) keeps price and gear
-    const c = quoteChrome('calculated', measurerAfter(false, 'elevation'), 'elevation');
+    const c = quoteChrome('calculated', measurerAfter(false, 'elevation'), 'elevation', true);
     expect([c.steps.includes('price'), c.gear, c.quoteStep, c.show]).toEqual([true, true, 'price', 'elevation']);
+  });
+});
+
+describe('D-159 gate: Openings only after the customer signed (core, not only the tab)', () => {
+  it('before signing the tab is locked and asking for it opens measuring; after signing it opens', () => {
+    for (const kind of ['simple', 'calculated'] as const) for (const m of [false, true]) {
+      const before = quoteChrome(kind, m, 'openings', false);
+      expect(before.show).toBe('measure');
+      expect(before.locked).toEqual(['measure', 'openings']);
+      const after = quoteChrome(kind, m, 'openings', true);
+      expect([after.show, after.locked]).toEqual(['openings', []]);
+      expect(quoteChrome(kind, m, 'openings', null).show).toBe('openings');   // still loading: no redirect, nothing shown
+    }
   });
 });
 
@@ -114,7 +127,7 @@ describe('measurer lock: a device lock per login (D-131, D-146, T-016c)', () => 
     const m = new Map<string, string>();
     return { m, kv: { get: (k: string) => m.get(k) ?? null, set: (k: string, v: string) => void m.set(k, v), del: (k: string) => void m.delete(k) } };
   };
-  const view = (on: boolean, step: QuoteStep) => quoteChrome('calculated', measurerAfter(on, step), step);
+  const view = (on: boolean, step: QuoteStep) => quoteChrome('calculated', measurerAfter(on, step), step, true);
 
   it('leaving to the job list and coming back keeps measurer mode', () => {
     const { kv } = device();
@@ -165,14 +178,14 @@ describe('measurer lock: a device lock per login (D-131, D-146, T-016c)', () => 
 });
 
 describe('fronts, labels and counts', () => {
-  it('numbers per kind in reading order; appliances get none', () => {
+  it('the PDF\'s codes (F17): the engine\'s where given, else the same rules on the photo; appliances get none', () => {
     const l = frontLabels(MAP);
-    expect(l.get('D1')).toEqual({ kind: 'door', n: 1 });
-    expect(l.get('D2')).toEqual({ kind: 'door', n: 2 });
-    expect(l.get('W')).toEqual({ kind: 'drawer', n: 1 });
-    expect(l.get('K')).toEqual({ kind: 'plinth', n: 1 });
-    expect(l.get('P')).toEqual({ kind: 'panel', n: 1 });
+    expect([...l.values()].every((x) => /^[WBTPG]\d+$/.test(x.code))).toBe(true);
+    expect(l.get('D1')!.kind).toBe('door');
+    expect(l.get('P')).toEqual({ kind: 'panel', code: 'P2' });           // the engine counts the appliance A as P1
     expect(l.has('A')).toBe(false);
+    const e = frontLabels(MAP, { D1: 'B7', W: 'B9' });                     // the engine's codes win
+    expect([e.get('D1'), e.get('W')]).toEqual([{ kind: 'door', code: 'B7' }, { kind: 'drawer', code: 'B9' }]);
   });
 
   it('only photos with a scale count; sizes come from the typed width (D-111)', () => {
@@ -272,7 +285,7 @@ describe('signing and the measurer sheet', () => {
 
   it('same-size parts group on one photo; copy fills the others and records the source', () => {
     const g = identicalGroups(fronts);
-    expect(g).toEqual([['p1/D2', 'p1/D1']]);
+    expect(g).toEqual([['p1/D1', 'p1/D2']]);                       // F20: in code order
     const r = copyToIdentical({ 'p1/D1': { w: 610, h: 705 } }, fronts, 'p1/D1');
     expect(r.copied).toEqual(['p1/D2']);
     expect(r.measures['p1/D2']).toEqual({ w: 610, h: 705, from: 'D1' });
@@ -323,7 +336,7 @@ describe('gate and elevation', () => {
     }, MAP)!;
     expect(d.rects.map((r) => [r.id, r.fill])).toEqual([['D1', 'door'], ['W', 'drawer'], ['K', 'plinth'], ['P', 'panel']]);
     expect(d.counts).toEqual({ door: 1, drawer: 1, plinth: 1, panel: 1 });
-    expect(d.rects[0]!.label).toEqual({ kind: 'door', n: 1 });
+    expect(d.rects[0]!.label).toEqual({ kind: 'door', code: 'B1' });   // the engine's code (F17)
     expect(d.holes.map((h) => h.name)).toEqual(['sink']);
     expect(d.counter).toEqual({ x: 0, y: 1.15, w: 2, h: 0.05 });
     expect(JSON.stringify(d)).not.toMatch(/mm/);

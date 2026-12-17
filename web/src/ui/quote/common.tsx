@@ -5,12 +5,14 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { useStore } from 'zustand';
-import { Coins, LayoutTemplate, PenLine, Ruler } from 'lucide-react';
+import { Coins, DoorOpen, LayoutTemplate, PenLine, Ruler } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import {
   flowSteps, jobFronts, kindOf, localizeJobQuote, localizeSettings, type Currency, type DefaultTexts, type FrontLabel, type QuoteKind, type QuoteStep,
+  CODE_ROWS,
 } from '../../core/quoteFlow';
 import { quoteStore } from './deps';
+import { formatDateTime, formatDay, localeOf } from '../../core/dates';
 
 export function defaultTexts(t: TFunction): DefaultTexts {
   return {
@@ -47,13 +49,13 @@ export function useJobQuote(job: string) {
   const fronts = useMemo(() => (q ? jobFronts(st.maps, q.scales) : null), [q, st.maps]);
   return {
     s: settings, q, title: mine ? st.title : '', maps: mine ? st.maps : [], photos: mine ? st.photos : [], fronts,
-    loading: st.loading || !q || !settings, error: st.error,
+    loading: st.loading || !q || !settings, error: st.error, codesError: mine ? st.codesError : null,
     kind: (settings && q ? kindOf(settings, q) : 'calculated') as QuoteKind,
     update: st.update,
   };
 }
 
-const locale = (lang: string) => (lang === 'en' ? 'en-US' : 'he-IL');
+const locale = localeOf;   // core/dates.ts: en → en-US, he → he-IL
 
 /** Money with 2 decimals; `sym` adds the currency sign (totals). Figures are estimates: screens label them so. */
 const PHONE = '(max-width: 599px)';
@@ -69,7 +71,6 @@ export function usePhone(): boolean {
   return on;
 }
 
-const DAY: Intl.DateTimeFormatOptions = { year: 'numeric', month: 'numeric', day: 'numeric' };
 
 export function useFmt() {
   const { i18n } = useTranslation();
@@ -88,16 +89,31 @@ export function useFmt() {
       mm: (v: number) => n0.format(Math.round(v)),
       pct: (v: number) => `${v > 0 ? '+' : ''}${n1.format(Math.round(v * 10) / 10)}%`,
       sign,
-      // one date format on every quote screen: the full year (en-US 12/16/2026, 4:22 PM; he-IL 16.12.2026, 16:22)
-      // the time stays on one line ("4:47 PM" never breaks before PM)
-      date: (iso: string) => new Date(iso).toLocaleString(locale(lang), { ...DAY, hour: 'numeric', minute: '2-digit' }).replace(/[ \u202f](?=[AaPp]\.?[Mm])/g, '\u00a0'),
-      day: (d: Date) => d.toLocaleDateString(locale(lang), DAY),
+      // one date format for every screen and the PDF (core/dates.ts, F16): en-US 12/16/2026, 4:22 PM; he-IL 16.12.2026, 16:22
+      date: (iso: string) => formatDateTime(iso, lang),
+      day: (d: Date) => formatDay(d, lang),
     };
   }, [lang]);
 }
 
-export const labelText = (t: TFunction, l: FrontLabel | null | undefined, fallback = '') =>
-  l ? `${t(`quote.kindShort.${l.kind}`)}${l.n}` : fallback;
+/** A front's name on every screen: the PDF's code (W1, B1 …; F17), Latin in both languages. */
+/** O3 (interim) + owner's eye F22: in Hebrew the Latin codes get a key, one code per row with its word (a letter is
+ * never split from its word), only the codes on this screen. Nothing in English (quote.codesNote is empty there). */
+export function CodesKey({ codes }: { codes: Iterable<string> }) {
+  const { t } = useTranslation();
+  const intro = t('quote.codesNote');
+  const all = [...codes];
+  const letters = CODE_ROWS.split('').filter((c) => all.some((x) => x.startsWith(c)));
+  if (!intro || !letters.length) return null;
+  return (
+    <div className="codes-note">
+      <p>{intro}</p>
+      <ul className="codes-key">{letters.map((c) => <li key={c}><b dir="ltr">{c}</b><span>{t(`quote.codeName.${c}`)}</span></li>)}</ul>
+    </div>
+  );
+}
+
+export const labelText = (_t: TFunction, l: FrontLabel | null | undefined, fallback = '') => (l ? l.code : fallback);
 
 /** Number input with a unit box; empty = null. Accepts "1,000" and "12.5". */
 /** Text with the currency sign drawn readable: at small sizes the UI font's shekel sign is a tiny glyph (owner's eye 12-17). */
@@ -143,17 +159,18 @@ export function Seg<T extends string>({ value, options, onChange, label, dark }:
 
 const ICON: Record<QuoteStep, ReactNode> = {
   scale: <Ruler size={18} />, price: <Coins size={18} />, estimate: <PenLine size={18} />, measure: <Ruler size={18} />,
-  elevation: <LayoutTemplate size={18} />,
+  openings: <DoorOpen size={18} />, elevation: <LayoutTemplate size={18} />,
 };
 
 /** D-154: the simple quote has its own words for "estimate" (Hebrew «הצעת מחיר», not «אומדן»): the key's `…Simple`
  * twin for a simple quote, else the key itself. */
 export const quoteWord = (key: string, kind: QuoteKind): string => (kind === 'simple' ? `${key}Simple` : key);
 
-/** The quote's sub-steps (neutral words only, D-131). Measuring opens after the customer signed. */
-export function QuoteFlow({ job, kind, on, signed, measurer = false }:
-  { job: string; kind: QuoteKind; on: QuoteStep; signed: boolean; measurer?: boolean }) {
-  const { t } = useTranslation();
+/** The quote's sub-steps (neutral words only, D-131). `locked` (core quoteChrome): measuring and openings before the
+ * customer signed; a tab may carry an orange count (Openings: still on the default, D-159). */
+export function QuoteFlow({ job, kind, on, locked, measurer = false, badge = {} }:
+  { job: string; kind: QuoteKind; on: QuoteStep; locked: readonly QuoteStep[]; measurer?: boolean; badge?: Partial<Record<QuoteStep, number>> }) {
+  const { t, i18n } = useTranslation();
   const steps = flowSteps(kind, measurer);   // measurer mode: no price and no estimate tab at all (D-131, D-146)
   const idx = steps.indexOf(on);
   const nav = useRef<HTMLElement>(null);
@@ -177,21 +194,30 @@ export function QuoteFlow({ job, kind, on, signed, measurer = false }:
     if (nav.current) ro.observe(nav.current);
     window.addEventListener('resize', show);
     return () => { cancelAnimationFrame(raf); ro.disconnect(); window.removeEventListener('resize', show); };
-  }, [on, steps.length]);
+  }, [on, steps.length, i18n.language]);   // F16: a language switch flips the bar's start side: show the tab again
   // tab words: the simple quote's own words (D-154); measurer mode has no estimate tab at all (D-146, flowSteps)
   const label = (s: QuoteStep) => (s !== 'estimate' ? `quote.flow.${s}` : quoteWord('quote.flow.estimate', kind));
   return (
     <nav ref={nav} className="qflow no-select" aria-label={t('quote.flow.title')}>
       {steps.map((s, i) => (
         <button key={s} type="button" className={s === on ? 'on' : idx >= 0 && i < idx ? 'done' : ''}
-          aria-current={s === on ? 'step' : undefined} disabled={s === 'measure' && !signed}
-          onClick={() => go({ name: 'quote', job, step: s })}>{ICON[s]}{t(label(s))}</button>
+          aria-current={s === on ? 'step' : undefined} disabled={locked.includes(s)}
+          onClick={() => go({ name: 'quote', job, step: s })}>{ICON[s]}{t(label(s))}
+          {!locked.includes(s) && !!badge[s] && <span className="qbadge num">{badge[s]}</span>}</button>
       ))}
       <span className="spacer" />
       <button type="button" className={on === 'elevation' ? 'on' : ''} aria-current={on === 'elevation' ? 'step' : undefined}
         onClick={() => go({ name: 'quote', job, step: 'elevation' })}>{ICON.elevation}{t('quote.flow.elevation')}</button>
     </nav>
   );
+}
+
+/** D-159 / owner's eye F13–F14: the openings left to do, one short line; a part at 0 is left out, nothing at 0 + 0.
+ * A warning only – Finish and the PDF never wait for it (Q13). */
+export function OpeningsWarn({ toCheck, noHandle }: { toCheck: number; noHandle: number }) {
+  const { t } = useTranslation();
+  const parts = [toCheck > 0 ? t('openings.warnToCheck', { n: toCheck }) : '', noHandle > 0 ? t('openings.handlesNotSet', { n: noHandle }) : ''].filter(Boolean);
+  return parts.length ? <span className="warnline" role="status">{parts.join(' · ')}</span> : null;
 }
 
 export function ActionBar({ children }: { children: ReactNode }) {

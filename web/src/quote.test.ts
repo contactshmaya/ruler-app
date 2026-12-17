@@ -145,7 +145,8 @@ describe('measurer mode: a device lock per login, no money anywhere (D-131, D-14
   it('the quote route takes the lock, tabs, gear, step bar and shown step from core', () => {
     const r = code('QuoteRoute.tsx');
     expect(r).toMatch(/const measurer = useMeasurer\(asked\);/);
-    expect(r).toMatch(/const chrome = quoteChrome\(jq\.kind, measurer, asked\);/);
+    expect(r).toMatch(/const chrome = quoteChrome\(jq\.kind, measurer, asked, jq\.q \? !!jq\.q\.signed : null\);/);
+    expect(r).toMatch(/locked=\{chrome\.locked\}/);                       // D-159: the gate is core's
     expect(r).toMatch(/const step = chrome\.show;/);
     expect(r).toMatch(/!customer && chrome\.gear && <button[^\n]*quote\.settings\.title/);
     expect(r).toMatch(/!customer && measurer && <EndMeasuring /);
@@ -206,9 +207,15 @@ describe('measurer mode: a device lock per login, no money anywhere (D-131, D-14
     expect(m.match(/step: 'estimate'/g)?.length).toBe(2);
     expect(m.match(/\{!measurer && <(div|button)[^\n]*(\n[^\n]*)?step: 'estimate'/g)?.length).toBe(2);
     expect(ucode('quote/Elevation.tsx')).toMatch(/\{!measurer && <button[^\n]*step: 'estimate'/);
+    // D-159: the Openings tab (the measurer sets openings): its one estimate link is the carpenter's only
+    const o = ucode('quote/Openings.tsx');
+    expect(o.match(/step: '(price|estimate)'/g)?.length).toBe(1);
+    expect(o).toMatch(/\{!measurer && <div><button[^\n]*step: 'estimate'/);
+    // the map editor keeps Shape only: no Openings mode, panel or symbols there any more (D-159 §3)
+    for (const f of ['App.tsx', 'EditorCanvas.tsx', 'draw.ts', 'shell/EditorRoute.tsx']) expect(ucode(f), f).not.toMatch(/[Oo]penings|openingSymbols/);
     // the screens that link into a money step: the ones above, plus Estimate / Price / Simple, which never render in it
     const toMoney = Object.entries(ui).filter(([, v]) => /step: '(price|estimate)'/.test(v)).map(([k]) => k).sort();
-    expect(toMoney).toEqual(['./ui/quote/Elevation.tsx', './ui/quote/Estimate.tsx', './ui/quote/Measure.tsx', './ui/quote/Price.tsx',
+    expect(toMoney).toEqual(['./ui/quote/Elevation.tsx', './ui/quote/Estimate.tsx', './ui/quote/Measure.tsx', './ui/quote/Openings.tsx', './ui/quote/Price.tsx',
       './ui/quote/QuoteRoute.tsx', './ui/quote/Scale.tsx', './ui/quote/Simple.tsx']);
     // the quote route's only price link is after the code ended measuring
     expect(code('QuoteRoute.tsx').match(/step: 'price'/g)?.length).toBe(1);
@@ -221,8 +228,9 @@ describe('measurer mode: a device lock per login, no money anywhere (D-131, D-14
     const carpenterOnly = new Set(['quote.settings.open', 'quote.scale.next', 'quote.elevation.back', 'quote.measure.toEstimate',
       'quote.measure.backEst', 'quote.settings.title']);
     const files = ['shell/Jobs.tsx', 'shell/parts.tsx', 'shell/Photos.tsx', 'shell/Preview.tsx', 'shell/Processing.tsx',
-      'shell/Shell.tsx', 'quote/Measure.tsx', 'quote/Elevation.tsx', 'quote/Scale.tsx', 'quote/Gate.tsx', 'quote/EndMeasuring.tsx'];
-    const keys = new Set<string>(['shell.steps.quote', 'quote.flow.scale', 'quote.flow.measure', 'quote.flow.elevation', 'quote.flow.title']);
+      'shell/Shell.tsx', 'quote/Measure.tsx', 'quote/Openings.tsx', 'quote/OpeningsPanel.tsx', 'quote/Elevation.tsx', 'quote/Scale.tsx', 'quote/Gate.tsx', 'quote/EndMeasuring.tsx'];
+    const keys = new Set<string>(['shell.steps.quote', 'quote.flow.scale', 'quote.flow.measure', 'quote.flow.elevation', 'quote.flow.title',
+      'quote.flow.openings']);
     for (const f of files) {
       const c = ucode(f);
       for (const m of c.matchAll(/\bt\(\s*'([a-zA-Z.]+)'/g)) keys.add(m[1]!);
@@ -337,8 +345,10 @@ describe('D-155: the simple quote\'s chip says «לפני מדידה» / "Before
     expect(q(he).est).toBe('אומדן');
     expect(q(en).est).toBe('Estimate');
     expect(code('Estimate.tsx')).toMatch(/<span className="chip chip-est">\{t\(quoteWord\('quote\.est', kind\)\)\}<\/span>/);
-    expect(code('Scale.tsx')).toMatch(/t\('quote\.est'\)/);
-    expect(code('Measure.tsx')).toMatch(/t\('quote\.est'\)/);
+    // owner's eye F6 (T-009b): estimated SIZES say «הערכה»; «אומדן» stays for the money estimate
+    expect(q(he).estSize).toBe('הערכה');
+    expect(code('Scale.tsx')).toMatch(/t\('quote\.estSize'\)/);
+    expect(code('Measure.tsx')).toMatch(/t\('quote\.estSize'\)/);
   });
 });
 

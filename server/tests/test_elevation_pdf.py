@@ -16,8 +16,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from cloud.config import DEFAULT_FONT_BOLD_PATH, DEFAULT_FONT_PATH, ConfigError, Settings  # noqa: E402
 from cloud.elevation import analyse_map  # noqa: E402
-from cloud.elevation_pdf import (ElevationTimeout, FontMissing, ScaleInvalid, TooManyFronts, build_pdf,  # noqa: E402
-                                 render_pdf, safe_title, visual)
+from cloud.elevation_pdf import (TXT, ElevationTimeout, FontMissing, ScaleInvalid, TooManyFronts,  # noqa: E402
+                                 build_pdf, render_pdf, safe_title, visual)
 from cloud.providers import FakeMapProvider  # noqa: E402
 from reportlab.pdfbase.ttfonts import TTFontFile  # noqa: E402
 from tests.test_cloud_api import ApiCase, synthetic_kitchen  # noqa: E402
@@ -106,8 +106,21 @@ class TestBuildPdf(unittest.TestCase):
         self.assertTrue(any(MM.search(t) for t in shown))
         caps = [t for t in texts if re.fullmatch(r"\d+×\d+", t)]
         self.assertEqual(len(caps), 8)
-        self.assertTrue(all(int(v) % 5 == 0 for c in caps for v in c.split("×")))   # rounded to 5 mm
-        self.assertEqual(texts[texts.index("W1") + 1].split("×")[0], "600")     # F1 = W1, the measured front
+        # SPEC CHANGE (CTO 2026-12-18, owner's eye F5): was "every size rounded to 5 mm". Now each front shows its order
+        # size – the estimate snapped to the standard sizes by the measure sheet's rule (cloud/sizes.py) – and the
+        # size measured from the photo beside it when it differs; the dimension chains keep the 5 mm rounding.
+        from cloud.elevation_pdf import order_sizes, wall_scales
+        A = analyse_map(self.m, self.w, self.h)
+        scales, _ = wall_scales(A, self.m["fronts"], "F1", 600)
+        order = order_sizes(A, {f["id"]: f for f in self.m["fronts"]}, scales, "F1")
+        self.assertEqual(sorted(caps), sorted(f"{o[0]}×{o[1]}" for o in order.values()))
+        self.assertEqual(texts[texts.index("W1") + 1].split("×")[0], "600")     # F1 = W1, the measured front: exact
+        measured = [t for t in texts if t.startswith("measured ")]
+        self.assertTrue(measured)                                    # the photo size beside a snapped one
+        for o in order.values():
+            if o[:2] != o[2:]:
+                self.assertIn(f"measured {o[2]}×{o[3]}", texts)
+        self.assertFalse([t for t in texts if "rounded to 5 mm –" in t])
 
     def test_bad_scale(self):
         with self.assertRaises(ScaleInvalid):
@@ -237,6 +250,124 @@ class TestScalePerWall(unittest.TestCase):
         A["walls"][0]["drawn"] = False
         with self.assertRaises(ScaleInvalid):
             self.render(A, fronts, {"front_id": "F1", "width_mm": 600})
+
+
+LONG_CODES = {
+    "en": [["B", "Base cabinets standing on the floor under the countertop, with doors and drawers"],
+           ["W", "Wall cabinets hung above the countertop"],
+           ["T", "Tall cabinets from the floor to the ceiling (pantry, oven tower, fridge housing)"],
+           ["P", "Panels and integrated appliance fronts"],
+           ["G", "Glass doors kept as they are – Supercalifragilisticexpialidociousglassdoorframeword"]],
+    "he": [["B", "ארונות תחתונים שעומדים על הרצפה מתחת לשיש, עם דלתות ומגירות"],
+           ["W", "ארונות עליונים שתלויים מעל השיש"],
+           ["T", "ארונות גבוהים מהרצפה עד התקרה (מזווה, עמוד תנור, בית למקרר)"],
+           ["P", "פנלים וחזיתות אינטגרליות של מכשירים"],
+           ["G", "דלתות זכוכית שנשארות כמו שהן – מילהארוכהמאודשלאנכנסתבשורהאחתבכללבמקרא"]],
+}
+
+
+class TestLayout(unittest.TestCase):
+    """Elevation (c) and layout rules L1–L7: zones that never meet, every text inside its zone, the footer band holds
+    the page number only, the legend is a measured box of its own – also with a long legend, in he and en."""
+
+    def setUp(self):
+        self.m, self.w, self.h = kitchen_map()
+        self.A = analyse_map(self.m, self.w, self.h)
+
+    def render(self, lang, A=None, fronts=None, scale=None, customer_openings=False, pagesize=None):
+        lay = {}
+        _, texts = render_pdf(A or self.A, fronts or self.m["fronts"], lang, title="Synthetic", date_text="18.12.2026",
+                              font_path=FONT if lang == "he" else None, scale=scale, layout=lay,
+                              customer_openings=customer_openings, pagesize=pagesize)
+        return texts, lay
+
+    def check(self, lay, what):
+        zones, boxes = lay["zones"], lay["boxes"]
+        pw, ph = lay["page"]
+        self.assertEqual(set(zones) - {"legend"}, {"header", "drawing", "table", "note", "footer"}, what)
+        names = sorted(zones)
+        for i, a in enumerate(names):                                 # L1: zones never meet
+            za = zones[a]
+            self.assertTrue(0 <= za[0] < za[2] <= pw and 0 <= za[1] < za[3] <= ph, (what, a, za))
+            for b in names[i + 1:]:
+                zb = zones[b]
+                meet = min(za[2], zb[2]) > max(za[0], zb[0]) and min(za[3], zb[3]) > max(za[1], zb[1])
+                self.assertFalse(meet, (what, a, za, b, zb))
+        for zone, (x0, y0, x1, y1), s in boxes:                      # L5: every text box stays in its zone
+            zx0, zy0, zx1, zy1 = zones[zone]
+            self.assertTrue(x0 >= zx0 - 0.5 and x1 <= zx1 + 0.5 and y0 >= zy0 - 0.5 and y1 <= zy1 + 0.5,
+                            (what, zone, s, (x0, y0, x1, y1), zones[zone]))
+        foot = [b for b in boxes if b[0] == "footer"]                # L2: the page number, alone
+        self.assertEqual(len(foot), 1, foot)
+        self.assertGreaterEqual(foot[0][1][1], 18 - 2.1, what)       # L3: baseline ≥ 18 pt from the paper edge
+        return foot[0]
+
+    def test_zones_and_footer_en_he(self):
+        for lang in ("en", "he"):
+            for scale in (None, {"front_id": "F1", "width_mm": 600}):
+                texts, lay = self.render(lang, scale=scale)
+                _, box, s = self.check(lay, (lang, bool(scale)))
+                if lang == "en":
+                    self.assertEqual(s, "Page 1 of 1")
+                    self.assertAlmostEqual(box[2], lay["page"][0] - 28, 3)     # end side = right
+                else:
+                    self.assertEqual(s, visual("עמוד 1 מתוך 1"))
+                    self.assertAlmostEqual(box[0], 28, 3)                       # end side = left in Hebrew
+                legend = [b[2] for b in lay["boxes"] if b[0] == "legend"]
+                self.assertTrue(legend, lang)
+                self.assertNotIn(s, legend)
+
+    def test_legend_column_at_the_end_side(self):
+        for lang, end_right in (("en", True), ("he", False)):
+            _, lay = self.render(lang)
+            lg, dr = lay["zones"]["legend"], lay["zones"]["drawing"]
+            self.assertEqual(lg[0] > dr[2], end_right, lang)
+            texts = [b[2] for b in lay["boxes"] if b[0] == "legend"]
+            word = {"en": "Wall", "he": visual("עליון")}[lang]
+            self.assertIn(word, texts)                              # row codes: boxed letter + one word (B2)
+            self.assertIn("W", texts)
+            self.assertNotIn("T", texts)                            # only the codes used on the page
+
+    def test_long_legend_wraps_and_never_meets_the_footer(self):
+        for lang in ("en", "he"):
+            old = TXT[lang]["codes"]
+            TXT[lang]["codes"] = LONG_CODES[lang]
+            try:
+                for scale in (None, {"front_id": "F1", "width_mm": 600}):
+                    texts, lay = self.render(lang, scale=scale)
+                    self.check(lay, ("long", lang, bool(scale)))
+                    leg = [b for b in lay["boxes"] if b[0] == "legend"]
+                    self.assertGreater(len(leg), 2 * 3, lang)       # wrapped into several lines
+                    foot = next(b for b in lay["boxes"] if b[0] == "footer")
+                    self.assertGreater(min(b[1][1] for b in leg), foot[1][3])
+            finally:
+                TXT[lang]["codes"] = old
+
+    def test_very_long_legend_takes_a_second_column(self):
+        lang = "en"
+        old = TXT[lang]["codes"]
+        TXT[lang]["codes"] = [[c, (w + " ") * 12] for c, w in LONG_CODES[lang]]
+        try:
+            _, lay = self.render(lang)
+            self.check(lay, "two columns")
+            lg = lay["zones"]["legend"]
+            self.assertAlmostEqual(lg[2] - lg[0], 300, 3)
+        finally:
+            TXT[lang]["codes"] = old
+
+    def test_two_walls_with_the_no_sizes_note(self):
+        A, fronts = two_walls(self.m, self.w, self.h)
+        for lang in ("en", "he"):
+            _, lay = self.render(lang, A=A, fronts=fronts, scale={"front_id": "F1", "width_mm": 600})
+            self.check(lay, ("two walls", lang))
+
+    def test_text_layer_keeps_the_page_number_apart(self):
+        """L7: the page number is its own text call, never on one string with the legend."""
+        for lang in ("en", "he"):
+            texts, _ = self.render(lang)
+            page = [t for t in texts if ("Page" in t) or (visual("עמוד") in t)]
+            self.assertEqual(len(page), 1, lang)
+            self.assertFalse(any(w in page[0] for _, w in TXT[lang]["codes"]))
 
 
 class TestElevationSettings(unittest.TestCase):
@@ -369,3 +500,321 @@ class TestElevationPdfApi(ApiCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def opened_map(handles=True):
+    """kitchen_map with openings as the editor writes them (elevation (b)): wall pairs open outwards, drawers, base
+    doors on the ends; W4 still a guess; one door with 3 typed cups; handles set by the carpenter (none is guessed)."""
+    m, w, h = kitchen_map()
+    o = {"F1": "hinge_left", "F2": "hinge_right", "F3": "hinge_left", "F4": "hinge_right",
+         "F5": "hinge_left", "F6": "drawer", "F7": "drawer", "F8": "hinge_right"}
+    for f in m["fronts"]:
+        f["opening"], f["opening_src"] = o[f["id"]], "set"
+    by = {f["id"]: f for f in m["fronts"]}
+    by["F4"]["opening_src"] = "guess"
+    by["F5"].update(hinges=3, hinge_cups=[{"edge": "top", "mm": 90}, {"edge": "bottom", "mm": 400}, {"edge": "bottom", "mm": 95}])
+    if handles:
+        by["F1"]["handle"] = {"type": "knob", "place": "bottom"}
+        by["F2"]["handle"] = {"type": "profile"}
+        by["F3"]["handle"] = {"type": "push"}
+        for fid in ("F4", "F5", "F6", "F7", "F8"):
+            by[fid]["handle"] = {"type": "bar"}
+    return m, w, h
+
+
+def tx(lang, s):
+    return visual(s) if lang == "he" else s
+
+
+class TestOpenings(TestLayout):
+    """Elevation (b) on the PDF: symbols, fills, legend rows for what is used, counts, the not-confirmed warning
+    (ordering sheet only, never a refusal, Q13) – he and en, inside the layout zones of (c)."""
+
+    def setUp(self):
+        self.m, self.w, self.h = opened_map()
+        self.A = analyse_map(self.m, self.w, self.h)
+
+    def leg(self, lang, key):
+        return tx(lang, TXT[lang]["leg"][key])
+
+    def test_map_is_valid_for_the_engine_schema(self):
+        from cloud.mapdoc import validate_map
+        validate_map(copy.deepcopy(self.m))
+
+    def test_customer_copy_switch_on_by_default_and_off(self):
+        """D-160 (tentative): the one switch is on by default; off keeps openings and handles off the customer copy."""
+        from cloud.config import Settings
+        self.assertTrue(Settings().elevation_customer_openings)
+        self.assertTrue(Settings.from_env({"ELEVATION_CUSTOMER_OPENINGS": "on"}).elevation_customer_openings)
+        self.assertFalse(Settings.from_env({"ELEVATION_CUSTOMER_OPENINGS": "off"}).elevation_customer_openings)
+        for lang in ("en", "he"):
+            texts, lay = self.render(lang)
+            self.check(lay, lang)
+            legend = [b[2] for b in lay["boxes"] if b[0] == "legend"]
+            for k in TXT[lang]["leg"]:
+                self.assertNotIn(self.leg(lang, k), legend, (lang, k))
+            self.assertNotIn(tx(lang, TXT[lang]["qty_hinges"]), texts)
+            self.assertNotIn(tx(lang, TXT[lang]["push_mark"]), texts)
+
+    def test_customer_copy_switch_on(self):
+        for lang in ("en", "he"):
+            texts, lay = self.render(lang, customer_openings=True)
+            self.check(lay, lang)
+            for k in ("fill_door", "fill_drawer", "fill_kick", "apex", "bar", "knob", "profile", "push"):
+                self.assertIn(self.leg(lang, k), texts, (lang, k))
+            for k in ("cup", "guess", "lift"):                          # sizes / working marks: ordering sheet only
+                self.assertNotIn(self.leg(lang, k), texts, (lang, k))
+            self.assertNotIn("?", texts)
+            self.assertFalse([t for t in texts if MM.search(t)], lang)  # D-91: still no mm anywhere
+            self.assertNotIn("90", texts)                               # no cup distance
+            self.assertIn("–", texts)                                   # hinges column: "–"
+            self.assertIn(tx(lang, TXT[lang]["qty_hinges"]), texts)
+
+    def test_ordering_sheet(self):
+        for lang in ("en", "he"):
+            texts, lay = self.render(lang, scale={"front_id": "F1", "width_mm": 600})
+            self.check(lay, lang)
+            self.assertIn(self.leg(lang, "cup"), texts)
+            self.assertIn(self.leg(lang, "guess"), texts)
+            self.assertIn("?", texts)                                   # W4 is still a guess
+            self.assertIn(tx(lang, TXT[lang]["unconfirmed_one"].format(n=1, list="W4")), texts)   # F9: real singular
+            for mm in ("90", "400", "95", "100"):                       # typed cups, and the 100 mm defaults
+                self.assertIn(mm, texts, (lang, mm))
+            # counts: 6 doors (2 hinges each, F5 has 3) → 13 hinges; handles = 5 bars + 1 knob (not profile / push)
+            table = [b[2] for b in lay["boxes"] if b[0] == "table"]
+            self.assertIn("13", table)
+            self.assertIn("6", table)
+            # F3: the measured size keeps width × height order in Hebrew too (the wide drawer B2: width first, larger)
+            word = tx(lang, "measured" if lang == "en" else "מדוד")
+            meas = [re.fullmatch(r"(\d+)×(\d+)", t.replace(word, "").strip()) for t in texts if word in t]
+            self.assertTrue(any(m_ and int(m_[1]) > 2 * int(m_[2]) for m_ in meas), (lang, meas))
+            # F10: the measured front is its own text call, never inside the Hebrew sentence
+            item = tx(lang, TXT[lang]["measured_front"].format(front="W1", width="600", unit=TXT[lang]["unit"]))
+            self.assertIn(item, texts)
+            self.assertFalse([t for t in texts if "W1" in t and t != item and t != "W1"], lang)
+
+    def test_plural_warning(self):
+        m, w, h = opened_map()
+        for f in m["fronts"]:
+            if f["id"] in ("F1", "F5"):
+                f["opening_src"] = "guess"
+        A = analyse_map(m, w, h)
+        for lang in ("en", "he"):
+            texts, _ = self.render(lang, A=A, fronts=m["fronts"], scale={"front_id": "F1", "width_mm": 600})
+            joined = " ".join(texts)
+            if lang == "en":
+                self.assertIn("3 fronts not confirmed: ", joined)
+            else:
+                self.assertIn(visual("חזיתות לא אושרו"), joined)
+                self.assertNotIn(visual("חזית אחת"), joined)
+            self.assertNotIn("front(s)", joined)
+
+    def test_no_openings_no_new_rows(self):
+        m, w, h = kitchen_map()
+        A = analyse_map(m, w, h)
+        for lang in ("en", "he"):
+            for scale in (None, {"front_id": "F1", "width_mm": 600}):
+                texts, lay = self.render(lang, A=A, fronts=m["fronts"], scale=scale, customer_openings=True)
+                self.check(lay, lang)
+                legend = [b[2] for b in lay["boxes"] if b[0] == "legend"]
+                for k in TXT[lang]["leg"]:
+                    self.assertNotIn(self.leg(lang, k), legend)
+                self.assertNotIn(tx(lang, TXT[lang]["qty_hinges"]), texts)
+
+    def test_no_guessed_handle(self):
+        """Owner 2026-12-18: no handle is guessed – without the carpenter's (or a kitchen-wide) handle none is drawn."""
+        m, w, h = opened_map(handles=False)
+        A = analyse_map(m, w, h)
+        for lang in ("en", "he"):
+            texts, lay = self.render(lang, A=A, fronts=m["fronts"], scale={"front_id": "F1", "width_mm": 600})
+            for k in ("bar", "knob", "profile", "push"):
+                self.assertNotIn(self.leg(lang, k), texts, (lang, k))
+            self.assertIn("0", [b[2] for b in lay["boxes"] if b[0] == "table"])
+            # D-159: the ordering sheet lists the fronts without a handle (a warning, the PDF is still made)
+            line = [t for t in texts if t.startswith(tx(lang, TXT[lang]["handle_not_set"].split(":")[0])) or
+                    t.endswith(tx(lang, TXT[lang]["handle_not_set"].split(":")[0]))]
+            self.assertEqual(len(line), 1, (lang, texts))
+            self.assertIn("W1", line[0])
+            # the customer copy shows no warnings
+            texts, _ = self.render(lang, A=A, fronts=m["fronts"], customer_openings=True)
+            self.assertFalse([t for t in texts if tx(lang, TXT[lang]["handle_not_set"].split(":")[0]) in t], lang)
+
+    def test_measured_front_has_its_label_in_hebrew_too(self):
+        """Owner's eye F12: «חזית נמדדת W1: 600 מ״מ» like the English "Measured front …"; no «(בשורת התאריך)»."""
+        self.assertIn("חזית נמדדת", TXT["he"]["measured_front"])
+        self.assertNotIn("בשורת התאריך", TXT["he"]["note_mm"])
+        item = TXT["he"]["measured_front"].format(front="W1", width="600", unit=TXT["he"]["unit"])
+        self.assertEqual(item, "חזית נמדדת W1: 600 מ״מ")
+        texts, _ = self.render("he", scale={"front_id": "F1", "width_mm": 600})
+        self.assertIn(visual(item), texts)
+
+    def test_no_openings_drawing_is_centred(self):
+        """Owner's eye S1: without openings the drawing is centred across the page (zones still apart: check)."""
+        m, w, h = kitchen_map()
+        A = analyse_map(m, w, h)
+        for lang in ("en", "he"):
+            texts, lay = self.render(lang, A=A, fronts=m["fronts"], customer_openings=True)
+            self.check(lay, lang)
+            x0, y0, x1, y1 = lay["zones"]["drawing"]
+            pw = lay["page"][0]
+            self.assertAlmostEqual((x0 + x1) / 2, pw / 2, delta=1, msg=lang)
+        for lang in ("en", "he"):                                   # with openings too (round 3), both copies
+            for scale in (None, {"front_id": "F1", "width_mm": 600}):
+                texts, lay = self.render(lang, scale=scale, customer_openings=True)
+                self.check(lay, (lang, bool(scale)))
+                x0, _, x1, _ = lay["zones"]["drawing"]
+                self.assertAlmostEqual((x0 + x1) / 2, lay["page"][0] / 2, delta=1, msg=(lang, bool(scale)))
+
+    def test_drawer_line_is_in_the_legend(self):
+        """Owner's eye F18: the drawer's top line is drawn in the legend's drawer swatch; lists start with the wall row."""
+        import cloud.elevation_pdf as EP
+        self.assertEqual(sorted(["B2", "W10", "B1", "W2", "T1"], key=EP.label_order), ["W2", "W10", "T1", "B1", "B2"])
+        seen, orig = [], EP.draw_symbol
+        EP.draw_symbol = lambda d, kind, payload, u, y: (seen.append(payload), orig(d, kind, payload, u, y))
+        try:
+            self.render("en", scale={"front_id": "F1", "width_mm": 600})
+        finally:
+            EP.draw_symbol = orig
+        self.assertIn("fill_drawer_grip", seen)                    # opened_map has drawers that open as drawers
+        self.assertNotIn("fill_drawer", seen)
+
+    def test_long_legend_he_en(self):
+        for lang in ("en", "he"):
+            long_leg = {k: (v + " ") * 6 for k, v in TXT[lang]["leg"].items()}
+            orig = TXT[lang]["leg"]
+            TXT[lang]["leg"] = long_leg
+            try:
+                for scale in (None, {"front_id": "F1", "width_mm": 600}):
+                    texts, lay = self.render(lang, scale=scale, customer_openings=True)
+                    self.check(lay, (lang, "long", bool(scale)))
+                    self.assertIn("legend", lay["zones"])
+            finally:
+                TXT[lang]["leg"] = orig
+
+    def test_page_sizes(self):
+        """Design L5 on other papers: US Letter and portrait, he and en, customer and ordering sheet, long legend."""
+        from reportlab.lib.pagesizes import A4, landscape, letter, portrait
+        for size in (landscape(letter), portrait(letter), portrait(A4)):
+            for lang in ("en", "he"):
+                for scale in (None, {"front_id": "F1", "width_mm": 600}):
+                    texts, lay = self.render(lang, scale=scale, customer_openings=True, pagesize=size)
+                    self.check(lay, (size, lang, bool(scale)))
+                    self.assertEqual(lay["page"], size)
+            orig = TXT["he"]["leg"]
+            TXT["he"]["leg"] = {k: (v + " ") * 6 for k, v in orig.items()}
+            try:
+                _, lay = self.render("he", scale={"front_id": "F1", "width_mm": 600}, pagesize=size)
+                self.check(lay, (size, "he long"))
+            finally:
+                TXT["he"]["leg"] = orig
+
+    def test_lift_up_and_fixed_and_kitchen_handle(self):
+        m, w, h = opened_map(handles=False)
+        by = {f["id"]: f for f in m["fronts"]}
+        by["F1"]["opening"] = "lift_up"; by["F1"].pop("hinges", None)
+        by["F8"]["opening"] = "fixed"
+        m["handle_default"] = {"type": "knob"}
+        A = analyse_map(m, w, h)
+        for lang in ("en", "he"):
+            lay = {}
+            _, texts = render_pdf(A, m["fronts"], lang, title="Synthetic", date_text="18.12.2026",
+                                  font_path=FONT if lang == "he" else None, layout=lay, handle_default=m["handle_default"],
+                                  scale={"front_id": "F2", "width_mm": 600})
+            self.check(lay, lang)
+            self.assertIn(self.leg(lang, "lift"), texts)
+            self.assertIn(self.leg(lang, "knob"), texts)
+            self.assertNotIn(self.leg(lang, "bar"), texts)              # the kitchen's knob, nothing guessed
+            self.assertIn(tx(lang, TXT[lang]["fixed"]), texts)
+
+    def test_build_pdf_reads_handle_default_and_switch(self):
+        m, w, h = opened_map(handles=False)
+        m["handle_default"] = {"type": "push"}
+        _, off = build_pdf(m, w, h, "en", title="Synthetic", date_text="18.12.2026")
+        self.assertNotIn(TXT["en"]["leg"]["push"], off)
+        _, on = build_pdf(m, w, h, "en", title="Synthetic", date_text="18.12.2026", customer_openings=True)
+        self.assertIn(TXT["en"]["leg"]["push"], on)
+        self.assertNotIn(TXT["en"]["leg"]["bar"], on)
+
+
+class TestSharedRules(unittest.TestCase):
+    """cloud/sizes.py and cloud/openings.py against schema/rules.cases.json – the web tests run the same cases on
+    web/src/core/{sizes,openings}.ts, so the two copies of each rule give the same answers (Q14: no guess here)."""
+
+    @classmethod
+    def setUpClass(cls):
+        import json
+        from pathlib import Path
+        cls.C = json.loads((Path(__file__).resolve().parents[2] / "schema" / "rules.cases.json").read_text(encoding="utf-8"))
+
+    def test_snap(self):
+        from cloud import sizes as SZ
+        self.assertEqual(SZ.RULES["status"], "provisional")
+        for c in self.C["snap"]:
+            self.assertEqual(SZ.snap_mm(c["raw"], c["axis"]), (c["mm"], c["std"]), c)
+        got = SZ.snap_sizes(self.C["snap_sizes"]["fronts"])
+        for k, e in self.C["snap_sizes"]["expect"].items():
+            self.assertEqual((got[k]["w"], got[k]["h"]), (e["w"], e["h"]), k)
+
+    def test_codes(self):
+        """F17 / F19 / F20: the engine's front codes against the shared cases (core/quoteFlow.ts frontCodes runs them too)."""
+        from cloud.elevation import classify, infer_groups, number
+        for c in self.C["codes"]:
+            fmeta = {k: dict(v) for k, v in c["fronts"].items()}
+            walls = [{"boxes": {k: list(b) for k, b in w["boxes"].items()}, "drawn": True} for w in c["walls"]]
+            if c["infer"]:
+                fmeta = infer_groups({k: b for w in walls for k, b in w["boxes"].items()}, fmeta)
+            for w in walls:
+                classify(w, fmeta)
+            number(walls, fmeta)
+            got = {k: v for w in walls for k, v in w["label"].items()}
+            self.assertEqual(got, c["expect"], c["$comment"])
+
+    def test_map_without_row_groups_names_the_wall_row_w(self):
+        """F19 (CTO): the synthetic map has no row groups – the engine infers them: upper row W, no T, legend matches."""
+        from cloud.elevation import analyse_map
+        m, w, h = kitchen_map()
+        m["fronts"] = [{k: v for k, v in f.items() if k != "group"} for f in m["fronts"]]   # as the fake engine saves it
+        A = analyse_map(m, w, h)
+        cats = {c for wall in A["walls"] for c in wall["cat"].values()}
+        labels = sorted(v for wall in A["walls"] for v in wall["label"].values())
+        self.assertNotIn("T", cats)
+        self.assertEqual([x for x in labels if x.startswith("W")], ["W1", "W2", "W3", "W4"])
+        pdf, texts = build_pdf(m, w, h, "en", title="t", date_text="1")
+        names = dict(TXT["en"]["codes"])
+        self.assertIn(names["W"], texts)                                # "Wall"
+        self.assertNotIn(names["T"], texts)                             # no "Tall"
+        _, he = build_pdf(m, w, h, "he", title="t", date_text="1", font_path=FONT)
+        self.assertIn(visual(TXT["he"]["codes_note"]), he, "O3 / F22: one short legend line, never split, no letters in it")
+        self.assertFalse(re.search("[A-Z]", TXT["he"]["codes_note"]))  # the code rows above it pair each letter with its word
+        self.assertEqual(TXT["en"]["codes_note"], "")                    # one swap: English has no such line
+
+    def test_backsplash_is_never_an_oven(self):
+        """Owner's eye T-009c: the synthetic kitchen's gap between the wall row and the worktop is the backsplash. Even
+        with every front marked base (no wall row to tell them apart) it is not named "oven"; a gap inside a run is."""
+        from cloud.elevation import analyse_map
+        m, w, h = kitchen_map()
+        for f in m["fronts"]:
+            f["group"] = "B"
+        names = [x["name"] for wall in analyse_map(m, w, h)["walls"] for x in wall["holes"]]
+        self.assertNotIn("oven", names)
+
+    def test_dates(self):
+        """F16: the PDF's date line in the app's format (web/src/core/dates.ts runs the same cases)."""
+        from datetime import date
+        from cloud.dates import format_day
+        for c in self.C["dates"]:
+            for lang in ("en", "he"):
+                self.assertEqual(format_day(date.fromisoformat(c["iso"]), lang), c[lang], (c, lang))
+
+    def test_hinges_cups_handles(self):
+        from cloud import openings as OP
+        from cloud.mapdoc import front_kind
+        self.assertEqual(OP.RULES["status"], "provisional")
+        for c in self.C["hinges"]:
+            self.assertEqual(OP.default_hinges(c["edge_mm"]), c["n"], c)
+        for c in self.C["cups"]:
+            self.assertEqual([list(x) for x in OP.cups(c["front"], c["w"], c["h"])], c["cups"], c)
+        for c in self.C["handles"]:
+            self.assertEqual(OP.handle_of(c["front"], front_kind(c["front"]), c["row"], c["kitchen"]), c["handle"], c)
+        self.assertEqual(OP.hinge_count({"opening": "hinge_left", "hinges": 3.0}, None, None), 3)   # 3.0 = 3, as Zod
+        self.assertFalse(OP.has_openings([{"id": "A"}]))

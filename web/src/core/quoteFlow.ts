@@ -11,6 +11,8 @@ import {
   type CustomerView, type Discount, type ExtraLine, type Milestone, type PricingSettings, type ProjectQuote,
   type QuotedFront, type QuoteResult, type TaxRule,
 } from './pricing';
+import { snapSizes } from './sizes';
+import { handlesNotSet, inferUpper, toConfirm } from './openings';
 
 // ---------------------------------------------------------------- settings
 
@@ -129,7 +131,7 @@ export const emptyJobQuote = (): JobQuote => ({ scales: {}, calc: {}, simple: { 
 export const kindOf = (s: QuoteSettings, q: JobQuote): QuoteKind => q.kind ?? s.defaultKind;
 export const exclusionsOf = (s: QuoteSettings, q: JobQuote): string[] => q.exclusions ?? s.exclusions;
 
-export type QuoteStep = 'scale' | 'price' | 'estimate' | 'measure' | 'elevation';
+export type QuoteStep = 'scale' | 'price' | 'estimate' | 'measure' | 'openings' | 'elevation';
 /** Where the job's quote step opens: the simple quote has no scale step; the calculated one needs a scale first. */
 export function quoteEntry(kind: QuoteKind, scaled: number): QuoteStep {
   if (kind === 'simple') return 'price';
@@ -138,11 +140,14 @@ export function quoteEntry(kind: QuoteKind, scaled: number): QuoteStep {
 /** Steps that show money (the price screen, the customer's estimate with its totals). Never shown in measurer mode. */
 export const MONEY_STEPS: readonly QuoteStep[] = ['price', 'estimate'];
 
+/** Steps opened only after the customer signed: measuring and, from it, the openings (D-159). */
+export const SIGNED_STEPS: readonly QuoteStep[] = ['measure', 'openings'];
+
 /** The sub-steps the flow bar shows (no bar on the customer's estimate, §11.3-6). In measurer mode the price step and
  * the customer's estimate are not shown at all, not even locked: the measurer sees measurements only, never money, and
  * must not learn that a price screen exists (D-131, D-146). */
 export const flowSteps = (kind: QuoteKind, measurer = false): QuoteStep[] => {
-  const all: QuoteStep[] = kind === 'simple' ? ['price', 'estimate', 'measure'] : ['scale', 'price', 'estimate', 'measure'];
+  const all: QuoteStep[] = kind === 'simple' ? ['price', 'estimate', 'measure', 'openings'] : ['scale', 'price', 'estimate', 'measure', 'openings'];
   return measurer ? all.filter((s) => !MONEY_STEPS.includes(s)) : all;
 };
 
@@ -152,13 +157,20 @@ export const flowSteps = (kind: QuoteKind, measurer = false): QuoteStep[] => {
 export const measurerAfter = (was: boolean, step: QuoteStep): boolean => was || step === 'measure';
 
 /** What the quote screens offer in measurer mode or not: the flow tabs, the pricing-settings gear, where the job's
- * "quote" step goes, and the step actually shown for a requested one (a money step asked for opens measuring). */
-export function quoteChrome(kind: QuoteKind, measurer: boolean, step: QuoteStep) {
+ * "quote" step goes, and the step actually shown for a requested one (a money step asked for opens measuring).
+ * D-159 gate: Openings only after the customer signed – before that the tab is locked and asking for it opens measuring
+ * (which says the estimate is not signed yet). `signed` null = the job's quote is still loading: nothing is shown then,
+ * so the asked step stays (no redirect on a slow load). */
+export function quoteChrome(kind: QuoteKind, measurer: boolean, step: QuoteStep, signed: boolean | null) {
+  let show: QuoteStep = measurer && MONEY_STEPS.includes(step) ? 'measure' : step;
+  if (show === 'openings' && signed === false) show = 'measure';
   return {
     steps: flowSteps(kind, measurer),
     gear: !measurer,
     quoteStep: (measurer ? 'measure' : 'price') as QuoteStep,
-    show: (measurer && MONEY_STEPS.includes(step) ? 'measure' : step) as QuoteStep,
+    show,
+    /** Tabs shown but not usable yet (before signing: measuring and openings). */
+    locked: (signed ? [] : SIGNED_STEPS) as readonly QuoteStep[],
   };
 }
 
@@ -185,32 +197,109 @@ export function measurerLock(kv: LockKv) {
 // ---------------------------------------------------------------- fronts and labels
 
 export type LabelKind = 'door' | 'drawer' | 'panel' | 'plinth' | 'glass' | 'other';
-export interface FrontLabel { kind: LabelKind; n: number }
+/** A front's kind (the sheet's colour chip) and its code – the PDF's codes (W1, B1, T1, P1, G1; owner's eye F17, CTO:
+ * one naming everywhere, the one the factory and Yuval read). */
+export interface FrontLabel { kind: LabelKind; code: string }
 
 const labelKind = (k: FrontKind): LabelKind =>
   k === 'door' || k === 'drawer' || k === 'panel' || k === 'plinth' || k === 'glass' ? k : 'other';
 
 /**
- * Numbers per kind (door 1, 2 …, drawer 1 …) in reading order of the drawing: left to right, then top to bottom.
- * Appliances and openings get no number (they are not parts of the quote).
+ * The engine's codes when it could not give them (server/cloud/elevation.py `classify` + `number`, ported on the photo's
+ * boxes instead of the straightened ones, one wall): W = wall row (group U, or inferred when the map has none, F19),
+ * G glass, P panel / appliance, T tall (a base column more than 2.6 × its width high, or reaching up to the wall row),
+ * B base; numbered per letter left to right, then top down. The engine's own codes (PhotoMap.codes) win wherever it
+ * drew the wall.
  */
-export function frontLabels(map: MapSpec): Map<string, FrontLabel> {
-  const items: { id: string; kind: LabelKind; c: Pt }[] = [];
+export function rowCodes(map: MapSpec): Map<string, string> {
+  const box: Record<string, CodeBox> = {};
   for (const f of map.fronts) {
-    const k = frontKind(f);
-    if (k === 'appliance' || k === 'opening') continue;
     const q = quad(map, f);
-    if (q) items.push({ id: f.id, kind: labelKind(k), c: centroid(q) });
+    if (!q) continue;
+    const xs = q.map((p) => p[0]), ys = q.map((p) => p[1]);
+    box[f.id] = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
   }
-  items.sort((a, b) => a.c[0] - b.c[0] || a.c[1] - b.c[1]);
-  const n: Partial<Record<LabelKind, number>> = {};
-  const out = new Map<string, FrontLabel>();
-  for (const it of items) { n[it.kind] = (n[it.kind] ?? 0) + 1; out.set(it.id, { kind: it.kind, n: n[it.kind]! }); }
+  const meta = Object.fromEntries(map.fronts.map((f) => [f.id, f] as const));
+  return frontCodes([{ boxes: box }], meta, !map.fronts.some((f) => f.group !== undefined));
+}
+
+type CodeBox = [number, number, number, number];
+type CodeMeta = { kind?: string; type?: string; group?: string };
+
+/** The engine's classify + number (cloud/elevation.py) on boxes [x0, y0, x1, y1], y down, one entry per wall; the
+ * numbers run on across walls as the engine's do. `infer`: the map has no row groups, so they are inferred first
+ * (F19). Shared cases: schema/rules.cases.json "codes" (Vera T-009c, so the two cannot drift). */
+export function frontCodes(walls: { boxes: Record<string, CodeBox> }[], fronts: Record<string, CodeMeta>, infer: boolean): Map<string, string> {
+  let meta = fronts;
+  if (infer) {
+    const up = inferUpper(walls.flatMap((w) => Object.entries(w.boxes)), (k) => fronts[k]?.kind);
+    meta = Object.fromEntries(Object.entries(fronts).map(([k, f]) => [k, { ...f, group: up.has(k) ? 'U' : 'B' }]));
+  }
+  const n: Record<string, number> = {};
+  const out = new Map<string, string>();
+  for (const w of walls) {
+    const cat = classifyWall(new Map(Object.entries(w.boxes)), meta);
+    const r3 = (v: number) => Math.floor(v * 1000 + 0.5);
+    const bx = (id: string) => w.boxes[id]!;
+    const order = [...cat.keys()].sort((a, b) => r3(bx(a)[0]) - r3(bx(b)[0]) || bx(a)[1] - bx(b)[1]);
+    for (const id of order) { const c = cat.get(id)!; n[c] = (n[c] ?? 0) + 1; out.set(id, `${c}${n[c]}`); }
+  }
   return out;
 }
 
-export interface PhotoMap { photo: string; map: MapSpec; w: number; h: number }
-export interface JobFront extends QuotedFront { photo: string; label: FrontLabel | null; key: string; sizeLike?: string }
+function classifyWall(box: Map<string, CodeBox>, byId: Record<string, CodeMeta>): Map<string, string> {
+  type B = CodeBox;
+  const upper = (id: string) => byId[id]?.group === 'U';
+  const base = [...box].filter(([id]) => !upper(id));
+  const hasU = [...box.keys()].some(upper);
+  const cat = new Map<string, string>();
+  for (const [id, b] of box) {
+    const f = byId[id] ?? {};
+    const kind = f.kind ?? 'door', typ = f.type ?? 'front';
+    if (typ === 'glass' || kind === 'glass') { cat.set(id, 'G'); continue; }
+    if (kind === 'panel' || typ === 'appliance') { cat.set(id, 'P'); continue; }
+    if (upper(id)) { cat.set(id, 'W'); continue; }
+    const wid = b[2] - b[0];
+    let col = base.map(([, bb]) => bb).filter((bb) => Math.min(b[2], bb[2]) - Math.max(b[0], bb[0]) > 0.6 * Math.min(wid, bb[2] - bb[0]));
+    if (!col.length) col = [b];
+    const top = Math.min(...col.map((bb) => bb[1])), bot = Math.max(...col.map((bb) => bb[3]));
+    // ours (Vera T-009c), as the engine: with a wall row, T only for a full-height part (its column rises above the
+    // wall fronts' middle bottom, or meets the wall front over it); without one, Yuval's ratio rule
+    let tall = !hasU && (bot - top) / Math.max(wid, 1e-6) > 2.6;
+    if (hasU) {
+      const ubs = [...box].filter(([k]) => upper(k)).map(([, u]) => u[3]).sort((x, y) => x - y);
+      tall = top < ubs[Math.floor(ubs.length / 2)]!;
+      const ub = [...box].filter(([k, u]) => upper(k) && Math.min(b[2], u[2]) - Math.max(b[0], u[0]) > 0.3 * wid).map(([, u]) => u);
+      if (ub.length && top - Math.max(...ub.map((u) => u[3])) < 0.08 * (bot - top)) tall = true;
+    }
+    cat.set(id, tall ? 'T' : 'B');
+  }
+  return cat;
+}
+
+/** Each front's kind and code: the engine's code (`codes`, from its elevation) where it has one, else rowCodes.
+ * Appliances and openings get no label (they are not parts of the quote). */
+export function frontLabels(map: MapSpec, codes?: Record<string, string> | null): Map<string, FrontLabel> {
+  const fallback = rowCodes(map);
+  const out = new Map<string, FrontLabel>();
+  for (const f of map.fronts) {
+    const k = frontKind(f);
+    if (k === 'appliance' || k === 'opening' || !quad(map, f)) continue;
+    out.set(f.id, { kind: labelKind(k), code: codes?.[f.id] ?? fallback.get(f.id) ?? f.id });
+  }
+  return out;
+}
+
+/** `codes`: the engine's front codes for this photo (its elevation's labels), when it gave them. */
+export interface PhotoMap { photo: string; map: MapSpec; w: number; h: number; codes?: Record<string, string> }
+/**
+ * `widthMm` / `heightMm` stay the raw estimate from the photo (the quote's area uses them, unchanged); `snapWidthMm` /
+ * `snapHeightMm` are the same estimate snapped to the standard sizes (sizes.ts, Yuval 8(a)) – what the screens show.
+ */
+export interface JobFront extends QuotedFront {
+  photo: string; label: FrontLabel | null; key: string; sizeLike?: string;
+  snapWidthMm: number; snapHeightMm: number;
+}
 export interface JobFronts { fronts: JobFront[]; scaled: string[]; unscaled: string[]; errors: string[] }
 
 export const measureKey = (photo: string, front: string) => `${photo}/${front}`;
@@ -220,22 +309,58 @@ export const measureKey = (photo: string, front: string) => `${photo}/${front}`;
  * another photo is marked "paint, don't quote" in the editor (D-96), so photos simply add up. Photos without a scale
  * are listed and not counted.
  */
+/** Owner's eye F20: lists follow one row order, W (wall) → T (tall) → B (base) → P → G, then the number – on screen
+ * as in the PDF (cloud/elevation_pdf.py `label_order`). Fronts without a code come last, in map order. */
+export const CODE_ROWS = 'WTBPG';
+export function labelOrder(code: string | null): [number, number] {
+  const m = code ? /^([A-Z])(\d+)$/.exec(code) : null;
+  if (!m) return [99, 0];
+  const i = CODE_ROWS.indexOf(m[1]!);
+  return [i < 0 ? 98 : i, Number(m[2])];
+}
+
 export function jobFronts(maps: PhotoMap[], scales: Record<string, PhotoScale>): JobFronts {
   const out: JobFronts = { fronts: [], scaled: [], unscaled: [], errors: [] };
+  const typed = new Set<string>();
   for (const pm of maps) {
     const sc = scales[pm.photo];
     if (!sc) { out.unscaled.push(pm.photo); continue; }
     const r = frontsFromMap(pm.map, { frontId: sc.frontId, widthMm: sc.widthMm });
     if (!r.ok) { out.errors.push(...r.errors.map((e) => `${e}@${pm.photo}`)); out.unscaled.push(pm.photo); continue; }
     out.scaled.push(pm.photo);
-    const labels = frontLabels(pm.map);
+    typed.add(measureKey(pm.photo, sc.frontId));
+    const labels = frontLabels(pm.map, pm.codes);
     const byId = new Map(pm.map.fronts.map((f) => [f.id, f] as const));
-    for (const f of r.fronts) {
+    const rank = (id: string) => labelOrder(labels.get(id)?.code ?? null);
+    const sorted = [...r.fronts].sort((a, b) => { const x = rank(a.id), y = rank(b.id); return x[0] - y[0] || x[1] - y[1]; });
+    for (const f of sorted) {
       out.fronts.push({ ...f, photo: pm.photo, label: labels.get(f.id) ?? null, key: measureKey(pm.photo, f.id),
+        snapWidthMm: f.widthMm, snapHeightMm: f.heightMm,
         ...(byId.get(f.id)?.size_like ? { sizeLike: byId.get(f.id)!.size_like } : {}) });
     }
   }
+  // Yuval 8(a): standard sizes minus the gap, identical fronts one size; the typed width stays exact (D-111)
+  const snap = snapSizes(out.fronts.map((f) => ({ ...f, typedW: typed.has(f.key) })));
+  for (const f of out.fronts) {
+    const s = snap.get(f.key);
+    if (s) { f.snapWidthMm = s.w; f.snapHeightMm = s.h; }
+  }
   return out;
+}
+
+/** Elevation (b): one photo's front sizes as the measure sheet shows them (snapped, the typed width exact), by front
+ * id – so the editor's Openings mode and the measure sheet show the same numbers. */
+/** D-159: the Openings tab's counts over the job's maps – openings still on the guess (the tab's orange badge) and
+ * opening fronts without a handle. Both are warnings, never a block (Q13). */
+export function openingCounts(maps: PhotoMap[]): { toCheck: number; noHandle: number; toCheckIds: string[][]; noHandleIds: string[][] } {
+  const toCheckIds = maps.map((m) => toConfirm(m.map));
+  const noHandleIds = maps.map((m) => handlesNotSet(m.map));
+  return { toCheck: toCheckIds.flat().length, noHandle: noHandleIds.flat().length, toCheckIds, noHandleIds };
+}
+
+export function photoSizes(photo: string, map: MapSpec, sc: PhotoScale): Map<string, { w: number; h: number }> {
+  const r = jobFronts([{ photo, map, w: 0, h: 0 }], { [photo]: sc });
+  return new Map(r.fronts.map((f) => [f.id, { w: f.snapWidthMm, h: f.snapHeightMm }] as const));
 }
 
 /** Counts from the map for the carpenter (simple quote, §11.3-4): quoted fronts, without needing a scale. */
@@ -493,7 +618,7 @@ export interface ElevDrawing {
 /** Shapes of one wall from the engine's relative boxes, coloured by the map's own front kinds. */
 export function elevationDrawing(wall: ElevationWallIn, map: MapSpec): ElevDrawing | null {
   const byId = new Map<string, Front>(map.fronts.map((f) => [f.id, f] as const));
-  const labels = frontLabels(map);
+  const labels = frontLabels(map, Object.fromEntries(wall.fronts.filter((f) => f.label).map((f) => [f.id, f.label!])));
   const rects: ElevRect[] = [];
   const counts: Partial<Record<Fill, number>> = {};
   for (const f of wall.fronts) {

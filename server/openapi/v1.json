@@ -618,6 +618,12 @@
             "additionalProperties": true,
             "title": "Map",
             "type": "object"
+          },
+          "openings_signed": {
+            "default": false,
+            "description": "D-159: the customer signed this job's estimate, so openings, hinges and handles may be set. Without it a save that sets or changes them → 403 OPENINGS_LOCKED. The client's word until the engine keeps a signed-quote record (as D-113)",
+            "title": "Openings Signed",
+            "type": "boolean"
           }
         },
         "required": [

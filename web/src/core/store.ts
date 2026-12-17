@@ -14,6 +14,10 @@ import { quad } from './geom';
 import { addFill, clearFills, FILL_TOL_DEFAULT, FILL_TOL_MAX, FILL_TOL_MIN, FILL_TOL_STEP, refill, type Pixels } from './fill';
 import { parseMap, type Line, type MapSpec, type Pt } from './schema';
 import { migrateMap, setQuoteClass, type QuoteClass } from './classes';
+import {
+  applyGuesses, confirmOpening, handleForAll, hasOpenings, needsOpening, nextToConfirm, sameForSimilar, setCup, setHandle,
+  setHinges, setOpening, stampSetBy, toConfirm, type Handle, type Opening, type SetBy, type SizeMm,
+} from './openings';
 import { isPainted } from './ops';
 
 export type Tool = 'select' | 'add' | 'join' | 'behind' | 'copy' | 'like' | 'fill';
@@ -59,6 +63,10 @@ export interface EditorState {
   /** Last keep-from-photo fill (I35): more / less redo this one. */
   lastFill: string | null;
   fillTol: number;
+  /** D-159: the Quote's Openings tab is open for this person (null = not opened): edits there record `set_by`. */
+  openingsBy: SetBy | null;
+  /** After "Same for N similar" or "Use this handle on N fronts": the fronts it set (shown with Undo for at least 6 s). */
+  bulkSet: string[] | null;
 }
 
 export interface EditorActions {
@@ -131,6 +139,20 @@ export interface EditorActions {
   splitSeam(all?: boolean): Promise<void>;
   /** D-80: move the selected line by (dx, dy) image px across itself (no photo snap: a fine adjustment). */
   nudge(dx: number, dy: number): void;
+  /** D-159: the Quote's Openings tab opens (after the customer signed): every front without a set opening gets its
+   * guess (one undo step, none when nothing changes), the first front to check is selected; later edits record `by`. */
+  startOpenings(by: SetBy, signed: boolean): void;
+  /** D-159: the selected front's handle on every front without one (one undo step). */
+  handleForAll(): void;
+  /** The Openings tab, on the selected front (each one undo step, saved at once). */
+  setOpening(o: Opening): void;
+  setHinges(n: number, size: SizeMm): void;
+  setCup(index: number, mm: number, size: SizeMm): void;
+  setHandle(patch: Partial<Handle>): void;
+  /** Copy the selected front's opening, hinges and handle to its similar fronts (pair partners mirrored), one step. */
+  sameForSimilar(mmPerPx: number | null): void;
+  /** Mark the selected front as confirmed and go to the next one to check (reading order). */
+  confirmNext(): void;
 }
 
 export type EditorStore = ReturnType<typeof createEditorStore>;
@@ -196,7 +218,11 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
       // owner 12-12: a plinth is always behind the fronts and appliances over it
       const pb = plinthsBehind(next);
       if (pb.added.length) { next = pb.map; extra = { ...extra, detail: { ...(extra.detail ?? {}), plinth_behind: pb.added } }; }
-      set({ map: next, past: [...past, map].slice(-UNDO_LIMIT), future: [], edits: edits + 1, ...patch });
+      // elevation (b): once a map has openings, guessed ones follow every edit (kind, size); set ones never change
+      if (hasOpenings(next)) next = applyGuesses(next);
+      const by = get().openingsBy;
+      if (op === 'opening' && by) next = stampSetBy(map, next, by);   // D-159: who set it
+      set({ map: next, past: [...past, map].slice(-UNDO_LIMIT), future: [], edits: edits + 1, bulkSet: null, ...patch });
       queueSave(next, event(op, extra));
     }
 
@@ -235,6 +261,8 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
       precise: false,
       lastFill: null,
       fillTol: FILL_TOL_DEFAULT,
+      openingsBy: null,
+      bulkSet: null,
 
       async loadKitchens() {
         try {
@@ -307,7 +335,7 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
           set({
             agentMap,
             kitchen: k, base, fromEdit: edited, map, past, future: [], edits: 0, selectedFront: null,
-            selectedLine: null, lastMove: null, busy: false, tool: 'select', finished: false, inspect: null,
+            selectedLine: null, lastMove: null, busy: false, tool: 'select', finished: false, inspect: null, openingsBy: null, bulkSet: null,
             precise: preciseFor(base), edgeOnly: preciseFor(base),
             message: joined ? { code: 'info.joined', params: { n: joined } } : null,
           });
@@ -690,11 +718,80 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
         commit(migrateMap(next).map, 'type', { target: [selectedFront], detail: { from: { type: f?.type, kind: f?.kind }, to: k } });
       },
 
+      startOpenings(by, signed) {
+        // D-159 gate: openings are set only after the customer signed – before that nothing is guessed or editable
+        if (!signed) { set({ openingsBy: null, bulkSet: null }); return; }
+        set({ openingsBy: by, tool: 'select', bulkSet: null, message: null, selectedLine: null });
+        const { map, selectedFront } = get();
+        if (!map) return;
+        const guessed = applyGuesses(map);
+        if (guessed !== map) {
+          const n = guessed.fronts.filter((f, i) => f.opening !== map.fronts[i]?.opening).length;
+          commit(guessed, 'opening', { detail: { guessed: n } });
+        }
+        const now = get().map!;
+        const sel = now.fronts.find((f) => f.id === selectedFront);
+        if (!sel || !needsOpening(sel)) set({ selectedFront: toConfirm(now)[0] ?? null, inspect: null });
+      },
+
+      setOpening(o) {
+        const { map, selectedFront, openingsBy } = get();
+        if (!map || !selectedFront || !openingsBy) return;   // D-159: only on the open Openings tab, after signing
+        const next = setOpening(map, selectedFront, o);
+        if (next !== map) commit(next, 'opening', { target: [selectedFront], detail: { opening: o } });
+      },
+
+      setHinges(n, size) {
+        const { map, selectedFront, openingsBy } = get();
+        if (!map || !selectedFront || !openingsBy) return;   // D-159: only on the open Openings tab, after signing
+        const next = setHinges(map, selectedFront, n, size);
+        if (next !== map) commit(next, 'opening', { target: [selectedFront], detail: { hinges: n } });
+      },
+
+      setCup(index, mm, size) {
+        const { map, selectedFront, openingsBy } = get();
+        if (!map || !selectedFront || !openingsBy) return;   // D-159: only on the open Openings tab, after signing
+        const next = setCup(map, selectedFront, index, mm, size);
+        if (next !== map) commit(next, 'opening', { target: [selectedFront], detail: { cup: index, mm } });
+      },
+
+      setHandle(patch) {
+        const { map, selectedFront, openingsBy } = get();
+        if (!map || !selectedFront || !openingsBy) return;   // D-159: only on the open Openings tab, after signing
+        const next = setHandle(map, selectedFront, patch);
+        if (next !== map) commit(next, 'opening', { target: [selectedFront], detail: { handle: patch } });
+      },
+
+      sameForSimilar(mmPerPx) {
+        const { map, selectedFront, openingsBy } = get();
+        if (!map || !selectedFront || !openingsBy) return;   // D-159: only on the open Openings tab, after signing
+        const r = sameForSimilar(map, selectedFront, mmPerPx);
+        if (!r.ids.length) return;
+        commit(r.map, 'opening', { target: [selectedFront, ...r.ids], detail: { same_for: r.ids } }, { bulkSet: r.ids });
+      },
+
+      handleForAll() {
+        const { map, selectedFront, openingsBy } = get();
+        if (!map || !selectedFront || !openingsBy) return;   // D-159: only on the open Openings tab, after signing
+        const r = handleForAll(map, selectedFront);
+        if (!r.ids.length) return;
+        commit(r.map, 'opening', { target: r.ids, detail: { handle_for: r.ids } }, { bulkSet: r.ids });
+      },
+
+      confirmNext() {
+        const { map, selectedFront, openingsBy } = get();
+        if (!map || !selectedFront || !openingsBy) return;   // D-159: only on the open Openings tab, after signing
+        const next = confirmOpening(map, selectedFront);
+        if (next !== map) commit(next, 'opening', { target: [selectedFront], detail: { confirmed: true } });
+        const now = get().map!;
+        set({ selectedFront: nextToConfirm(now, selectedFront) ?? selectedFront, inspect: null });
+      },
+
       undo() {
         const { past, future, map } = get();
         if (!past.length || !map) return;
         const prev = past[past.length - 1]!;
-        set({ map: prev, past: past.slice(0, -1), future: [map, ...future], lastMove: null });
+        set({ map: prev, past: past.slice(0, -1), future: [map, ...future], lastMove: null, bulkSet: null });
         queueSave(prev, event('undo', {}));
       },
 

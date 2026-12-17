@@ -56,6 +56,7 @@ export const REASONS = [
   'ELEVATION_MM_LOCKED', 'ELEVATION_MM_OFF', 'ELEVATION_TOO_MANY', 'ELEVATION_SCALE_REQUIRED', 'ELEVATION_SCALE_INVALID',
   'AUTH_REQUIRED', 'AUTH_INVALID', 'AUTH_EXPIRED', 'NOT_FOUND', 'PHOTO_TOO_SMALL', 'PHOTO_TOO_LARGE', 'PHOTO_TYPE',
   'PHOTO_LIMIT', 'CONSENT_REQUIRED', 'REQUEST_ID_REUSED', 'REQUEST_ID_INVALID', 'MAP_INVALID', 'MAP_CONFLICT',
+  'OPENINGS_LOCKED',
   'COLOR_INVALID', 'TZ_INVALID', 'REQUEST_INVALID', 'SERVER_ERROR',
 ] as const;
 export type Reason = (typeof REASONS)[number];
@@ -135,7 +136,7 @@ export type Route =
   | { name: 'quote'; job: string; step: QuoteStep }
   | { name: 'quoteSettings' };
 
-export const QUOTE_STEPS: readonly QuoteStep[] = ['scale', 'price', 'estimate', 'measure', 'elevation'];
+export const QUOTE_STEPS: readonly QuoteStep[] = ['scale', 'price', 'estimate', 'measure', 'openings', 'elevation'];
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 

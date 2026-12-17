@@ -212,3 +212,57 @@
 /* the currency sign at label size: a readable glyph and size (owner's eye 12-17, the UI font's shekel sign is tiny there) */
 .shell .cur { font-family: Arial, 'Segoe UI', sans-serif; font-size: 1.3em; font-weight: 600; line-height: 1; vertical-align: -0.05em; }
 .shell .cur-text { white-space: nowrap; }
+
+/* D-159: the Openings tab (addendum 2026-12-18 mockup): schematic fronts + inspector, light theme */
+.shell .qflow .qbadge { display: inline-block; min-width: 22px; padding: 0 6px; border-radius: var(--r-full); background: var(--c-warning-soft);
+  color: var(--c-warning); font-size: var(--fs-cap); font-weight: 700; text-align: center; }
+.shell .actionbar .warnline { flex: 1 1 260px; color: var(--c-warning); font-size: var(--fs-label); line-height: 1.35; }
+.shell .chip-unset { background: none; border: 1.5px dashed var(--c-border-strong); color: var(--c-text-2); }
+.shell .qgrid.op { grid-template-columns: minmax(0, 1fr) 360px; }
+@media (max-width: 1199px) { .shell .qgrid.op { grid-template-columns: minmax(0, 1fr); } }
+.shell .op-counts { flex-wrap: wrap; gap: var(--s-2); margin-block-end: var(--s-3); }
+.shell .op-svg { display: block; width: 100%; height: auto; max-height: 62dvh; touch-action: manipulation; }
+.shell .op-front { cursor: pointer; }
+.shell .op-panel { display: flex; flex-direction: column; gap: var(--s-4); }
+.shell .op-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+.shell .op-head h2 { margin: 0; font-size: var(--fs-title); }
+.shell .op-head .op-size { width: 100%; }
+.shell .op-block { display: flex; flex-direction: column; gap: var(--s-2); }
+.shell .op-block .hstack { gap: var(--s-2); align-items: center; }
+.shell .op-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-2); }
+.shell .op-btn { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 72px; padding: 4px;
+  border: 1px solid var(--c-border-strong); border-radius: var(--r-sm); background: var(--c-surface); color: var(--c-text);
+  font: inherit; font-size: var(--fs-label); line-height: 1.15; cursor: pointer; }
+.shell .op-btn.on { background: var(--c-select); color: var(--c-on-select); border-color: var(--c-select); font-weight: 700; }
+.shell .op-btn.guess { outline: 2px dashed var(--c-warning); outline-offset: 1px; }
+.shell .op-btn.planned { border-style: dashed; color: var(--c-text-3); cursor: default; }
+.shell .op-btn small { font-size: var(--fs-cap); }
+.shell .op-seg { display: flex; width: 100%; flex-wrap: nowrap; }
+.shell .op-seg button { flex: 1; min-width: 0; min-height: 44px; padding-inline: 4px; }
+.shell .op-seg.unset { outline: 1.5px dashed var(--c-border-strong); outline-offset: 1px; }
+.shell .op-n { min-width: 2em; text-align: center; font-size: var(--fs-title); }
+.shell .op-cup { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); font-size: var(--fs-label); }
+.shell .op-cupv { min-width: 96px; justify-content: flex-end; font-variant-numeric: tabular-nums; }
+.shell .op-cupin { width: 96px; text-align: end; }
+.shell .op-wide { width: 100%; white-space: normal; }
+/* O3 (interim) + F22: Hebrew keeps the Latin codes; a short key, one code per row (quote.codesNote, empty in English) */
+.shell .codes-note { margin: 0; font-size: var(--fs-cap); color: var(--c-text-2); }
+.shell .codes-note p { margin: 0 0 var(--s-1); }
+.shell .codes-key { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-4); }
+.shell .codes-key li { display: inline-flex; gap: var(--s-2); align-items: center; white-space: nowrap; }
+.shell .codes-key b { min-width: 1.6em; text-align: center; background: var(--c-surface-3); border-radius: 4px; color: var(--c-text); }
+.shell .codes-err { padding-block-start: var(--s-3); }
+/* F15: Same for N similar and Confirm · next stay in view at the bottom of the screen while the inspector scrolls */
+.shell .op-walk { position: sticky; inset-block-end: 0; z-index: 1; margin-inline: calc(-1 * var(--s-4)); margin-block-end: calc(-1 * var(--s-4));
+  padding: var(--s-3) var(--s-4); background: var(--c-surface); border-block-start: 1px solid var(--c-border); border-end-start-radius: var(--r-md); border-end-end-radius: var(--r-md); }
+@media (max-width: 599px) {
+  /* F21: on the phone only Confirm · next is pinned, and only once the card fills the screen (its header scrolled
+     away): two pinned buttons sat right under the header and cut the opening buttons */
+  .shell .op-walk { position: static; display: contents; }
+  .shell .op-filled .op-walk .btn-primary { position: sticky; inset-block-end: var(--s-2); z-index: 1; box-shadow: 0 2px 10px rgb(0 0 0 / 0.18); }
+  .shell .op-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .shell .op-btn { min-height: 64px; font-size: var(--fs-cap); }
+  .shell .op-btn.planned { display: none; }
+  .shell .actionbar .warnline { flex-basis: 100%; font-size: var(--fs-cap); }
+  .shell .actionbar:has(.warnline) { flex-wrap: wrap; }
+}

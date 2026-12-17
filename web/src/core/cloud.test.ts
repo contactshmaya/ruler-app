@@ -104,9 +104,24 @@ describe('the editor on a cloud photo', () => {
     await new Promise((r) => setTimeout(r, 0));
     expect(puts).toHaveLength(1);
     expect(puts[0]).toMatchObject({ base_version: 3 });
+    expect(puts[0]).not.toHaveProperty('openings_signed');              // the map editor never opens the D-159 gate
     expect((puts[0] as { map: { fronts: unknown[] } }).map.fronts).toHaveLength(2);
     expect(api.version('p1')).toBe(4);
     expect(store.getState().saveState).toBe('saved');
+  });
+
+  it('D-159: saves say "signed" exactly while the core openings gate is open (the engine checks the same)', async () => {
+    const puts: Record<string, unknown>[] = [];
+    let signed = false;
+    const f = fake((c) => {
+      if (c.init?.method === 'PUT') { puts.push(JSON.parse(c.init.body as string)); return { status: 200, body: { photo_id: 'p1', version: 2, source: 'edit', saved_at: '' } }; }
+      return { status: 200, body: { photo_id: 'p1', version: 1, source: 'auto', saved_at: '', map: MAP } };
+    });
+    const api = createCloudEditorApi({ client: client(f.http), photoUrl: () => '', feedback: async () => {}, openingsSigned: () => signed });
+    await api.saveMap('p1', 'agent', MAP as never);
+    signed = true;
+    await api.saveMap('p1', 'agent', MAP as never);
+    expect(puts.map((p) => p.openings_signed)).toEqual([undefined, true]);
   });
 
   it('snap without an engine route leaves the line where the finger left it', async () => {

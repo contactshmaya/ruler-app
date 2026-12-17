@@ -45,7 +45,9 @@ export interface CloudClient {
   uploadPhoto(projectId: string, bytes: Uint8Array, contentType: string, o: UploadOptions): Promise<Photo>;
   /** The latest map, or null when the photo has none yet. */
   getMap(photoId: string): Promise<MapVersion | null>;
-  putMap(photoId: string, map: unknown, baseVersion: number | null): Promise<MapVersion>;
+  /** `openingsSigned`: the job's customer signed (D-159 core gate open), so the save may set openings and handles;
+   * without it the engine refuses such a save (OPENINGS_LOCKED). */
+  putMap(photoId: string, map: unknown, baseVersion: number | null, openingsSigned?: boolean): Promise<MapVersion>;
   autoMap(photoId: string, requestId: string): Promise<Job>;
   render(photoId: string, requestId: string, color: string, mapVersion?: number): Promise<Job>;
   job(id: string): Promise<Job>;
@@ -115,7 +117,8 @@ export function createCloudClient(o: CloudClientOptions): CloudClient {
         throw e;
       }
     },
-    putMap: (photoId, map, baseVersion) => call(`/photos/${enc(photoId)}/map`, json('PUT', { map, base_version: baseVersion })),
+    putMap: (photoId, map, baseVersion, openingsSigned) => call(`/photos/${enc(photoId)}/map`,
+      json('PUT', { map, base_version: baseVersion, ...(openingsSigned ? { openings_signed: true } : {}) })),
     autoMap: (photoId, requestId) => call('/jobs/auto-map', json('POST', { photo_id: photoId, request_id: requestId })),
     render: (photoId, requestId, color, mapVersion) => call('/jobs/render',
       json('POST', { photo_id: photoId, request_id: requestId, color, ...(mapVersion ? { map_version: mapVersion } : {}) })),

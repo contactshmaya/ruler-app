@@ -5,13 +5,21 @@ Two versions (T-012):
 - customer copy (D-91): numbered fronts, empty dimension lines to fill in on site, no mm anywhere;
 - with mm (D-113, D-111): built only when a scale is given (the real width of one front, 100–3000 mm). mm are printed
   only on the wall of that front and on walls with a front linked to it by "same size as" (`size_like`), each wall
-  scaled from its own linked front; other walls get no mm and a note. The API keeps this version switched off
+  scaled from its own linked front; other walls get no mm and a note. Each front shows its order size – the estimate
+  snapped to the standard sizes (cloud/sizes.py, the same rule and data as the app's measure sheet, CTO 2026-12-18) –
+  with the size measured from the photo small beside it when they differ; the dimension chains stay rounded to 5 mm. The API keeps this version switched off
   (ELEVATION_MM_ENABLED) until a server-side signed-final-quote record exists.
 
 Fonts: the bundled Noto Sans Hebrew Regular + Bold (D-121, SIL OFL 1.1, server/fonts/NotoSansHebrew, docs/licences.md)
 by default; ELEVATION_FONT_PATH (and optionally ELEVATION_FONT_BOLD_PATH) override it (config.py). Called without a font
 path, English uses reportlab's built-in Helvetica (not embedded) and Hebrew refuses (FontMissing). python-bidi (LGPL, D-103) is used only through `visual()`.
 All PDF wording comes from cloud/messages/pdf/{he,en}.json.
+
+Elevation (b), design 2026-12-17 §3: when the map carries openings (the carpenter opened the editor's Openings mode),
+each front gets its fill (door light blue, drawer white, toe kick green) and Yuval's symbols – dashed apex = hinge side,
+lift-up, drawer grip, "Fixed", handles; hinge cups with their mm and the orange "?" of an unconfirmed guess only on the
+ordering sheet (mm version). The PDF never guesses (CTO Q14): it reads `opening` / `opening_src` from the map and the
+defaults from schema/hinge-rules.json (cloud/openings.py). Unconfirmed fronts are a warning line, never a refusal (Q13).
 """
 import io
 import json
@@ -28,6 +36,9 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
 
 from .elevation import ElevationError, analyse_map
+from .mapdoc import front_kind
+from . import openings as OP
+from . import sizes as SZ
 
 TEXTS_DIR = Path(__file__).resolve().parent / "messages" / "pdf"
 LANGS = ("he", "en")
@@ -103,17 +114,42 @@ def fonts(lang: str, font_path: str | None = None, bold_path: str | None = None)
     return "Helvetica", "Helvetica-Bold"
 
 
-class _Doc:
-    """Canvas + language + fonts + scale; keeps every string drawn (display order) for the tests."""
+M = 28                 # page margin (pt)
+FOOT_Y = 20            # footer baseline: at least 18 pt above the paper edge, clear of the printer's edge (L3)
+LEGEND_W = 150         # one legend column (pt); a second column is added when one is too tall (L4)
+GAP = 6                # between zones (pt)
+CODES = "WTBPG"        # row codes, in legend and list order: wall row, tall, base (owner's eye F20), then P, G
+# O3 (interim, CTO 2026-12-18): Hebrew keeps the Latin codes; the message "codes_note" (empty in English) adds one
+# legend line saying so. The one swap if the owner chooses Hebrew letters: the letters here + that message.
+CODE_NOTE = "codes_note"
+# elevation (b): fills follow owner-eye rule A5 (as q-elevation.html); symbols dark grey, not Yuval's tan (design §3.1)
+FILL = {"door": (0xDC / 255, 0xEB / 255, 0xF5 / 255), "drawer": (1, 1, 1), "kick": (0xDD / 255, 0xEE / 255, 0xD6 / 255)}
+INK = (0x4A / 255, 0x47 / 255, 0x40 / 255)
+CUP_INK = (0.72, 0.33, 0.04)                                     # cup distances: dark orange (his are brown)
+GUESS_INK = (0.93, 0.45, 0.05)
+HANDLE_COUNTED = ("bar", "knob")                                 # the "Handles" column: bought pieces
 
-    def __init__(self, c, lang, reg, bold, scales=None, deadline=None):
+
+class _Doc:
+    """Canvas + language + fonts + scale. Keeps every string drawn (display order) for the tests, and its box with the
+    zone it belongs to (layout rule L5: no text box leaves its zone, no two zones meet)."""
+
+    def __init__(self, c, lang, reg, bold, scales=None, deadline=None, pw=0.0, ph=0.0):
         self.c, self.lang, self.R, self.B = c, lang, reg, bold
         self.scales = scales or {}                   # wall index -> mm per unit (only walls with a measured front)
         self.scaled = scales is not None             # the mm version
         self.k = None                                # scale of the wall being drawn
         self.deadline = deadline
         self.T = TXT[lang]
+        self.pw, self.ph = pw, ph
         self.texts: list[str] = []
+        self.zone = "page"                           # zone of the text being drawn
+        self.zones: dict[str, tuple[float, float, float, float]] = {}
+        self.boxes: list[tuple[str, tuple[float, float, float, float], str]] = []
+        self.fronts: dict[str, dict] = {}            # elevation (b): map fronts by id (opening, hinges, handle)
+        self.open = False                            # the map carries openings: fills and symbols are drawn
+        self.kitchen_handle: dict | None = None      # the map's handle_default
+        self.order: dict[str, tuple[int, int, int, int]] = {}   # front id → order w, h (snapped), measured w, h (mm)
 
     def check_time(self) -> None:
         if self.deadline is not None and time.monotonic() > self.deadline:
@@ -126,12 +162,214 @@ class _Doc:
         self.c.setFont(font, size)
         getattr(self.c, how)(x, y, s)
         self.texts.append(s)
+        w = pdfmetrics.stringWidth(s, font, size)
+        x0 = x if how == "drawString" else x - w if how == "drawRightString" else x - w / 2
+        asc, desc = pdfmetrics.getAscentDescent(font, size)
+        self.boxes.append((self.zone, (x0, y + desc, x0 + w, y + asc), s))
+
+    def backed(self, how: str, x: float, y: float, s: str, font: str, size: float, pad: float = 1.2) -> None:
+        """Text on a small white backing, so a dashed symbol line never runs through it (owner's eye F7)."""
+        w = pdfmetrics.stringWidth(s, font, size)
+        x0 = x if how == "drawString" else x - w if how == "drawRightString" else x - w / 2
+        asc, desc = pdfmetrics.getAscentDescent(font, size)
+        self.c.saveState(); self.c.setFillGray(1)
+        self.c.rect(x0 - pad, y + desc - pad / 2, w + 2 * pad, asc - desc + pad, stroke=0, fill=1)
+        self.c.restoreState()
+        self.text(how, x, y, s, font, size)
+
+    def with_size(self, template: str, size: str) -> str:
+        """`template` with "{size}" put in after the words are in display order, so "797×756" is never reversed by
+        the bidi of a Hebrew line (owner's eye F3)."""
+        if self.lang != "he":
+            return template.format(size=size)
+        return visual(template.format(size="Z")).replace("Z", size)
 
     def mm(self, units: float) -> int:
         return int(MM_STEP * round(units * self.k / MM_STEP))
 
     def with_unit(self, n: int) -> str:
         return self.s(f"{n} {self.T['unit']}")
+
+    # page furniture mirrors in Hebrew (start = right); the kitchen drawing never does
+    def X(self, u: float) -> float:
+        """Page x of a distance `u` from the start side of the page."""
+        return u if self.lang == "en" else self.pw - u
+
+    def put(self, align: str, u: float, y: float, s: str, font: str, size: float) -> None:
+        """One line of page-furniture text at `u` from the start side; align = start / end / centre (reading order)."""
+        if align == "centre":
+            how = "drawCentredString"
+        else:
+            how = "drawString" if (align == "start") == (self.lang == "en") else "drawRightString"
+        self.text(how, self.X(u), y, self.s(s), font, size)
+
+    def rect_u(self, u: float, y: float, w: float, h: float, **kw) -> None:
+        self.c.rect(min(self.X(u), self.X(u + w)), y, w, h, **kw)
+
+    def set_zone(self, name: str, u0: float, y0: float, u1: float, y1: float) -> None:
+        x0, x1 = sorted((self.X(u0), self.X(u1)))
+        self.zones[name] = (x0, y0, x1, y1)
+        self.zone = name
+
+    def wrap(self, s: str, font: str, size: float, width: float) -> list[str]:
+        """Logical lines of `s` no wider than `width` (measured in the real font). A word wider than a line is cut."""
+        fits = lambda t: pdfmetrics.stringWidth(t, font, size) <= width  # noqa: E731
+        lines, cur = [], ""
+        for word in s.split():
+            while not fits(word):                       # one long word: cut it where it still fits
+                n = max(1, max(i for i in range(1, len(word) + 1) if fits(word[:i]) or i == 1))
+                if cur:
+                    lines.append(cur); cur = ""
+                lines.append(word[:n]); word = word[n:]
+            t = f"{cur} {word}" if cur else word
+            if fits(t):
+                cur = t
+            else:
+                lines.append(cur); cur = word
+        if cur:
+            lines.append(cur)
+        return lines or [""]
+
+
+def front_marks(d: _Doc, f: dict | None, row: str) -> list[str]:
+    """Elevation (b): the marks drawn on one front, in legend order (same tests as the drawing)."""
+    if not d.open or f is None:
+        return []
+    kind = front_kind(f)
+    out = [f"fill_{kind}"] if kind in ("door", "drawer") else []
+    o = f.get("opening")
+    if o is None:
+        return out
+    if o in OP.SIDE_HINGED:
+        out.append("apex")
+    if o == "lift_up":
+        out.append("lift")
+    if o == "drawer":
+        out.append("grip")                                       # F18: the drawer swatch shows the top line too
+    if o in OP.HINGED and d.scaled:
+        out.append("cup")
+    if o != "fixed":
+        ht = (OP.handle_of(f, kind, row, d.kitchen_handle) or {}).get("type")
+        if ht in ("bar", "knob", "profile", "push"):
+            out.append(ht)
+    if d.scaled and f.get("opening_src") != "set":
+        out.append("guess")
+    return out
+
+
+def front_mm(d: _Doc, b, k_mm) -> tuple[float | None, float | None]:
+    """A front's width and height in mm on a wall with a scale (mm per unit), else (None, None)."""
+    return ((b[2] - b[0]) * k_mm, (b[3] - b[1]) * k_mm) if k_mm else (None, None)
+
+
+def unconfirmed(d: _Doc, walls) -> list[str]:
+    """Labels of the fronts whose opening is still the guess (ordering sheet warning, Q13: warn, don't block)."""
+    out = []
+    for w in walls:
+        for k in w["boxes"]:
+            f = d.fronts.get(k)
+            if f is not None and "opening" in f and f.get("opening_src") != "set":
+                out.append(w["label"][k])
+    return sorted(out, key=label_order)
+
+
+def label_order(label: str):
+    """Warning lists in reading order of the codes: the wall row first (W1, W2 …), tall T, base B, then P, G; 10 after 9."""
+    m = re.match(r"(\D*)(\d*)", label)
+    return (CODES.find(m[1]) % 99 if len(m[1]) == 1 else 99, m[1], int(m[2]) if m[2] else 0, label)
+
+
+def handle_not_set(d: _Doc, walls) -> list[str]:
+    """Labels of the fronts with an opening (not fixed) and no handle of their own or from the kitchen (D-159: an unset
+    handle draws nothing; the ordering sheet lists it, Q13: warn, don't block). "None" counts as set."""
+    out = []
+    for w in walls:
+        for k in w["boxes"]:
+            f = d.fronts.get(k)
+            if f is not None and f.get("opening") not in (None, "fixed") \
+                    and OP.handle_of(f, front_kind(f), w["cat"][k], d.kitchen_handle) is None:
+                out.append(w["label"][k])
+    return sorted(out, key=label_order)
+
+
+def draw_opening(d: _Doc, f: dict, row: str, b, X, Y, S):
+    """Elevation (b): the symbols of one front (box b in units, y down; X, Y = the wall's top-left in points)."""
+    c = d.c
+    o = f.get("opening")
+    if o is None:
+        return
+    kind = front_kind(f)
+    x0, x1 = X + b[0] * S, X + b[2] * S
+    yt, yb = Y - b[1] * S, Y - b[3] * S                          # top and bottom edge (page y grows upwards)
+    xm, ym, wpt, hpt = (x0 + x1) / 2, (yt + yb) / 2, x1 - x0, yt - yb
+    c.saveState()
+    c.setStrokeColorRGB(*INK); c.setFillColorRGB(*INK)
+    apex = {"hinge_left": [(x1, yt), (x0, ym), (x1, yb)], "hinge_right": [(x0, yt), (x1, ym), (x0, yb)],
+            "lift_up": [(x0, yb), (xm, yt), (x1, yb)], "drop_down": [(x0, yt), (xm, yb), (x1, yt)]}.get(o)
+    if apex:                                                    # apex = hinge side (Yuval's convention)
+        c.setLineWidth(0.7); c.setDash(4, 2.5)
+        pth = c.beginPath(); pth.moveTo(*apex[0])
+        for pt in apex[1:]:
+            pth.lineTo(*pt)
+        c.drawPath(pth, stroke=1, fill=0); c.setDash()
+    if o == "drawer":
+        g = min(4, hpt * 0.2)
+        c.setLineWidth(0.8); c.line(x0 + 3, yt - g, x1 - 3, yt - g)
+    if o == "fixed":
+        d.text("drawCentredString", xm, yb + 4, d.s(d.T["fixed"]), d.R, max(4.5, min(6, hpt * 0.18)))
+    if o in OP.HINGED and d.scaled:                              # cups: the ordering sheet only (sizes, D-91 / D-113)
+        w_mm, h_mm = front_mm(d, b, d.k)
+        cl = OP.cups(f, w_mm, h_mm)
+        n = len(cl)
+        for i, (edge, mm) in enumerate(cl):
+            share = 0.12 + 0.76 * i / max(1, n - 1)
+            if o == "lift_up":
+                u = (mm / w_mm if edge == "left" else 1 - mm / w_mm) if (mm is not None and w_mm) else share
+                cx, cy = x0 + u * wpt, yt - 5
+            else:
+                v = (mm / h_mm if edge == "top" else 1 - mm / h_mm) if (mm is not None and h_mm) else share
+                cx, cy = (x0 + 5 if o == "hinge_left" else x1 - 5), yt - v * hpt
+            c.setLineWidth(0.5); c.setStrokeColorRGB(*INK); c.setFillColorRGB(1, 1, 1)
+            c.circle(cx, cy, 2.6, stroke=1, fill=1)
+            c.setFillColorRGB(*INK); c.circle(cx, cy, 0.6, stroke=0, fill=1)
+            if mm is not None and d.k:
+                c.setFillColorRGB(*CUP_INK)
+                lbl = str(int(round(mm)))
+                near_apex = o in OP.SIDE_HINGED and abs(cy - ym) < 7      # F7: a middle cup sits on the apex point
+                ly = cy - 2 + (8 if near_apex and cy >= ym else -8 if near_apex else 0)
+                if o == "lift_up":
+                    d.backed("drawCentredString", cx, cy - 8.5, lbl, d.R, 5.5)
+                elif o == "hinge_left":
+                    d.backed("drawString", cx + 4, ly, lbl, d.R, 5.5)
+                else:
+                    d.backed("drawRightString", cx - 4, ly, lbl, d.R, 5.5)
+                c.setFillColorRGB(*INK)
+    if o != "fixed":                                             # handle
+        h = OP.handle_of(f, kind, row, d.kitchen_handle) or {}
+        ht, place = h.get("type"), h.get("place")
+        L = min(16, 0.6 * (hpt if o in OP.SIDE_HINGED else wpt))
+        if o in OP.SIDE_HINGED:
+            hx = x1 - 6 if o == "hinge_left" else x0 + 6
+            off = min(max(L / 2 + 3, 0.2 * hpt), hpt / 2)
+            hy = {"top": yt - off, "bottom": yb + off}.get(place, ym)
+            a, z = (hx, hy - L / 2), (hx, hy + L / 2)
+        else:
+            hx = xm
+            hy = yb + min(8, 0.25 * hpt) if o == "lift_up" else yb + max(4, 0.15 * hpt) if o == "drop_down" \
+                else yt - min(9, 0.4 * hpt)
+            a, z = (hx - L / 2, hy), (hx + L / 2, hy)
+        if ht == "bar":
+            c.setLineWidth(2.2); c.setLineCap(1); c.line(*a, *z); c.setLineCap(0)
+        elif ht == "knob":
+            c.circle(hx, hy, 2.2, stroke=0, fill=1)
+        elif ht == "push":
+            d.text("drawCentredString", hx, hy - 2.2, d.s(d.T["push_mark"]), d.B, 6.5)
+        elif ht == "profile":                                    # a separate grip profile above the front, not front area
+            c.setFillGray(0.62); c.rect(x0, yt + 0.8, wpt, 2.4, stroke=0, fill=1)
+    if d.scaled and f.get("opening_src") != "set":               # not confirmed: a working mark, ordering sheet only
+        c.setFillColorRGB(*GUESS_INK)
+        d.text("drawRightString", x1 - 2, yt - 8.5, "?", d.B, 8)
+    c.restoreState()
 
 
 def wall_name(T, i: int) -> str:
@@ -151,8 +389,11 @@ def draw_wall(d: _Doc, w, X, Y, S, fs_max=12):
         c.setLineWidth(0.5); c.setDash()
         fy = bi["floor_y"]
         c.line(*P(allx0 - 0.02, fy), *P(allx1 + 0.02, fy))
-        c.setLineWidth(0.35); c.setDash(2, 2)
         low = max(bb[3] for bb in w["boxes"].values())
+        if d.open and fy > low:                                  # elevation (b): toe kick fill (A5)
+            c.setFillColorRGB(*FILL["kick"]); c.rect(*P(allx0, fy), (allx1 - allx0) * S, (fy - low) * S, stroke=0, fill=1)
+            c.setFillGray(0)
+        c.setLineWidth(0.35); c.setDash(2, 2)
         for b in w["boxes"].values():
             if abs(b[3] - low) < 0.01:
                 c.line(*P(b[0], b[3]), *P(b[0], fy)); c.line(*P(b[2], b[3]), *P(b[2], fy))
@@ -179,18 +420,30 @@ def draw_wall(d: _Doc, w, X, Y, S, fs_max=12):
     for k, b in w["boxes"].items():                              # fronts
         d.check_time()
         c.setLineWidth(0.9); c.setDash()
-        c.rect(X + b[0] * S, Y - b[3] * S, (b[2] - b[0]) * S, (b[3] - b[1]) * S, stroke=1, fill=0)
+        f = d.fronts.get(k) if d.open else None
+        fk = front_kind(f) if f is not None else None
+        if fk in ("door", "drawer"):                             # elevation (b): fills (A5), then the symbols
+            c.setFillColorRGB(*FILL[fk])
+        c.rect(X + b[0] * S, Y - b[3] * S, (b[2] - b[0]) * S, (b[3] - b[1]) * S, stroke=1, fill=1 if fk in FILL else 0)
+        c.setFillGray(0)
+        if f is not None:
+            draw_opening(d, f, w["cat"][k], b, X, Y, S)
         lab = w["label"][k]
         wpt, hpt = (b[2] - b[0]) * S, (b[3] - b[1]) * S
         fs = max(5.5, min(fs_max, hpt * 0.45, wpt / (0.78 * len(lab) + 0.7)))
         cx, cy = P((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
-        cap = f"{d.mm(b[2] - b[0])}×{d.mm(b[3] - b[1])}" if d.k else None
+        od = d.order.get(k) if d.k else None
+        cap = f"{od[0]}×{od[1]}" if od else None               # the order size (snapped estimate)
+        meas = d.with_size(d.T["measured"], f"{od[2]}×{od[3]}") if od and od[:2] != od[2:] else None
         room = bool(cap) and hpt > 3 * fs
         dy = fs * 0.36 - (fs * 0.35 if room else 0)
-        d.text("drawCentredString", cx, cy - dy, lab, d.B, fs)
+        d.backed("drawCentredString", cx, cy - dy, lab, d.B, fs)
         if cap:
             c.setFillGray(0.35)
-            d.text("drawCentredString", cx, cy - dy - fs * 0.95, cap, d.R, max(5, fs * 0.55 if room else 5))
+            cs = max(5, fs * 0.55 if room else 5)
+            d.backed("drawCentredString", cx, cy - dy - fs * 0.95, cap, d.R, cs)
+            if meas and hpt > 3 * fs + cs:                      # the measured size, small, under the order size
+                d.backed("drawCentredString", cx, cy - dy - fs * 0.95 - cs * 1.15, meas, d.R, max(4.5, cs * 0.8))
             c.setFillGray(0)
     # dimension lines: empty (to fill in with a pen) on the customer copy; numbers only in the mm version
     c.setStrokeGray(0.6); c.setLineWidth(0.3)
@@ -227,8 +480,8 @@ def wall_extent(w):
     return min(xs) - 0.03, min(ys) - 0.05, max(xs) + 0.12, ybot
 
 
-def qty_table(d: _Doc, A, pw, m):
-    c, T, lang = d.c, d.T, d.lang
+def table_rows(d: _Doc, A):
+    T = d.T
     walls = A["walls"]
     rows = []
     for i, w in enumerate(walls):
@@ -241,14 +494,45 @@ def qty_table(d: _Doc, A, pw, m):
         tot = [T["kitchen"]] + [sum(r[j] for r in rows) for j in range(1, 5)]
         lo = sum(w["units"][0] for w in walls); hi = sum(w["units"][1] for w in walls)
         tot.append(f"{lo}" if lo == hi else f"{lo}–{hi}"); rows.append(tot)
-    cw = [92, 40, 44, 40, 36, 48]; rh = 11; fs = 7.5
-    hdr = list(T["qty"]); tw = sum(cw)
+    hdr, cw = list(T["qty"]), [92, 40, 44, 40, 36, 48]
+    if d.open:                                                   # elevation (b) §3.3: hinges ("–" on the customer copy)
+        hdr += [T["qty_hinges"], T["qty_handles"]]; cw += [40, 40]
+        hs, hl = [], []
+        for i, w in enumerate(walls):
+            k_mm = d.scales.get(i)
+            hn = hd = 0
+            for k, b in w["boxes"].items():
+                f = d.fronts.get(k)
+                if f is None or "opening" not in f:
+                    continue
+                hn += OP.hinge_count(f, *front_mm(d, b, k_mm))
+                if f["opening"] != "fixed" and (OP.handle_of(f, front_kind(f), w["cat"][k], d.kitchen_handle) or {}).get("type") in HANDLE_COUNTED:
+                    hd += 1
+            hs.append(hn if d.scaled else "–"); hl.append(hd)
+        if len(walls) > 1:
+            hs.append(sum(hs) if d.scaled else "–"); hl.append(sum(hl))
+        for r, a, b2 in zip(rows, hs, hl):
+            r += [a, b2]
+    return hdr, cw, rows
+
+
+def qty_table(d: _Doc, A, pw, y0, warnings):
+    """Zone "table": the counts table at the start side, warnings at the end side, bottom at y0. → the zone's top."""
+    c, lang = d.c, d.lang
+    hdr, cw, rows = table_rows(d, A)
+    rh, fs = 11, 7.5
+    tw = sum(cw)
+    wfs, wlh = 7.5, 9.5
+    ww = pw - 2 * M - tw - 24                                   # warnings: what is left beside the table
+    wlines = [ln for t in warnings for ln in d.wrap(t, d.R, wfs, ww)]
+    h = max(rh * (len(rows) + 1) + 6, wlh * len(wlines) + 6)
+    d.set_zone("table", M, y0, pw - M, y0 + h)
+    yh = y0 + h - 8                                             # header baseline
     if lang == "he":
         cw = cw[::-1]; hdr = [visual(x) for x in hdr[::-1]]
         rows = [[visual(x) if isinstance(x, str) else x for x in r][::-1] for r in rows]
-    x0 = pw - m - tw if lang == "en" else m
-    h = rh * (len(rows) + 1) + 22
-    y = m + 4 + h - rh
+    x0 = M if lang == "en" else pw - M - tw                    # start side
+    y = yh
     xx = x0
     for wd, t in zip(cw, hdr):
         if t:
@@ -261,75 +545,242 @@ def qty_table(d: _Doc, A, pw, m):
         for wd, t in zip(cw, r):
             d.text("drawCentredString", xx + wd / 2, y, str(t), d.B if last else d.R, fs); xx += wd
         c.setStrokeGray(0.75 if not last else 0); c.setLineWidth(0.3); c.line(x0, y - 3, x0 + tw, y - 3); c.setStrokeGray(0)
-    for i, t in enumerate((T["qnote"], T["unote"])):
-        yy = y - 12 - i * 8.5
-        if lang == "en":
-            d.text("drawRightString", x0 + tw, yy, t, d.R, 6.5)
-        else:
-            d.text("drawString", x0, yy, visual(t), d.R, 6.5)
-    return h
+    if wlines:
+        c.setFillColorRGB(0.6, 0.1, 0.1)
+        for i, ln in enumerate(wlines):
+            d.put("end", pw - M, yh - i * wlh, ln, d.R, wfs)
+        c.setFillGray(0)
+    return y0 + h
 
 
-def header(d: _Doc, pw, ph, name, date_text, note, page=1, npages=1):
+def header(d: _Doc, pw, ph, name, date_text, note, item=None):
+    """Logo box at the start side, title / date / note at the end side. The note is wrapped to its room (any page size,
+    L5); `item` (the measured front, e.g. "W1 = 600 mm") is its own short text call after the date, so a Latin id never
+    reorders the Hebrew sentence (owner's eye F10, L6)."""
     c, T, lang = d.c, d.T, d.lang
-    m = 28
+    m = M
+    lw = 120
+    tw = pw - 2 * m - lw - 12                                   # the text column beside the logo
+    lines = d.wrap(note, d.R, 8.5, tw)
+    lh = max(40, 28 + 12 * len(lines))
+    d.set_zone("header", m, ph - m - lh - 6, pw - m, ph - 8)
     c.setLineWidth(0.6); c.setDash(3, 2); c.setStrokeGray(0.5)
-    lw, lh = 120, 40
     lx = m if lang == "en" else pw - m - lw
-    c.rect(lx, ph - m - lh, lw, lh); c.setDash(); c.setStrokeGray(0)
+    c.rect(lx, ph - m - 40, lw, 40); c.setDash(); c.setStrokeGray(0)
     c.setFillGray(0.5)
-    d.text("drawCentredString", lx + lw / 2, ph - m - lh / 2 - 4, d.s(T["logo"]), d.R, 10); c.setFillGray(0)
+    d.text("drawCentredString", lx + lw / 2, ph - m - 20 - 4, d.s(T["logo"]), d.R, 10); c.setFillGray(0)
     title = T["title_mm"] if d.scaled else T["title"]
     line2 = f"{T['date']}: {date_text}   ·   {name}"
-    if lang == "en":
-        d.text("drawRightString", pw - m, ph - m - 14, title, d.B, 15)
-        d.text("drawRightString", pw - m, ph - m - 28, line2, d.R, 8.5)
-        d.text("drawRightString", pw - m, ph - m - 40, note, d.R, 8.5)
-        d.text("drawString", m, m - 12, T["legend"], d.R, 7)
-        d.text("drawRightString", pw - m, m - 12, f"{T['page']} {page}/{npages}", d.R, 7)
+    xe = pw - m if lang == "en" else pw - m - lw - 12           # the reading start of the text column (right edge)
+    d.text("drawRightString", xe, ph - m - 14, d.s(title), d.B, 15)
+    if item:                                                    # en: "Date … · W1 = 600 mm"; he: item at the reading end
+        iw = pdfmetrics.stringWidth(d.s(item), d.R, 8.5)
+        sep = pdfmetrics.stringWidth("   ·   ", d.R, 8.5)
+        if lang == "en":
+            d.text("drawRightString", xe - iw - sep, ph - m - 28, line2 + "   ·", d.R, 8.5)
+            d.text("drawRightString", xe, ph - m - 28, item, d.R, 8.5)
+        else:
+            l2 = d.s(line2)
+            d.text("drawRightString", xe, ph - m - 28, l2, d.R, 8.5)
+            x2 = xe - pdfmetrics.stringWidth(l2, d.R, 8.5)
+            d.text("drawCentredString", x2 - sep / 2, ph - m - 28, "·", d.R, 8.5)
+            d.text("drawRightString", x2 - sep, ph - m - 28, d.s(item), d.R, 8.5)
     else:
-        d.text("drawRightString", pw - m - lw - 12, ph - m - 14, visual(title), d.B, 15)
-        d.text("drawRightString", pw - m - lw - 12, ph - m - 28, visual(line2), d.R, 8.5)
-        d.text("drawRightString", pw - m - lw - 12, ph - m - 40, visual(note), d.R, 8.5)
-        d.text("drawRightString", pw - m, m - 12, visual(T["legend"]), d.R, 7)
-        d.text("drawString", m, m - 12, visual(f"{T['page']} {page}/{npages}"), d.R, 7)
+        d.text("drawRightString", xe, ph - m - 28, d.s(line2), d.R, 8.5)
+    for i, ln in enumerate(lines):
+        d.text("drawRightString", xe, ph - m - 40 - 12 * i, d.s(ln), d.R, 8.5)
     c.setLineWidth(0.4); c.line(m, ph - m - lh - 8, pw - m, ph - m - lh - 8)
+    return ph - m - lh - 8                                      # the header rule: the zones below stay under it
 
 
-def page_drawing(d: _Doc, A, pw, ph, name, date_text, note):
+def footer(d: _Doc, pw, page=1, npages=1):
+    """L2: the footer band holds the page number only, at the end side; the legend is never here (L7: its own call)."""
+    d.set_zone("footer", M, FOOT_Y - 6, pw - M, FOOT_Y + 11)
+    d.c.setStrokeGray(0.8); d.c.setLineWidth(0.4)
+    d.c.line(M, FOOT_Y + 13, pw - M, FOOT_Y + 13); d.c.setStrokeGray(0)
+    d.put("end", pw - M, FOOT_Y, d.T["page"].format(n=page, total=npages), d.R, 7)
+
+
+def notes(d: _Doc, pw, texts, y0):
+    """Zone "note": the note lines above the footer band, wrapped to the page width. → the zone's top."""
+    fs, lh = 6.5, 8.5
+    lines = [ln for t in texts for ln in d.wrap(t, d.R, fs, pw - 2 * M)]
+    d.set_zone("note", M, y0, pw - M, y0 + lh * len(lines) + 2)
+    d.c.setFillGray(0.3)
+    for i, ln in enumerate(lines):
+        d.put("start", M, y0 + 3 + lh * (len(lines) - 1 - i), ln, d.R, fs)
+    d.c.setFillGray(0)
+    return y0 + lh * len(lines) + 2
+
+
+# ---------- legend (L4): a box in the legend column at the end side of the drawing ----------
+LEG_FS, LEG_LH, LEG_TITLE = 7.5, 9.5, 16
+LEG_TEXT_U = 30                                                 # text start inside a column (after the symbol)
+
+
+def legend_rows(d: _Doc, walls) -> list[tuple[str, str, str]]:
+    """(kind, payload, label) of every legend row used on this page. Row codes as a boxed letter + one word (B2)."""
+    used = {w["cat"][k] for w in walls for k in w["boxes"]}
+    names = dict(d.T["codes"])
+    marks = {m for w in walls for k in w["boxes"] for m in front_marks(d, d.fronts.get(k), w["cat"][k])}
+    if d.open and any(w["base"] for w in walls):
+        marks.add("fill_kick")
+    order = ["fill_door", "fill_drawer", "fill_kick", "apex", "lift", "cup", "bar", "knob", "profile", "push", "guess"]
+    rows = [("mark", m + ("_grip" if m == "fill_drawer" and "grip" in marks else ""), d.T["leg"][m]) for m in order if m in marks]
+    codes = [("code", c, names[c]) for c in CODES if c in used]
+    note = [("note", "", d.T[CODE_NOTE])] if codes and d.T.get(CODE_NOTE) else []
+    return rows + codes + note
+
+
+def legend_size(d: _Doc, rows, avail_h):
+    """→ (columns: list of [(row, lines, h)], width, height). Rows are measured in the real font; a second column
+    is used when one column would be taller than the room."""
+    tw = LEGEND_W - LEG_TEXT_U - 8
+    items = []
+    for r in rows:
+        lines = d.wrap(r[2], d.R, LEG_FS, LEGEND_W - 16 if r[0] == "note" else tw)
+        items.append((r, lines, max(12.0, LEG_LH * len(lines) + 2.5)))
+    total = LEG_TITLE + sum(h for *_, h in items) + 6
+    if total <= avail_h or len(items) < 2:
+        return [items], LEGEND_W, total
+    hs = [h for *_, h in items]                                  # the cut that makes the taller column lowest
+    cut = min(range(1, len(items)), key=lambda i: max(sum(hs[:i]), sum(hs[i:])))
+    cols = [items[:cut], items[cut:]]
+    return cols, 2 * LEGEND_W, LEG_TITLE + max(sum(h for *_, h in col) for col in cols) + 6
+
+
+def draw_symbol(d: _Doc, kind, payload, u, y):
+    """The symbol of one legend row in a 16 × 10 box whose start-side bottom corner is (u, y)."""
+    c = d.c
+    if kind == "code":
+        c.setFillGray(0.92); d.rect_u(u, y, 14, 10, stroke=0, fill=1); c.setFillGray(0)
+        d.text("drawCentredString", d.X(u + 7), y + 2.5, payload, d.B, 7)
+        return
+    bx = min(d.X(u), d.X(u + 16))                                # page x of the box (16 x 10); the symbol never mirrors
+    c.saveState(); c.setStrokeColorRGB(*INK); c.setFillColorRGB(*INK); c.setLineWidth(0.5)
+    if payload.startswith("fill_"):
+        c.setFillColorRGB(*FILL[payload[5:].replace("_grip", "")]); c.rect(bx, y, 16, 10, stroke=1, fill=1)
+        if payload.endswith("_grip"):                              # the drawer's top line, as drawn on the fronts
+            c.setLineWidth(0.8); c.line(bx + 2, y + 8, bx + 14, y + 8)
+    elif payload in ("apex", "lift"):
+        c.rect(bx, y, 16, 10, stroke=1, fill=0); c.setDash(2, 1.5)
+        pts = [(bx + 16, y + 10), (bx, y + 5), (bx + 16, y)] if payload == "apex" else [(bx, y), (bx + 8, y + 10), (bx + 16, y)]
+        pth = c.beginPath(); pth.moveTo(*pts[0])
+        for pt in pts[1:]:
+            pth.lineTo(*pt)
+        c.drawPath(pth, stroke=1, fill=0)
+    elif payload == "cup":
+        c.setFillColorRGB(1, 1, 1); c.circle(bx + 8, y + 5, 2.6, stroke=1, fill=1)
+        c.setFillColorRGB(*INK); c.circle(bx + 8, y + 5, 0.6, stroke=0, fill=1)
+    elif payload == "bar":
+        c.setLineWidth(2.2); c.setLineCap(1); c.line(bx + 3, y + 5, bx + 13, y + 5)
+    elif payload == "knob":
+        c.circle(bx + 8, y + 5, 2.2, stroke=0, fill=1)
+    elif payload == "profile":
+        c.setFillGray(0.62); c.rect(bx, y + 3.8, 16, 2.4, stroke=0, fill=1)
+    elif payload == "push":
+        d.text("drawCentredString", bx + 8, y + 2.5, d.s(d.T["push_mark"]), d.B, 7)
+    elif payload == "guess":
+        c.setFillColorRGB(*GUESS_INK); d.text("drawCentredString", bx + 8, y + 2, "?", d.B, 9)
+    c.restoreState()
+
+
+def legend(d: _Doc, pw, rows, y_top, avail_h):
+    """Draws the legend box at the end side, top at y_top. → its width (0 when there is nothing to list)."""
+    if not rows:
+        return 0
+    cols, lw, lh = legend_size(d, rows, avail_h)
+    u0 = pw - M - lw
+    d.set_zone("legend", u0, y_top - lh, pw - M, y_top)
+    d.c.setStrokeColorRGB(0.81, 0.8, 0.76); d.c.setLineWidth(0.6)
+    d.rect_u(u0, y_top - lh, lw, lh, stroke=1, fill=0); d.c.setStrokeGray(0)
+    d.put("start", u0 + 8, y_top - 12, d.T["legend_title"], d.B, 9)
+    for ci, col in enumerate(cols):
+        cu = u0 + ci * LEGEND_W
+        y = y_top - LEG_TITLE - 4
+        for (kind, payload, _), lines, h in col:
+            if kind != "note":                                    # O3: the note line has no symbol, full width
+                draw_symbol(d, kind, payload, cu + 8, y - 8)
+            for i, ln in enumerate(lines):
+                d.put("start", cu + (8 if kind == "note" else LEG_TEXT_U), y - 6 - i * LEG_LH, ln, d.R, LEG_FS)
+            y -= h
+    return lw
+
+
+def page_drawing(d: _Doc, A, pw, ph, name, date_text, note, item=None):
+    """L1 zones, top to bottom: header · drawing + legend column · table + warnings · note line · footer band. Each
+    zone is measured first; the drawing's scale is chosen last, so the drawing shrinks instead of overlapping (L4)."""
     c, T = d.c, d.T
-    m = 28
-    header(d, pw, ph, name, date_text, note)
     walls = [w for w in A["walls"] if w["drawn"]]
     if not walls:
         raise ElevationError("NOTHING_DRAWN")
-    top = ph - m - 40 - 8 - 22; bot = m + 14 + qty_table(d, A, pw, m)
-    gap = 0.18
+    head_bottom = header(d, pw, ph, name, date_text, note, item)
+    footer(d, pw)
+    note_top = notes(d, pw, [T["qnote"], T["unote"]], FOOT_Y + 14)
+    warn = [T["skipped"]] if any(not w["drawn"] for w in A["walls"]) else []
+    todo = unconfirmed(d, walls) if d.open and d.scaled else []
+    if todo:                                                    # Q13: a warning, never a refusal
+        key = "unconfirmed_one" if len(todo) == 1 else "unconfirmed_other"    # F9: real plurals
+        warn.append(T[key].format(n=len(todo), list=", ".join(todo)))
+    no_handle = handle_not_set(d, walls) if d.open and d.scaled else []
+    if no_handle:                                               # D-159: listed under the table, never a refusal
+        warn.append(T["handle_not_set"].format(list=", ".join(no_handle)))
+    table_top = qty_table(d, A, pw, note_top + GAP, warn)
+    y_lo, y_hi = table_top + GAP, head_bottom - 4
+    lw = legend(d, pw, legend_rows(d, walls), y_hi, y_hi - y_lo)
+    u_lo, u_hi = M, pw - M - (lw + 12 if lw else 0)             # the drawing's room, from the start side
+    if lw:
+        # owner's eye S1 (with and without openings): the drawing is centred on the page, if that keeps ≥ 90 % of its size:
+        # either under the short legend across the page width (the drawing's top is the legend's bottom), or in a room
+        # with the legend column's width kept free on both sides – whichever draws it larger. Zones never overlap.
+        ext0 = [wall_extent(w) for w in walls]
+        tw0 = sum(e[2] - e[0] for e in ext0) + 0.18 * (len(walls) - 1)
+        th0 = max(e[3] - e[1] for e in ext0)
+        leg_bottom = d.zones["legend"][1] - GAP
+        side_s = min((u_hi - u_lo) / tw0, (y_hi - y_lo - 30) / th0)
+        wide_s = min((pw - 2 * M) / tw0, (leg_bottom - y_lo - 30) / th0)
+        side0 = max(pdfmetrics.stringWidth(d.s(T[k]), d.R, 6.5) for k in ("ct", "pl")) + 4
+        sym_s = min((pw - 2 * (M + lw + 12) - side0) / tw0, side_s)
+        if max(wide_s, sym_s) >= 0.9 * side_s:
+            if wide_s >= sym_s:
+                u_hi, y_hi = pw - M, leg_bottom
+            else:
+                u_lo = M + lw + 12
+    d.set_zone("drawing", u_lo, y_lo, u_hi, y_hi)
+    x_lo, x_hi = d.zones["drawing"][0], d.zones["drawing"][2]   # the drawing itself is never mirrored
+    # wall heads: name, and the D-111 "no sizes" note, wrapped to the wall's room
     ext = [wall_extent(w) for w in walls]
+    gap = 0.18
     totw = sum(e[2] - e[0] for e in ext) + gap * (len(walls) - 1)
     toth = max(e[3] - e[1] for e in ext)
-    S = min((pw - 2 * m) / totw, (top - bot) / toth)
-    x = m + ((pw - 2 * m) - totw * S) / 2
+    side = max(pdfmetrics.stringWidth(d.s(T[k]), d.R, 6.5) for k in ("ct", "pl")) + 4   # labels right of the counter
+    S = min((x_hi - x_lo - side) / totw, (y_hi - y_lo - 30) / toth)
+    no_sc = {}
+    for w, e in zip(walls, ext):
+        wi = A["walls"].index(w)
+        if d.scaled and d.scales.get(wi) is None:
+            no_sc[wi] = d.wrap(T["no_scale"], d.R, 6.5, max((e[2] - e[0]) * S, 150))
+    extra = max((len(v) for v in no_sc.values()), default=0)
+    yl = y_hi - 11                                              # wall-name baseline
+    top = yl - 9 - max(0, extra - 1) * 8
+    S = min(S, (top - 18 - y_lo - 2) / toth)
+    # the drawing itself centred in its room, the countertop / toe-kick labels at its end in the room left (S1)
+    x = x_lo + min((x_hi - x_lo - totw * S) / 2, x_hi - x_lo - side - totw * S)
     for w, e in zip(walls, ext):                # walls stay in photo order (left → right) in both languages
         wi = A["walls"].index(w)
         d.k = d.scales.get(wi)
-        X = x - e[0] * S; Y = top - 14 - e[1] * S
+        X = x - e[0] * S; Y = top - 14 + e[1] * S
         if len(A["walls"]) > 1:
             lbl = f"{T['wall']} {wall_name(T, wi)}"
-            d.text("drawString", X + e[0] * S, top + 9, d.s(lbl), d.B, 10)
-        if d.scaled and d.k is None:            # D-111: no measured front on this wall – no mm, and say so
+            d.text("drawString", X + e[0] * S, yl, d.s(lbl), d.B, 10)
+        if wi in no_sc:                         # D-111: no measured front on this wall – no mm, and say so
             c.setFillColorRGB(0.6, 0.1, 0.1)
-            d.text("drawString", X + e[0] * S, top - 1, d.s(T["no_scale"]), d.R, 6.5)
+            for i, ln in enumerate(no_sc[wi]):
+                d.text("drawString", min(X + e[0] * S, x_hi - pdfmetrics.stringWidth(d.s(ln), d.R, 6.5)),
+                       yl - 10 - 8 * i, d.s(ln), d.R, 6.5)
             c.setFillGray(0)
         draw_wall(d, w, X, Y - 4, S)
         x += (e[2] - e[0] + gap) * S
-    if any(not w["drawn"] for w in A["walls"]):
-        c.setFillColorRGB(0.6, 0.1, 0.1)
-        if d.lang == "en":
-            d.text("drawString", m, m + 4, T["skipped"], d.R, 8)
-        else:
-            d.text("drawRightString", pw - m, m + 4, visual(T["skipped"]), d.R, 8)
-        c.setFillGray(0)
 
 
 # ---------- ours ----------
@@ -373,33 +824,64 @@ def wall_scales(A, fronts: list[dict], front_id: str, width_mm: float) -> tuple[
     return scales, label
 
 
+def order_sizes(A, fronts: dict[str, dict], scales: dict[int, float], typed_id: str) -> dict[str, tuple[int, int, int, int]]:
+    """Order size of every front on a scaled wall (CTO 2026-12-18, fixes owner's eye F5): the estimate snapped to the
+    standard sizes by the same rule and data as the app's measure sheet (cloud/sizes.py = web/src/core/sizes.ts), and the
+    size measured from the photo, both whole mm. → front id: (order w, order h, measured w, measured h)."""
+    items = []
+    for i, w in enumerate(A["walls"]):
+        k = scales.get(i)
+        if not w["drawn"] or not k:
+            continue
+        for fid, b in w["boxes"].items():
+            f = fronts.get(fid, {})
+            items.append({"key": fid, "id": fid, "photo": "p", "kind": front_kind(f) if f else w["cat"][fid],
+                          "widthMm": (b[2] - b[0]) * k, "heightMm": (b[3] - b[1]) * k, "sizeLike": f.get("size_like"),
+                          "typedW": fid == typed_id})
+    snap = SZ.snap_sizes(items)
+    return {it["key"]: (round(snap[it["key"]]["w"]), round(snap[it["key"]]["h"]), round(it["widthMm"]), round(it["heightMm"]))
+            for it in items}
+
+
 def render_pdf(A, fronts: list[dict], lang: str, *, title: str, date_text: str, font_path=None, bold_path=None,
-               scale: dict | None = None, deadline: float | None = None):
-    """Draw an analysed elevation. → (pdf bytes, strings drawn in display order)."""
+               scale: dict | None = None, deadline: float | None = None, layout: dict | None = None,
+               handle_default: dict | None = None, customer_openings: bool = False, pagesize=None):
+    """Draw an analysed elevation. → (pdf bytes, strings drawn in display order). `layout` (tests): filled with the
+    page's zones and every text box (rule L5). `customer_openings` (one switch, ELEVATION_CUSTOMER_OPENINGS; D-160 tentative: on by default): the
+    customer copy draws openings and handles only when on; the ordering sheet always does. `pagesize` (tests, L5):
+    any page size, default A4 landscape."""
     if lang not in LANGS:
         raise ValueError(lang)
     reg, bold = fonts(lang, font_path, bold_path)
     T = TXT[lang]
     title = safe_title(title, lang, builtin_font=not font_path)
-    scales, note = None, T["note"]
+    scales, note, item = None, T["note"], None
     if scale is not None:
         width_mm = float(scale["width_mm"])
         scales, label = wall_scales(A, fronts, scale["front_id"], width_mm)
-        note = T["note_mm"].format(front=label, width=f"{width_mm:g}", unit=T["unit"], step=MM_STEP)
+        note = T["note_mm"].format(step=MM_STEP, unit=T["unit"])
+        item = T["measured_front"].format(front=label, width=f"{width_mm:g}", unit=T["unit"])
     buf = io.BytesIO()
-    pw, ph = landscape(A4)
+    pw, ph = pagesize or landscape(A4)
     c = canvas.Canvas(buf, pagesize=(pw, ph), invariant=1)
     c.setTitle(title); c.setAuthor(""); c.setCreator("Ruler")
-    d = _Doc(c, lang, reg, bold, scales, deadline)
-    page_drawing(d, A, pw, ph, title, date_text, note)
+    d = _Doc(c, lang, reg, bold, scales, deadline, pw, ph)
+    d.fronts = {f["id"]: f for f in fronts if isinstance(f, dict) and "id" in f}
+    d.open = OP.has_openings(fronts) and (d.scaled or customer_openings)
+    d.kitchen_handle = handle_default
+    if scales is not None:
+        d.order = order_sizes(A, d.fronts, scales, scale["front_id"])
+    page_drawing(d, A, pw, ph, title, date_text, note, item)
     d.check_time()
+    if layout is not None:
+        layout.update(zones=dict(d.zones), boxes=list(d.boxes), page=(pw, ph))
     c.showPage(); c.save()
     return buf.getvalue(), d.texts
 
 
 def build_pdf(map_doc: dict, width: int, height: int, lang: str, *, title: str, date_text: str,
               font_path: str | None = None, bold_path: str | None = None, scale: dict | None = None,
-              max_fronts: int | None = None, timeout_s: float | None = None):
+              max_fronts: int | None = None, timeout_s: float | None = None, customer_openings: bool = False):
     """→ (pdf bytes, strings drawn in display order). No scale = customer copy, no mm (D-91).
     Raises FontMissing, ElevationError, ScaleInvalid, TooManyFronts, ElevationTimeout."""
     if lang not in LANGS:
@@ -413,4 +895,5 @@ def build_pdf(map_doc: dict, width: int, height: int, lang: str, *, title: str, 
     if deadline is not None and time.monotonic() > deadline:
         raise ElevationTimeout()
     return render_pdf(A, fronts, lang, title=title, date_text=date_text, font_path=font_path, bold_path=bold_path,
-                      scale=scale, deadline=deadline)
+                      scale=scale, deadline=deadline, handle_default=map_doc.get("handle_default"),
+                      customer_openings=customer_openings)
