@@ -31,10 +31,7 @@ function setup(o: { photos?: number; autoMap?: (photoId: string, rid: string) =>
       return job(pid!, st, rid);
     },
     render: async (id: string, rid: string, color: string) => ({ ...job(id, 'queued', rid), kind: 'render' as const, color }),
-    uploadPhoto: async (_id: string, _b: Uint8Array, _c: string, u: { homeownerConsent: boolean }) => {
-      if (!u.homeownerConsent) throw new EngineError('CONSENT_REQUIRED', 422, null, {});
-      return photo('p9');
-    },
+    uploadPhoto: async () => photo('p9'),
     createProject: async (title: string, consent: boolean) => { created.push([title, consent]); return { ...project, title, training_consent: consent }; },
     setTrainingConsent: async (id: string, consent: boolean) => {
       if (o.consentDown) throw new EngineError('ENGINE_DOWN', 0, null, {});
@@ -105,14 +102,14 @@ describe('shell store', () => {
   it('upload refused at the photo limit without a request (D-98: 8)', async () => {
     const { store } = setup({ photos: 8 });
     await store.getState().openProject('j1');
-    expect(await store.getState().upload(new Uint8Array([1]), 'image/jpeg', { homeownerConsent: true, allowSmall: false, longSide: 2000 })).toBe(false);
+    expect(await store.getState().upload(new Uint8Array([1]), 'image/jpeg', { allowSmall: false, longSide: 2000 })).toBe(false);
     expect(store.getState().refusal).toMatchObject({ reason: 'PHOTO_LIMIT', params: { max: 8 } });
   });
 
   it('upload adds the photo with no map yet', async () => {
     const { store } = setup({ photos: 1 });
     await store.getState().openProject('j1');
-    expect(await store.getState().upload(new Uint8Array([1]), 'image/jpeg', { homeownerConsent: true, allowSmall: false, longSide: 2000 })).toBe(true);
+    expect(await store.getState().upload(new Uint8Array([1]), 'image/jpeg', { allowSmall: false, longSide: 2000 })).toBe(true);
     expect(store.getState().project?.photos.map((p) => p.photo_id)).toEqual(['p1', 'p9']);
     expect(store.getState().maps.p9).toBeNull();
   });
@@ -240,15 +237,12 @@ describe('photo-use tick per job (D-156)', () => {
     expect(store.getState().refusal).toMatchObject({ at: 'project', reason: 'ENGINE_DOWN' });
   });
 
-  it('option (b): the required homeowner tick (D-133) is sent with each upload; refused without it; independent of the optional tick', async () => {
+  it('D-158: an upload needs no tick at all; the optional box stays as it was', async () => {
     const { store, consents } = setup({ photos: 1 });
     await store.getState().openProject('j1');
-    expect(await store.getState().setTrainingConsent(true)).toBe(true);      // optional box ticked...
-    expect(await store.getState().upload(new Uint8Array([1]), 'image/jpeg', { homeownerConsent: false, allowSmall: false, longSide: 2000 })).toBe(false);
-    expect(store.getState().refusal).toMatchObject({ at: 'upload', reason: 'CONSENT_REQUIRED' });   // ...is no substitute
-    expect(await store.getState().upload(new Uint8Array([1]), 'image/jpeg', { homeownerConsent: true, allowSmall: false, longSide: 2000 })).toBe(true);
-    expect(store.getState().project?.training_consent).toBe(true);           // the upload did not change the optional tick
-    expect(consents).toEqual([['j1', true]]);
+    expect(await store.getState().upload(new Uint8Array([1]), 'image/jpeg', { allowSmall: false, longSide: 2000 })).toBe(true);
+    expect(store.getState().project?.training_consent).toBe(false);
+    expect(consents).toEqual([]);
   });
 
   it('an un-tick saved before its copy delete failed: the screen shows the stored (unticked) state and the error', async () => {

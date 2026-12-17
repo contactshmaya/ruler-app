@@ -443,13 +443,11 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
                   "image/heic": {"schema": {"type": "string", "format": "binary"}}}}})
     async def upload_photo(request: Request, response: Response, project_id: str,
                            request_id: str = Query(..., description="Client UUID; a repeat returns the same photo"),
-                           homeowner_consent: bool = Query(False, description="The homeowner agreed to photos of the "
-                                                           "kitchen (required, D-133; separate from training_consent)"),
+                           homeowner_consent: bool = Query(False, description="Deprecated, ignored (D-156: the upload "
+                                                           "screen's tick is the job's training_consent)"),
                            allow_small: bool = Query(False, description="Use a < 1600 px photo anyway (D-37; logged)"),
                            p: Profile = Depends(current_user)):
         rid = _uuid_or("REQUEST_ID_INVALID", request_id)
-        if not homeowner_consent:
-            raise ApiError("CONSENT_REQUIRED")
         pr = repo.get_project(p.user_id, project_id)
         if pr is None:
             raise ApiError("NOT_FOUND")
