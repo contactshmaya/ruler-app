@@ -106,8 +106,21 @@ class TestBuildPdf(unittest.TestCase):
         self.assertTrue(any(MM.search(t) for t in shown))
         caps = [t for t in texts if re.fullmatch(r"\d+×\d+", t)]
         self.assertEqual(len(caps), 8)
-        self.assertTrue(all(int(v) % 5 == 0 for c in caps for v in c.split("×")))   # rounded to 5 mm
-        self.assertEqual(texts[texts.index("W1") + 1].split("×")[0], "600")     # F1 = W1, the measured front
+        # SPEC CHANGE (CTO 2026-12-18, owner's eye F5): was "every size rounded to 5 mm". Now each front shows its order
+        # size – the estimate snapped to the standard sizes by the measure sheet's rule (cloud/sizes.py) – and the
+        # size measured from the photo beside it when it differs; the dimension chains keep the 5 mm rounding.
+        from cloud.elevation_pdf import order_sizes, wall_scales
+        A = analyse_map(self.m, self.w, self.h)
+        scales, _ = wall_scales(A, self.m["fronts"], "F1", 600)
+        order = order_sizes(A, {f["id"]: f for f in self.m["fronts"]}, scales, "F1")
+        self.assertEqual(sorted(caps), sorted(f"{o[0]}×{o[1]}" for o in order.values()))
+        self.assertEqual(texts[texts.index("W1") + 1].split("×")[0], "600")     # F1 = W1, the measured front: exact
+        measured = [t for t in texts if t.startswith("measured ")]
+        self.assertTrue(measured)                                    # the photo size beside a snapped one
+        for o in order.values():
+            if o[:2] != o[2:]:
+                self.assertIn(f"measured {o[2]}×{o[3]}", texts)
+        self.assertFalse([t for t in texts if "rounded to 5 mm –" in t])
 
     def test_bad_scale(self):
         with self.assertRaises(ScaleInvalid):
@@ -261,10 +274,11 @@ class TestLayout(unittest.TestCase):
         self.m, self.w, self.h = kitchen_map()
         self.A = analyse_map(self.m, self.w, self.h)
 
-    def render(self, lang, A=None, fronts=None, scale=None):
+    def render(self, lang, A=None, fronts=None, scale=None, customer_openings=False, pagesize=None):
         lay = {}
         _, texts = render_pdf(A or self.A, fronts or self.m["fronts"], lang, title="Synthetic", date_text="18.12.2026",
-                              font_path=FONT if lang == "he" else None, scale=scale, layout=lay)
+                              font_path=FONT if lang == "he" else None, scale=scale, layout=lay,
+                              customer_openings=customer_openings, pagesize=pagesize)
         return texts, lay
 
     def check(self, lay, what):
@@ -490,7 +504,7 @@ if __name__ == "__main__":
 
 def opened_map(handles=True):
     """kitchen_map with openings as the editor writes them (elevation (b)): wall pairs open outwards, drawers, base
-    doors on the ends; W4 still a guess; one door with 3 typed cups; mixed handles."""
+    doors on the ends; W4 still a guess; one door with 3 typed cups; handles set by the carpenter (none is guessed)."""
     m, w, h = kitchen_map()
     o = {"F1": "hinge_left", "F2": "hinge_right", "F3": "hinge_left", "F4": "hinge_right",
          "F5": "hinge_left", "F6": "drawer", "F7": "drawer", "F8": "hinge_right"}
@@ -503,7 +517,13 @@ def opened_map(handles=True):
         by["F1"]["handle"] = {"type": "knob", "place": "bottom"}
         by["F2"]["handle"] = {"type": "profile"}
         by["F3"]["handle"] = {"type": "push"}
+        for fid in ("F4", "F5", "F6", "F7", "F8"):
+            by[fid]["handle"] = {"type": "bar"}
     return m, w, h
+
+
+def tx(lang, s):
+    return visual(s) if lang == "he" else s
 
 
 class TestOpenings(TestLayout):
@@ -515,16 +535,28 @@ class TestOpenings(TestLayout):
         self.A = analyse_map(self.m, self.w, self.h)
 
     def leg(self, lang, key):
-        s = TXT[lang]["leg"][key]
-        return visual(s) if lang == "he" else s
+        return tx(lang, TXT[lang]["leg"][key])
 
     def test_map_is_valid_for_the_engine_schema(self):
         from cloud.mapdoc import validate_map
         validate_map(copy.deepcopy(self.m))
 
-    def test_customer_copy(self):
+    def test_customer_copy_switch_off_by_default(self):
+        """CTO O1: openings and handles stay off the customer copy until the owner answers Q11 (one switch)."""
+        from cloud.config import Settings
+        self.assertFalse(Settings().elevation_customer_openings)
         for lang in ("en", "he"):
             texts, lay = self.render(lang)
+            self.check(lay, lang)
+            legend = [b[2] for b in lay["boxes"] if b[0] == "legend"]
+            for k in TXT[lang]["leg"]:
+                self.assertNotIn(self.leg(lang, k), legend, (lang, k))
+            self.assertNotIn(tx(lang, TXT[lang]["qty_hinges"]), texts)
+            self.assertNotIn(tx(lang, TXT[lang]["push_mark"]), texts)
+
+    def test_customer_copy_switch_on(self):
+        for lang in ("en", "he"):
+            texts, lay = self.render(lang, customer_openings=True)
             self.check(lay, lang)
             for k in ("fill_door", "fill_drawer", "fill_kick", "apex", "bar", "knob", "profile", "push"):
                 self.assertIn(self.leg(lang, k), texts, (lang, k))
@@ -534,8 +566,7 @@ class TestOpenings(TestLayout):
             self.assertFalse([t for t in texts if MM.search(t)], lang)  # D-91: still no mm anywhere
             self.assertNotIn("90", texts)                               # no cup distance
             self.assertIn("–", texts)                                   # hinges column: "–"
-            hinges = TXT[lang]["qty_hinges"]
-            self.assertIn(visual(hinges) if lang == "he" else hinges, texts)
+            self.assertIn(tx(lang, TXT[lang]["qty_hinges"]), texts)
 
     def test_ordering_sheet(self):
         for lang in ("en", "he"):
@@ -544,26 +575,59 @@ class TestOpenings(TestLayout):
             self.assertIn(self.leg(lang, "cup"), texts)
             self.assertIn(self.leg(lang, "guess"), texts)
             self.assertIn("?", texts)                                   # W4 is still a guess
-            warn = TXT[lang]["unconfirmed"].format(n=1, list="W4")
-            self.assertIn(visual(warn) if lang == "he" else warn, texts)
+            self.assertIn(tx(lang, TXT[lang]["unconfirmed_one"].format(n=1, list="W4")), texts)   # F9: real singular
             for mm in ("90", "400", "95", "100"):                       # typed cups, and the 100 mm defaults
                 self.assertIn(mm, texts, (lang, mm))
             # counts: 6 doors (2 hinges each, F5 has 3) → 13 hinges; handles = 5 bars + 1 knob (not profile / push)
             table = [b[2] for b in lay["boxes"] if b[0] == "table"]
             self.assertIn("13", table)
             self.assertIn("6", table)
+            # F3: the measured size keeps width × height order in Hebrew too (the wide drawer B2: width first, larger)
+            word = tx(lang, "measured" if lang == "en" else "מדוד")
+            meas = [re.fullmatch(r"(\d+)×(\d+)", t.replace(word, "").strip()) for t in texts if word in t]
+            self.assertTrue(any(m_ and int(m_[1]) > 2 * int(m_[2]) for m_ in meas), (lang, meas))
+            # F10: the measured front is its own text call, never inside the Hebrew sentence
+            item = tx(lang, TXT[lang]["measured_front"].format(front="W1", width="600", unit=TXT[lang]["unit"]))
+            self.assertIn(item, texts)
+            self.assertFalse([t for t in texts if "W1" in t and t != item and t != "W1"], lang)
+
+    def test_plural_warning(self):
+        m, w, h = opened_map()
+        for f in m["fronts"]:
+            if f["id"] in ("F1", "F5"):
+                f["opening_src"] = "guess"
+        A = analyse_map(m, w, h)
+        for lang in ("en", "he"):
+            texts, _ = self.render(lang, A=A, fronts=m["fronts"], scale={"front_id": "F1", "width_mm": 600})
+            joined = " ".join(texts)
+            if lang == "en":
+                self.assertIn("3 fronts not confirmed: ", joined)
+            else:
+                self.assertIn(visual("חזיתות לא אושרו"), joined)
+                self.assertNotIn(visual("חזית אחת"), joined)
+            self.assertNotIn("front(s)", joined)
 
     def test_no_openings_no_new_rows(self):
         m, w, h = kitchen_map()
         A = analyse_map(m, w, h)
         for lang in ("en", "he"):
-            texts, lay = self.render(lang, A=A, fronts=m["fronts"])
-            self.check(lay, lang)
-            legend = [b[2] for b in lay["boxes"] if b[0] == "legend"]
-            for k in TXT[lang]["leg"]:
-                self.assertNotIn(self.leg(lang, k), legend)
-            hinges = TXT[lang]["qty_hinges"]
-            self.assertNotIn(visual(hinges) if lang == "he" else hinges, texts)
+            for scale in (None, {"front_id": "F1", "width_mm": 600}):
+                texts, lay = self.render(lang, A=A, fronts=m["fronts"], scale=scale, customer_openings=True)
+                self.check(lay, lang)
+                legend = [b[2] for b in lay["boxes"] if b[0] == "legend"]
+                for k in TXT[lang]["leg"]:
+                    self.assertNotIn(self.leg(lang, k), legend)
+                self.assertNotIn(tx(lang, TXT[lang]["qty_hinges"]), texts)
+
+    def test_no_guessed_handle(self):
+        """Owner 2026-12-18: no handle is guessed – without the carpenter's (or a kitchen-wide) handle none is drawn."""
+        m, w, h = opened_map(handles=False)
+        A = analyse_map(m, w, h)
+        for lang in ("en", "he"):
+            texts, lay = self.render(lang, A=A, fronts=m["fronts"], scale={"front_id": "F1", "width_mm": 600})
+            for k in ("bar", "knob", "profile", "push"):
+                self.assertNotIn(self.leg(lang, k), texts, (lang, k))
+            self.assertIn("0", [b[2] for b in lay["boxes"] if b[0] == "table"])
 
     def test_long_legend_he_en(self):
         for lang in ("en", "he"):
@@ -572,11 +636,28 @@ class TestOpenings(TestLayout):
             TXT[lang]["leg"] = long_leg
             try:
                 for scale in (None, {"front_id": "F1", "width_mm": 600}):
-                    texts, lay = self.render(lang, scale=scale)
+                    texts, lay = self.render(lang, scale=scale, customer_openings=True)
                     self.check(lay, (lang, "long", bool(scale)))
                     self.assertIn("legend", lay["zones"])
             finally:
                 TXT[lang]["leg"] = orig
+
+    def test_page_sizes(self):
+        """Design L5 on other papers: US Letter and portrait, he and en, customer and ordering sheet, long legend."""
+        from reportlab.lib.pagesizes import A4, landscape, letter, portrait
+        for size in (landscape(letter), portrait(letter), portrait(A4)):
+            for lang in ("en", "he"):
+                for scale in (None, {"front_id": "F1", "width_mm": 600}):
+                    texts, lay = self.render(lang, scale=scale, customer_openings=True, pagesize=size)
+                    self.check(lay, (size, lang, bool(scale)))
+                    self.assertEqual(lay["page"], size)
+            orig = TXT["he"]["leg"]
+            TXT["he"]["leg"] = {k: (v + " ") * 6 for k, v in orig.items()}
+            try:
+                _, lay = self.render("he", scale={"front_id": "F1", "width_mm": 600}, pagesize=size)
+                self.check(lay, (size, "he long"))
+            finally:
+                TXT["he"]["leg"] = orig
 
     def test_lift_up_and_fixed_and_kitchen_handle(self):
         m, w, h = opened_map(handles=False)
@@ -588,38 +669,52 @@ class TestOpenings(TestLayout):
         for lang in ("en", "he"):
             lay = {}
             _, texts = render_pdf(A, m["fronts"], lang, title="Synthetic", date_text="18.12.2026",
-                                  font_path=FONT if lang == "he" else None, layout=lay, handle_default=m["handle_default"])
+                                  font_path=FONT if lang == "he" else None, layout=lay, handle_default=m["handle_default"],
+                                  scale={"front_id": "F2", "width_mm": 600})
             self.check(lay, lang)
             self.assertIn(self.leg(lang, "lift"), texts)
             self.assertIn(self.leg(lang, "knob"), texts)
-            self.assertNotIn(self.leg(lang, "bar"), texts)              # the kitchen's knob replaces the bar default
-            fixed = TXT[lang]["fixed"]
-            self.assertIn(visual(fixed) if lang == "he" else fixed, texts)
+            self.assertNotIn(self.leg(lang, "bar"), texts)              # the kitchen's knob, nothing guessed
+            self.assertIn(tx(lang, TXT[lang]["fixed"]), texts)
 
-    def test_build_pdf_reads_handle_default(self):
+    def test_build_pdf_reads_handle_default_and_switch(self):
         m, w, h = opened_map(handles=False)
         m["handle_default"] = {"type": "push"}
-        _, texts = build_pdf(m, w, h, "en", title="Synthetic", date_text="18.12.2026")
-        self.assertIn(TXT["en"]["leg"]["push"], texts)
-        self.assertNotIn(TXT["en"]["leg"]["bar"], texts)
+        _, off = build_pdf(m, w, h, "en", title="Synthetic", date_text="18.12.2026")
+        self.assertNotIn(TXT["en"]["leg"]["push"], off)
+        _, on = build_pdf(m, w, h, "en", title="Synthetic", date_text="18.12.2026", customer_openings=True)
+        self.assertIn(TXT["en"]["leg"]["push"], on)
+        self.assertNotIn(TXT["en"]["leg"]["bar"], on)
 
 
-class TestOpeningRules(unittest.TestCase):
-    """cloud/openings.py reads schema/hinge-rules.json – the same values the TS core uses (Q14: no guess here)."""
+class TestSharedRules(unittest.TestCase):
+    """cloud/sizes.py and cloud/openings.py against schema/rules.cases.json – the web tests run the same cases on
+    web/src/core/{sizes,openings}.ts, so the two copies of each rule give the same answers (Q14: no guess here)."""
 
-    def test_rules(self):
+    @classmethod
+    def setUpClass(cls):
+        import json
+        from pathlib import Path
+        cls.C = json.loads((Path(__file__).resolve().parents[2] / "schema" / "rules.cases.json").read_text(encoding="utf-8"))
+
+    def test_snap(self):
+        from cloud import sizes as SZ
+        self.assertEqual(SZ.RULES["status"], "provisional")
+        for c in self.C["snap"]:
+            self.assertEqual(SZ.snap_mm(c["raw"], c["axis"]), (c["mm"], c["std"]), c)
+        got = SZ.snap_sizes(self.C["snap_sizes"]["fronts"])
+        for k, e in self.C["snap_sizes"]["expect"].items():
+            self.assertEqual((got[k]["w"], got[k]["h"]), (e["w"], e["h"]), k)
+
+    def test_hinges_cups_handles(self):
         from cloud import openings as OP
+        from cloud.mapdoc import front_kind
         self.assertEqual(OP.RULES["status"], "provisional")
-        self.assertEqual([OP.default_hinges(x) for x in (720, 900, 1000, 1700, 2100, 2500, None)], [2, 2, 3, 4, 5, 6, 2])
-        f = {"opening": "hinge_left"}
-        self.assertEqual(OP.cups(f, 600, 800), [("top", 100.0), ("bottom", 100.0)])
-        self.assertEqual(len(OP.cups(f, 600, 1000)), 3)                 # 1000 mm high: 3 hinges by the rule file
-        self.assertEqual(OP.cups({**f, "hinges": 3}, 600, 1000), [("top", 100.0), ("bottom", 500.0), ("bottom", 100.0)])
-        self.assertEqual(OP.cups({**f, "hinges": 3}, None, None)[1], ("bottom", None))
-        self.assertEqual(OP.cups({"opening": "lift_up"}, 900, 300), [("left", 100.0), ("right", 100.0)])
-        self.assertEqual(OP.cups({"opening": "drawer"}, 600, 200), [])
-        self.assertEqual(OP.handle_of({"opening": "drawer"}, "drawer", "B", None), OP.RULES["handle_defaults"]["drawer"])
-        self.assertEqual(OP.handle_of({"opening": "hinge_left"}, "door", "W", None), OP.RULES["handle_defaults"]["wall_door"])
-        self.assertEqual(OP.handle_of({"opening": "drawer"}, "drawer", "B", {"type": "knob", "place": "middle"}),
-                         {"type": "knob", "place": "center"})
+        for c in self.C["hinges"]:
+            self.assertEqual(OP.default_hinges(c["edge_mm"]), c["n"], c)
+        for c in self.C["cups"]:
+            self.assertEqual([list(x) for x in OP.cups(c["front"], c["w"], c["h"])], c["cups"], c)
+        for c in self.C["handles"]:
+            self.assertEqual(OP.handle_of(c["front"], front_kind(c["front"]), c["row"], c["kitchen"]), c["handle"], c)
+        self.assertEqual(OP.hinge_count({"opening": "hinge_left", "hinges": 3.0}, None, None), 3)   # 3.0 = 3, as Zod
         self.assertFalse(OP.has_openings([{"id": "A"}]))

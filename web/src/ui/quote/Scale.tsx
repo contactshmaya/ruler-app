@@ -139,7 +139,7 @@ export default function Scale({ job, s, q, maps, update, measurer = false }:
               <div className="card res">
                 <span className="muted">{t('quote.scale.result')}</span><span>{ratio ? t('quote.scale.mmPerPx', { n: f.area(ratio) }) : '—'}</span>
                 <span className="muted">{t('quote.scale.area')}</span>
-                <span>{area !== null ? <><span className="estv">≈ {f.area(area)}</span> {t(`quote.unit.${s.areaUnit}`)} <span className="chip chip-est">{t('quote.est')}</span></> : '—'}</span>
+                <span>{area !== null ? <><span className="estv">≈ {f.area(area)}</span> {t(`quote.unit.${s.areaUnit}`)} <span className="chip chip-est">{t('quote.estSize')}</span></> : '—'}</span>
                 <span className="muted">{t('quote.scale.photos')}</span><span className="num">{all.scaled.length} / {maps.length}</span>
               </div>
             </aside>

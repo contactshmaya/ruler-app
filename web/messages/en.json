@@ -222,7 +222,6 @@
     },
     "sameForSimilar": "Same for {{n}} similar",
     "setOn": "Set on {{list}}",
-    "undo": "Undo",
     "toCheck": "{{n}} to check",
     "allChecked": "All checked",
     "guess": "Guessed",
@@ -231,7 +230,8 @@
     "planned": "Planned",
     "pick": "Tap a door or drawer",
     "none": "This part has no opening",
-    "estimate": "estimate"
+    "estimate": "estimate",
+    "pushMark": "P"
   },
   "tower": {
     "closeGap": "Close 1 gap",
@@ -486,6 +486,7 @@
       "end": "Exit measuring mode"
     },
     "est": "Estimate",
+    "estSize": "Estimate",
     "estPhotos": "≈ estimate from the photos",
     "mm": "mm",
     "unit": {

@@ -511,7 +511,8 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
         try:
             pdf, _ = build_pdf(mv.map, ph.width, ph.height, lang, title=proj.title if proj else "", date_text=date_text,
                                font_path=s.elevation_font_path, bold_path=s.elevation_font_bold_path, scale=scale,
-                               max_fronts=s.elevation_max_fronts, timeout_s=s.elevation_timeout_s)
+                               max_fronts=s.elevation_max_fronts, timeout_s=s.elevation_timeout_s,
+                               customer_openings=s.elevation_customer_openings)
         except FontMissing:
             raise ApiError("ELEVATION_FONT_MISSING")
         except ScaleInvalid:

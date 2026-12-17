@@ -2,7 +2,7 @@
   "title": "Kitchen elevation",
   "title_mm": "Kitchen elevation – with sizes",
   "note": "Elevation – not to scale. Fill in dimensions on site.",
-  "note_mm": "Sizes worked out from one measured front ({front}: {width} {unit}), rounded to {step} {unit} – an estimate. The measurer confirms every size before any order.",
+  "note_mm": "Sizes worked out from the measured front. Each front shows its order size – the estimate snapped to a standard size – with the size measured from the photo beside it when it differs; chain dimensions rounded to {step} {unit}. All are estimates: the measurer confirms every size before any order.",
   "unit": "mm",
   "logo": "Your logo",
   "wall": "Wall",
@@ -52,7 +52,7 @@
   "qnote": "Quantities from the photo – hidden fronts are not counted.",
   "unote": "*Units (cabinets) – rough estimate: two adjacent equal doors may be one cabinet or two.",
   "ct": "Countertop",
-  "pl": "Plinth",
+  "pl": "Toe kick",
   "fridge": "Fridge",
   "oven": "Oven",
   "open": "Appliance / open",
@@ -62,7 +62,6 @@
   "fixed": "Fixed",
   "qty_hinges": "Hinges",
   "qty_handles": "Handles",
-  "unconfirmed": "{n} front(s) not confirmed: {list}",
   "leg": {
     "fill_door": "Door",
     "fill_drawer": "Drawer",
@@ -75,5 +74,10 @@
     "profile": "Grip profile",
     "push": "Push to open",
     "guess": "Not confirmed"
-  }
+  },
+  "measured_front": "Measured front {front} = {width} {unit}",
+  "measured": "measured {size}",
+  "push_mark": "P",
+  "unconfirmed_one": "1 front not confirmed: {list}",
+  "unconfirmed_other": "{n} fronts not confirmed: {list}"
 }

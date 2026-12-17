@@ -39,6 +39,7 @@ export interface DrawInput {
   /** Openings mode (elevation (b)): symbols in photo px from core/openings.ts, and the word for a fixed front. */
   symbols?: Sym[];
   fixedLabel?: string;
+  pushLabel?: string;
 }
 
 export function draw(ctx: CanvasRenderingContext2D, w: number, h: number, dpr: number, d: DrawInput) {
@@ -216,7 +217,7 @@ export function draw(ctx: CanvasRenderingContext2D, w: number, h: number, dpr: n
     ctx.fillText(tag, tx + 5, ty);
   }
 
-  if (d.symbols?.length) drawSymbols(ctx, v, d.symbols, d.fixedLabel ?? '');
+  if (d.symbols?.length) drawSymbols(ctx, v, d.symbols, d.fixedLabel ?? '', d.pushLabel ?? '');
 
   // selected front outline + corners
   if (d.selectedFront && qs.get(d.selectedFront)) {
@@ -291,7 +292,8 @@ export function draw(ctx: CanvasRenderingContext2D, w: number, h: number, dpr: n
 
 /** Openings: the PDF's language on the photo – dashed apex (hinge side), cups, handles, drawer grip. Dark lines with a
  * light halo so they read on any photo. The "?" of a guess is on the front's label (toCheck). */
-function drawSymbols(ctx: CanvasRenderingContext2D, v: View, syms: Sym[], fixed: string) {
+function drawSymbols(ctx: CanvasRenderingContext2D, v: View, syms: Sym[], fixed: string, push: string) {
+  const r = Math.max(2.5, Math.min(6, 14 * v.scale));          // cups / knobs shrink with the view (phone, F1)
   const S = (p: Pt) => toScreen(v, p);
   const stroke = (fn: () => void, width: number, dash: number[] = []) => {
     for (const [c, w] of [['rgba(255,255,255,0.85)', width + 2.5], ['#1f2937', width]] as const) {
@@ -319,16 +321,16 @@ function drawSymbols(ctx: CanvasRenderingContext2D, v: View, syms: Sym[], fixed:
     } else if (s.k === 'cup' || s.k === 'knob') {
       const p = S(s.at);
       ctx.beginPath();
-      ctx.arc(p[0], p[1], s.k === 'cup' ? 6 : 5, 0, Math.PI * 2);
+      ctx.arc(p[0], p[1], s.k === 'cup' ? r : r * 0.85, 0, Math.PI * 2);
       ctx.fillStyle = s.k === 'cup' ? 'rgba(255,255,255,0.9)' : '#1f2937';
       ctx.fill();
       ctx.lineWidth = 1.5;
       ctx.strokeStyle = '#1f2937';
       ctx.stroke();
-      if (s.k === 'cup') { ctx.beginPath(); ctx.arc(p[0], p[1], 1.6, 0, Math.PI * 2); ctx.fillStyle = '#1f2937'; ctx.fill(); }
+      if (s.k === 'cup') { ctx.beginPath(); ctx.arc(p[0], p[1], r * 0.27, 0, Math.PI * 2); ctx.fillStyle = '#1f2937'; ctx.fill(); }
     } else if (s.k === 'push' || s.k === 'fixed') {
       const p = S(s.at);
-      const text = s.k === 'push' ? 'P' : fixed;
+      const text = s.k === 'push' ? push : fixed;
       ctx.font = 'bold 12px system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';

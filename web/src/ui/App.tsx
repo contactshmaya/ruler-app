@@ -282,12 +282,6 @@ export function EditorScreen({ api, store, edition, onBack, title, extra, scaleF
                 {openLeft ? t('openings.toCheck', { n: openLeft }) : t('openings.allChecked')}
               </div>
             )}
-            {s.bulkSet && (
-              <div role="status" className="absolute bottom-2 start-2 end-2 flex items-center gap-3 rounded-lg bg-slate-700/95 px-3 py-1.5 text-sm">
-                <span className="flex-1">{t('openings.setOn', { list: s.bulkSet.map(idOf).join(', ') })}</span>
-                <Btn small onClick={s.undo} label={t('openings.undo')}><Undo2 size={16} /></Btn>
-              </div>
-            )}
             {s.tool !== 'select' && (
               <div className="pointer-events-none absolute end-2 top-2 rounded bg-black/70 px-2 py-1 text-xs text-amber-300">{t(`hint.${s.tool}`)}</div>
             )}
@@ -298,6 +292,13 @@ export function EditorScreen({ api, store, edition, onBack, title, extra, scaleF
               </div>
             )}
           </div>
+          {/* "Set on …" with Undo: a slim bar over the view bar, never over the drawing (owner's eye F2) */}
+          {s.bulkSet && (
+            <div role="status" className="no-select flex items-center gap-3 border-t border-slate-700 bg-slate-700 px-3 py-1 text-sm">
+              <span className="flex-1">{t('openings.setOn', { list: s.bulkSet.map(idOf).join(', ') })}</span>
+              <Btn small onClick={s.undo} label={t('tool.undo')}><Undo2 size={16} /></Btn>
+            </div>
+          )}
           <footer className="no-select flex flex-wrap items-center gap-1.5 border-t border-slate-700 px-2 py-1.5">
             <span className="flex overflow-hidden rounded-lg border border-slate-600" role="radiogroup" aria-label={t('openings.mode.label')}>
               {(['shape', 'openings'] as const).map((m) => (

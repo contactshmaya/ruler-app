@@ -2,7 +2,7 @@
 // from schema/hinge-rules.json.
 import { describe, expect, it } from 'vitest';
 import rules from '../../../schema/hinge-rules.json';
-import { parseMap, type MapSpec } from './schema';
+import { parseMap, type Front, type MapSpec } from './schema';
 import {
   applyGuesses, confirmOpening, cupsOf, defaultHinges, frontSizeMm, guessOpening, handleOf, hingeCount, HINGE_RULES,
   nextToConfirm, openingSymbols, readingOrder, sameForSimilar, setCup, setHandle, setHinges, setOpening, similarFronts,
@@ -122,12 +122,15 @@ describe('hinges, cups and handles (rule file)', () => {
     expect([d.hinges, d.hinge_cups]).toEqual([undefined, undefined]);
   });
 
-  it('handles: rule defaults by kind and row, the kitchen default, the front\'s own', () => {
+  it('handles: none is guessed (owner 12-18); the kitchen default, the front\'s own', () => {
     const m = applyGuesses(KITCHEN);
     const by = (mm: MapSpec, id: string) => handleOf(mm, mm.fronts.find((f) => f.id === id)!);
-    expect(by(m, 'W1')).toEqual(rules.handle_defaults.wall_door);
-    expect(by(m, 'B1')).toEqual(rules.handle_defaults.base_door);
-    expect(by(m, 'B2')).toEqual(rules.handle_defaults.drawer);
+    expect([by(m, 'W1'), by(m, 'B1'), by(m, 'B2')]).toEqual([null, null, null]);
+    expect(m.fronts.some((f) => f.handle !== undefined)).toBe(false);
+    expect(openingSymbols(m, m.fronts.find((f) => f.id === 'B1')!).some((s) => ['bar', 'knob', 'profile', 'push'].includes(s.k))).toBe(false);
+    // the carpenter picks a bar: it sits where the rule file says for its kind and row
+    const bar = setHandle(m, 'W1', { type: 'bar' }).fronts.find((f) => f.id === 'W1')!;
+    expect(bar.handle).toEqual({ type: 'bar', place: rules.handle_places.wall_door });
     const k = { ...m, handle_default: { type: 'knob' as const, place: 'middle' as const } };
     expect(by(k, 'B1')).toEqual({ type: 'knob', place: 'middle' });
     expect(by(k, 'B2')).toEqual({ type: 'knob', place: 'center' });
@@ -244,5 +247,32 @@ describe('Openings mode shows the measure sheet\'s sizes', () => {
     expect(sizes.get('W1')!.w).toBe(600);                                 // typed width stays exact (D-111)
     const jf = jobFronts([{ photo: 'p1', map: KITCHEN, w: 0, h: 0 }], { p1: sc });
     for (const f of jf.fronts) expect(sizes.get(f.id)).toEqual({ w: f.snapWidthMm, h: f.snapHeightMm });
+  });
+});
+
+describe('shared rule cases (schema/rules.cases.json, the server runs the same on cloud/*.py)', () => {
+  it('snap, hinges, cups and handles give the same answers as the engine', async () => {
+    const cases = (await import('../../../schema/rules.cases.json')).default;
+    const { snapMm, snapSizes } = await import('./sizes');
+    for (const c of cases.snap) expect(snapMm(c.raw, c.axis as 'w' | 'h')).toEqual({ mm: c.mm, std: c.std });
+    const got = snapSizes(cases.snap_sizes.fronts);
+    for (const [k, e] of Object.entries(cases.snap_sizes.expect)) expect({ w: got.get(k)!.w, h: got.get(k)!.h }).toEqual(e);
+    for (const c of cases.hinges) expect(defaultHinges(c.edge_mm)).toBe(c.n);
+    for (const c of cases.cups) {
+      const f = { id: 'X', sides: ['a', 'b', 'c', 'd'], ...c.front } as unknown as Front;
+      expect(cupsOf(f, { w: c.w, h: c.h }).map((x) => [x.edge, x.mm])).toEqual(c.cups);
+    }
+    for (const c of cases.handles) {
+      const f = { id: 'X', sides: ['a', 'b', 'c', 'd'], ...c.front } as unknown as Front;
+      const map = { lines: {}, fronts: [f], ...(c.kitchen ? { handle_default: c.kitchen } : {}) } as unknown as MapSpec;
+      expect(handleOf(map, f, c.row as 'W' | 'B')).toEqual(c.handle);
+    }
+  });
+
+  it('hinges 3.0 is read as 3 on both sides (JSON Schema integer)', () => {
+    const base = applyGuesses(KITCHEN);
+    const m = JSON.parse(JSON.stringify(base).replace('"opening":"hinge_left","opening_src":"guess"', '"opening":"hinge_left","opening_src":"guess","hinges":3.0'));
+    expect(parseMap(m).ok).toBe(true);
+    expect(parseMap({ ...base, fronts: base.fronts.map((f) => (f.id === 'W1' ? { ...f, hinges: 3.5 } : f)) }).ok).toBe(false);
   });
 });

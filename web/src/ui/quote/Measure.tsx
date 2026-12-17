@@ -59,7 +59,7 @@ export default function Measure({ job, s, q, fronts, maps, update, measurer = fa
         <div className="qgrid">
           <section className="card tw">
             <table className="table mtable">
-              <thead><tr><th>{t('quote.measure.part')}</th><th>{t('quote.measure.fromPhoto')} <span className="chip chip-est sm">{t('quote.est')}</span></th>
+              <thead><tr><th>{t('quote.measure.part')}</th><th>{t('quote.measure.fromPhoto')} <span className="chip chip-est sm">{t('quote.estSize')}</span></th>
                 <th>{t('quote.measure.realW')}</th><th>{t('quote.measure.realH')}</th><th>{t('quote.measure.note')}</th></tr></thead>
               <tbody>
                 {maps.map((pm, pi) => {

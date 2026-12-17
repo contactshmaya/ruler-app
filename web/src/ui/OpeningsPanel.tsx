@@ -89,7 +89,7 @@ export default function OpeningsPanel({ s, idOf, mmPerPx, sizeOf }: OpeningsPane
           {set ? t('openings.confirmed') : `? ${t('openings.guess')}`}
         </span>
         <span className="w-full text-xs text-slate-300 max-md:w-auto">
-          {t(`openings.row.${row}`)}{size.w !== null && size.h !== null ? <> · <span dir="ltr">≈ {size.w} × {size.h} {t('openings.hinges.mm')}</span> · {t('openings.estimate')}</> : null}
+          {t(`openings.row.${row}`)}{size.w !== null && size.h !== null ? <> · <span>≈ <bdi dir="ltr">{size.w} × {size.h}</bdi> {t('openings.hinges.mm')}</span> · {t('openings.estimate')}</> : null}
         </span>
       </div>
 
@@ -136,9 +136,9 @@ export default function OpeningsPanel({ s, idOf, mmPerPx, sizeOf }: OpeningsPane
                   aria-label={t(cupKey[c.edge], { n: i + 1 })} />
               ) : (
                 <button type="button" disabled={c.mm === null && cups.some((x, j) => j !== i && x.mm === null)}
-                  className="min-h-11 min-w-20 rounded-lg bg-slate-700 px-2 disabled:opacity-50" dir="ltr"
+                  className="min-h-11 min-w-20 rounded-lg bg-slate-700 px-2 disabled:opacity-50"
                   onClick={() => setCupEdit({ i, text: c.mm === null ? '' : String(c.mm) })}>
-                  {c.mm === null ? '–' : c.mm} {t('openings.hinges.mm')}
+                  <bdi>{c.mm === null ? '–' : c.mm}</bdi> {t('openings.hinges.mm')}
                 </button>
               )}
             </div>
@@ -149,10 +149,10 @@ export default function OpeningsPanel({ s, idOf, mmPerPx, sizeOf }: OpeningsPane
       {/* handle */}
       <div className="flex flex-col gap-1.5 max-md:order-5">
         <div className="text-sm font-medium">{t('openings.handle.title')}</div>
-        <Seg name={t('openings.handle.title')} items={HANDLE_TYPES} value={handle.type} label={(x) => t(`openings.handle.${x}`)}
+        <Seg name={t('openings.handle.title')} items={HANDLE_TYPES} value={handle?.type ?? null} label={(x) => t(`openings.handle.${x}`)}
           onPick={(x) => s.setHandle({ type: x })} />
-        {(o === 'hinge_left' || o === 'hinge_right') && (handle.type === 'bar' || handle.type === 'knob') && (
-          <Seg name={t('openings.handle.title')} items={PLACES} value={(handle.place as HandlePlace | undefined) ?? null}
+        {(o === 'hinge_left' || o === 'hinge_right') && (handle?.type === 'bar' || handle?.type === 'knob') && (
+          <Seg name={t('openings.handle.title')} items={PLACES} value={(handle?.place as HandlePlace | undefined) ?? null}
             label={(x) => t(`openings.handle.${x}`)} onPick={(x) => s.setHandle({ place: x })} />
         )}
       </div>

@@ -17,7 +17,7 @@ MAX_FRONTS = 2000
 MAX_LINES = 8000
 MAX_BYTES = 2_000_000
 
-_TYPES = {"object": dict, "array": list, "string": str, "boolean": bool, "integer": int}
+_TYPES = {"object": dict, "array": list, "string": str, "boolean": bool}
 
 
 class MapInvalid(ValueError):
@@ -34,6 +34,9 @@ def _check(node, schema, where):
     if t == "number":
         if isinstance(node, bool) or not isinstance(node, (int, float)) or not math.isfinite(node):
             raise MapInvalid(f"{where}: number expected")
+    elif t == "integer":                                  # JSON Schema: 3.0 is an integer (as Zod's .int() reads it)
+        if isinstance(node, bool) or not (isinstance(node, int) or (isinstance(node, float) and node.is_integer())):
+            raise MapInvalid(f"{where}: integer expected")
     elif t in _TYPES:
         if not isinstance(node, _TYPES[t]) or (t != "boolean" and isinstance(node, bool)):
             raise MapInvalid(f"{where}: {t} expected")

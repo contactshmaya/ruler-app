@@ -1,0 +1,51 @@
+{
+  "$comment": "Shared cases for the two readers of schema/size-rules.json and schema/hinge-rules.json: web/src/core/{sizes,openings}.ts (web tests) and server/cloud/{sizes,openings}.py (server tests) must both give these answers, so the TS and Python copies of each rule can't drift apart. Expected values follow the provisional rule files; when Yuval's answers change the data, update these cases with them.",
+  "snap": [
+    { "raw": 795, "axis": "w", "mm": 797, "std": 800 },
+    { "raw": 800, "axis": "w", "mm": 797, "std": 800 },
+    { "raw": 597, "axis": "w", "mm": 597, "std": 600 },
+    { "raw": 640, "axis": "w", "mm": 640, "std": null },
+    { "raw": 362, "axis": "h", "mm": 357, "std": 360 },
+    { "raw": 758, "axis": "h", "mm": 758, "std": null },
+    { "raw": 0, "axis": "h", "mm": 0, "std": null }
+  ],
+  "snap_sizes": {
+    "fronts": [
+      { "key": "a", "id": "A", "photo": "p", "kind": "door", "widthMm": 594, "heightMm": 756 },
+      { "key": "b", "id": "B", "photo": "p", "kind": "door", "widthMm": 600, "heightMm": 760 },
+      { "key": "c", "id": "C", "photo": "p", "kind": "drawer", "widthMm": 798, "heightMm": 362 },
+      { "key": "d", "id": "D", "photo": "p", "kind": "door", "widthMm": 610, "heightMm": 300, "sizeLike": "C" },
+      { "key": "e", "id": "E", "photo": "p", "kind": "door", "widthMm": 598, "heightMm": 755, "typedW": true },
+      { "key": "f", "id": "F", "photo": "q", "kind": "door", "widthMm": 600, "heightMm": 760 }
+    ],
+    "expect": {
+      "a": { "w": 598, "h": 757 },
+      "b": { "w": 598, "h": 757 },
+      "e": { "w": 598, "h": 757 },
+      "c": { "w": 697, "h": 331 },
+      "d": { "w": 697, "h": 331 },
+      "f": { "w": 597, "h": 760 }
+    }
+  },
+  "hinges": [
+    { "edge_mm": 720, "n": 2 }, { "edge_mm": 900, "n": 2 }, { "edge_mm": 1000, "n": 3 }, { "edge_mm": 1700, "n": 4 },
+    { "edge_mm": 2100, "n": 5 }, { "edge_mm": 2500, "n": 6 }, { "edge_mm": null, "n": 2 }
+  ],
+  "cups": [
+    { "front": { "opening": "hinge_left" }, "w": 600, "h": 800, "cups": [["top", 100], ["bottom", 100]] },
+    { "front": { "opening": "hinge_right", "hinges": 3 }, "w": 600, "h": 1000, "cups": [["top", 100], ["bottom", 500], ["bottom", 100]] },
+    { "front": { "opening": "hinge_left", "hinges": 3 }, "w": null, "h": null, "cups": [["top", 100], ["bottom", null], ["bottom", 100]] },
+    { "front": { "opening": "lift_up" }, "w": 900, "h": 300, "cups": [["left", 100], ["right", 100]] },
+    { "front": { "opening": "hinge_left", "hinges": 2, "hinge_cups": [{ "edge": "top", "mm": 80 }, { "edge": "bottom", "mm": 90 }] }, "w": 600, "h": 800, "cups": [["top", 80], ["bottom", 90]] },
+    { "front": { "opening": "drawer" }, "w": 600, "h": 200, "cups": [] }
+  ],
+  "handles": [
+    { "front": { "type": "front", "kind": "door", "opening": "hinge_left" }, "row": "B", "kitchen": null, "handle": null },
+    { "front": { "type": "front", "kind": "door", "opening": "hinge_left" }, "row": "W", "kitchen": null, "handle": null },
+    { "front": { "type": "front", "kind": "drawer", "opening": "drawer" }, "row": "B", "kitchen": null, "handle": null },
+    { "front": { "type": "front", "kind": "door", "opening": "lift_up" }, "row": "W", "kitchen": { "type": "bar" }, "handle": { "type": "bar", "place": "bottom" } },
+    { "front": { "type": "front", "kind": "drawer", "opening": "drawer" }, "row": "B", "kitchen": { "type": "knob", "place": "middle" }, "handle": { "type": "knob", "place": "center" } },
+    { "front": { "type": "front", "kind": "door", "opening": "hinge_right" }, "row": "B", "kitchen": { "type": "knob" }, "handle": { "type": "knob", "place": "top" } },
+    { "front": { "type": "front", "kind": "door", "opening": "hinge_right", "handle": { "type": "push" } }, "row": "B", "kitchen": { "type": "knob" }, "handle": { "type": "push" } }
+  ]
+}

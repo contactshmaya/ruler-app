@@ -102,6 +102,18 @@ export default function EditorCanvas({ store, photoUrl, fitSignal, idOf = (id) =
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [s.inspect, s.selectedFront, img, size.w, size.h]);
 
+  // Openings mode: frame the kitchen's fronts, so the drawing fills the canvas in both languages (owner's eye F1)
+  useEffect(() => {
+    const st = store.getState();
+    if (!img || st.mode !== 'openings' || !st.map) return;
+    const pts = [...quads(st.map).values()].flat();
+    // the fit scale of the canvas as it is now (the one from the last fit can be from a moment the canvas was tiny)
+    const fit = fitView(img.width, img.height, size.w, size.h).scale;
+    fitScale.current = fit;
+    if (pts.length) setView(frameView(pts, 0.03, size.w, size.h, fit));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [s.mode, img, size.w, size.h]);
+
   // highlight: the selected line's move group
   function selectionHighlight() {
     const st = store.getState();
@@ -136,9 +148,10 @@ export default function EditorCanvas({ store, photoUrl, fitSignal, idOf = (id) =
       photo: s.photo,
       // Openings mode: the "?" marks fronts whose opening is still a guess; the symbols come from core (photo px)
       toCheck: new Set(s.map ? (s.mode === 'openings' ? toConfirm(s.map) : partsToCheck(s.map, s.photo).map((x) => x.id)) : []),
-      fixedLabel: t('openings.opening.fixed'),
+      fixedLabel: t('openings.opening.fixed'), pushLabel: t('openings.pushMark'),
       symbols: s.map && s.mode === 'openings' ? s.map.fronts.map((f) => openingSymbols(s.map!, f, sizeOf ? sizeOf(f) : undefined)).flat() : [],
       label: (f) => {
+        if (s.mode === 'openings' && size.w < 600) return idOf(f.id);   // phone: "? 1" only (owner's eye F1)
         const p = pairOf(pairs, f.id);
         return `${idOf(f.id)} · ${t(`kind.${frontKind(f)}`)}${p ? ` ${p.sure ? '=' : '≈'}${idOf(p.other)}` : ''}`;
       },

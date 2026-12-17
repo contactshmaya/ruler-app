@@ -17,11 +17,12 @@
   "lift_up_ratio": 1.2,
   "similar_mm": 10,
   "similar_px_share": 0.04,
-  "handle_defaults": {
-    "base_door": { "type": "bar", "place": "top" },
-    "wall_door": { "type": "bar", "place": "bottom" },
-    "drawer": { "type": "bar", "place": "center" },
-    "lift_up": { "type": "bar", "place": "bottom" }
+  "$comment_handles": "Owner 2026-12-18 (before D-159): no handle is guessed – a front has no handle until the carpenter sets one (or a kitchen-wide default). These are only where a chosen handle sits when no place is given.",
+  "handle_places": {
+    "base_door": "top",
+    "wall_door": "bottom",
+    "drawer": "center",
+    "lift_up": "bottom"
   },
   "us": {
     "status": "provisional – no US fronter yet (Q15): the apex convention and the cup defaults in inches are not confirmed",

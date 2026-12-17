@@ -33,7 +33,7 @@ export const HINGE_RULES = {
   liftUpRatio: rulesJson.lift_up_ratio,
   similarMm: rulesJson.similar_mm,
   similarPxShare: rulesJson.similar_px_share,
-  handles: rulesJson.handle_defaults as unknown as Record<'base_door' | 'wall_door' | 'drawer' | 'lift_up', Handle>,
+  places: rulesJson.handle_places as Record<'base_door' | 'wall_door' | 'drawer' | 'lift_up', HandlePlace>,
 };
 
 /** In the editor's grid order (physical, both languages): drop-down is planned, shown but not settable. */
@@ -221,7 +221,7 @@ export function frontSizeMm(map: MapSpec, f: Front, mmPerPx: number | null): Siz
 }
 
 export const hingeEdgeMm =(f: Front, s: SizeMm): number | null => (f.opening === 'lift_up' ? s.w : s.h);
-export const hingeCount = (f: Front, s: SizeMm): number => f.hinges ?? defaultHinges(hingeEdgeMm(f, s));
+export const hingeCount = (f: Front, s: SizeMm): number => (isHinged(f.opening as Opening) ? f.hinges ?? defaultHinges(hingeEdgeMm(f, s)) : 0);
 
 /** Cup positions: the front's own, else the defaults (side: cup 1 from the top, the rest from the bottom, middle ones
  * spaced evenly; lift-up: from the left, the last from the right). A middle cup needs the size: null without it. */
@@ -242,16 +242,21 @@ export function cupsOf(f: Front, s: SizeMm, n: number = hingeCount(f, s)): CupVi
   return out;
 }
 
-/** The handle shown: the front's own, the kitchen's default, else the rule file's default for its kind and row. */
-export function handleOf(map: MapSpec, f: Front, row: 'W' | 'B' = rowOf(map, boxesOf(map), f)): Handle {
+/** Where a chosen handle sits when no place is given (rule file), by kind and row. */
+export function placeFor(f: Front, row: 'W' | 'B'): HandlePlace {
+  const o = f.opening as Opening | undefined;
+  const p = HINGE_RULES.places;
+  return o === 'drawer' || frontKind(f) === 'drawer' ? p.drawer : o === 'lift_up' ? p.lift_up : row === 'W' ? p.wall_door : p.base_door;
+}
+
+/** The handle shown: the front's own, else the kitchen's default (placed as its kind needs; a drawer's is top centre),
+ * else none – no handle is guessed (owner 2026-12-18: centred handles and gola can't be told from a photo). */
+export function handleOf(map: MapSpec, f: Front, row: 'W' | 'B' = rowOf(map, boxesOf(map), f)): Handle | null {
   if (f.handle) return f.handle as Handle;
   const kitchen = map.handle_default as Handle | undefined;
-  const o = f.opening as Opening | undefined;
-  const rule = o === 'drawer' || frontKind(f) === 'drawer' ? HINGE_RULES.handles.drawer
-    : o === 'lift_up' ? HINGE_RULES.handles.lift_up : row === 'W' ? HINGE_RULES.handles.wall_door : HINGE_RULES.handles.base_door;
-  if (!kitchen) return rule;
-  // the kitchen's type, placed as its kind needs (a drawer's handle is always top centre)
-  return { ...kitchen, place: rule.place === 'center' ? 'center' : kitchen.place ?? rule.place };
+  if (!kitchen) return null;
+  const place = placeFor(f, row);
+  return { ...kitchen, place: place === 'center' ? 'center' : kitchen.place ?? place };
 }
 
 // ---------------------------------------------------------------- edits (each returns a new map; one undo step each)
@@ -313,8 +318,10 @@ export function setHandle(map: MapSpec, id: string, patch: Partial<Handle>): Map
   if (!f0 || !openingAllowed(f0)) return map;
   const o = (f0.opening as Opening | undefined) ?? guessOpening(map, f0);
   return patchFront(map, [id], (f) => {
-    const h: Handle = { ...handleOf(map, f), ...patch };
-    if (h.type === 'none' || h.type === 'profile' || h.type === 'push') delete h.place;
+    const shown = handleOf(map, f);
+    const h: Handle = { type: 'none', ...shown, ...patch } as Handle;
+    if (h.type === 'bar' || h.type === 'knob') h.place ??= placeFor(f, rowOfFront(map, f.id));
+    else delete h.place;
     return { ...f, handle: h, ...(o ? { opening: o, opening_src: 'set' as const } : {}) };
   });
 }
@@ -436,7 +443,7 @@ export function openingSymbols(map: MapSpec, f: Front, s: SizeMm = { w: null, h:
       }
     });
   }
-  const h = handleOf(map, f);
+  const h = handleOf(map, f) ?? { type: 'none' as const };
   const side = o === 'hinge_left' ? 0.9 : 0.1;
   const across = o === 'drawer' || o === 'lift_up' || o === 'fixed' || o === 'drop_down';
   if (h.type === 'profile') out.push({ k: 'profile', a: at(q, 0, -0.04), b: at(q, 1, -0.04) });

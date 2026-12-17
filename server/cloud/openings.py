@@ -34,8 +34,9 @@ def default_hinges(edge_mm: float | None) -> int:
 def hinge_count(f: dict, w_mm: float | None, h_mm: float | None) -> int:
     if f.get("opening") not in HINGED:
         return 0
-    if isinstance(f.get("hinges"), int):
-        return f["hinges"]
+    n = f.get("hinges")
+    if isinstance(n, (int, float)) and not isinstance(n, bool):     # 3.0 = 3 (schema "integer", as Zod reads it)
+        return int(n)
     return default_hinges(w_mm if f["opening"] == "lift_up" else h_mm)
 
 
@@ -65,15 +66,19 @@ def cups(f: dict, w_mm: float | None, h_mm: float | None) -> list[tuple[str, flo
     return out
 
 
-def handle_of(f: dict, kind: str, row: str, kitchen: dict | None) -> dict:
-    """The handle drawn: the front's own, the kitchen's default (placed as the kind needs), else the rule default by
-    kind and row ("W" = wall row)."""
+def place_for(f: dict, kind: str, row: str) -> str:
+    """Where a chosen handle sits when no place is given (rule file), by kind and row ("W" = wall row)."""
+    o, p = f.get("opening"), RULES["handle_places"]
+    return p["drawer"] if (o == "drawer" or kind == "drawer") else p["lift_up"] if o == "lift_up" else \
+        p["wall_door"] if row == "W" else p["base_door"]
+
+
+def handle_of(f: dict, kind: str, row: str, kitchen: dict | None) -> dict | None:
+    """The handle drawn: the front's own, else the kitchen's default (placed as the kind needs), else None – no
+    handle is guessed (owner 2026-12-18). Same as the TS `handleOf`."""
     if isinstance(f.get("handle"), dict):
         return f["handle"]
-    o = f.get("opening")
-    hd = RULES["handle_defaults"]
-    rule = hd["drawer"] if (o == "drawer" or kind == "drawer") else hd["lift_up"] if o == "lift_up" else \
-        hd["wall_door"] if row == "W" else hd["base_door"]
     if not isinstance(kitchen, dict):
-        return rule
-    return {**kitchen, "place": "center" if rule.get("place") == "center" else kitchen.get("place", rule.get("place"))}
+        return None
+    place = place_for(f, kind, row)
+    return {**kitchen, "place": "center" if place == "center" else kitchen.get("place", place)}
