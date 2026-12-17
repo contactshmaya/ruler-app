@@ -58,5 +58,22 @@
   "open": "Appliance / open",
   "skipped": "Wall not drawn – photographed at a sharp angle. Take one more photo facing it.",
   "no_scale": "No sizes on this wall: no measured front on it, and none linked by “same size as”.",
-  "neutral_title": "Kitchen"
+  "neutral_title": "Kitchen",
+  "fixed": "Fixed",
+  "qty_hinges": "Hinges",
+  "qty_handles": "Handles",
+  "unconfirmed": "{n} front(s) not confirmed: {list}",
+  "leg": {
+    "fill_door": "Door",
+    "fill_drawer": "Drawer",
+    "fill_kick": "Toe kick",
+    "apex": "Apex = hinge side",
+    "lift": "Lift-up (opens upwards)",
+    "cup": "Hinge cup, mm from the edge",
+    "bar": "Bar handle",
+    "knob": "Knob",
+    "profile": "Grip profile",
+    "push": "Push to open",
+    "guess": "Not confirmed"
+  }
 }

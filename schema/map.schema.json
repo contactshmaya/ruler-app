@@ -5,6 +5,18 @@
   "description": "Single map schema of the repo. web/src/core/schema.ts (Zod) mirrors it; web test schema.test.ts keeps them in step. Unknown keys are allowed and kept (config, seams, occluders, notes ...).",
   "type": "object",
   "required": ["lines", "fronts"],
+  "$defs": {
+    "handle": {
+      "type": "object", "required": ["type"],
+      "description": "elevation (b): handle of a front (or the kitchen's default, handle_default). place = along the opening edge on doors, center (top centre) on drawers. profile = the separate aluminium grip profile (Yuval answer 2), never front area. length_mm / offset_mm are planned (Q4). Missing = the kitchen default, else the defaults in schema/hinge-rules.json",
+      "properties": {
+        "type": { "type": "string", "enum": ["none", "knob", "bar", "profile", "push"] },
+        "place": { "type": "string", "enum": ["top", "middle", "bottom", "center"] },
+        "length_mm": { "type": "number", "minimum": 0, "maximum": 3000 },
+        "offset_mm": { "type": "number", "minimum": 0, "maximum": 3000 }
+      }
+    }
+  },
   "properties": {
     "lines": {
       "type": "object",
@@ -31,10 +43,26 @@
           "checked": { "type": "boolean", "description": "the carpenter confirmed a part not fully seen in the photo (outside it or behind another front) (I9)" },
           "sink": { "type": "boolean", "description": "the part right under the sink (rule I13: fixed cover panel / doors by default)" },
           "own_size": { "type": "boolean", "description": "quoted at its own size, not the same size as its column partner (rule I14)" },
-          "size_like": { "type": "string", "description": "id of another front: this one is quoted at that front's size (owner 2026-12-12, e.g. a part partly hidden)" }
+          "size_like": { "type": "string", "description": "id of another front: this one is quoted at that front's size (owner 2026-12-12, e.g. a part partly hidden)" },
+          "opening": { "type": "string", "enum": ["hinge_left", "hinge_right", "lift_up", "drop_down", "drawer", "fixed"], "description": "elevation (b): how the front opens, seen from the front of the kitchen; physical left / right, never mirrored. hinge_left = hinges on the left edge. Only on a door, drawer or panel. drop_down is planned. Missing = no symbol" },
+          "opening_src": { "type": "string", "enum": ["guess", "set"], "description": "guess = written by the guess rules in web/src/core/openings.ts (shown with a ?), set = the carpenter set or confirmed it (never overwritten). Missing = guess" },
+          "hinges": { "type": "integer", "minimum": 0, "maximum": 6, "description": "number of hinges, only with hinge_left / hinge_right / lift_up. Missing = the default by height in schema/hinge-rules.json" },
+          "hinge_cups": {
+            "type": "array", "maxItems": 6,
+            "description": "each cup centre from one edge of the front, mm; side-hinged: cup 1 from top, the rest from bottom; lift-up: from left / right. Length = hinges. Missing = the default positions (schema/hinge-rules.json)",
+            "items": {
+              "type": "object", "required": ["edge", "mm"],
+              "properties": {
+                "edge": { "type": "string", "enum": ["top", "bottom", "left", "right"] },
+                "mm": { "type": "number", "minimum": 0, "maximum": 3000 }
+              }
+            }
+          },
+          "handle": { "$ref": "#/$defs/handle" }
         }
       }
     },
+    "handle_default": { "$ref": "#/$defs/handle" },
     "fixed_lines": { "type": "array", "items": { "type": "string" } },
     "no_plinth": { "type": "boolean", "description": "the carpenter says this kitchen has no plinth to map (rule I11)" },
     "quote_moved_out": { "type": "array", "items": { "type": "string" }, "description": "D-119: ids of appliance / other parts (frame, recess) that had quote true in an older map; the migration removed the mark (they are never quoted) and lists them here so the carpenter adds that work as extra lines (D-89). Kept as data; not shown in the editor (D-139)" },

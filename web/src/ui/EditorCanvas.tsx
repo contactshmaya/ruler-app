@@ -16,6 +16,8 @@ import { draw } from './draw';
 import { frontKind, movableFront } from '../core/ops';
 import { partsToCheck } from '../core/quote';
 import { pairOf, sizePairs } from '../core/rules';
+import { openingSymbols, toConfirm, type SizeMm } from '../core/openings';
+import type { Front } from '../core/schema';
 
 const TAP_SLOP = 6; // screen px: less movement than this = a tap
 
@@ -28,8 +30,10 @@ type Gesture =
   | { kind: 'pinch'; a: Pt; b: Pt }
   | { kind: 'add'; p0: Pt; p1: Pt; start: Pt; last: Pt };
 
-export default function EditorCanvas({ store, photoUrl, fitSignal, idOf = (id) => id }:
-  { store: EditorStore; photoUrl: string | null; fitSignal: number; idOf?: (id: string) => string }) {
+export default function EditorCanvas({ store, photoUrl, fitSignal, idOf = (id) => id, sizeOf }:
+  { store: EditorStore; photoUrl: string | null; fitSignal: number; idOf?: (id: string) => string;
+    /** Openings mode: a front's estimated size in mm (needs the photo's scale), for the cup positions. */
+    sizeOf?: (f: Front) => SizeMm }) {
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ w: 800, h: 600 });
@@ -129,13 +133,17 @@ export default function EditorCanvas({ store, photoUrl, fitSignal, idOf = (id) =
       active: grab?.name ?? s.selectedLine, grab, addPts,
       preview: s.preview, previewColor: s.previewColor, showLabels: !s.preview, addRect,
       focus: s.inspect !== null ? s.selectedFront : null,
-      photo: s.photo, toCheck: new Set(s.map ? partsToCheck(s.map, s.photo).map((x) => x.id) : []),
+      photo: s.photo,
+      // Openings mode: the "?" marks fronts whose opening is still a guess; the symbols come from core (photo px)
+      toCheck: new Set(s.map ? (s.mode === 'openings' ? toConfirm(s.map) : partsToCheck(s.map, s.photo).map((x) => x.id)) : []),
+      fixedLabel: t('openings.opening.fixed'),
+      symbols: s.map && s.mode === 'openings' ? s.map.fronts.map((f) => openingSymbols(s.map!, f, sizeOf ? sizeOf(f) : undefined)).flat() : [],
       label: (f) => {
         const p = pairOf(pairs, f.id);
         return `${idOf(f.id)} · ${t(`kind.${frontKind(f)}`)}${p ? ` ${p.sure ? '=' : '≈'}${idOf(p.other)}` : ''}`;
       },
     });
-  }, [s.map, s.selectedFront, s.selectedLine, s.preview, s.previewColor, s.photo, s.inspect, img, view, size, highlight, addRect, grab, addPts, t, idOf]);
+  }, [s.map, s.mode, s.selectedFront, s.selectedLine, s.preview, s.previewColor, s.photo, s.inspect, img, view, size, highlight, addRect, grab, addPts, t, idOf]);
 
   const local = (e: React.PointerEvent): Pt => {
     const r = canvas.current!.getBoundingClientRect();
@@ -162,7 +170,8 @@ export default function EditorCanvas({ store, photoUrl, fitSignal, idOf = (id) =
       gesture.current = { kind: 'add', p0: ip, p1: ip, start: p, last: p };
       return;
     }
-    const line = st.tool === 'select' ? hitLine(hitMap, ip, hitTolerance(view)) : null;
+    // Openings mode: a tap only picks a front (no line grab, no move)
+    const line = st.tool === 'select' && st.mode === 'shape' ? hitLine(hitMap, ip, hitTolerance(view)) : null;
     const front = hitFront(hitMap, ip);
     const tol = hitTolerance(view);
     const d0 = line ? startDrag(st.map, line.name, line.t, st.rowMode, 'shift', { p: ip, tol }, st.edgeOnly, st.selectedFront) : null;
@@ -193,7 +202,7 @@ export default function EditorCanvas({ store, photoUrl, fitSignal, idOf = (id) =
         onMove(e);
         return;
       }
-      if (!g.line && g.front && st.tool === 'select' && st.map && g.front === st.selectedFront && movableFront(st.map, g.front)) {
+      if (!g.line && g.front && st.tool === 'select' && st.mode === 'shape' && st.map && g.front === st.selectedFront && movableFront(st.map, g.front)) {
         gesture.current = { kind: 'move', id: g.front, orig: st.map, startImg: toImage(view, g.start), last: p };
         setGrab(null);
         onMove(e);

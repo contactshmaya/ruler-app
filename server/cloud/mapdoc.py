@@ -2,8 +2,9 @@
 web's Zod types are tested against, so web and engine can't drift.
 
 A small validator for the keywords that schema uses (type, required, properties, additionalProperties, items,
-minItems, maxItems, minLength, enum) – no new package. Plus checks the schema can't say: every side names an existing
-line, front ids are unique, and size limits.
+minItems, maxItems, minLength, minimum, maximum, enum, local $ref) – no new package. Plus checks the schema can't say:
+every side names an existing line, front ids are unique, size limits, and the openings rules (elevation (b), the same
+checks as web/src/core/schema.ts).
 """
 import json
 import math
@@ -16,7 +17,7 @@ MAX_FRONTS = 2000
 MAX_LINES = 8000
 MAX_BYTES = 2_000_000
 
-_TYPES = {"object": dict, "array": list, "string": str, "boolean": bool}
+_TYPES = {"object": dict, "array": list, "string": str, "boolean": bool, "integer": int}
 
 
 class MapInvalid(ValueError):
@@ -24,6 +25,11 @@ class MapInvalid(ValueError):
 
 
 def _check(node, schema, where):
+    if "$ref" in schema:                                  # local only: "#/$defs/name"
+        ref = schema["$ref"]
+        if not ref.startswith("#/$defs/"):
+            raise MapInvalid(f"{where}: unsupported $ref")
+        schema = SCHEMA["$defs"][ref.removeprefix("#/$defs/")]
     t = schema.get("type")
     if t == "number":
         if isinstance(node, bool) or not isinstance(node, (int, float)) or not math.isfinite(node):
@@ -31,6 +37,9 @@ def _check(node, schema, where):
     elif t in _TYPES:
         if not isinstance(node, _TYPES[t]) or (t != "boolean" and isinstance(node, bool)):
             raise MapInvalid(f"{where}: {t} expected")
+    if isinstance(node, (int, float)) and not isinstance(node, bool):
+        if node < schema.get("minimum", -math.inf) or node > schema.get("maximum", math.inf):
+            raise MapInvalid(f"{where}: out of range")
     if "enum" in schema and node not in schema["enum"]:
         raise MapInvalid(f"{where}: not one of {schema['enum']}")
     if isinstance(node, str) and len(node) < schema.get("minLength", 0):
@@ -57,6 +66,8 @@ def _check(node, schema, where):
 
 
 PAINTED_KINDS = ("door", "drawer", "panel")
+OPENING_KINDS = PAINTED_KINDS                    # elevation (b): an opening is set only on a door, drawer or panel
+HINGED = ("hinge_left", "hinge_right", "lift_up")
 NEVER_QUOTED_KINDS = ("appliance", "other")   # D-119
 
 
@@ -98,6 +109,18 @@ def migrate_map(doc: dict) -> list[str]:
     return changed
 
 
+def check_openings(doc: dict) -> None:
+    """Elevation (b) rules the schema can't say (same as web/src/core/schema.ts `openingErrors`)."""
+    for f in doc["fronts"]:
+        fid = f["id"]
+        if "opening" in f and front_kind(f) not in OPENING_KINDS:
+            raise MapInvalid(f"front '{fid}': opening only on a door, drawer or panel")
+        if ("hinges" in f or "hinge_cups" in f) and f.get("opening") not in HINGED:
+            raise MapInvalid(f"front '{fid}': hinges only with a hinged or lift-up opening")
+        if "hinge_cups" in f and len(f["hinge_cups"]) != f.get("hinges", -1):
+            raise MapInvalid(f"front '{fid}': one cup position per hinge")
+
+
 def validate_map(doc) -> dict:
     """→ the map, migrated to the current fields (D-96, `migrate_map`); unknown keys kept, as the schema allows.
     Raises MapInvalid with a short reason."""
@@ -114,5 +137,6 @@ def validate_map(doc) -> dict:
         for s in f["sides"]:
             if s not in doc["lines"]:
                 raise MapInvalid(f"front '{f['id']}' names a missing line '{s}'")
+    check_openings(doc)
     migrate_map(doc)
     return doc

@@ -27,6 +27,9 @@ import { browserHttp } from '../adapters/http';
 import { blockPageZoom } from '../adapters/pagezoom';
 import EditorCanvas from './EditorCanvas';
 import SetDialog from './SetDialog';
+import OpeningsPanel from './OpeningsPanel';
+import { frontSizeMm, toConfirm } from '../core/openings';
+import type { Front, MapSpec } from '../core/schema';
 import { setLang, type Lang } from './i18n';
 
 // The local editor (this PC's server, /api): made on first use, so the cloud app never builds it.
@@ -86,10 +89,14 @@ export interface EditorProps {
   title?: string;
   /** Extra buttons at the end of the top bar (cloud app: the job's next step). */
   extra?: React.ReactNode;
+  /** mm per photo px from the job's scale (D-111), when the carpenter has set one: Openings mode shows sizes and cups. */
+  scaleFor?: (map: MapSpec) => number | null;
+  /** The same fronts' sizes as the measure sheet shows them (snapped, the typed width exact), by front id. */
+  sizesFor?: (map: MapSpec) => Map<string, { w: number; h: number }>;
 }
 
 /** The map editor (D-80) on any Api: the local server's kitchens or one photo of a cloud job. */
-export function EditorScreen({ api, store, edition, onBack, title, extra }: EditorProps) {
+export function EditorScreen({ api, store, edition, onBack, title, extra, scaleFor, sizesFor }: EditorProps) {
   const feat = featuresOf(edition);
   const { t, i18n } = useTranslation();
   const s = useStore(store);
@@ -164,6 +171,18 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
   // carpenter version: fronts are named by number only (owner's eye 12-16, B2); the internal version keeps map ids
   const shownIds = useMemo(() => displayIds(s.map), [s.map]);
   const idOf = useCallback((id: string) => (feat.numberIds ? shownIds.get(id) ?? id : id), [feat.numberIds, shownIds]);
+  // elevation (b): Openings mode
+  const openings = s.mode === 'openings';
+  const mmPx = useMemo(() => (s.map && scaleFor ? scaleFor(s.map) : null), [s.map, scaleFor]);
+  const sizes = useMemo(() => (s.map && sizesFor ? sizesFor(s.map) : null), [s.map, sizesFor]);
+  const sizeOf = useCallback((f: Front) => sizes?.get(f.id) ?? (s.map ? frontSizeMm(s.map, f, mmPx) : { w: null, h: null }), [s.map, mmPx, sizes]);
+  const openLeft = useMemo(() => (s.map && openings ? toConfirm(s.map).length : 0), [s.map, openings]);
+  // "Set on W1, W3, W4" with Undo stays at least 6 s (design §2.2)
+  useEffect(() => {
+    if (!s.bulkSet) return;
+    const id = setTimeout(() => store.setState({ bulkSet: null }), 8000);
+    return () => clearTimeout(id);
+  }, [s.bulkSet]);
 
   function finish() {
     // owner 2026-12-05: "after approving a kitchen, I can't go back" – a second press reopens it
@@ -235,9 +254,9 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
         </div>
       </header>
 
-      <div className="flex min-h-0 flex-1">
-        {/* ---- tool rail (start side): the quick tools ---- */}
-        <nav className="no-select flex w-20 shrink-0 flex-col gap-1.5 border-e border-slate-700 p-1.5" aria-label={t('rail.title')}>
+      <div className={`flex min-h-0 flex-1 ${openings ? 'portrait:max-xl:flex-col max-md:flex-col' : ''}`}>
+        {/* ---- tool rail (start side): the quick tools (shape mode only) ---- */}
+        <nav className={`no-select ${openings ? 'hidden' : 'flex'} w-20 shrink-0 flex-col gap-1.5 border-e border-slate-700 p-1.5`} aria-label={t('rail.title')}>
           <RailBtn on={s.tool === 'select'} disabled={!s.map} onClick={() => s.setTool('select')} label={t('rail.select')}><MousePointer2 size={20} /></RailBtn>
           <RailBtn on={s.tool === 'add'} disabled={!s.map} onClick={() => tool('add')} label={t('tool.add')}><SquarePlus size={20} /></RailBtn>
           <RailBtn on={s.tool === 'join'} disabled={!front} onClick={() => tool('join')} label={t('tool.join')}><Combine size={20} /></RailBtn>
@@ -253,11 +272,22 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
         {/* ---- photo + view bar ---- */}
         <main className="relative flex min-w-0 flex-1 flex-col">
           <div className="relative min-h-0 flex-1">
-            <EditorCanvas store={store} photoUrl={photoUrl} fitSignal={fit} idOf={idOf} />
+            <EditorCanvas store={store} photoUrl={photoUrl} fitSignal={fit} idOf={idOf} sizeOf={sizeOf} />
             {!s.kitchen && <p className="absolute inset-0 flex items-center justify-center text-slate-400">{t('hint.pick')}</p>}
             <div className="pointer-events-none absolute start-2 top-2 rounded bg-black/60 px-2 py-1 text-xs">
               {t('label.preview')}{s.inspect !== null ? ` · ${t('view.inspecting', { id: s.selectedFront ? idOf(s.selectedFront) : '' })}` : ''}
             </div>
+            {openings && s.map && (
+              <div className={`pointer-events-none absolute end-2 top-2 rounded px-2 py-1 text-sm font-semibold ${openLeft ? 'bg-amber-500 text-slate-900' : 'bg-emerald-700 text-white'}`}>
+                {openLeft ? t('openings.toCheck', { n: openLeft }) : t('openings.allChecked')}
+              </div>
+            )}
+            {s.bulkSet && (
+              <div role="status" className="absolute bottom-2 start-2 end-2 flex items-center gap-3 rounded-lg bg-slate-700/95 px-3 py-1.5 text-sm">
+                <span className="flex-1">{t('openings.setOn', { list: s.bulkSet.map(idOf).join(', ') })}</span>
+                <Btn small onClick={s.undo} label={t('openings.undo')}><Undo2 size={16} /></Btn>
+              </div>
+            )}
             {s.tool !== 'select' && (
               <div className="pointer-events-none absolute end-2 top-2 rounded bg-black/70 px-2 py-1 text-xs text-amber-300">{t(`hint.${s.tool}`)}</div>
             )}
@@ -269,7 +299,17 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
             )}
           </div>
           <footer className="no-select flex flex-wrap items-center gap-1.5 border-t border-slate-700 px-2 py-1.5">
+            <span className="flex overflow-hidden rounded-lg border border-slate-600" role="radiogroup" aria-label={t('openings.mode.label')}>
+              {(['shape', 'openings'] as const).map((m) => (
+                <button key={m} type="button" role="radio" aria-checked={s.mode === m} disabled={!s.map} onClick={() => s.setMode(m)}
+                  className={`min-h-11 min-w-11 px-3 text-sm font-medium ${s.mode === m ? 'bg-amber-400 text-slate-900' : 'bg-slate-700 text-slate-100'} disabled:opacity-40`}>
+                  {t(`openings.mode.${m}`)}
+                </button>
+              ))}
+            </span>
             <Btn small disabled={!s.map} onClick={() => { s.set({ inspect: null }); setFit((x) => x + 1); }} label={t('tool.fit')}><Maximize size={16} /></Btn>
+            {/* the shape tools of the view bar: not in Openings mode */}
+            <span className={openings ? 'hidden' : 'contents'}>
             <span className="flex items-center gap-1" role="group" aria-label={t('view.inspect')}>
               <ZoomIn size={16} className="text-slate-400" />
               {INSPECT_MARGINS.map((m) => (
@@ -288,11 +328,19 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
                 className={`h-11 w-11 rounded-lg border-2 ${s.previewColor === c ? 'border-amber-400' : 'border-slate-600'}`}
                 style={{ background: c }} />
             ))}
+            </span>
           </footer>
         </main>
 
         {/* ---- inspector (end side): Advanced drawer, then what fits the selection ---- */}
-        <aside className="no-select flex w-72 shrink-0 flex-col gap-3 overflow-y-auto border-s border-slate-700 p-3">
+        {openings && (
+          <aside className="no-select flex w-[340px] shrink-0 flex-col gap-3 overflow-y-auto border-s border-slate-700 p-3
+            portrait:max-xl:max-h-[42dvh] portrait:max-xl:w-full portrait:max-xl:border-s-0 portrait:max-xl:border-t
+            max-md:max-h-[50dvh] max-md:w-full max-md:border-s-0 max-md:border-t max-md:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+            <OpeningsPanel s={s} idOf={idOf} mmPerPx={mmPx} sizeOf={sizeOf} />
+          </aside>
+        )}
+        <aside className={`no-select ${openings ? 'hidden' : 'flex'} w-72 shrink-0 flex-col gap-3 overflow-y-auto border-s border-slate-700 p-3`}>
           {advanced && (
             <section className="flex flex-col gap-1.5 rounded-lg border border-slate-600 p-2">
               <div className="flex items-center justify-between font-medium">

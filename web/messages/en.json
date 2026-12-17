@@ -179,6 +179,60 @@
     "paint": "Missing front: paint it",
     "leave": "Appliance space: leave it"
   },
+  "openings": {
+    "mode": {
+      "label": "Editor mode",
+      "shape": "Shape",
+      "openings": "Openings"
+    },
+    "opening": {
+      "title": "Opening",
+      "hinge_left": "Hinges left",
+      "hinge_right": "Hinges right",
+      "lift_up": "Lift-up",
+      "drop_down": "Drop-down",
+      "drawer": "Drawer",
+      "fixed": "Fixed"
+    },
+    "hinges": {
+      "title": "Hinges",
+      "byHeight": "By height",
+      "fewer": "Fewer hinges",
+      "more": "More hinges",
+      "cupTop": "Cup {{n}} · from top",
+      "cupBottom": "Cup {{n}} · from bottom",
+      "cupLeft": "Cup {{n}} · from left",
+      "cupRight": "Cup {{n}} · from right",
+      "mm": "mm"
+    },
+    "handle": {
+      "title": "Handle",
+      "none": "None",
+      "knob": "Knob",
+      "bar": "Bar",
+      "profile": "Profile",
+      "push": "Push",
+      "top": "Top",
+      "middle": "Middle",
+      "bottom": "Bottom"
+    },
+    "row": {
+      "W": "Wall row",
+      "B": "Base row"
+    },
+    "sameForSimilar": "Same for {{n}} similar",
+    "setOn": "Set on {{list}}",
+    "undo": "Undo",
+    "toCheck": "{{n}} to check",
+    "allChecked": "All checked",
+    "guess": "Guessed",
+    "confirmed": "Confirmed",
+    "confirmNext": "Confirm · next",
+    "planned": "Planned",
+    "pick": "Tap a door or drawer",
+    "none": "This part has no opening",
+    "estimate": "estimate"
+  },
   "tower": {
     "closeGap": "Close 1 gap",
     "closeGaps": "Close {{n}} gaps"

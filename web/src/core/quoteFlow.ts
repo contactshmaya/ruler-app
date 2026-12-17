@@ -219,6 +219,13 @@ export function jobFronts(maps: PhotoMap[], scales: Record<string, PhotoScale>):
   return out;
 }
 
+/** Elevation (b): one photo's front sizes as the measure sheet shows them (snapped, the typed width exact), by front
+ * id – so the editor's Openings mode and the measure sheet show the same numbers. */
+export function photoSizes(photo: string, map: MapSpec, sc: PhotoScale): Map<string, { w: number; h: number }> {
+  const r = jobFronts([{ photo, map, w: 0, h: 0 }], { [photo]: sc });
+  return new Map(r.fronts.map((f) => [f.id, { w: f.snapWidthMm, h: f.snapHeightMm }] as const));
+}
+
 /** Counts from the map for the carpenter (simple quote, §11.3-4): quoted fronts, without needing a scale. */
 export function mapCounts(maps: PhotoMap[]): { quoted: number; doors: number; drawers: number } {
   let quoted = 0, doors = 0, drawers = 0;

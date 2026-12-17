@@ -7,6 +7,9 @@ import { go } from '../../adapters/nav';
 import { createCloudEditorApi } from '../../core/cloudEditor';
 import { featuresOf } from '../../core/edition';
 import { createEditorStore } from '../../core/store';
+import { mmPerPx, photoSizes, type PhotoScale } from '../../core/quoteFlow';
+import type { MapSpec } from '../../core/schema';
+import { quoteBackend } from '../quote/deps';
 import { EditorScreen } from '../App';
 import { client, shellStore } from './deps';
 import { useEngineImage } from './parts';
@@ -15,6 +18,15 @@ export default function EditorRoute({ job, photo }: { job: string; photo: string
   const { t } = useTranslation();
   const img = useEngineImage(client.photoImagePath(photo));
   const [ready, setReady] = useState(false);
+  // elevation (b): the photo's scale from the job's quote, when set (Openings mode shows sizes and cup positions)
+  const [scale, setScale] = useState<PhotoScale | null>(null);
+  useEffect(() => {
+    let alive = true;
+    void quoteBackend.loadJob(job).then((q) => { if (alive) setScale(q?.scales[photo] ?? null); }).catch(() => {});
+    return () => { alive = false; };
+  }, [job, photo]);
+  const scaleFor = useMemo(() => (scale ? (m: MapSpec) => mmPerPx(m, scale) : undefined), [scale]);
+  const sizesFor = useMemo(() => (scale ? (m: MapSpec) => photoSizes(photo, m, scale) : undefined), [scale, photo]);
   const n = (shellStore.getState().project?.photos.findIndex((p) => p.photo_id === photo) ?? -1) + 1;
 
   const ed = useMemo(() => {
@@ -49,7 +61,7 @@ export default function EditorRoute({ job, photo }: { job: string; photo: string
     );
   }
   return (
-    <EditorScreen api={ed.api} store={ed.store} edition="carpenter" onBack={back}
+    <EditorScreen api={ed.api} store={ed.store} edition="carpenter" onBack={back} scaleFor={scaleFor} sizesFor={sizesFor}
       title={n > 0 ? t('shell.photo', { n }) : t('shell.steps.map')}
       extra={<button type="button" className="flex min-h-11 items-center gap-1.5 rounded-lg bg-blue-700 px-3 text-sm font-medium text-white"
         onClick={() => go({ name: 'preview', job, photo })}><Eye size={18} />{t('shell.steps.preview')}</button>} />

@@ -486,3 +486,140 @@ class TestElevationPdfApi(ApiCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def opened_map(handles=True):
+    """kitchen_map with openings as the editor writes them (elevation (b)): wall pairs open outwards, drawers, base
+    doors on the ends; W4 still a guess; one door with 3 typed cups; mixed handles."""
+    m, w, h = kitchen_map()
+    o = {"F1": "hinge_left", "F2": "hinge_right", "F3": "hinge_left", "F4": "hinge_right",
+         "F5": "hinge_left", "F6": "drawer", "F7": "drawer", "F8": "hinge_right"}
+    for f in m["fronts"]:
+        f["opening"], f["opening_src"] = o[f["id"]], "set"
+    by = {f["id"]: f for f in m["fronts"]}
+    by["F4"]["opening_src"] = "guess"
+    by["F5"].update(hinges=3, hinge_cups=[{"edge": "top", "mm": 90}, {"edge": "bottom", "mm": 400}, {"edge": "bottom", "mm": 95}])
+    if handles:
+        by["F1"]["handle"] = {"type": "knob", "place": "bottom"}
+        by["F2"]["handle"] = {"type": "profile"}
+        by["F3"]["handle"] = {"type": "push"}
+    return m, w, h
+
+
+class TestOpenings(TestLayout):
+    """Elevation (b) on the PDF: symbols, fills, legend rows for what is used, counts, the not-confirmed warning
+    (ordering sheet only, never a refusal, Q13) – he and en, inside the layout zones of (c)."""
+
+    def setUp(self):
+        self.m, self.w, self.h = opened_map()
+        self.A = analyse_map(self.m, self.w, self.h)
+
+    def leg(self, lang, key):
+        s = TXT[lang]["leg"][key]
+        return visual(s) if lang == "he" else s
+
+    def test_map_is_valid_for_the_engine_schema(self):
+        from cloud.mapdoc import validate_map
+        validate_map(copy.deepcopy(self.m))
+
+    def test_customer_copy(self):
+        for lang in ("en", "he"):
+            texts, lay = self.render(lang)
+            self.check(lay, lang)
+            for k in ("fill_door", "fill_drawer", "fill_kick", "apex", "bar", "knob", "profile", "push"):
+                self.assertIn(self.leg(lang, k), texts, (lang, k))
+            for k in ("cup", "guess", "lift"):                          # sizes / working marks: ordering sheet only
+                self.assertNotIn(self.leg(lang, k), texts, (lang, k))
+            self.assertNotIn("?", texts)
+            self.assertFalse([t for t in texts if MM.search(t)], lang)  # D-91: still no mm anywhere
+            self.assertNotIn("90", texts)                               # no cup distance
+            self.assertIn("–", texts)                                   # hinges column: "–"
+            hinges = TXT[lang]["qty_hinges"]
+            self.assertIn(visual(hinges) if lang == "he" else hinges, texts)
+
+    def test_ordering_sheet(self):
+        for lang in ("en", "he"):
+            texts, lay = self.render(lang, scale={"front_id": "F1", "width_mm": 600})
+            self.check(lay, lang)
+            self.assertIn(self.leg(lang, "cup"), texts)
+            self.assertIn(self.leg(lang, "guess"), texts)
+            self.assertIn("?", texts)                                   # W4 is still a guess
+            warn = TXT[lang]["unconfirmed"].format(n=1, list="W4")
+            self.assertIn(visual(warn) if lang == "he" else warn, texts)
+            for mm in ("90", "400", "95", "100"):                       # typed cups, and the 100 mm defaults
+                self.assertIn(mm, texts, (lang, mm))
+            # counts: 6 doors (2 hinges each, F5 has 3) → 13 hinges; handles = 5 bars + 1 knob (not profile / push)
+            table = [b[2] for b in lay["boxes"] if b[0] == "table"]
+            self.assertIn("13", table)
+            self.assertIn("6", table)
+
+    def test_no_openings_no_new_rows(self):
+        m, w, h = kitchen_map()
+        A = analyse_map(m, w, h)
+        for lang in ("en", "he"):
+            texts, lay = self.render(lang, A=A, fronts=m["fronts"])
+            self.check(lay, lang)
+            legend = [b[2] for b in lay["boxes"] if b[0] == "legend"]
+            for k in TXT[lang]["leg"]:
+                self.assertNotIn(self.leg(lang, k), legend)
+            hinges = TXT[lang]["qty_hinges"]
+            self.assertNotIn(visual(hinges) if lang == "he" else hinges, texts)
+
+    def test_long_legend_he_en(self):
+        for lang in ("en", "he"):
+            long_leg = {k: (v + " ") * 6 for k, v in TXT[lang]["leg"].items()}
+            orig = TXT[lang]["leg"]
+            TXT[lang]["leg"] = long_leg
+            try:
+                for scale in (None, {"front_id": "F1", "width_mm": 600}):
+                    texts, lay = self.render(lang, scale=scale)
+                    self.check(lay, (lang, "long", bool(scale)))
+                    self.assertIn("legend", lay["zones"])
+            finally:
+                TXT[lang]["leg"] = orig
+
+    def test_lift_up_and_fixed_and_kitchen_handle(self):
+        m, w, h = opened_map(handles=False)
+        by = {f["id"]: f for f in m["fronts"]}
+        by["F1"]["opening"] = "lift_up"; by["F1"].pop("hinges", None)
+        by["F8"]["opening"] = "fixed"
+        m["handle_default"] = {"type": "knob"}
+        A = analyse_map(m, w, h)
+        for lang in ("en", "he"):
+            lay = {}
+            _, texts = render_pdf(A, m["fronts"], lang, title="Synthetic", date_text="18.12.2026",
+                                  font_path=FONT if lang == "he" else None, layout=lay, handle_default=m["handle_default"])
+            self.check(lay, lang)
+            self.assertIn(self.leg(lang, "lift"), texts)
+            self.assertIn(self.leg(lang, "knob"), texts)
+            self.assertNotIn(self.leg(lang, "bar"), texts)              # the kitchen's knob replaces the bar default
+            fixed = TXT[lang]["fixed"]
+            self.assertIn(visual(fixed) if lang == "he" else fixed, texts)
+
+    def test_build_pdf_reads_handle_default(self):
+        m, w, h = opened_map(handles=False)
+        m["handle_default"] = {"type": "push"}
+        _, texts = build_pdf(m, w, h, "en", title="Synthetic", date_text="18.12.2026")
+        self.assertIn(TXT["en"]["leg"]["push"], texts)
+        self.assertNotIn(TXT["en"]["leg"]["bar"], texts)
+
+
+class TestOpeningRules(unittest.TestCase):
+    """cloud/openings.py reads schema/hinge-rules.json – the same values the TS core uses (Q14: no guess here)."""
+
+    def test_rules(self):
+        from cloud import openings as OP
+        self.assertEqual(OP.RULES["status"], "provisional")
+        self.assertEqual([OP.default_hinges(x) for x in (720, 900, 1000, 1700, 2100, 2500, None)], [2, 2, 3, 4, 5, 6, 2])
+        f = {"opening": "hinge_left"}
+        self.assertEqual(OP.cups(f, 600, 800), [("top", 100.0), ("bottom", 100.0)])
+        self.assertEqual(len(OP.cups(f, 600, 1000)), 3)                 # 1000 mm high: 3 hinges by the rule file
+        self.assertEqual(OP.cups({**f, "hinges": 3}, 600, 1000), [("top", 100.0), ("bottom", 500.0), ("bottom", 100.0)])
+        self.assertEqual(OP.cups({**f, "hinges": 3}, None, None)[1], ("bottom", None))
+        self.assertEqual(OP.cups({"opening": "lift_up"}, 900, 300), [("left", 100.0), ("right", 100.0)])
+        self.assertEqual(OP.cups({"opening": "drawer"}, 600, 200), [])
+        self.assertEqual(OP.handle_of({"opening": "drawer"}, "drawer", "B", None), OP.RULES["handle_defaults"]["drawer"])
+        self.assertEqual(OP.handle_of({"opening": "hinge_left"}, "door", "W", None), OP.RULES["handle_defaults"]["wall_door"])
+        self.assertEqual(OP.handle_of({"opening": "drawer"}, "drawer", "B", {"type": "knob", "place": "middle"}),
+                         {"type": "knob", "place": "center"})
+        self.assertFalse(OP.has_openings([{"id": "A"}]))

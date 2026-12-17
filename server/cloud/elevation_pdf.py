@@ -12,6 +12,12 @@ Fonts: the bundled Noto Sans Hebrew Regular + Bold (D-121, SIL OFL 1.1, server/f
 by default; ELEVATION_FONT_PATH (and optionally ELEVATION_FONT_BOLD_PATH) override it (config.py). Called without a font
 path, English uses reportlab's built-in Helvetica (not embedded) and Hebrew refuses (FontMissing). python-bidi (LGPL, D-103) is used only through `visual()`.
 All PDF wording comes from cloud/messages/pdf/{he,en}.json.
+
+Elevation (b), design 2026-12-17 §3: when the map carries openings (the carpenter opened the editor's Openings mode),
+each front gets its fill (door light blue, drawer white, toe kick green) and Yuval's symbols – dashed apex = hinge side,
+lift-up, drawer grip, "Fixed", handles; hinge cups with their mm and the orange "?" of an unconfirmed guess only on the
+ordering sheet (mm version). The PDF never guesses (CTO Q14): it reads `opening` / `opening_src` from the map and the
+defaults from schema/hinge-rules.json (cloud/openings.py). Unconfirmed fronts are a warning line, never a refusal (Q13).
 """
 import io
 import json
@@ -28,6 +34,8 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
 
 from .elevation import ElevationError, analyse_map
+from .mapdoc import front_kind
+from . import openings as OP
 
 TEXTS_DIR = Path(__file__).resolve().parent / "messages" / "pdf"
 LANGS = ("he", "en")
@@ -108,6 +116,12 @@ FOOT_Y = 20            # footer baseline: at least 18 pt above the paper edge, c
 LEGEND_W = 150         # one legend column (pt); a second column is added when one is too tall (L4)
 GAP = 6                # between zones (pt)
 CODES = "BWTPG"        # row codes, in legend order
+# elevation (b): fills follow owner-eye rule A5 (as q-elevation.html); symbols dark grey, not Yuval's tan (design §3.1)
+FILL = {"door": (0xDC / 255, 0xEB / 255, 0xF5 / 255), "drawer": (1, 1, 1), "kick": (0xDD / 255, 0xEE / 255, 0xD6 / 255)}
+INK = (0x4A / 255, 0x47 / 255, 0x40 / 255)
+CUP_INK = (0.72, 0.33, 0.04)                                     # cup distances: dark orange (his are brown)
+GUESS_INK = (0.93, 0.45, 0.05)
+HANDLE_COUNTED = ("bar", "knob")                                 # the "Handles" column: bought pieces
 
 
 class _Doc:
@@ -126,6 +140,9 @@ class _Doc:
         self.zone = "page"                           # zone of the text being drawn
         self.zones: dict[str, tuple[float, float, float, float]] = {}
         self.boxes: list[tuple[str, tuple[float, float, float, float], str]] = []
+        self.fronts: dict[str, dict] = {}            # elevation (b): map fronts by id (opening, hinges, handle)
+        self.open = False                            # the map carries openings: fills and symbols are drawn
+        self.kitchen_handle: dict | None = None      # the map's handle_default
 
     def check_time(self) -> None:
         if self.deadline is not None and time.monotonic() > self.deadline:
@@ -190,6 +207,124 @@ class _Doc:
         return lines or [""]
 
 
+def front_marks(d: _Doc, f: dict | None, row: str) -> list[str]:
+    """Elevation (b): the marks drawn on one front, in legend order (same tests as the drawing)."""
+    if not d.open or f is None:
+        return []
+    kind = front_kind(f)
+    out = [f"fill_{kind}"] if kind in ("door", "drawer") else []
+    o = f.get("opening")
+    if o is None:
+        return out
+    if o in OP.SIDE_HINGED:
+        out.append("apex")
+    if o == "lift_up":
+        out.append("lift")
+    if o in OP.HINGED and d.scaled:
+        out.append("cup")
+    if o != "fixed":
+        ht = OP.handle_of(f, kind, row, d.kitchen_handle).get("type")
+        if ht in ("bar", "knob", "profile", "push"):
+            out.append(ht)
+    if d.scaled and f.get("opening_src") != "set":
+        out.append("guess")
+    return out
+
+
+def front_mm(d: _Doc, b, k_mm) -> tuple[float | None, float | None]:
+    """A front's width and height in mm on a wall with a scale (mm per unit), else (None, None)."""
+    return ((b[2] - b[0]) * k_mm, (b[3] - b[1]) * k_mm) if k_mm else (None, None)
+
+
+def unconfirmed(d: _Doc, walls) -> list[str]:
+    """Labels of the fronts whose opening is still the guess (ordering sheet warning, Q13: warn, don't block)."""
+    out = []
+    for w in walls:
+        for k in w["boxes"]:
+            f = d.fronts.get(k)
+            if f is not None and "opening" in f and f.get("opening_src") != "set":
+                out.append(w["label"][k])
+    return out
+
+
+def draw_opening(d: _Doc, f: dict, row: str, b, X, Y, S):
+    """Elevation (b): the symbols of one front (box b in units, y down; X, Y = the wall's top-left in points)."""
+    c = d.c
+    o = f.get("opening")
+    if o is None:
+        return
+    kind = front_kind(f)
+    x0, x1 = X + b[0] * S, X + b[2] * S
+    yt, yb = Y - b[1] * S, Y - b[3] * S                          # top and bottom edge (page y grows upwards)
+    xm, ym, wpt, hpt = (x0 + x1) / 2, (yt + yb) / 2, x1 - x0, yt - yb
+    c.saveState()
+    c.setStrokeColorRGB(*INK); c.setFillColorRGB(*INK)
+    apex = {"hinge_left": [(x1, yt), (x0, ym), (x1, yb)], "hinge_right": [(x0, yt), (x1, ym), (x0, yb)],
+            "lift_up": [(x0, yb), (xm, yt), (x1, yb)], "drop_down": [(x0, yt), (xm, yb), (x1, yt)]}.get(o)
+    if apex:                                                    # apex = hinge side (Yuval's convention)
+        c.setLineWidth(0.7); c.setDash(4, 2.5)
+        pth = c.beginPath(); pth.moveTo(*apex[0])
+        for pt in apex[1:]:
+            pth.lineTo(*pt)
+        c.drawPath(pth, stroke=1, fill=0); c.setDash()
+    if o == "drawer":
+        g = min(4, hpt * 0.2)
+        c.setLineWidth(0.8); c.line(x0 + 3, yt - g, x1 - 3, yt - g)
+    if o == "fixed":
+        d.text("drawCentredString", xm, yb + 4, d.s(d.T["fixed"]), d.R, max(4.5, min(6, hpt * 0.18)))
+    if o in OP.HINGED and d.scaled:                              # cups: the ordering sheet only (sizes, D-91 / D-113)
+        w_mm, h_mm = front_mm(d, b, d.k)
+        cl = OP.cups(f, w_mm, h_mm)
+        n = len(cl)
+        for i, (edge, mm) in enumerate(cl):
+            share = 0.12 + 0.76 * i / max(1, n - 1)
+            if o == "lift_up":
+                u = (mm / w_mm if edge == "left" else 1 - mm / w_mm) if (mm is not None and w_mm) else share
+                cx, cy = x0 + u * wpt, yt - 5
+            else:
+                v = (mm / h_mm if edge == "top" else 1 - mm / h_mm) if (mm is not None and h_mm) else share
+                cx, cy = (x0 + 5 if o == "hinge_left" else x1 - 5), yt - v * hpt
+            c.setLineWidth(0.5); c.setStrokeColorRGB(*INK); c.setFillColorRGB(1, 1, 1)
+            c.circle(cx, cy, 2.6, stroke=1, fill=1)
+            c.setFillColorRGB(*INK); c.circle(cx, cy, 0.6, stroke=0, fill=1)
+            if mm is not None and d.k:
+                c.setFillColorRGB(*CUP_INK)
+                lbl = str(int(round(mm)))
+                if o == "lift_up":
+                    d.text("drawCentredString", cx, cy - 8.5, lbl, d.R, 5.5)
+                elif o == "hinge_left":
+                    d.text("drawString", cx + 4, cy - 2, lbl, d.R, 5.5)
+                else:
+                    d.text("drawRightString", cx - 4, cy - 2, lbl, d.R, 5.5)
+                c.setFillColorRGB(*INK)
+    if o != "fixed":                                             # handle
+        h = OP.handle_of(f, kind, row, d.kitchen_handle)
+        ht, place = h.get("type"), h.get("place")
+        L = min(16, 0.6 * (hpt if o in OP.SIDE_HINGED else wpt))
+        if o in OP.SIDE_HINGED:
+            hx = x1 - 6 if o == "hinge_left" else x0 + 6
+            off = min(max(L / 2 + 3, 0.2 * hpt), hpt / 2)
+            hy = {"top": yt - off, "bottom": yb + off}.get(place, ym)
+            a, z = (hx, hy - L / 2), (hx, hy + L / 2)
+        else:
+            hx = xm
+            hy = yb + min(8, 0.25 * hpt) if o == "lift_up" else yb + max(4, 0.15 * hpt) if o == "drop_down" \
+                else yt - min(9, 0.4 * hpt)
+            a, z = (hx - L / 2, hy), (hx + L / 2, hy)
+        if ht == "bar":
+            c.setLineWidth(2.2); c.setLineCap(1); c.line(*a, *z); c.setLineCap(0)
+        elif ht == "knob":
+            c.circle(hx, hy, 2.2, stroke=0, fill=1)
+        elif ht == "push":
+            d.text("drawCentredString", hx, hy - 2.2, "P", d.B, 6.5)
+        elif ht == "profile":                                    # a separate grip profile above the front, not front area
+            c.setFillGray(0.62); c.rect(x0, yt + 0.8, wpt, 2.4, stroke=0, fill=1)
+    if d.scaled and f.get("opening_src") != "set":               # not confirmed: a working mark, ordering sheet only
+        c.setFillColorRGB(*GUESS_INK)
+        d.text("drawRightString", x1 - 2, yt - 8.5, "?", d.B, 8)
+    c.restoreState()
+
+
 def wall_name(T, i: int) -> str:
     names = T["walls"]
     return names[i] if i < len(names) else str(i + 1)
@@ -207,8 +342,11 @@ def draw_wall(d: _Doc, w, X, Y, S, fs_max=12):
         c.setLineWidth(0.5); c.setDash()
         fy = bi["floor_y"]
         c.line(*P(allx0 - 0.02, fy), *P(allx1 + 0.02, fy))
-        c.setLineWidth(0.35); c.setDash(2, 2)
         low = max(bb[3] for bb in w["boxes"].values())
+        if d.open and fy > low:                                  # elevation (b): toe kick fill (A5)
+            c.setFillColorRGB(*FILL["kick"]); c.rect(*P(allx0, fy), (allx1 - allx0) * S, (fy - low) * S, stroke=0, fill=1)
+            c.setFillGray(0)
+        c.setLineWidth(0.35); c.setDash(2, 2)
         for b in w["boxes"].values():
             if abs(b[3] - low) < 0.01:
                 c.line(*P(b[0], b[3]), *P(b[0], fy)); c.line(*P(b[2], b[3]), *P(b[2], fy))
@@ -235,7 +373,14 @@ def draw_wall(d: _Doc, w, X, Y, S, fs_max=12):
     for k, b in w["boxes"].items():                              # fronts
         d.check_time()
         c.setLineWidth(0.9); c.setDash()
-        c.rect(X + b[0] * S, Y - b[3] * S, (b[2] - b[0]) * S, (b[3] - b[1]) * S, stroke=1, fill=0)
+        f = d.fronts.get(k) if d.open else None
+        fk = front_kind(f) if f is not None else None
+        if fk in ("door", "drawer"):                             # elevation (b): fills (A5), then the symbols
+            c.setFillColorRGB(*FILL[fk])
+        c.rect(X + b[0] * S, Y - b[3] * S, (b[2] - b[0]) * S, (b[3] - b[1]) * S, stroke=1, fill=1 if fk in FILL else 0)
+        c.setFillGray(0)
+        if f is not None:
+            draw_opening(d, f, w["cat"][k], b, X, Y, S)
         lab = w["label"][k]
         wpt, hpt = (b[2] - b[0]) * S, (b[3] - b[1]) * S
         fs = max(5.5, min(fs_max, hpt * 0.45, wpt / (0.78 * len(lab) + 0.7)))
@@ -297,7 +442,26 @@ def table_rows(d: _Doc, A):
         tot = [T["kitchen"]] + [sum(r[j] for r in rows) for j in range(1, 5)]
         lo = sum(w["units"][0] for w in walls); hi = sum(w["units"][1] for w in walls)
         tot.append(f"{lo}" if lo == hi else f"{lo}–{hi}"); rows.append(tot)
-    return list(T["qty"]), [92, 40, 44, 40, 36, 48], rows
+    hdr, cw = list(T["qty"]), [92, 40, 44, 40, 36, 48]
+    if d.open:                                                   # elevation (b) §3.3: hinges ("–" on the customer copy)
+        hdr += [T["qty_hinges"], T["qty_handles"]]; cw += [40, 40]
+        hs, hl = [], []
+        for i, w in enumerate(walls):
+            k_mm = d.scales.get(i)
+            hn = hd = 0
+            for k, b in w["boxes"].items():
+                f = d.fronts.get(k)
+                if f is None or "opening" not in f:
+                    continue
+                hn += OP.hinge_count(f, *front_mm(d, b, k_mm))
+                if f["opening"] != "fixed" and OP.handle_of(f, front_kind(f), w["cat"][k], d.kitchen_handle).get("type") in HANDLE_COUNTED:
+                    hd += 1
+            hs.append(hn if d.scaled else "–"); hl.append(hd)
+        if len(walls) > 1:
+            hs.append(sum(hs) if d.scaled else "–"); hl.append(sum(hl))
+        for r, a, b2 in zip(rows, hs, hl):
+            r += [a, b2]
+    return hdr, cw, rows
 
 
 def qty_table(d: _Doc, A, pw, y0, warnings):
@@ -390,7 +554,12 @@ def legend_rows(d: _Doc, walls) -> list[tuple[str, str, str]]:
     """(kind, payload, label) of every legend row used on this page. Row codes as a boxed letter + one word (B2)."""
     used = {w["cat"][k] for w in walls for k in w["boxes"]}
     names = dict(d.T["codes"])
-    return [("code", c, names[c]) for c in CODES if c in used]
+    marks = {m for w in walls for k in w["boxes"] for m in front_marks(d, d.fronts.get(k), w["cat"][k])}
+    if d.open and any(w["base"] for w in walls):
+        marks.add("fill_kick")
+    order = ["fill_door", "fill_drawer", "fill_kick", "apex", "lift", "cup", "bar", "knob", "profile", "push", "guess"]
+    rows = [("mark", m, d.T["leg"][m]) for m in order if m in marks]
+    return rows + [("code", c, names[c]) for c in CODES if c in used]
 
 
 def legend_size(d: _Doc, rows, avail_h):
@@ -420,6 +589,32 @@ def draw_symbol(d: _Doc, kind, payload, u, y):
     if kind == "code":
         c.setFillGray(0.92); d.rect_u(u, y, 14, 10, stroke=0, fill=1); c.setFillGray(0)
         d.text("drawCentredString", d.X(u + 7), y + 2.5, payload, d.B, 7)
+        return
+    bx = min(d.X(u), d.X(u + 16))                                # page x of the box (16 x 10); the symbol never mirrors
+    c.saveState(); c.setStrokeColorRGB(*INK); c.setFillColorRGB(*INK); c.setLineWidth(0.5)
+    if payload.startswith("fill_"):
+        c.setFillColorRGB(*FILL[payload[5:]]); c.rect(bx, y, 16, 10, stroke=1, fill=1)
+    elif payload in ("apex", "lift"):
+        c.rect(bx, y, 16, 10, stroke=1, fill=0); c.setDash(2, 1.5)
+        pts = [(bx + 16, y + 10), (bx, y + 5), (bx + 16, y)] if payload == "apex" else [(bx, y), (bx + 8, y + 10), (bx + 16, y)]
+        pth = c.beginPath(); pth.moveTo(*pts[0])
+        for pt in pts[1:]:
+            pth.lineTo(*pt)
+        c.drawPath(pth, stroke=1, fill=0)
+    elif payload == "cup":
+        c.setFillColorRGB(1, 1, 1); c.circle(bx + 8, y + 5, 2.6, stroke=1, fill=1)
+        c.setFillColorRGB(*INK); c.circle(bx + 8, y + 5, 0.6, stroke=0, fill=1)
+    elif payload == "bar":
+        c.setLineWidth(2.2); c.setLineCap(1); c.line(bx + 3, y + 5, bx + 13, y + 5)
+    elif payload == "knob":
+        c.circle(bx + 8, y + 5, 2.2, stroke=0, fill=1)
+    elif payload == "profile":
+        c.setFillGray(0.62); c.rect(bx, y + 3.8, 16, 2.4, stroke=0, fill=1)
+    elif payload == "push":
+        d.text("drawCentredString", bx + 8, y + 2.5, "P", d.B, 7)
+    elif payload == "guess":
+        c.setFillColorRGB(*GUESS_INK); d.text("drawCentredString", bx + 8, y + 2, "?", d.B, 9)
+    c.restoreState()
 
 
 def legend(d: _Doc, pw, rows, y_top, avail_h):
@@ -454,6 +649,9 @@ def page_drawing(d: _Doc, A, pw, ph, name, date_text, note):
     footer(d, pw)
     note_top = notes(d, pw, [T["qnote"], T["unote"]], FOOT_Y + 14)
     warn = [T["skipped"]] if any(not w["drawn"] for w in A["walls"]) else []
+    todo = unconfirmed(d, walls) if d.open and d.scaled else []
+    if todo:                                                    # Q13: a warning, never a refusal
+        warn.append(T["unconfirmed"].format(n=len(todo), list=", ".join(todo)))
     table_top = qty_table(d, A, pw, note_top + GAP, warn)
     y_lo, y_hi = table_top + GAP, head_bottom - 4
     lw = legend(d, pw, legend_rows(d, walls), y_hi, y_hi - y_lo)
@@ -536,7 +734,8 @@ def wall_scales(A, fronts: list[dict], front_id: str, width_mm: float) -> tuple[
 
 
 def render_pdf(A, fronts: list[dict], lang: str, *, title: str, date_text: str, font_path=None, bold_path=None,
-               scale: dict | None = None, deadline: float | None = None, layout: dict | None = None):
+               scale: dict | None = None, deadline: float | None = None, layout: dict | None = None,
+               handle_default: dict | None = None):
     """Draw an analysed elevation. → (pdf bytes, strings drawn in display order). `layout` (tests): filled with the
     page's zones and every text box (rule L5)."""
     if lang not in LANGS:
@@ -554,6 +753,9 @@ def render_pdf(A, fronts: list[dict], lang: str, *, title: str, date_text: str, 
     c = canvas.Canvas(buf, pagesize=(pw, ph), invariant=1)
     c.setTitle(title); c.setAuthor(""); c.setCreator("Ruler")
     d = _Doc(c, lang, reg, bold, scales, deadline, pw, ph)
+    d.fronts = {f["id"]: f for f in fronts if isinstance(f, dict) and "id" in f}
+    d.open = OP.has_openings(fronts)
+    d.kitchen_handle = handle_default
     page_drawing(d, A, pw, ph, title, date_text, note)
     d.check_time()
     if layout is not None:
@@ -578,4 +780,4 @@ def build_pdf(map_doc: dict, width: int, height: int, lang: str, *, title: str, 
     if deadline is not None and time.monotonic() > deadline:
         raise ElevationTimeout()
     return render_pdf(A, fronts, lang, title=title, date_text=date_text, font_path=font_path, bold_path=bold_path,
-                      scale=scale, deadline=deadline)
+                      scale=scale, deadline=deadline, handle_default=map_doc.get("handle_default"))

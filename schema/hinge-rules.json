@@ -1,0 +1,31 @@
+{
+  "$comment": "Openings, hinges and handles (elevation (b), design 2026-12-17 §1.3–1.4). Data, not code (rule packs, CLAUDE §0): the TS core (web/src/core/openings.ts) guesses and edits with it; the PDF (server/cloud/openings.py) only reads it for the default hinge count and cup positions. PROVISIONAL: a common rule of thumb for cup hinges until Yuval answers Q1 / Q2 / Q4; the US values wait for a US fronter (Q15).",
+  "status": "provisional",
+  "hinges_by_height": [
+    { "max_mm": 900, "hinges": 2 },
+    { "max_mm": 1600, "hinges": 3 },
+    { "max_mm": 2000, "hinges": 4 },
+    { "max_mm": 2400, "hinges": 5 }
+  ],
+  "hinges_over_max": 6,
+  "hinges_unknown_height": 2,
+  "min_hinges": 2,
+  "max_hinges": 6,
+  "cup_top_mm": 100,
+  "cup_bottom_mm": 100,
+  "lift_up_cup_side_mm": 100,
+  "lift_up_ratio": 1.2,
+  "similar_mm": 10,
+  "similar_px_share": 0.04,
+  "handle_defaults": {
+    "base_door": { "type": "bar", "place": "top" },
+    "wall_door": { "type": "bar", "place": "bottom" },
+    "drawer": { "type": "bar", "place": "center" },
+    "lift_up": { "type": "bar", "place": "bottom" }
+  },
+  "us": {
+    "status": "provisional – no US fronter yet (Q15): the apex convention and the cup defaults in inches are not confirmed",
+    "cup_top_in": 3.5,
+    "cup_bottom_in": 3.5
+  }
+}
