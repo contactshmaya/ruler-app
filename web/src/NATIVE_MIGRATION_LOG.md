@@ -2,10 +2,11 @@
 
 | File | Category: what it uses now; native replacement |
 |---|---|
-| `adapters/auth.ts` | auth: localStorage + crypto.randomUUID (fake login) and @supabase/supabase-js with browser session storage (real login); native: supabase-js with AsyncStorage / SecureStore session storage. |
+| `adapters/auth.ts` | auth: @supabase/supabase-js with browser session storage (real login); native: supabase-js with AsyncStorage / SecureStore session storage. |
 | `adapters/authImage.ts` | photo: fetch with the login header + Blob + URL.createObjectURL for owner-only images; native: expo-image with request headers (or a signed URL ≤ 10 min). |
 | `adapters/cloudHttp.ts` | network: the browser's fetch for the cloud engine API (same-origin path, dev proxy /cloud); native: React Native's fetch with the engine's full URL. |
 | `adapters/download.ts` | share: fetch + Blob + an <a download> link for engine PDFs, window.print() for the estimate page; native: expo-file-system download + expo-sharing, expo-print for the estimate. |
+| `adapters/fakeAuth.ts` | auth: localStorage + crypto.randomUUID (fake login for local work); native: not shipped (dev builds only). |
 | `adapters/http.ts` | network: uses the browser's fetch (same-origin /api via the Vite proxy); native: React Native's fetch with the engine's full URL. |
 | `adapters/image.ts` | photo: decodes the work image with the browser's Image element; native: expo-image / Skia image loader. |
 | `adapters/image.ts` | photo: reads the work image's pixels through a 2D canvas (keep-from-photo fill); native: Skia readPixels. |
@@ -23,8 +24,9 @@
 | `ui/draw.ts` | canvas: draws with CanvasRenderingContext2D; native: @shopify/react-native-skia with the same core geometry. |
 | `ui/EditorCanvas.tsx` | canvas: HTML canvas + Pointer Events + ResizeObserver + devicePixelRatio; native: Skia canvas + react-native-gesture-handler. |
 | `ui/i18n.ts` | navigation: sets <html dir/lang> for RTL; native: I18nManager.forceRTL + app restart. |
-| `ui/quote/common.tsx` | navigation: window resize + scrollIntoView keep the open quote step in view in the scrolling step bar, window.matchMedia tells a phone width (short titles); native: ScrollView.scrollTo on layout, useWindowDimensions. |
+| `ui/quote/common.tsx` | navigation: window resize + ResizeObserver + requestAnimationFrame + scrollLeft keep the open quote step in view in the scrolling step bar, window.matchMedia tells a phone width (short titles); native: ScrollView.scrollTo on layout, useWindowDimensions. |
 | `ui/quote/Estimate.tsx` | photo: Pointer Events + getBoundingClientRect on the signature pad; native: react-native-gesture-handler Pan + react-native-svg. |
 | `ui/quote/lock.ts` | navigation: window pointerdown + setTimeout for the price screen's idle lock; native: AppState + a touch responder on the screen root. |
+| `ui/quote/measurer.ts` | storage: sessionStorage for the per-job measurer mode (survives a reload in the same tab); native: in-memory navigation state. |
 | `ui/quote/Scale.tsx` | photo: SVG <image> + getBoundingClientRect to turn a tap into photo pixels (maths in core/view.ts); native: react-native-svg + onLayout. |
 | `ui/shell/Photos.tsx` | photo: <input type="file"> picks camera or library photos (the OS offers both); native: expo-image-picker / camera. |

@@ -32,14 +32,14 @@ export interface DefaultTexts { taxLabel: string; payments: [string, string, str
 
 /**
  * A new carpenter's settings: no money at all (every price is the carpenter's), the decided defaults (allowance 5 %,
- * rounding to 10, area method) and editable starting points for tax and the payment split.
+ * rounding to 10, area method, safety buffer 10 % D-150) and editable starting points for tax and the payment split.
  */
 export function emptySettings(t: DefaultTexts): QuoteSettings {
   return {
     method: DECIDED_DEFAULTS.method, areaUnit: 'm2', materials: [], activeMaterial: '', perFrontFee: null,
     delivery: { mode: 'flat', amount: 0 }, install: { mode: 'daily', dayRate: 0, frontsPerDay: FRONTS_PER_DAY },
     hardware: { hingesPerDoor: null, handlePerFront: null },
-    bufferPct: 0, profitPct: 0, minProfit: 0,
+    bufferPct: DECIDED_DEFAULTS.bufferPct, profitPct: 0, minProfit: 0,
     tax: { label: t.taxLabel, ratePct: 18, mode: 'add' },
     payments: [{ label: t.payments[0], pct: 30 }, { label: t.payments[1], pct: 40 }, { label: t.payments[2], pct: 30 }],
     allowancePct: DECIDED_DEFAULTS.allowancePct, roundTo: DECIDED_DEFAULTS.roundTo,
@@ -99,9 +99,28 @@ export function quoteEntry(kind: QuoteKind, scaled: number): QuoteStep {
   if (kind === 'simple') return 'price';
   return scaled > 0 ? 'price' : 'scale';
 }
-/** The sub-steps the flow bar shows (no bar on the customer's estimate, §11.3-6). */
-export const flowSteps = (kind: QuoteKind): QuoteStep[] =>
-  kind === 'simple' ? ['price', 'estimate', 'measure'] : ['scale', 'price', 'estimate', 'measure'];
+/** The sub-steps the flow bar shows (no bar on the customer's estimate, §11.3-6). In measurer mode the price step is
+ * not shown at all, not even locked: the customer must not learn that a price screen exists (D-131, D-146). */
+export const flowSteps = (kind: QuoteKind, measurer = false): QuoteStep[] => {
+  const all: QuoteStep[] = kind === 'simple' ? ['price', 'estimate', 'measure'] : ['scale', 'price', 'estimate', 'measure'];
+  return measurer ? all.filter((s) => s !== 'price') : all;
+};
+
+/** Measurer mode (D-131, T-013d r2): starts when the measuring step opens and stays on every quote screen reached from
+ * it (scale, customer estimate, drawing). It ends only when the carpenter leaves the job's quote screens (the shell
+ * clears it). The price step is never shown in it: asked for anyway, it opens the measuring step instead. */
+export const measurerAfter = (was: boolean, step: QuoteStep): boolean => was || step === 'measure';
+
+/** What the quote screens offer in measurer mode or not: the flow tabs, the pricing-settings gear, where the job's
+ * "quote" step goes, and the step actually shown for a requested one. */
+export function quoteChrome(kind: QuoteKind, measurer: boolean, step: QuoteStep) {
+  return {
+    steps: flowSteps(kind, measurer),
+    gear: !measurer,
+    quoteStep: (measurer ? 'measure' : 'price') as QuoteStep,
+    show: (measurer && step === 'price' ? 'measure' : step) as QuoteStep,
+  };
+}
 
 // ---------------------------------------------------------------- fronts and labels
 

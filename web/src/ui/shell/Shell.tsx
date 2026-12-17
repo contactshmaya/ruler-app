@@ -12,9 +12,11 @@ import Login from './Login';
 import Photos from './Photos';
 import Preview from './Preview';
 import Processing from './Processing';
+import { LimitNotice } from './parts';
 import QuoteRoute from '../quote/QuoteRoute';
 import QuoteSettings from '../quote/Settings';
 import CodeSetup from '../quote/CodeSetup';
+import { clearMeasurer } from '../quote/measurer';
 import './shell.css';
 
 export default function Shell() {
@@ -25,11 +27,19 @@ export default function Shell() {
   const [justIn, setJustIn] = useState(false);   // the email login just finished in this visit: first-login setup
 
   useEffect(() => onRoute(setRoute), []);
+  // measurer mode (D-131) ends when the job's quote screens are left (another job's quote screens included)
+  useEffect(() => { if (route.name !== 'quote') clearMeasurer(); }, [route]);
   useEffect(() => { auth.session().then(setSession, () => setSession(null)); }, []);
   // the engine refused the login (expired, invalid): back to the login screen; the work is on the server
   useEffect(() => {
     if (refusal && isLoginReason(refusal.reason)) { void auth.signOut(); setSession(null); shellStore.getState().clearRefusal(); }
   }, [refusal]);
+
+  // D-149: the daily quota is read ($0) at login and on every screen change; the notice shows once when few are left
+  useEffect(() => {
+    if (session) void shellStore.getState().loadLimits();
+    else shellStore.setState({ limits: null, userId: null, limitWarn: null });   // logged out: nothing of that login stays
+  }, [session, route]);
 
   if (route.name === 'editor' && session) return <EditorRoute key={route.photo} job={route.job} photo={route.photo} />;
   return (
@@ -45,6 +55,7 @@ export default function Shell() {
         : route.name === 'quote' ? <QuoteRoute key={route.job} job={route.job} step={route.step} />
         : route.name === 'quoteSettings' ? <QuoteSettings />
         : null}
+      {session && !justIn && <LimitNotice />}
     </div>
   );
 }

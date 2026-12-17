@@ -9,14 +9,14 @@ import { ArrowLeft, FileText } from 'lucide-react';
 import { downloadPost } from '../../adapters/download';
 import { go } from '../../adapters/nav';
 import { EngineError, type Elevation as Elev } from '../../core/cloud';
-import { elevationDrawing, type Fill, type PhotoMap } from '../../core/quoteFlow';
+import { elevationDrawing, type Fill, type PhotoMap, type QuoteKind } from '../../core/quoteFlow';
 import { client } from '../shell/deps';
 import { ReasonBanner } from '../shell/parts';
-import { ActionBar, labelText } from './common';
+import { ActionBar, labelText, quoteWord } from './common';
 
 const FILLS: Fill[] = ['door', 'drawer', 'plinth', 'panel', 'glass', 'other'];
 
-export default function Elevation({ job, maps }: { job: string; maps: PhotoMap[] }) {
+export default function Elevation({ job, maps, kind = 'calculated' }: { job: string; maps: PhotoMap[]; kind?: QuoteKind }) {
   const { t, i18n } = useTranslation();
   const [photo, setPhoto] = useState<string | null>(maps[0]?.photo ?? null);
   const [data, setData] = useState<Record<string, Elev | { reason: string }>>({});
@@ -100,7 +100,7 @@ export default function Elevation({ job, maps }: { job: string; maps: PhotoMap[]
       </div>
       <ActionBar>
         <button type="button" className="btn btn-outline btn-lg" onClick={() => go({ name: 'quote', job, step: 'estimate' })}>
-          <ArrowLeft size={20} className="rtl-flip" /><span className="hide-phone">{t('quote.elevation.back')}</span></button>
+          <ArrowLeft size={20} className="rtl-flip" /><span className="hide-phone">{t(quoteWord('quote.elevation.back', kind))}</span></button>
         <span className="spacer" />
         <button type="button" className="btn btn-primary btn-lg" disabled={!el || 'reason' in el} onClick={() => void pdf()}><FileText size={20} />{t('quote.elevation.pdf')}</button>
       </ActionBar>

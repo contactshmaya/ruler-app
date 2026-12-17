@@ -16,7 +16,7 @@ import {
 } from '../../core/quoteFlow';
 import { client, shellStore } from '../shell/deps';
 import { useEngineImage } from '../shell/parts';
-import { ActionBar, useFmt } from './common';
+import { ActionBar, quoteWord, useFmt } from './common';
 import { Row } from './Price';
 import { Exclusions } from './Simple';
 
@@ -57,7 +57,7 @@ export default function Estimate({ job, title, s, q, kind, fronts, firstPhoto, u
           <div className="vstack" style={{ gap: 'var(--s-4)' }}>
             <section className="card vstack">
               <div className="doc-h">
-                <div className="logo">{t('quote.estimate.logo')}</div>
+                {/* no logo uploaded yet (no logo setting exists): nothing is shown on the customer's document */}
                 <div className="vstack" style={{ gap: 2, minWidth: 0 }}>
                   <h2>{kind === 'simple' ? t('quote.estimate.titleSimple') : t('quote.estimate.titleCalc')}</h2>
                   <span className="muted">{[s.business.trim(), title && t('quote.estimate.for', { name: title }), f.day(signed ? new Date(signed.at) : new Date())].filter(Boolean).join(' · ')}</span>
@@ -77,7 +77,7 @@ export default function Estimate({ job, title, s, q, kind, fronts, firstPhoto, u
                       : <Row key={i} k={kind === 'calculated' && q.calc.discount?.kind === 'percent' ? t('quote.estimate.discountPct', { pct: q.calc.discount.value }) : t('quote.estimate.discount')} v={f.money(l.amount)} />)}
                     <Row cls="sub" k={t('quote.price.l.beforeTax', { tax })} v={f.money(view.beforeTax)} />
                     {view.tax.mode !== 'none' && <Row k={view.tax.mode === 'included' ? t('quote.price.l.taxIncl', { tax, pct: view.tax.ratePct }) : t('quote.price.l.tax', { tax, pct: view.tax.ratePct })} v={f.money(view.tax.amount)} />}
-                    <Row cls="total-row" k={t('quote.estimate.total')} v={f.money(view.total, cur)} />
+                    <Row cls="total-row" k={t(quoteWord('quote.estimate.total', kind))} v={f.money(view.total, cur)} />
                   </tbody></table>
                   <h3>{t('quote.estimate.payments')}</h3>
                   <table className="ledger big"><tbody>
@@ -88,7 +88,7 @@ export default function Estimate({ job, title, s, q, kind, fronts, firstPhoto, u
             </section>
 
             <section className="card vstack">
-              <h3>{t('quote.estimate.notIncluded')}</h3>
+              <h3>{t(quoteWord('quote.estimate.notIncluded', kind))}</h3>
               <Exclusions all={ex} on={ex} readOnly />
               <div className="banner banner-info"><Ruler size={20} /><div className="banner-text"><b>{t('quote.estimate.finalAfter')}</b></div></div>
               <div className="terms" data-terms="pending" />

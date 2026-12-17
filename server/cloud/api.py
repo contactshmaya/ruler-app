@@ -214,6 +214,9 @@ class JobOut(BaseModel):
     result: dict[str, Any] | None = None
     error: JobError | None = None
     maps_left_today: int | None = Field(None, description="On auto-map submit: automatic maps left today")
+    over_daily_limit: bool | None = Field(None, description="On auto-map submit: true when this map runs past the user's "
+                                          "daily limit because its job was already started (D-151 grace, up to the "
+                                          "per-job photo cap)")
 
 
 # ---------------------------------------------------------------- app factory
@@ -546,7 +549,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             raise ApiError("ELEVATION_SCALE_REQUIRED")
         return _elevation_pdf(request, p, photo_id, body.map_version, body.lang, body.scale.model_dump())
 
-    def _job_out(j: Job, lang: str, maps_left=None) -> JobOut:
+    def _job_out(j: Job, lang: str, maps_left=None, over=None) -> JobOut:
         err = None
         if j.error:
             e = ApiError(j.error["reason"], datetime.fromisoformat(j.error["resets_at"]) if j.error.get("resets_at")
@@ -554,13 +557,40 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             err = JobError(**e.body(lang, clock()))
         return JobOut(job_id=j.id, kind=j.kind, status=j.status, request_id=j.request_id, photo_id=j.photo_id,
                       attempts=j.attempts, created_at=_iso(j.created_at), started_at=_iso(j.started_at),
-                      finished_at=_iso(j.finished_at), result=j.result, error=err, maps_left_today=maps_left)
+                      finished_at=_iso(j.finished_at), result=j.result, error=err, maps_left_today=maps_left,
+                      over_daily_limit=over)
 
     def _existing(p: Profile, kind: str, rid: str, fingerprint: str) -> Job | None:
         j = repo.job_by_request(p.user_id, kind, rid)
         if j is not None and j.fingerprint != fingerprint:
             raise ApiError("REQUEST_ID_REUSED")
         return j
+
+    def started_job(p: Profile, ph: Photo, tz, now) -> bool:
+        """D-151 – a STARTED job may finish past the user's daily map limit; a new job waits for the next day.
+
+        Started (same day, T-013d r2): at least one of the job's OTHER photos got an automatic map the engine accepted
+        within the limit (not a grace map; queued, running or done, not failed) TODAY – the user's day in their time
+        zone, as the daily count uses. A job from an earlier day is not started today. Grace maps never start a job,
+        so the first accepted map of the day was made before the limit was hit.
+        Cap (attempts, not successes): the job's accepted non-grace maps plus EVERY grace attempt (also failed ones,
+        each was paid) must stay under MAX_PHOTOS_PER_PROJECT (8). The photo itself must have no accepted map (no
+        second map of a photo past the limit); a failed grace map may be tried again only while the cap allows."""
+        today = now.astimezone(tz).date()
+        mine = repo.auto_map_jobs(p.user_id, ph.id)
+        if any(j.status != "failed" for j in mine):
+            return False
+        started, used = False, 0
+        for x in repo.list_photos(p.user_id, ph.project_id):
+            for j in (mine if x.id == ph.id else repo.auto_map_jobs(p.user_id, x.id)):
+                grace = bool((j.params or {}).get("grace"))
+                if grace:
+                    used += 1                                         # every grace try counts, failed or not
+                elif j.status != "failed":
+                    used += 1
+                    if x.id != ph.id and j.created_at and j.created_at.astimezone(tz).date() == today:
+                        started = True
+        return started and used < s.max_photos_per_project
 
     @app.post("/api/v1/jobs/auto-map", response_model=JobOut, status_code=202, responses=ERRORS, tags=["jobs"],
               summary="Start an automatic map for a photo (paid: spend guard D-11; 429 = limit, with reason + reset)")
@@ -576,20 +606,30 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             if not map_provider.ready:
                 raise ApiError("AUTO_MAP_OFF")
             job_id = new_id()
+            over = None
+            reserve = lambda grace=False: spend.reserve(  # noqa: E731
+                user_id=p.user_id, job_id=job_id, request_id=rid, service=map_provider.service, kind="map",
+                est_usd=s.auto_map_est_usd, user_tz=tz, now=clock(), **({"grace": True} if grace else {}))
             try:
-                res = spend.reserve(user_id=p.user_id, job_id=job_id, request_id=rid, service=map_provider.service,
-                                    kind="map", est_usd=s.auto_map_est_usd, user_tz=tz, now=clock())
+                try:
+                    res = reserve()
+                except ApiError as e:
+                    # D-151: past the daily count, a started job may still finish (new jobs keep the hard stop)
+                    if e.reason != "USER_DAILY" or not started_job(p, ph, tz, clock()):
+                        raise
+                    res, over = reserve(grace=True), True
             except ApiError:
                 raise
             except Exception as e:                                    # noqa: BLE001 – fail closed, no call
                 log.error("spend reserve failed %s", type(e).__name__)
                 raise ApiError("ENGINE_DOWN")
             job = Job(job_id, p.user_id, "auto_map", rid, ph.id, ph.id,
-                      {"est_usd": s.auto_map_est_usd, "small_override": ph.small_override},
+                      {"est_usd": s.auto_map_est_usd, "small_override": ph.small_override,
+                       **({"grace": True} if over else {})},           # D-151: a grace try (counts against the cap)
                       ledger_id=res.ledger_id, created_at=clock())
             job, _ = repo.add_job_or_existing(job)
         runner.submit(job)
-        return _job_out(job, request.state.lang, res.maps_left_today)
+        return _job_out(job, request.state.lang, res.maps_left_today, over)
 
     @app.post("/api/v1/jobs/render", response_model=JobOut, status_code=202, responses=ERRORS, tags=["jobs"],
               summary="Start a recolour render (photo + map + colour; $0; refused if any pixel outside the fronts changes)")

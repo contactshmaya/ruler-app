@@ -68,6 +68,7 @@ export function authErrorFrom(e: unknown, step: 'send' | 'verify'): AuthError {
   return new AuthError('UNEXPECTED');
 }
 
+/** The fake login's token prefix (dev, local builds and tests only: the production bundle drops it as unused). */
 export const FAKE_PREFIX = 'fake:';
 export const fakeToken = (userId: string) => `${FAKE_PREFIX}${userId}`;
 
@@ -95,8 +96,11 @@ export function buildAuthMode(o: { authMode: string | undefined; command: 'build
   if (!production) return { authMode: asked === 'supabase' ? 'supabase' : 'fake', production };
   if (asked === 'fake') throw new Error('AUTH_MODE=fake is refused in a production build (use npm run build:local for local work)');
   if (!o.hasUrl || !o.hasAnonKey) {
-    throw new Error('production build: the real login needs VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY '
-      + '(or use npm run build:local for a local build with the test login)');
+    const missing = [o.hasUrl ? null : 'VITE_SUPABASE_URL', o.hasAnonKey ? null : 'VITE_SUPABASE_ANON_KEY'].filter(Boolean);
+    throw new Error(`The production build stopped: the app's real login needs ${missing.join(' and ')}, `
+      + `and ${missing.length > 1 ? 'they are' : 'it is'} not set. Set ${missing.length > 1 ? 'them' : 'it'} in the hosting settings `
+      + '(Vercel project variables) or in the shell before `npm run build`. For a local build with the test login, '
+      + 'run `npm run build:local` instead.');
   }
   return { authMode: 'supabase', production };
 }

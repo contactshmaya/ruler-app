@@ -5,7 +5,8 @@ import he from '../messages/he.json';
 import en from '../messages/en.json';
 import serverEn from '../../server/cloud/messages/en.json';
 import { REASONS, REASON_PARAMS, type Reason } from './core/shell';
-import { createFakeAuth, createSupabaseAuth } from './adapters/auth';
+import { createSupabaseAuth } from './adapters/auth';
+import { createFakeAuth } from './adapters/fakeAuth';
 import { AUTH_ERRORS, AuthError, authErrorFrom, buildAuthMode, loginErrorText, pickAuthMode } from './core/auth';
 
 const reasons = (m: object) => (m as { reason: Record<string, string> }).reason;
@@ -196,5 +197,37 @@ describe('shell layer rules', () => {
     const texts = (m: object) => [...Object.values(reasons(m)), ...Object.values((m as { login: { error: Record<string, string> } }).login.error)];
     for (const x of texts(en)) expect(x).not.toMatch(/\bpilot\b|UUID|request id|RRGGBB|\bversion \{\{|JPEG|HEIC|font|switched on for|\bthe app should\b|settings are missing|work image|quality check/i);
     for (const x of texts(he)) expect(x).not.toMatch(/פיילוט|UUID|מזהה|RRGGBB|גרסה \{\{|JPEG|HEIC|גופן|צריכה ליצור|הגדרות הכניסה|בדיקת האיכות/);
+  });
+});
+
+describe('daily photo limit notice (D-149)', () => {
+  const ui = import.meta.glob(['./ui/shell/*.tsx'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+  it('one dialog with an acknowledge button on every shell screen; quota read at login and on each screen change', () => {
+    const shell = ui['./ui/shell/Shell.tsx']!;
+    expect(shell).toMatch(/\{session && !justIn && <LimitNotice \/>\}/);
+    expect(shell).toMatch(/if \(session\) void shellStore\.getState\(\)\.loadLimits\(\);/);
+    const parts = ui['./ui/shell/parts.tsx']!;
+    expect(parts).toMatch(/t\('shell\.limitWarn\.text', \{ n: w\.left \}\)/);
+    expect(parts).toMatch(/onOk=\{\(\) => shellStore\.getState\(\)\.ackLimitWarning\(\)\}/);
+    // D-151: the over-the-limit notice for a started job, with the per-job cap, acknowledged once
+    expect(parts).toMatch(/t\('shell\.overLimit\.text', \{ max: PHOTO_MAX \}\)/);
+    expect(parts).toMatch(/onOk=\{\(\) => shellStore\.getState\(\)\.ackOverLimit\(\)\}/);
+  });
+  it('no standing "maps left" display anywhere in the shell; the hard stop stays the USER_DAILY reason', () => {
+    for (const [f, text] of Object.entries(ui)) {
+      if (f === './ui/shell/parts.tsx') continue;
+      expect(/maps_left_today|limits\./.test(text), f).toBe(false);
+    }
+    expect(ui['./ui/shell/parts.tsx']!).toMatch(/'USER_DAILY'/);
+  });
+  it('short, plain text with the number, in both languages; no decision number', () => {
+    for (const m of [he, en] as { shell: { limitWarn: { text: string; ok: string }; overLimit: { text: string; ok: string } } }[]) {
+      expect(m.shell.overLimit.text).toContain('{{max}}');
+      expect(m.shell.overLimit.text.length).toBeLessThan(140);
+      expect(m.shell.limitWarn.text).toContain('{{n}}');
+      expect(m.shell.limitWarn.text.length).toBeLessThan(140);
+      expect(m.shell.limitWarn.text).not.toMatch(/D-\d/);
+      expect(m.shell.limitWarn.ok.length).toBeGreaterThan(0);
+    }
   });
 });

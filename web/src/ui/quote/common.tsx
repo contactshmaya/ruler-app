@@ -1,4 +1,4 @@
-// @NATIVE_MIGRATION navigation: window resize + scrollIntoView keep the open quote step in view in the scrolling step bar, window.matchMedia tells a phone width (short titles); native: ScrollView.scrollTo on layout, useWindowDimensions.
+// @NATIVE_MIGRATION navigation: window resize + ResizeObserver + requestAnimationFrame + scrollLeft keep the open quote step in view in the scrolling step bar, window.matchMedia tells a phone width (short titles); native: ScrollView.scrollTo on layout, useWindowDimensions.
 // Shared pieces of the quote screens: the job's quote hook, money / size formatting, number field, segmented
 // control, the quote flow bar (carpenter screens only, never on the customer's estimate) and the action bar.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -83,6 +83,14 @@ export const labelText = (t: TFunction, l: FrontLabel | null | undefined, fallba
   l ? `${t(`quote.kindShort.${l.kind}`)}${l.n}` : fallback;
 
 /** Number input with a unit box; empty = null. Accepts "1,000" and "12.5". */
+/** Text with the currency sign drawn readable: at small sizes the UI font's shekel sign is a tiny glyph (owner's eye 12-17). */
+export function CurText({ text }: { text: string }) {
+  // any currency sign by its Unicode class (no currency glyph in the sources or the bundle: the privacy scan forbids it)
+  const parts = text.split(/(\p{Sc})/u);
+  // one inline box, so a grid / flex parent (the field's unit cell) keeps the sign and its words on one line
+  return <span className="cur-text">{parts.map((x, i) => (/^\p{Sc}$/u.test(x) ? <span key={i} className="cur">{x}</span> : x))}</span>;
+}
+
 export function NumField({ value, onChange, unit, label, width = 88, step }:
   { value: number | null | undefined; onChange: (v: number | null) => void; unit?: string; label: string; width?: number; step?: 'int' }) {
   const [text, setText] = useState(value == null ? '' : String(value));
@@ -99,7 +107,7 @@ export function NumField({ value, onChange, unit, label, width = 88, step }:
           const n = Number(v.replace(/,/g, ''));
           onChange(v.trim() === '' || !Number.isFinite(n) ? null : n);
         }} />
-      {unit && <span className="u">{unit}</span>}
+      {unit && <span className="u"><CurText text={unit} /></span>}
     </span>
   );
 }
@@ -110,7 +118,7 @@ export function Seg<T extends string>({ value, options, onChange, label, dark }:
     <div className={`seg${dark ? ' seg-dark' : ''}`} role="radiogroup" aria-label={label}>
       {options.map((o) => (
         <button key={o.id} type="button" role="radio" aria-checked={o.id === value} className={o.id === value ? 'on' : ''}
-          onClick={() => onChange(o.id)}>{o.label}</button>
+          onClick={() => onChange(o.id)}><CurText text={o.label} /></button>
       ))}
     </div>
   );
@@ -121,25 +129,47 @@ const ICON: Record<QuoteStep, ReactNode> = {
   elevation: <LayoutTemplate size={18} />,
 };
 
+/** D-154: the simple quote has its own words for "estimate" (Hebrew «הצעת מחיר», not «אומדן»): the key's `…Simple`
+ * twin for a simple quote, else the key itself. */
+export const quoteWord = (key: string, kind: QuoteKind): string => (kind === 'simple' ? `${key}Simple` : key);
+
 /** The quote's sub-steps (neutral words only, D-131). Measuring opens after the customer signed. */
-export function QuoteFlow({ job, kind, on, signed }: { job: string; kind: QuoteKind; on: QuoteStep; signed: boolean }) {
+export function QuoteFlow({ job, kind, on, signed, measurer = false }:
+  { job: string; kind: QuoteKind; on: QuoteStep; signed: boolean; measurer?: boolean }) {
   const { t } = useTranslation();
-  const steps = flowSteps(kind);
+  const steps = flowSteps(kind, measurer);   // measurer mode: no price tab at all, on every quote screen (D-131)
   const idx = steps.indexOf(on);
   const nav = useRef<HTMLElement>(null);
-  // a narrow screen scrolls the bar: keep the open step in view (also after the screen turns)
+  // a narrow screen scrolls the bar: keep the open step fully in view, with a margin (after layout, and again when
+  // the bar changes size: screen turned, fonts loaded). Works in RTL too (only relative scrolling).
   useEffect(() => {
-    const show = () => nav.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    let raf = 0;
+    const show = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        const n = nav.current;
+        const el = n?.querySelector<HTMLElement>('[aria-current]');
+        if (!n || !el) return;
+        const r = el.getBoundingClientRect(), nr = n.getBoundingClientRect(), pad = 12;
+        if (r.left < nr.left + pad) n.scrollLeft -= nr.left + pad - r.left;
+        else if (r.right > nr.right - pad) n.scrollLeft += r.right - (nr.right - pad);
+      });
+    };
     show();
+    const ro = new ResizeObserver(show);
+    if (nav.current) ro.observe(nav.current);
     window.addEventListener('resize', show);
-    return () => window.removeEventListener('resize', show);
-  }, [on]);
+    return () => { cancelAnimationFrame(raf); ro.disconnect(); window.removeEventListener('resize', show); };
+  }, [on, steps.length]);
+  // tab words: the simple quote's own words (D-154); in measurer mode no money word on the tab either (D-146)
+  const label = (s: QuoteStep) => (s !== 'estimate' ? `quote.flow.${s}`
+    : kind === 'simple' ? (measurer ? 'quote.flow.estimateSimpleMeasure' : 'quote.flow.estimateSimple') : 'quote.flow.estimate');
   return (
     <nav ref={nav} className="qflow no-select" aria-label={t('quote.flow.title')}>
       {steps.map((s, i) => (
         <button key={s} type="button" className={s === on ? 'on' : idx >= 0 && i < idx ? 'done' : ''}
           aria-current={s === on ? 'step' : undefined} disabled={s === 'measure' && !signed}
-          onClick={() => go({ name: 'quote', job, step: s })}>{ICON[s]}{t(`quote.flow.${s}`)}</button>
+          onClick={() => go({ name: 'quote', job, step: s })}>{ICON[s]}{t(label(s))}</button>
       ))}
       <span className="spacer" />
       <button type="button" className={on === 'elevation' ? 'on' : ''} aria-current={on === 'elevation' ? 'step' : undefined}

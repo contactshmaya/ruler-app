@@ -6,10 +6,10 @@ import { useTranslation } from 'react-i18next';
 import { ArrowLeft, Check, CircleCheck, Copy, PenLine } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import {
-  copyToIdentical, identicalGroups, isMeasured, sheetFronts, variance, type JobFront, type JobQuote, type Measure as M,
+  copyToIdentical, identicalGroups, isMeasured, kindOf, sheetFronts, variance, type JobFront, type JobQuote, type Measure as M,
   type PhotoMap, type QuoteSettings,
 } from '../../core/quoteFlow';
-import { ActionBar, labelText, NumField, useFmt } from './common';
+import { ActionBar, labelText, NumField, quoteWord, useFmt } from './common';
 
 export default function Measure({ job, s, q, fronts, maps, update }:
   { job: string; s: QuoteSettings; q: JobQuote; fronts: JobFront[]; maps: PhotoMap[]; update: (f: (q: JobQuote) => JobQuote) => Promise<void> }) {
@@ -21,6 +21,7 @@ export default function Measure({ job, s, q, fronts, maps, update }:
   const groups = useMemo(() => identicalGroups(fronts), [fronts]);
   const v = useMemo(() => variance(s, fronts, q), [s, fronts, q]);
   const byKey = new Map(list.map((x) => [x.key, x] as const));
+  const qk = kindOf(s, q);   // wording only (D-154): the simple quote is «הצעת מחיר»; no money on this sheet (D-146)
   const lab = (x: JobFront | undefined) => (x ? labelText(t, x.label, x.id) : '');
   const setM = (key: string, p: Partial<M>) => void update((x) => {
     const cur = { ...x.measures[key], ...p };
@@ -40,8 +41,8 @@ export default function Measure({ job, s, q, fronts, maps, update }:
     return (
       <div className="content"><div className="wrap">
         <div className="banner banner-info"><div className="banner-text vstack">
-          <b>{t('quote.measure.notSigned')}</b>
-          <div><button type="button" className="btn btn-primary" onClick={() => go({ name: 'quote', job, step: 'estimate' })}><PenLine size={18} />{t('quote.measure.toEstimate')}</button></div>
+          <b>{t(quoteWord('quote.measure.notSigned', qk))}</b>
+          <div><button type="button" className="btn btn-primary" onClick={() => go({ name: 'quote', job, step: 'estimate' })}><PenLine size={18} />{t(quoteWord('quote.measure.toEstimate', qk))}</button></div>
         </div></div>
       </div></div>
     );
@@ -51,7 +52,7 @@ export default function Measure({ job, s, q, fronts, maps, update }:
     <>
       <div className="content">
         <div className="banner banner-ok" style={{ marginBlockEnd: 'var(--s-4)' }}><CircleCheck size={20} />
-          <div className="banner-text"><b>{t('quote.measure.signed', { at: f.date(q.signed.at) })}</b>
+          <div className="banner-text"><b>{t(quoteWord('quote.measure.signed', qk), { at: f.date(q.signed.at) })}</b>
             {q.measuredAt && <span> · {t('quote.measure.finished', { at: f.date(q.measuredAt) })}</span>}</div></div>
         <div className="qgrid">
           <section className="card tw">
@@ -92,11 +93,11 @@ export default function Measure({ job, s, q, fronts, maps, update }:
             </div>
           </section>
 
-          <aside className="card vstack sticky" aria-label={t('quote.measure.vsEst')}>
-            <div className="hstack"><h2>{t('quote.measure.vsEst')}</h2><span className="spacer" />{v && <span className="chip num">{v.measured}/{v.total}</span>}</div>
+          <aside className="card vstack sticky" aria-label={t(quoteWord('quote.measure.vsEst', qk))}>
+            <div className="hstack"><h2>{t(quoteWord('quote.measure.vsEst', qk))}</h2><span className="spacer" />{v && <span className="chip num">{v.measured}/{v.total}</span>}</div>
             {v && (
               <div className="var">
-                <span className="h">{t('quote.measure.row')}</span><span className="h">{t('quote.measure.estNow')}</span><span className="h">{t('quote.measure.change')}</span>
+                <span className="h">{t('quote.measure.row')}</span><span className="h">{t(quoteWord('quote.measure.estNow', qk))}</span><span className="h">{t('quote.measure.change')}</span>
                 {v.rows.map((r) => (
                   <Frag key={r.id} a={`${t('quote.measure.area')} (${unit})`} b={`${f.area(r.est)} → ${f.area(r.now)}`} c={f.pct(r.pct)} />
                 ))}
@@ -109,7 +110,7 @@ export default function Measure({ job, s, q, fronts, maps, update }:
         <button type="button" className="btn" onClick={() => { const b = toast.before; void update((x) => ({ ...x, measures: b })); setToast(null); }}>{t('quote.measure.undo')}</button></div>}
       <ActionBar>
         <button type="button" className="btn btn-outline btn-lg" onClick={() => go({ name: 'quote', job, step: 'estimate' })}>
-          <ArrowLeft size={20} className="rtl-flip" /><span className="hide-phone">{t('quote.measure.backEst')}</span></button>
+          <ArrowLeft size={20} className="rtl-flip" /><span className="hide-phone">{t(quoteWord('quote.measure.backEst', qk))}</span></button>
         <span className="spacer" />
         <button type="button" className="btn btn-primary btn-lg" onClick={() => void update((x) => ({ ...x, measuredAt: new Date().toISOString() }))}>
           <Check size={20} />{t('quote.measure.finish')}</button>

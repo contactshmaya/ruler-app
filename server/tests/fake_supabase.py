@@ -138,7 +138,8 @@ class FakeSupabase:
             try:
                 r = self.guard.reserve(user_id=a["p_user"], job_id=a["p_job"], request_id=a["p_request"],
                                        service=a["p_service"], kind=a["p_kind"], est_usd=a["p_est"],
-                                       user_tz=resolve_tz(a["p_user_tz"]), now=now)
+                                       user_tz=resolve_tz(a["p_user_tz"]), now=now,
+                                       grace=bool(a.get("p_grace", False)))   # D-151 (migration 20261217000001)
             except ApiError as e:
                 out = {"refused": e.reason}
                 if e.resets_at:

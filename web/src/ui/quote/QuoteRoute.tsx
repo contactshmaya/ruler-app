@@ -4,24 +4,31 @@ import { useEffect, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Settings as Gear } from 'lucide-react';
 import { go } from '../../adapters/nav';
-import type { QuoteStep } from '../../core/quoteFlow';
+import { quoteChrome, type QuoteStep } from '../../core/quoteFlow';
 import { ReasonBanner, Stepper, TopBar } from '../shell/parts';
-import { QuoteFlow, useJobQuote } from './common';
+import { QuoteFlow, quoteWord, useJobQuote } from './common';
 import Elevation from './Elevation';
 import Estimate from './Estimate';
 import Gate from './Gate';
 import { lockPrice, unlockPrice, usePriceLock } from './lock';
 import Measure from './Measure';
+import { useMeasurer } from './measurer';
 import Price from './Price';
 import Scale from './Scale';
 import Simple from './Simple';
 import './quote.css';
 
-export default function QuoteRoute({ job, step }: { job: string; step: QuoteStep }) {
+export default function QuoteRoute({ job, step: asked }: { job: string; step: QuoteStep }) {
   const { t } = useTranslation();
   const jq = useJobQuote(job);
   const unlocked = usePriceLock();
   const firstPhoto = jq.photos[0]?.photo_id ?? null;
+  // measurer mode (D-131): from the measuring step on, no price tab, no pricing gear and no price step on any quote
+  // screen of this job, until the carpenter leaves the quote screens (core quoteChrome; Shell clears it)
+  const measurer = useMeasurer(job, asked);
+  const chrome = quoteChrome(jq.kind, measurer, asked);
+  const step = chrome.show;
+  useEffect(() => { if (step !== asked) go({ name: 'quote', job, step }); }, [step, asked, job]);
   const customer = step === 'estimate';
   useEffect(() => { if (step !== 'price') lockPrice(); }, [step]);
   // the calculated quote starts with the scale (D-111)
@@ -44,17 +51,17 @@ export default function QuoteRoute({ job, step }: { job: string; step: QuoteStep
           <Gate mode={jq.s.gate} onOpen={unlockPrice} onCancel={leave} /></>;
     } else if (step === 'estimate') body = <Estimate {...p} title={jq.title} kind={jq.kind} firstPhoto={firstPhoto} />;
     else if (step === 'measure') body = <Measure {...p} />;
-    else body = <Elevation job={job} maps={jq.maps} />;
+    else body = <Elevation job={job} maps={jq.maps} kind={jq.kind} />;
   }
 
   return (
     <div className="quote-screen">
-      <TopBar title={customer ? t('quote.flow.estimate') : t('shell.steps.quote')} screen={`quote-${step}`} context={{ job }}
+      <TopBar title={customer ? t(quoteWord('quote.flow.estimate', jq.kind)) : t('shell.steps.quote')} screen={`quote-${step}`} context={{ job }}
         onBack={customer ? undefined : leave}>
-        {!customer && <button type="button" className="btn btn-outline" aria-label={t('quote.settings.title')} onClick={() => go({ name: 'quoteSettings' })}><Gear size={20} /></button>}
+        {!customer && chrome.gear && <button type="button" className="btn btn-outline" aria-label={t('quote.settings.title')} onClick={() => go({ name: 'quoteSettings' })}><Gear size={20} /></button>}
       </TopBar>
-      {!customer && <Stepper job={job} on="quote" photos={jq.photos.length} firstPhoto={firstPhoto ?? undefined} />}
-      {!customer && jq.q && jq.s && <QuoteFlow job={job} kind={jq.kind} on={step} signed={!!jq.q.signed} />}
+      {!customer && <Stepper job={job} on="quote" photos={jq.photos.length} firstPhoto={firstPhoto ?? undefined} quoteStep={chrome.quoteStep} />}
+      {!customer && jq.q && jq.s && <QuoteFlow job={job} kind={jq.kind} on={step} signed={!!jq.q.signed} measurer={measurer} />}
       {body}
     </div>
   );

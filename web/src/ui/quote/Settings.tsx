@@ -10,7 +10,7 @@ import { go } from '../../adapters/nav';
 import { MAX_MATERIALS, type PricingSettings, type TaxMode } from '../../core/pricing';
 import { FRONTS_PER_DAY, MAX_PAYMENTS, MIN_PAYMENTS, paymentsTotal, type GateMode, type QuoteKind, type QuoteSettings } from '../../core/quoteFlow';
 import { TopBar } from '../shell/parts';
-import { defaultTexts, NumField, Seg, useFmt, usePhone } from './common';
+import { CurText, defaultTexts, NumField, Seg, useFmt, usePhone } from './common';
 import { quoteBackend, quoteStore } from './deps';
 import Gate from './Gate';
 import { lockPrice, unlockPrice, usePriceLock } from './lock';
@@ -147,7 +147,7 @@ function SettingsBody() {
             <Frow label={t('quote.settings.profit')}><NumField label={t('quote.settings.profit')} unit="%" width={56} value={s.profitPct} onChange={(v) => save({ profitPct: v ?? 0 })} /></Frow>
             <Frow label={t('quote.settings.floor')}><NumField label={t('quote.settings.floor')} unit={cur} width={80} value={s.minProfit} onChange={(v) => save({ minProfit: v ?? 0 })} /></Frow>
             <Frow label={t('quote.settings.allowance')}><NumField label={t('quote.settings.allowance')} unit="%" width={56} value={s.allowancePct} onChange={(v) => save({ allowancePct: v ?? 0 })} /></Frow>
-            <Frow label={t('quote.settings.rounding')}><span className="chip">{t('quote.settings.roundFixed', { n: f.whole(s.roundTo, s.currency) })}</span></Frow>
+            <Frow label={t('quote.settings.rounding')}><span className="chip"><CurText text={t('quote.settings.roundFixed', { n: f.whole(s.roundTo, s.currency) })} /></span></Frow>
           </div>
 
           <h3 className="section-h">{t('quote.settings.taxPay')}</h3>

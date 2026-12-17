@@ -97,6 +97,9 @@ class Repo(Protocol):
     def job_by_request(self, user_id: str, kind: str, request_id: str) -> Job | None: ...
     def get_job(self, user_id: str, job_id: str) -> Job | None: ...
     def update_job(self, job: Job) -> None: ...
+    def auto_map_jobs(self, user_id: str, photo_id: str) -> list[Job]:
+        """Every automatic-map job of this photo (any status), for the D-151 grace rule."""
+        ...
     def delete_user(self, user_id: str) -> None: ...
 
 
@@ -197,6 +200,11 @@ class InMemoryRepo:
     def get_job(self, user_id, job_id):
         with self._lock:
             return self._own(self._jobs.get(job_id), user_id)
+
+    def auto_map_jobs(self, user_id, photo_id):
+        with self._lock:
+            return [copy.deepcopy(j) for j in self._jobs.values()
+                    if j.user_id == user_id and j.kind == "auto_map" and j.photo_id == photo_id]
 
     def update_job(self, job):
         with self._lock:

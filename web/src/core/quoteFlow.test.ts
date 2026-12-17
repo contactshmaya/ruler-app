@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { MapSpec } from './schema';
 import {
   calcQuote, canSign, copyToIdentical, elevationDrawing, emptyJobQuote, emptySettings, flowSteps, frontLabels, identicalGroups,
+  measurerAfter, quoteChrome,
   jobFronts, kindOf, mapCounts, measuredFronts, oneNumberCheck, pinOk, quoteEntry, quotedArea, signSnapshot, simpleQuote,
   strokesPath, suggestedDays, tileCheck, tileWidth, variance, type JobQuote, type PhotoMap, type QuoteSettings,
 } from './quoteFlow';
@@ -36,7 +37,8 @@ describe('settings and the job quote', () => {
   it('a new carpenter has no money at all; decided defaults only; payments add up to 100', () => {
     const s = emptySettings(TEXTS);
     expect(s.materials).toEqual([]);
-    expect([s.bufferPct, s.profitPct, s.minProfit, s.perFrontFee, s.hardware.hingesPerDoor]).toEqual([0, 0, 0, null, null]);
+    expect([s.profitPct, s.minProfit, s.perFrontFee, s.hardware.hingesPerDoor]).toEqual([0, 0, null, null]);
+    expect(s.bufferPct).toBe(10);                                 // D-150: safety buffer default 10 %
     expect([s.allowancePct, s.roundTo, s.method]).toEqual([5, 10, 'area']);
     expect(s.payments.reduce((a, m) => a + m.pct, 0)).toBe(100);
     expect([s.defaultKind, s.gate, s.exclusions]).toEqual(['calculated', 'pin', ['worktop', 'plumbing']]);
@@ -55,6 +57,37 @@ describe('settings and the job quote', () => {
     expect(quoteEntry('calculated', 1)).toBe('price');
     expect(flowSteps('simple')).toEqual(['price', 'estimate', 'measure']);
     expect(flowSteps('calculated')).toEqual(['scale', 'price', 'estimate', 'measure']);
+  });
+
+  it('measurer mode: the price step is not in the bar at all, for both kinds (D-131)', () => {
+    expect(flowSteps('simple', true)).toEqual(['estimate', 'measure']);
+    expect(flowSteps('calculated', true)).toEqual(['scale', 'estimate', 'measure']);
+    expect(flowSteps('calculated', false)).toContain('price');
+  });
+
+  it('measurer mode walk: from the measuring step through every tab, the price tab and the gear never come back', () => {
+    for (const kind of ['simple', 'calculated'] as const) {
+      let m = measurerAfter(false, 'measure');
+      expect(m).toBe(true);
+      // every tab the measurer can tap (flow tabs + drawing), twice round, in every order the bar offers
+      const tabs = [...quoteChrome(kind, m, 'measure').steps, 'elevation' as const];
+      for (const round of [tabs, [...tabs].reverse(), tabs]) {
+        for (const tab of round) {
+          m = measurerAfter(m, tab);
+          const c = quoteChrome(kind, m, tab);
+          expect(m, `${kind} ${tab}`).toBe(true);
+          expect(c.steps, `${kind} ${tab}`).not.toContain('price');
+          expect(c.gear, `${kind} ${tab}`).toBe(false);
+          expect(c.quoteStep).toBe('measure');
+          expect(c.show).not.toBe('price');
+        }
+      }
+      // a typed link to the price step in measurer mode opens measuring instead
+      expect(quoteChrome(kind, true, 'price').show).toBe('measure');
+    }
+    // the carpenter's own view (not measurer mode) keeps price and gear
+    const c = quoteChrome('calculated', measurerAfter(false, 'elevation'), 'elevation');
+    expect([c.steps.includes('price'), c.gear, c.quoteStep, c.show]).toEqual([true, true, 'price', 'elevation']);
   });
 });
 

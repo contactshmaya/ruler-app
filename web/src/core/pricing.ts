@@ -62,7 +62,8 @@ export interface PricingSettings {
 }
 
 /** Defaults decided by the owner; everything else (all money) is the carpenter's. */
-export const DECIDED_DEFAULTS = { allowancePct: 5, roundTo: 10, method: 'area' } as const satisfies Partial<PricingSettings>;
+/** D-150: the safety buffer starts at 10 % (covers the photo-measure error; the carpenter changes it in settings or per job). */
+export const DECIDED_DEFAULTS = { allowancePct: 5, roundTo: 10, method: 'area', bufferPct: 10 } as const satisfies Partial<PricingSettings>;
 
 export interface ExtraLine { label: string; amount: number }
 export type Discount = { kind: 'amount'; value: number } | { kind: 'percent'; value: number };

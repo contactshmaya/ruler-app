@@ -17,6 +17,10 @@ pg_advisory_xact_lock). It forgets everything on restart, so config.py refuses i
 TODO(spend-supabase): `SupabaseSpendGuard` calling billing.reserve / billing.settle (SQL in the design) – needs an
 HTTP client package, awaiting the owner.
 
+D-151 (owner 12-17), grace for a started job: `reserve(..., grace=True)` skips ONLY the user's daily map count (kill
+switch and the app's day / month caps still apply). The engine (api.py `started_job`) decides when a job is started;
+the grace map is counted like any other (it keeps the user at 0 left until their midnight).
+
 One deliberate difference from the design text, on the safe side: money actually charged on a *failed* call
 (`actual_usd > 0`) also counts toward the app caps (the design sums reserved + settled only).
 """
@@ -70,7 +74,7 @@ class Limits:
 
 class SpendGuard(Protocol):
     def reserve(self, *, user_id: str, job_id: str, request_id: str, service: str, kind: str, est_usd: float,
-                user_tz: tzinfo, now: datetime) -> Reservation: ...
+                user_tz: tzinfo, now: datetime, grace: bool = False) -> Reservation: ...
     def settle(self, ledger_id: str, actual_usd: float, ok: bool, now: datetime) -> None: ...
     def status(self, *, user_id: str | None, user_tz: tzinfo, now: datetime) -> dict: ...
 
@@ -136,7 +140,7 @@ class InMemorySpendGuard:
         return None
 
     # -- API
-    def reserve(self, *, user_id, job_id, request_id, service, kind, est_usd, user_tz, now) -> Reservation:
+    def reserve(self, *, user_id, job_id, request_id, service, kind, est_usd, user_tz, now, grace=False) -> Reservation:
         with self._lock:
             if self.limits.kill_switch:                          # before the repeat check (finding 5)
                 raise ApiError("KILL")
@@ -144,7 +148,9 @@ class InMemorySpendGuard:
             if key in self._by_req:
                 used, resets = self._user_day(user_id, user_tz, now)
                 return Reservation(self._by_req[key], max(0, self.limits.per_user_daily_maps - used), resets, True)
-            stop = self._refusal(user_id=user_id if kind == "map" else None, user_tz=user_tz, now=now, est_usd=est_usd)
+            # D-151 grace: the user's daily count is not checked; kill switch and app caps are
+            stop = self._refusal(user_id=user_id if kind == "map" and not grace else None, user_tz=user_tz, now=now,
+                                 est_usd=est_usd)
             if stop:
                 raise stop
             row = LedgerRow(new_id(), user_id, job_id, request_id, service, kind, float(est_usd), now, user_tz=user_tz)
