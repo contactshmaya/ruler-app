@@ -200,3 +200,121 @@ describe('shell store', () => {
     expect(calls).toEqual(['r1', 'r1', 'r2', 'r3']);
   });
 });
+
+describe('daily photo limit: one early notice (D-149)', () => {
+  const RESET = '2026-12-18T00:00:00+02:00';
+  function make(left: { v: number }, user = { id: 'user-a' }, reset = { at: RESET }) {
+    const autoLeft: (number | null)[] = [];
+    const client = {
+      me: async () => ({ user_id: user.id, tz: 'Asia/Jerusalem', lang: 'he', limits: { maps_left_today: left.v, maps_per_day: 30, maps_reset_at: reset.at } }),
+      project: async () => ({ project_id: 'j1', title: '', training_consent: false, created_at: '', photos: [photo('p1')] }),
+      getMap: async () => null,
+      autoMap: async (id: string, rid: string) => ({ ...job(id, 'done', rid), maps_left_today: autoLeft.shift() ?? null }),
+      job: async (jid: string) => job(jid.split('-')[1]!, 'done'),
+    } as unknown as CloudClient;
+    const kvData = new Map<string, string>();
+    const kv: Kv = { get: (k) => kvData.get(k) ?? null, set: (k, v) => void kvData.set(k, v), del: (k) => void kvData.delete(k) };
+    const store = createShellStore({ client, kv, uuid: () => 'u', sleep: async () => {}, pollMs: 0, now: () => new Date('2026-12-17T10:00:00Z') });
+    return { store, kvData, autoLeft };
+  }
+
+  it('shown at 5 left, not at 6; not at 0 (the hard stop speaks then)', async () => {
+    for (const [v, shown] of [[6, false], [5, true], [3, true], [1, true], [0, false]] as const) {
+      const { store } = make({ v });
+      await store.getState().loadLimits();
+      expect(store.getState().limitWarn, `left ${v}`).toEqual(shown ? { left: v, day: RESET } : null);
+    }
+  });
+
+  it('once: acknowledged → not again for this login today, after a reload too; a new day or another login sees it', async () => {
+    const left = { v: 5 }; const user = { id: 'user-a' }; const reset = { at: RESET };
+    const { store, kvData } = make(left, user, reset);
+    await store.getState().loadLimits();
+    store.getState().ackLimitWarning();
+    expect(store.getState().limitWarn).toBeNull();
+    expect(kvData.get('ruler.limitWarn.user-a')).toBe(RESET);
+    left.v = 4;
+    await store.getState().loadLimits();                                 // fewer left, same day: still once
+    expect(store.getState().limitWarn).toBeNull();
+    user.id = 'user-b';
+    await store.getState().loadLimits();                                 // another login on the device: its own notice
+    expect(store.getState().limitWarn).toEqual({ left: 4, day: RESET });
+    store.getState().ackLimitWarning();
+    user.id = 'user-a'; reset.at = '2026-12-19T00:00:00+02:00';
+    await store.getState().loadLimits();                                 // next quota day: shown again
+    expect(store.getState().limitWarn?.day).toBe('2026-12-19T00:00:00+02:00');
+  });
+
+  it('follows the count each map submit returns; a failed quota read shows nothing', async () => {
+    const { store, autoLeft } = make({ v: 7 });
+    await store.getState().loadLimits();
+    expect(store.getState().limitWarn).toBeNull();
+    autoLeft.push(5);
+    await store.getState().openProject('j1');
+    await store.getState().startMaps();
+    expect(store.getState().limitWarn).toEqual({ left: 5, day: RESET });
+    const bad = createShellStore({ client: { me: async () => { throw new EngineError('ENGINE_DOWN', 0); } } as unknown as CloudClient,
+      kv: { get: () => null, set: () => {}, del: () => {} }, uuid: () => 'u', sleep: async () => {} });
+    await bad.getState().loadLimits();
+    expect(bad.getState().limitWarn).toBeNull();
+  });
+});
+
+describe('started job past the daily limit (D-151)', () => {
+  const RESET = '2026-12-18T00:00:00+02:00';
+  function make(o: { over: Set<string>; refuse: Set<string> }) {
+    const projects: Record<string, Project> = {
+      started: { project_id: 'started', title: '', training_consent: false, created_at: '', photos: [photo('p1'), photo('p2'), photo('p3')] },
+      fresh: { project_id: 'fresh', title: '', training_consent: false, created_at: '', photos: [photo('p4')] },
+    };
+    const client = {
+      me: async () => ({ user_id: 'user-a', tz: 'Asia/Jerusalem', lang: 'he', limits: { maps_left_today: 0, maps_per_day: 30, maps_reset_at: RESET } }),
+      project: async (id: string) => projects[id]!,
+      getMap: async () => null,
+      autoMap: async (id: string, rid: string) => {
+        if (o.refuse.has(id)) throw new EngineError('USER_DAILY', 429, RESET, { limit: 30 });
+        return { ...job(id, 'done', rid), maps_left_today: 0, over_daily_limit: o.over.has(id) };
+      },
+      job: async (jid: string) => job(jid.split('-')[1]!, 'done'),
+    } as unknown as CloudClient;
+    const kvData = new Map<string, string>();
+    const kv: Kv = { get: (k) => kvData.get(k) ?? null, set: (k, v) => void kvData.set(k, v), del: (k) => void kvData.delete(k) };
+    const store = createShellStore({ client, kv, uuid: () => crypto.randomUUID(), sleep: async () => {}, pollMs: 0, now: () => new Date('2026-12-17T10:00:00Z') });
+    return { store, kvData };
+  }
+
+  it('a started job going past the limit: the notice once; acknowledged → not again for that job today', async () => {
+    const { store, kvData } = make({ over: new Set(['p1', 'p2', 'p3']), refuse: new Set() });
+    await store.getState().loadLimits();
+    expect(store.getState().limitWarn).toBeNull();                       // 0 left: no "few left" notice
+    await store.getState().openProject('started');
+    await store.getState().startMaps();
+    expect(store.getState().overLimit).toEqual({ job: 'started', day: RESET });
+    expect(store.getState().refusal).toBeNull();                         // not a refusal: the maps ran
+    store.getState().ackOverLimit();
+    expect(kvData.get('ruler.overLimit.user-a.started')).toBe(RESET);
+    expect(store.getState().overLimit).toBeNull();
+    // more photos of the same job mapped past the limit later the same day: not shown again
+    await store.getState().openProject('started');
+    store.setState({ maps: {}, jobs: {} });
+    await store.getState().startMaps();
+    expect(store.getState().overLimit).toBeNull();
+  });
+
+  it('a new job keeps the hard stop: USER_DAILY refusal with its reset, no over-limit notice', async () => {
+    const { store } = make({ over: new Set(), refuse: new Set(['p4']) });
+    await store.getState().loadLimits();
+    await store.getState().openProject('fresh');
+    await store.getState().startMaps();
+    expect(store.getState().overLimit).toBeNull();
+    expect(store.getState().refusal).toMatchObject({ at: 'map', reason: 'USER_DAILY', resetsAt: RESET });
+  });
+
+  it('a map within the limit never shows it', async () => {
+    const { store } = make({ over: new Set(), refuse: new Set() });
+    await store.getState().loadLimits();
+    await store.getState().openProject('started');
+    await store.getState().startMaps();
+    expect(store.getState().overLimit).toBeNull();
+  });
+});

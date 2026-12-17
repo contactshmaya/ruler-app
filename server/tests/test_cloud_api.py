@@ -342,6 +342,76 @@ class TestAutoMapJobs(ApiCase):
         self.clock.t += timedelta(hours=12)                                    # next local day
         self.assertEqual(self.auto_map(ph["photo_id"]).status_code, 202)
 
+    def _photos_in(self, pid, n, c=None):
+        c = c or self.a
+        out = []
+        for _ in range(n):
+            r = c.post(f"/api/v1/projects/{pid}/photos", content=jpeg(synthetic_kitchen()),
+                       params={"request_id": rid(), "homeowner_consent": True}, headers={"content-type": "image/jpeg"})
+            self.assertEqual(r.status_code, 201, r.content)
+            out.append(r.json()["photo_id"])
+        return out
+
+    def test_started_job_finishes_past_the_daily_limit_new_job_waits(self):
+        """D-151: a started job (one of its photos already has an accepted automatic map) may map its remaining
+        photos past the user's daily limit, up to the per-job cap of 8; a new job keeps the USER_DAILY hard stop."""
+        self.make(caps=(2, 10.0, 200.0), est=0.5)
+        started = self.project()
+        photos = self._photos_in(started, 8)
+        r = self.auto_map(photos[0])
+        self.assertEqual((r.status_code, r.json()["maps_left_today"], r.json().get("over_daily_limit")), (202, 1, None))
+        self.assertEqual(self.auto_map(self._photos_in(self.project(), 1)[0]).json()["maps_left_today"], 0)  # limit reached
+        # a new job (no accepted map yet) waits for the next day
+        fresh = self.project()
+        fp = self._photos_in(fresh, 2)
+        r = self.auto_map(fp[0])
+        self.assertEqual((r.status_code, r.json()["reason"]), (429, "USER_DAILY"))
+        # the started job: its other 7 photos are mapped past the limit, each flagged
+        for ph in photos[1:]:
+            r = self.auto_map(ph)
+            self.assertEqual(r.status_code, 202, r.content)
+            self.assertEqual((r.json()["over_daily_limit"], r.json()["maps_left_today"]), (True, 0))
+        # no second map of a photo past the limit; the job is capped at 8 photos (upload refused)
+        r = self.auto_map(photos[0])
+        self.assertEqual((r.status_code, r.json()["reason"]), (429, "USER_DAILY"))
+        r = self.a.post(f"/api/v1/projects/{started}/photos", content=jpeg(synthetic_kitchen()),
+                        params={"request_id": rid(), "homeowner_consent": True}, headers={"content-type": "image/jpeg"})
+        self.assertEqual((r.status_code, r.json()["reason"]), (409, "PHOTO_LIMIT"))
+        # the new job is still refused after the grace maps; a repeated request id is the same job (charged once)
+        self.assertEqual(self.auto_map(fp[1]).json()["reason"], "USER_DAILY")
+        self.drain()
+        self.assertEqual(self.provider.calls, 9)
+        self.assertEqual(len([x for x in self.guard.rows() if x.kind == "map"]), 9)
+        self.clock.t += timedelta(hours=12)                                    # next local day: the new job runs
+        self.assertEqual(self.auto_map(fp[0]).status_code, 202)
+
+    def test_grace_keeps_the_app_caps_and_kill_switch(self):
+        """D-151 grace skips only the user's daily count: the app's day cap still refuses."""
+        self.make(caps=(1, 1.0, 200.0), est=0.5)
+        pid = self.project()
+        ph = self._photos_in(pid, 3)
+        self.assertEqual(self.auto_map(ph[0]).status_code, 202)              # $0.5 of $1, user limit reached
+        self.drain()                                                           # settled at the real (fake) cost
+        r = self.auto_map(ph[1])
+        self.assertEqual((r.status_code, r.json().get("over_daily_limit")), (202, True))
+        self.guard.limits.daily_usd = 0.01                                     # the app's day cap is now spent
+        r = self.auto_map(ph[2])
+        self.assertEqual((r.status_code, r.json()["reason"]), (429, "APP_DAILY"))
+        self.guard.limits.kill_switch = True
+        self.assertEqual(self.auto_map(ph[2]).json()["reason"], "KILL")
+
+    def test_failed_first_map_does_not_start_a_job(self):
+        """A job whose only automatic map failed is not started (no accepted map): past the limit it waits."""
+        self.make(caps=(1, 10.0, 200.0), est=0.5, provider=CountingProvider(fail=RuntimeError("provider down")))
+        x = self._photos_in(self.project(), 2)
+        self.assertEqual(self.auto_map(x[0]).status_code, 202)
+        self.drain()
+        self.assertEqual(self.a.get(f"/api/v1/photos/{x[0]}/map").status_code in (200, 404), True)
+        self.provider.fail = None
+        self.assertEqual(self.auto_map(self._photos_in(self.project(), 1)[0]).json()["maps_left_today"], 0)
+        r = self.auto_map(x[1])
+        self.assertEqual((r.status_code, r.json()["reason"]), (429, "USER_DAILY"))
+
     def test_app_daily_and_monthly_caps(self):
         self.make(provider=CountingProvider(cost=1.0), caps=(20, 2.0, 3.0), est=1.0)
         ph = self.photo()

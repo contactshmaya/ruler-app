@@ -2,8 +2,8 @@
 // Paid work (automatic map) always carries a request id kept on the device per photo, so a double tap, a reload or a
 // retry is the same job and is charged once (app-CLAUDE §5). Status polling is a $0 read and never starts new work.
 import { createStore } from 'zustand/vanilla';
-import { EngineError, type CloudClient, type Health, type Job, type Project } from './cloud';
-import { jobOpen, photoCount, photoOrder, pollJob, type ReasonLike } from './shell';
+import { EngineError, type CloudClient, type Health, type Job, type Limits, type Project } from './cloud';
+import { jobOpen, limitAckKey, limitDay, limitWarning, overLimitAckKey, photoCount, photoOrder, pollJob, type ReasonLike } from './shell';
 
 /** Small key–value store on the device (adapters/storage.ts). */
 export interface Kv { get(k: string): string | null; set(k: string, v: string): void; del(k: string): void }
@@ -14,6 +14,7 @@ export interface ShellDeps {
   uuid: () => string;
   sleep: (ms: number) => Promise<void>;
   pollMs?: number;
+  now?: () => Date;
 }
 
 export interface Refusal extends ReasonLike { at: 'jobs' | 'project' | 'upload' | 'map' | 'preview' | 'health'; photo?: string; extra?: Record<string, number> }
@@ -35,6 +36,12 @@ export interface ShellState {
   health: Health | null;
   busy: boolean;
   refusal: Refusal | null;
+  limits: Limits | null;                    // the login's daily map quota (GET /me; updated by each map submit)
+  userId: string | null;                    // the login the quota belongs to
+  /** D-149: the one-time "few photos left today" notice, until acknowledged (per login, per quota day). */
+  limitWarn: { left: number; day: string } | null;
+  /** D-151: the one-time "over the daily limit, this kitchen stops at 8 photos" notice for a started job. */
+  overLimit: { job: string; day: string } | null;
 }
 
 export interface ShellActions {
@@ -50,6 +57,12 @@ export interface ShellActions {
   retryMap(photoId: string): Promise<void>;
   preview(photoId: string, color: string): Promise<void>;
   clearRefusal(): void;
+  /** Read the login's daily quota ($0). A failed read changes nothing (the hard stop still comes from the engine). */
+  loadLimits(): Promise<void>;
+  /** The carpenter acknowledged the notice: not shown again to this login on this quota day. */
+  ackLimitWarning(): void;
+  /** The carpenter acknowledged the over-the-limit notice: not shown again for this job (login, quota day). */
+  ackOverLimit(): void;
 }
 
 export type ShellStore = ReturnType<typeof createShellStore>;
@@ -71,7 +84,26 @@ async function inBatches<T>(xs: T[], n: number, f: (x: T) => Promise<void>) {
 
 export function createShellStore(d: ShellDeps) {
   const poll = d.pollMs ?? 1500;
+  const now = d.now ?? (() => new Date());
   return createStore<ShellState & ShellActions>()((set, get) => {
+    // the notice for the current quota, unless this login already acknowledged it for this quota day
+    const warnFor = (limits: Limits | null, userId: string | null) =>
+      userId ? limitWarning(limits, d.kv.get(limitAckKey(userId)), now()) : null;
+    // D-151: the engine let a started job's map run past the daily limit: tell once per job (login, quota day)
+    const overLimitFor = (job: string) => {
+      const l = get().limits;
+      const day = l ? limitDay(l, now()) : now().toISOString().slice(0, 10);
+      const uid = get().userId;
+      if (get().overLimit?.job === job) return;
+      if (uid && d.kv.get(overLimitAckKey(uid, job)) === day) return;
+      set({ overLimit: { job, day } });
+    };
+    const mapsLeft = (left: number | null | undefined) => {
+      const l = get().limits;
+      if (!l || typeof left !== 'number') return;
+      const limits = { ...l, maps_left_today: left };
+      set({ limits, limitWarn: warnFor(limits, get().userId) });
+    };
     const rendering = new Set<string>();     // photos whose preview request is on its way (a 2nd tap starts nothing)
     const counted = (p: Project) => set({ photoCounts: { ...get().photoCounts, [p.project_id]: p.photos.length } });
 
@@ -96,6 +128,10 @@ export function createShellStore(d: ShellDeps) {
       health: null,
       busy: false,
       refusal: null,
+      limits: null,
+      userId: null,
+      limitWarn: null,
+      overLimit: null,
 
       async loadProjects() {
         let list: Project[];
@@ -178,6 +214,8 @@ export function createShellStore(d: ShellDeps) {
           try {
             const job = await d.client.autoMap(id, rid);
             set({ jobs: { ...get().jobs, [id]: job } });
+            mapsLeft(job.maps_left_today);
+            if (job.over_daily_limit) overLimitFor(p.project_id);
             await follow(id, job);
           } catch (e) {
             // a refusal (limit, switched off, outage) is shown with its reason; the photo can still be mapped by hand
@@ -228,6 +266,25 @@ export function createShellStore(d: ShellDeps) {
       },
 
       clearRefusal: () => set({ refusal: null }),
+
+      async loadLimits() {
+        try {
+          const me = await d.client.me();
+          set({ userId: me.user_id, limits: me.limits, limitWarn: warnFor(me.limits, me.user_id) });
+        } catch { /* no quota read: nothing shown; a reached limit still comes back as USER_DAILY */ }
+      },
+
+      ackOverLimit() {
+        const { overLimit, userId } = get();
+        if (overLimit && userId) d.kv.set(overLimitAckKey(userId, overLimit.job), overLimit.day);
+        set({ overLimit: null });
+      },
+
+      ackLimitWarning() {
+        const { limitWarn, userId } = get();
+        if (limitWarn && userId) d.kv.set(limitAckKey(userId), limitWarn.day);
+        set({ limitWarn: null });
+      },
     };
   });
 }

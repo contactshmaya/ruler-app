@@ -1,5 +1,5 @@
 // App shell logic (no DOM): routes, the photo-count rule, reason texts, job stages, polling.
-import type { Job, Photo } from './cloud';
+import type { Job, Limits, Photo } from './cloud';
 import type { QuoteStep } from './quoteFlow';
 
 /** D-98: 5–8 photos per kitchen for front verification; about 3 (up to 5) of them for the colour demo. */
@@ -19,6 +19,28 @@ export function workSize(w: number, h: number, limit = WORK_LONG_SIDE): { w: num
   const scale = long > limit ? limit / long : 1;
   return { w: Math.max(1, Math.round(w * scale)), h: Math.max(1, Math.round(h * scale)), scale };
 }
+
+// ---------------------------------------------------------------- daily photo limit, early warning (D-149)
+/** D-149: when this many automatic maps (one per photo) are left today, the carpenter is told once and acknowledges. */
+export const LIMIT_WARN_AT = 5;
+/** Device key of the acknowledgement: one per login (user id); its value is the quota day it was given for. */
+export const limitAckKey = (userId: string) => `ruler.limitWarn.${userId}`;
+/** The quota day: the engine's reset time identifies it (the day ends at the user's own midnight); else the date. */
+export const limitDay = (l: Pick<Limits, 'maps_reset_at'>, now: Date): string =>
+  l.maps_reset_at || now.toISOString().slice(0, 10);
+/** The one-time warning, or null: shown when 1..LIMIT_WARN_AT maps are left and not yet acknowledged for this day.
+ * At 0 left the hard stop (reason USER_DAILY) speaks instead. */
+export function limitWarning(l: Limits | null, ackedDay: string | null, now: Date): { left: number; day: string } | null {
+  if (!l || !Number.isFinite(l.maps_left_today)) return null;
+  const left = l.maps_left_today;
+  if (left <= 0 || left > LIMIT_WARN_AT) return null;
+  const day = limitDay(l, now);
+  return ackedDay === day ? null : { left, day };
+}
+
+/** D-151: a started job may finish past the daily limit (the engine decides, up to PHOTO_MAX photos per job); the
+ * carpenter is told once per job and quota day. Device key per login and job; its value is the quota day. */
+export const overLimitAckKey = (userId: string, job: string) => `ruler.overLimit.${userId}.${job}`;
 
 // ---------------------------------------------------------------- reasons (D-13, app-CLAUDE §6)
 /** Every reason code the engine sends (server/cloud/errors.py); a test keeps the two lists and the texts in step. */

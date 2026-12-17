@@ -121,10 +121,14 @@ const ICON: Record<QuoteStep, ReactNode> = {
   elevation: <LayoutTemplate size={18} />,
 };
 
+/** D-154: the simple quote has its own words for "estimate" (Hebrew «הצעת מחיר», not «אומדן»): the key's `…Simple`
+ * twin for a simple quote, else the key itself. */
+export const quoteWord = (key: string, kind: QuoteKind): string => (kind === 'simple' ? `${key}Simple` : key);
+
 /** The quote's sub-steps (neutral words only, D-131). Measuring opens after the customer signed. */
 export function QuoteFlow({ job, kind, on, signed }: { job: string; kind: QuoteKind; on: QuoteStep; signed: boolean }) {
   const { t } = useTranslation();
-  const steps = flowSteps(kind);
+  const steps = flowSteps(kind, on);   // measurer mode: no price tab at all (D-131)
   const idx = steps.indexOf(on);
   const nav = useRef<HTMLElement>(null);
   // a narrow screen scrolls the bar: keep the open step in view (also after the screen turns)
@@ -139,7 +143,7 @@ export function QuoteFlow({ job, kind, on, signed }: { job: string; kind: QuoteK
       {steps.map((s, i) => (
         <button key={s} type="button" className={s === on ? 'on' : idx >= 0 && i < idx ? 'done' : ''}
           aria-current={s === on ? 'step' : undefined} disabled={s === 'measure' && !signed}
-          onClick={() => go({ name: 'quote', job, step: s })}>{ICON[s]}{t(`quote.flow.${s}`)}</button>
+          onClick={() => go({ name: 'quote', job, step: s })}>{ICON[s]}{t(quoteWord(`quote.flow.${s}`, s === 'estimate' ? kind : 'calculated'))}</button>
       ))}
       <span className="spacer" />
       <button type="button" className={on === 'elevation' ? 'on' : ''} aria-current={on === 'elevation' ? 'step' : undefined}

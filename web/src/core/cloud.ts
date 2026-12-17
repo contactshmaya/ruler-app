@@ -18,6 +18,8 @@ export interface Job {
   job_id: string; kind: 'auto_map' | 'render'; status: 'queued' | 'running' | 'done' | 'failed'; request_id: string;
   photo_id: string; attempts: number; created_at: string; started_at?: string | null; finished_at?: string | null;
   result?: Record<string, unknown> | null; error?: JobError | null; maps_left_today?: number | null;
+  /** On auto-map submit: this map runs past the daily limit because its job was already started (D-151). */
+  over_daily_limit?: boolean | null;
 }
 
 /** A refusal or outage from the engine: reason code, when it ends (ISO, where known) and the public numbers. */

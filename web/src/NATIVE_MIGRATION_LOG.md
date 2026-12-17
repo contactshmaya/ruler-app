@@ -2,10 +2,11 @@
 
 | File | Category: what it uses now; native replacement |
 |---|---|
-| `adapters/auth.ts` | auth: localStorage + crypto.randomUUID (fake login) and @supabase/supabase-js with browser session storage (real login); native: supabase-js with AsyncStorage / SecureStore session storage. |
+| `adapters/auth.ts` | auth: @supabase/supabase-js with browser session storage (real login); native: supabase-js with AsyncStorage / SecureStore session storage. |
 | `adapters/authImage.ts` | photo: fetch with the login header + Blob + URL.createObjectURL for owner-only images; native: expo-image with request headers (or a signed URL ≤ 10 min). |
 | `adapters/cloudHttp.ts` | network: the browser's fetch for the cloud engine API (same-origin path, dev proxy /cloud); native: React Native's fetch with the engine's full URL. |
 | `adapters/download.ts` | share: fetch + Blob + an <a download> link for engine PDFs, window.print() for the estimate page; native: expo-file-system download + expo-sharing, expo-print for the estimate. |
+| `adapters/fakeAuth.ts` | auth: localStorage + crypto.randomUUID (fake login for local work); native: not shipped (dev builds only). |
 | `adapters/http.ts` | network: uses the browser's fetch (same-origin /api via the Vite proxy); native: React Native's fetch with the engine's full URL. |
 | `adapters/image.ts` | photo: decodes the work image with the browser's Image element; native: expo-image / Skia image loader. |
 | `adapters/image.ts` | photo: reads the work image's pixels through a 2D canvas (keep-from-photo fill); native: Skia readPixels. |

@@ -1,14 +1,15 @@
 // Shared pieces of the app shell: top bar with feedback (D-101) on every screen, job step bar, reason banner (D-13),
-// owner-only image (fetched with the login header).
+// the one-time daily-limit notice (D-149), owner-only image (fetched with the login header).
 import { useEffect, useState, type ReactNode } from 'react';
+import { useStore } from 'zustand';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, ArrowLeft, Clock, Languages, MessageSquare } from 'lucide-react';
 import { fetchImageUrl, releaseImageUrl } from '../../adapters/authImage';
 import { saveFeedback } from '../../adapters/feedback';
 import { go } from '../../adapters/nav';
-import { reasonText, type ReasonLike } from '../../core/shell';
+import { PHOTO_MAX, reasonText, type ReasonLike } from '../../core/shell';
 import { setLang, type Lang } from '../i18n';
-import { client } from './deps';
+import { client, shellStore } from './deps';
 
 export function TopBar({ title, onBack, screen, context, children }:
   { title: string; onBack?: () => void; screen: string; context?: { job?: string; photo?: string }; children?: ReactNode }) {
@@ -93,6 +94,34 @@ export function ReasonBanner({ r, extra, children }: { r: ReasonLike; extra?: Re
       </div>
     </div>
   );
+}
+
+/** A one-time notice the carpenter acknowledges (technical, so the customer may see it). */
+function OnceNotice({ id, text, ok, onOk }: { id: string; text: string; ok: string; onOk: () => void }) {
+  return (
+    <div className="scrim" role="dialog" aria-modal="true" aria-labelledby={`${id}-text`} data-notice={id}>
+      <div className="dialog">
+        <div className="once-notice"><Clock size={22} /><p id={`${id}-text`}>{text}</p></div>
+        <div className="hstack" style={{ justifyContent: 'flex-end' }}>
+          <button type="button" className="btn btn-primary" autoFocus onClick={onOk}>{ok}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** D-149: a few photos left before the daily limit: told ONCE (per login, per quota day) and acknowledged. No standing
+ * banner; when the limit is reached the reason banner (USER_DAILY) speaks. D-151: a started job that goes past the
+ * limit is told once (per job) that this kitchen stops at the per-job photo cap. */
+export function LimitNotice() {
+  const { t } = useTranslation();
+  const w = useStore(shellStore, (x) => x.limitWarn);
+  const over = useStore(shellStore, (x) => x.overLimit);
+  if (over) return <OnceNotice id="over-limit" text={t('shell.overLimit.text', { max: PHOTO_MAX })} ok={t('shell.overLimit.ok')}
+    onOk={() => shellStore.getState().ackOverLimit()} />;
+  if (!w) return null;
+  return <OnceNotice id="limit-warn" text={t('shell.limitWarn.text', { n: w.left })} ok={t('shell.limitWarn.ok')}
+    onOk={() => shellStore.getState().ackLimitWarning()} />;
 }
 
 /** An owner-only image from the engine (work image or preview), released when it leaves the screen. */

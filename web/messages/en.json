@@ -386,6 +386,14 @@
     },
     "feedback": {
       "saved": "Feedback saved on this device. It will be sent once the app can send feedback."
+    },
+    "limitWarn": {
+      "text": "Photos left for automatic maps today: {{n}}. After that you can still mark fronts by hand. The count starts again at 00:00.",
+      "ok": "Got it"
+    },
+    "overLimit": {
+      "text": "You are now over today's photo limit. This kitchen can still be finished, but it stops at {{max}} photos.",
+      "ok": "Got it"
     }
   },
   "login": {
@@ -417,7 +425,8 @@
       "price": "Price",
       "estimate": "Customer estimate",
       "measure": "Measuring",
-      "elevation": "Drawing"
+      "elevation": "Drawing",
+      "estimateSimple": "Customer estimate"
     },
     "est": "Estimate",
     "estPhotos": "≈ estimate from the photos",
@@ -701,7 +710,9 @@
       "signBtn": "Approve and sign",
       "signed": "Signed · {{at}}",
       "pdf": "PDF",
-      "back": "Back"
+      "back": "Back",
+      "totalSimple": "Estimate total",
+      "notIncludedSimple": "Not included in the estimate"
     },
     "measure": {
       "signed": "The estimate was signed · {{at}}",
@@ -729,7 +740,13 @@
       "area": "Area",
       "finish": "Finish measuring",
       "finished": "Measuring saved · {{at}}",
-      "backEst": "The signed estimate"
+      "backEst": "The signed estimate",
+      "signedSimple": "The estimate was signed · {{at}}",
+      "notSignedSimple": "The estimate is not signed yet",
+      "toEstimateSimple": "To the estimate",
+      "vsEstSimple": "Against the estimate",
+      "estNowSimple": "Estimate → measured",
+      "backEstSimple": "The signed estimate"
     },
     "elevation": {
       "title": "Front drawing · {{photo}}",
@@ -740,7 +757,8 @@
       "back": "To the estimate",
       "sink": "Sink",
       "notDrawn": "Wall not drawn",
-      "drawing": "Numbered drawing"
+      "drawing": "Numbered drawing",
+      "backSimple": "To the estimate"
     }
   },
   "swatch": {

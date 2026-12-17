@@ -1,6 +1,7 @@
 // End-to-end smoke of the app shell's core on the local cloud engine (no browser, no new packages):
 // fake login → new job → 8 synthetic photos (one under 1600 px: refused, then "use it anyway") → automatic maps up
-// to the user's daily limit, the next one refused with USER_DAILY (reason + reset) → open a map in the editor store,
+// to the user's daily limit, then past it for this started job (D-151); a new job refused with USER_DAILY (reason +
+// reset) → open a map in the editor store,
 // edit, save a new version → colour preview render → the render image is a JPEG.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
@@ -31,6 +32,16 @@ describe('app shell smoke (local cloud engine, synthetic kitchen)', () => {
     expect(h.render.available).toBe(true);
   });
 
+  it('D-149: the daily quota from /me; at 5 left the notice shows once, then not after it is acknowledged', async () => {
+    await st().loadLimits();
+    expect(st().userId).toBe(user);
+    expect(st().limits?.maps_left_today).toBe(CAP);                     // smoke cap = 5: the notice is due at once
+    expect(st().limitWarn).toMatchObject({ left: CAP });
+    st().ackLimitWarning();
+    await st().loadLimits();
+    expect(st().limitWarn).toBeNull();
+  });
+
   it('new job, photos, the small-photo rule', async () => {
     const p = await st().createProject('Synthetic kitchen', false);
     expect(p?.project_id).toBeTruthy();
@@ -52,21 +63,36 @@ describe('app shell smoke (local cloud engine, synthetic kitchen)', () => {
     expect(st().photoCounts[p!.project_id]).toBe(8);          // known from this session: no extra read needed
   });
 
-  it('automatic maps up to the daily limit; the next is refused with reason and reset time', async () => {
-    await st().openProject(st().project!.project_id);
+  let unmapped = '';
+  it('daily limit: a started job finishes past it (D-151, up to 8 photos, told once); a new job is refused with reason and reset', async () => {
+    const job = st().project!.project_id;
+    await st().openProject(job);
     await st().startMaps();
     const mapped = Object.values(st().maps).filter((v) => v != null).length;
-    expect(mapped).toBe(CAP);
-    const r = st().refusal!;
+    expect(mapped).toBe(8);                                              // CAP (5) within the limit + 3 past it
+    expect(st().refusal).toBeNull();
+    expect(st().overLimit).toMatchObject({ job });
+    st().ackOverLimit();
+    expect(st().overLimit).toBeNull();
+    // a NEW job waits for the next day: the USER_DAILY hard stop, with its reset time
+    const fresh = createShellStore({ client, kv, uuid: () => crypto.randomUUID(), sleep: (ms) => new Promise((r) => setTimeout(r, ms)), pollMs: 200 });
+    const p2 = await fresh.getState().createProject('Synthetic kitchen 2', false);
+    expect(await fresh.getState().upload(PHOTO, 'image/jpeg', { homeownerConsent: true, allowSmall: false, longSide: 1800 })).toBe(true);
+    await fresh.getState().openProject(p2!.project_id);
+    await fresh.getState().startMaps();
+    unmapped = fresh.getState().project!.photos[0]!.photo_id;
+    expect(fresh.getState().overLimit).toBeNull();
+    const r = fresh.getState().refusal!;
     expect(r).toMatchObject({ at: 'map', reason: 'USER_DAILY', params: { limit: CAP } });
     expect(r.resetsAt).toBeTruthy();
     const txt = reasonText(r, new Date());
     expect(txt.key).toBe('reason.USER_DAILY');
     expect(Number(txt.params.hours) * 60 + Number(txt.params.minutes)).toBeLessThanOrEqual(24 * 60);
     // asking again for the same photos re-uses their request ids: no new job, no new charge
-    const before = { ...kvData };
+    const before = new Map(kvData);
+    await fresh.getState().startMaps();
     await st().startMaps();
-    expect({ ...kvData }).toEqual(before);
+    expect(new Map(kvData)).toEqual(before);
   });
 
   it('a map opens in the editor store, is edited and saved as a new version', async () => {
@@ -90,7 +116,7 @@ describe('app shell smoke (local cloud engine, synthetic kitchen)', () => {
   });
 
   it('a photo without an automatic map opens empty, to mark by hand', async () => {
-    const photo = Object.entries(st().maps).find(([, v]) => v == null)![0];
+    const photo = unmapped;                                              // the new job's photo (refused today)
     const api = createCloudEditorApi({ client, photoUrl: () => '', feedback: async () => {} });
     api.photos.push(photo);
     const ed = createEditorStore(api, () => Date.now(), { preciseFor: () => false });

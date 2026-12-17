@@ -105,6 +105,44 @@ describe('the first code is set by the carpenter after the email login only (CTO
   });
 });
 
+describe('D-154: in Hebrew the simple quote is «הצעת מחיר», never «אומדן» or «הערכה»', () => {
+  const q = (m: unknown) => (m as { quote: Record<string, Record<string, string>> }).quote;
+  const SIMPLE: [string, string][] = [['flow', 'estimateSimple'], ['estimate', 'totalSimple'], ['estimate', 'notIncludedSimple'],
+    ['measure', 'signedSimple'], ['measure', 'notSignedSimple'], ['measure', 'toEstimateSimple'], ['estimate', 'titleSimple'],
+    ['measure', 'vsEstSimple'], ['measure', 'estNowSimple'], ['measure', 'backEstSimple'], ['elevation', 'backSimple'],
+    ['estimate', 'agreeSimple']];
+  it('every simple-quote word exists in both languages; the Hebrew ones say הצעה / הצעת מחיר', () => {
+    for (const [a, b] of SIMPLE) {
+      expect(q(en)[a]![b], `en ${a}.${b}`).toBeTruthy();
+      expect(q(he)[a]![b], `he ${a}.${b}`).toMatch(/הצע/);
+      expect(q(he)[a]![b]).not.toMatch(/אומדן|הערכ/);
+    }
+  });
+  it('the screens pick the simple word by the quote kind', () => {
+    expect(code('QuoteRoute.tsx')).toMatch(/t\(quoteWord\('quote\.flow\.estimate', jq\.kind\)\)/);
+    const e = code('Estimate.tsx');
+    expect(e).toMatch(/quoteWord\('quote\.estimate\.total', kind\)/);
+    expect(e).toMatch(/quoteWord\('quote\.estimate\.notIncluded', kind\)/);
+    const m = code('Measure.tsx');
+    for (const k of ['signed', 'notSigned', 'toEstimate', 'vsEst', 'estNow', 'backEst']) expect(m).toContain(`quoteWord('quote.measure.${k}', qk)`);
+    expect(code('common.tsx')).toMatch(/quoteWord\(`quote\.flow\.\$\{s\}`, s === 'estimate' \? kind : 'calculated'\)/);
+  });
+});
+
+describe('measurer mode hides the price screen (D-131)', () => {
+  it('the flow bar is built from flowSteps(kind, on), so the price tab is gone on the measurer sheet', () => {
+    const c = code('common.tsx');
+    expect(c).toMatch(/const steps = flowSteps\(kind, on\);/);
+    expect(c).not.toMatch(/quote\.flow\.price/);        // no hard-coded price tab beside the list
+  });
+
+  it('the settings gear is not on the measurer sheet', () => {
+    const r = code('QuoteRoute.tsx');
+    expect(r).toMatch(/const measurer = step === 'measure';/);
+    expect(r).toMatch(/!customer && !measurer && <button[^\n]*quote\.settings\.title/);
+  });
+});
+
 describe('measurements only on the measurer sheet (D-146)', () => {
   it('the measurer view shows no money in either quote mode: no currency, price, tax or verdict', () => {
     const m = code('Measure.tsx');

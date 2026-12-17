@@ -36,7 +36,8 @@ describe('settings and the job quote', () => {
   it('a new carpenter has no money at all; decided defaults only; payments add up to 100', () => {
     const s = emptySettings(TEXTS);
     expect(s.materials).toEqual([]);
-    expect([s.bufferPct, s.profitPct, s.minProfit, s.perFrontFee, s.hardware.hingesPerDoor]).toEqual([0, 0, 0, null, null]);
+    expect([s.profitPct, s.minProfit, s.perFrontFee, s.hardware.hingesPerDoor]).toEqual([0, 0, null, null]);
+    expect(s.bufferPct).toBe(10);                                 // D-150: safety buffer default 10 %
     expect([s.allowancePct, s.roundTo, s.method]).toEqual([5, 10, 'area']);
     expect(s.payments.reduce((a, m) => a + m.pct, 0)).toBe(100);
     expect([s.defaultKind, s.gate, s.exclusions]).toEqual(['calculated', 'pin', ['worktop', 'plumbing']]);
@@ -55,6 +56,12 @@ describe('settings and the job quote', () => {
     expect(quoteEntry('calculated', 1)).toBe('price');
     expect(flowSteps('simple')).toEqual(['price', 'estimate', 'measure']);
     expect(flowSteps('calculated')).toEqual(['scale', 'price', 'estimate', 'measure']);
+  });
+
+  it('measurer mode: the price step is not in the bar at all, for both kinds (D-131)', () => {
+    expect(flowSteps('simple', 'measure')).toEqual(['estimate', 'measure']);
+    expect(flowSteps('calculated', 'measure')).toEqual(['scale', 'estimate', 'measure']);
+    for (const on of ['scale', 'price', 'estimate', 'elevation'] as const) expect(flowSteps('calculated', on)).toContain('price');
   });
 });
 

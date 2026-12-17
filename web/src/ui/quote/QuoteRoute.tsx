@@ -6,7 +6,7 @@ import { Settings as Gear } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import type { QuoteStep } from '../../core/quoteFlow';
 import { ReasonBanner, Stepper, TopBar } from '../shell/parts';
-import { QuoteFlow, useJobQuote } from './common';
+import { QuoteFlow, quoteWord, useJobQuote } from './common';
 import Elevation from './Elevation';
 import Estimate from './Estimate';
 import Gate from './Gate';
@@ -23,6 +23,7 @@ export default function QuoteRoute({ job, step }: { job: string; step: QuoteStep
   const unlocked = usePriceLock();
   const firstPhoto = jq.photos[0]?.photo_id ?? null;
   const customer = step === 'estimate';
+  const measurer = step === 'measure';   // the measurer sees no price tab and no way to the pricing settings (D-131)
   useEffect(() => { if (step !== 'price') lockPrice(); }, [step]);
   // the calculated quote starts with the scale (D-111)
   useEffect(() => {
@@ -44,14 +45,14 @@ export default function QuoteRoute({ job, step }: { job: string; step: QuoteStep
           <Gate mode={jq.s.gate} onOpen={unlockPrice} onCancel={leave} /></>;
     } else if (step === 'estimate') body = <Estimate {...p} title={jq.title} kind={jq.kind} firstPhoto={firstPhoto} />;
     else if (step === 'measure') body = <Measure {...p} />;
-    else body = <Elevation job={job} maps={jq.maps} />;
+    else body = <Elevation job={job} maps={jq.maps} kind={jq.kind} />;
   }
 
   return (
     <div className="quote-screen">
-      <TopBar title={customer ? t('quote.flow.estimate') : t('shell.steps.quote')} screen={`quote-${step}`} context={{ job }}
+      <TopBar title={customer ? t(quoteWord('quote.flow.estimate', jq.kind)) : t('shell.steps.quote')} screen={`quote-${step}`} context={{ job }}
         onBack={customer ? undefined : leave}>
-        {!customer && <button type="button" className="btn btn-outline" aria-label={t('quote.settings.title')} onClick={() => go({ name: 'quoteSettings' })}><Gear size={20} /></button>}
+        {!customer && !measurer && <button type="button" className="btn btn-outline" aria-label={t('quote.settings.title')} onClick={() => go({ name: 'quoteSettings' })}><Gear size={20} /></button>}
       </TopBar>
       {!customer && <Stepper job={job} on="quote" photos={jq.photos.length} firstPhoto={firstPhoto ?? undefined} />}
       {!customer && jq.q && jq.s && <QuoteFlow job={job} kind={jq.kind} on={step} signed={!!jq.q.signed} />}

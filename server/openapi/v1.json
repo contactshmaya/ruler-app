@@ -489,6 +489,18 @@
             "description": "On auto-map submit: automatic maps left today",
             "title": "Maps Left Today"
           },
+          "over_daily_limit": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "On auto-map submit: true when this map runs past the user's daily limit because its job was already started (D-151 grace, up to the per-job photo cap)",
+            "title": "Over Daily Limit"
+          },
           "photo_id": {
             "title": "Photo Id",
             "type": "string"

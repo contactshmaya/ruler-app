@@ -78,10 +78,24 @@ describe('quote store', () => {
     expect(withDefaults({ bufferPct: 3 }, TEXTS)).toMatchObject({ bufferPct: 3, gate: 'pin', allowancePct: 5 });
   });
 
+  it('D-150: a new carpenter starts with a 10 % buffer; saved settings keep their own buffer (also 0)', async () => {
+    const fresh = setup();
+    expect((await fresh.store.getState().loadSettings(TEXTS)).bufferPct).toBe(10);
+    for (const saved of [0, 7, 12]) {
+      const { store, data } = setup();
+      data.set('s', { ...withDefaults({}, TEXTS), bufferPct: saved });
+      expect((await store.getState().loadSettings(TEXTS)).bufferPct).toBe(saved);
+      expect((data.get('s') as QuoteSettings).bufferPct).toBe(saved);        // loading never writes the default back
+    }
+    // an older build's settings without the field get the default; one that has it keeps it
+    expect(withDefaults({ profitPct: 20 }, TEXTS).bufferPct).toBe(10);
+    expect(withDefaults({ bufferPct: 0 }, TEXTS).bufferPct).toBe(0);
+  });
+
   it('settings are read again on every open (a new login on the device never sees the previous one\'s)', async () => {
     const { store, data } = setup();
     await store.getState().openJob('j1', TEXTS);
-    expect(store.getState().settings!.bufferPct).toBe(0);
+    expect(store.getState().settings!.bufferPct).toBe(10);
     data.set('s', { ...store.getState().settings!, bufferPct: 12 });   // what the backend holds for the login now
     await store.getState().openJob('j1', TEXTS);
     expect(store.getState().settings!.bufferPct).toBe(12);

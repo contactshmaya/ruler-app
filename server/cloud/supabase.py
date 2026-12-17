@@ -223,6 +223,10 @@ class SupabaseRepo:
     def get_job(self, user_id, job_id):
         return self._one("jobs", {"id": eq(job_id), "user_id": eq(user_id)}, self._job)
 
+    def has_auto_map_job(self, user_id, photo_id):
+        rows = self.c.select("jobs", {"user_id": eq(user_id), "kind": eq("auto_map"), "photo_id": eq(photo_id)})
+        return any(r.get("status") != "failed" for r in rows)
+
     def update_job(self, job):
         row = self._job_row(job)
         for k in ("id", "user_id", "kind", "request_id", "fingerprint", "photo_id", "created_at"):
@@ -321,10 +325,12 @@ class SupabaseSpendGuard:
     def __init__(self, client: SupabaseClient):
         self.c = client
 
-    def reserve(self, *, user_id, job_id, request_id, service, kind, est_usd, user_tz, now) -> Reservation:
-        res = self.c.rpc("engine_reserve", {"p_user": user_id, "p_job": job_id, "p_request": request_id,
-                                            "p_service": service, "p_kind": kind, "p_est": est_usd,
-                                            "p_user_tz": tz_name(user_tz)})
+    def reserve(self, *, user_id, job_id, request_id, service, kind, est_usd, user_tz, now, grace=False) -> Reservation:
+        args = {"p_user": user_id, "p_job": job_id, "p_request": request_id, "p_service": service, "p_kind": kind,
+                "p_est": est_usd, "p_user_tz": tz_name(user_tz)}
+        if grace:   # D-151: only sent for a started job past the daily count (migration 20261217000001 adds p_grace)
+            args["p_grace"] = True
+        res = self.c.rpc("engine_reserve", args)
         if not isinstance(res, dict):
             raise SupabaseUnavailable("engine_reserve: unexpected answer")   # fail closed
         if res.get("refused"):

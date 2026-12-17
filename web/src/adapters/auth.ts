@@ -1,43 +1,11 @@
-// @NATIVE_MIGRATION auth: localStorage + crypto.randomUUID (fake login) and @supabase/supabase-js with browser session storage (real login); native: supabase-js with AsyncStorage / SecureStore session storage.
-// Two logins behind one interface (core/auth.ts). The fake is the default until Supabase is live (D-105); the real
-// one is loaded only when the build asks for it, and then reads only VITE_SUPABASE_URL + VITE_SUPABASE_ANON_KEY (§2).
-import { AuthError, authErrorFrom, emailOk, fakeToken, isUuid, pickAuthMode, type Auth, type Session } from '../core/auth';
+// @NATIVE_MIGRATION auth: @supabase/supabase-js with browser session storage (real login); native: supabase-js with AsyncStorage / SecureStore session storage.
+// Two logins behind one interface (core/auth.ts). The fake (adapters/fakeAuth.ts) is the default for dev and local
+// builds until Supabase is live (D-105); it sits behind the build-time flag __FAKE_LOGIN__, which is false in a
+// production build, so the bundler drops it as dead code (checked: scripts/prod-bundle-check.mjs). The real login is
+// loaded only when the build asks for it, and then reads only VITE_SUPABASE_URL + VITE_SUPABASE_ANON_KEY (§2).
+import { AuthError, authErrorFrom, emailOk, pickAuthMode, type Auth, type Session } from '../core/auth';
 import { appConfig } from './config';
-
-const FAKE_USERS = 'ruler.fake.users';      // email → uuid (so the same email is the same local user)
-const FAKE_CURRENT = 'ruler.fake.current';
-
-export function createFakeAuth(store: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> = localStorage,
-  uuid: () => string = () => crypto.randomUUID()): Auth {
-  const users = (): Record<string, string> => {
-    try { return JSON.parse(store.getItem(FAKE_USERS) ?? '{}') as Record<string, string>; } catch { return {}; }
-  };
-  const current = (): Session | null => {
-    try {
-      const s = JSON.parse(store.getItem(FAKE_CURRENT) ?? 'null') as Session | null;
-      return s && isUuid(s.userId) ? s : null;
-    } catch { return null; }
-  };
-  return {
-    mode: 'fake',
-    session: async () => current(),
-    async sendCode(email) {
-      if (!emailOk(email)) throw new AuthError('EMAIL_INVALID');
-    },
-    async verifyCode(email, code) {
-      if (!emailOk(email)) throw new AuthError('EMAIL_INVALID');
-      if (!/^\d{6}$/.test(code.trim())) throw new AuthError('CODE_INVALID');   // any 6 digits: local work only
-      const key = email.trim().toLowerCase();
-      const u = users();
-      if (!u[key] || !isUuid(u[key])) { u[key] = uuid(); store.setItem(FAKE_USERS, JSON.stringify(u)); }
-      const s: Session = { userId: u[key], email: key };
-      store.setItem(FAKE_CURRENT, JSON.stringify(s));
-      return s;
-    },
-    signOut: async () => { store.removeItem(FAKE_CURRENT); },
-    token: async () => { const s = current(); return s ? fakeToken(s.userId) : null; },
-  };
-}
+import { createFakeAuth } from './fakeAuth';
 
 type SupabaseClient = import('@supabase/supabase-js').SupabaseClient;
 
@@ -93,8 +61,9 @@ function misconfigured(): Auth {
 
 export function createAuth(): Auth {
   const c = appConfig();
-  const mode = pickAuthMode(c.authMode, c.supabaseUrl, c.supabaseAnonKey, c.productionBuild);
-  if (mode === 'fake') return createFakeAuth();
+  // without the fake login in the build, a 'fake' request is refused like in production (never a silent fallback)
+  const mode = pickAuthMode(c.authMode, c.supabaseUrl, c.supabaseAnonKey, c.productionBuild || !__FAKE_LOGIN__);
+  if (__FAKE_LOGIN__ && mode === 'fake') return createFakeAuth();
   if (mode === 'supabase') return createSupabaseAuth(c.supabaseUrl!, c.supabaseAnonKey!);
   return misconfigured();
 }
