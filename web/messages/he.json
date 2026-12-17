@@ -330,7 +330,7 @@
   "shell": {
     "back": "חזרה",
     "loading": "טוען…",
-    "signOut": "יציאה",
+    "signOut": "התנתקות",
     "photo": "תמונה {{n}}",
     "steps": {
       "title": "שלבי העבודה",

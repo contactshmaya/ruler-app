@@ -179,6 +179,25 @@ describe('measurer mode: a device lock per login, no money anywhere (D-131, D-14
     expect(so.indexOf('clearMeasurerAtLogin()')).toBeLessThan(so.indexOf('auth.signOut()'));
   });
 
+  it('no "Log out" and no "Forgot" while locked, on any screen; both come back once the code ended it', () => {
+    // every screen that renders either button (by its text key) renders it only when not in measurer mode
+    const uses = (key: string) => Object.entries(ui).filter(([, v]) => v.includes(`t('${key}')`)).map(([k]) => k).sort();
+    expect(uses('shell.signOut')).toEqual(['./ui/shell/Jobs.tsx']);
+    expect(uses('quote.gate.forgot')).toEqual(['./ui/quote/Gate.tsx']);
+    const jobs = ucode('shell/Jobs.tsx');
+    expect(jobs).toMatch(/const measuring = useMeasurerLock\(\);/);
+    expect(jobs).toMatch(/\{!measuring && <button[^\n]*signOutAndForget\(\)[^\n]*\n[^\n]*t\('shell\.signOut'\)/);
+    const g = ucode('quote/Gate.tsx');
+    expect(g).toMatch(/const measuring = useMeasurerLock\(\);/);
+    expect(g).toMatch(/\{view === 'enter' && !measuring && <button[^\n]*forgot\(\)[^\n]*t\('quote\.gate\.forgot'\)/);
+    // and the actions themselves refuse while locked (a stale button or a script cannot wipe quotes or the code)
+    expect(g.slice(g.indexOf('async function forgot'))).toMatch(/^async function forgot\(\) \{\s*if \(isMeasuring\(\)\) return;/);
+    const d = ucode('quote/deps.ts');
+    expect(d.slice(d.indexOf('export async function signOutAndForget'))).toMatch(/\{\s*if \(isMeasuring\(\)\) return false;/);
+    // the buttons follow the lock state (useMeasurerLock re-renders), which only the code (endMeasurer) turns off
+    expect(ucode('quote/EndMeasuring.tsx')).toMatch(/<Gate mode="pin"/);
+  });
+
   it('no way to money in measurer mode: job list, step bar, settings route, scale, measuring sheet, drawing', () => {
     expect(ucode('shell/Jobs.tsx')).toMatch(/measuring \? <EndMeasuring \/>\s*: <button[^\n]*name: 'quoteSettings'/);
     expect(ucode('shell/parts.tsx')).toMatch(/const quoteStep: QuoteStep = useMeasurerLock\(\) \? 'measure' : wanted;/);
@@ -255,6 +274,31 @@ describe('measurer lock wiring on the device (localStorage via the storage adapt
     m.clearMeasurerAtLogin();                     // logout / a new login
     expect(m.isMeasuring()).toBe(false);
     expect(store.size).toBe(0);
+  });
+
+  it('an already-open second tab follows the window storage event, locking and unlocking', async () => {
+    // the browser fires 'storage' in every OTHER tab of the same origin when one tab writes localStorage
+    const handlers: ((e: { key: string | null }) => void)[] = [];
+    vi.stubGlobal('window', { addEventListener: (type: string, f: (e: { key: string | null }) => void) => { if (type === 'storage') handlers.push(f); } });
+    const tabB = await load();                     // the already-open tab
+    tabB.setMeasurerUser('u1');
+    expect(handlers).toHaveLength(1);
+    expect(tabB.isMeasuring()).toBe(false);
+    // tab A opens the measuring step: it writes the lock; tab B only hears the event (no route change in B)
+    store.set('ruler.measurer', 'u1');
+    expect(tabB.isMeasuring()).toBe(false);        // nothing re-read yet
+    handlers[0]!({ key: 'ruler.measurer' });
+    expect(tabB.isMeasuring()).toBe(true);
+    handlers[0]!({ key: 'some.other.key' });       // other keys do not touch it
+    expect(tabB.isMeasuring()).toBe(true);
+    // tab A's code ends it: B unlocks on the event
+    store.delete('ruler.measurer');
+    handlers[0]!({ key: 'ruler.measurer' });
+    expect(tabB.isMeasuring()).toBe(false);
+    // localStorage.clear() in another tab fires the event with key null: re-read too
+    store.set('ruler.measurer', 'u1');
+    handlers[0]!({ key: null });
+    expect(tabB.isMeasuring()).toBe(true);
   });
 });
 
