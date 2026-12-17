@@ -515,7 +515,8 @@
       "gate": "Code for the price screen",
       "gatePin": "Code",
       "gateConfirm": "Confirm only",
-      "newPin": "New code"
+      "newPin": "New code",
+      "titleShort": "Pricing"
     },
     "err": {
       "MATERIAL_MISSING": "No material with a price",
@@ -726,10 +727,6 @@
       "estNow": "Estimate → measured",
       "change": "Change",
       "area": "Area",
-      "package": "Package",
-      "beforeTax": "Before {{tax}}",
-      "ok": "OK",
-      "check": "Check",
       "finish": "Finish measuring",
       "finished": "Measuring saved · {{at}}",
       "backEst": "The signed estimate"

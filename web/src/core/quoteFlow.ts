@@ -7,7 +7,7 @@ import { centroid, quad } from './geom';
 import { quoteClass } from './classes';
 import { frontKind, type FrontKind } from './ops';
 import {
-  areaOf, computeQuote, DECIDED_DEFAULTS, frontsFromMap, money, pixelSize, taxAndPayments, withinAllowance,
+  areaOf, computeQuote, DECIDED_DEFAULTS, frontsFromMap, money, pixelSize, taxAndPayments,
   type CustomerView, type Discount, type ExtraLine, type Milestone, type PricingSettings, type ProjectQuote,
   type QuotedFront, type QuoteResult, type TaxRule,
 } from './pricing';
@@ -336,15 +336,16 @@ export function copyToIdentical(ms: Record<string, Measure>, fronts: JobFront[],
   return { measures: out, copied };
 }
 
-export interface VarianceRow { id: 'area' | 'package' | 'beforeTax'; est: number; now: number; pct: number }
-export interface Variance { rows: VarianceRow[]; measured: number; total: number; ok: boolean | null }
+export interface VarianceRow { id: 'area'; est: number; now: number; pct: number }
+/** The measurer sheet's comparison: sizes only, never money (D-146). */
+export interface Variance { rows: VarianceRow[]; measured: number; total: number }
 
 const pctChange = (a: number, b: number) => (a ? ((b - a) / a) * 100 : 0);
 
 /**
- * Estimate (the signed snapshot) against the measured sizes. Calculated: area, package and price before tax, and
- * whether it stays within the allowance (D-112). Simple (§11.3-5): the area change only; the carpenter decides any
- * price difference by hand (ok = null).
+ * Estimate (the signed snapshot) against the measured sizes: the area change in % only, for the simple and the
+ * calculated quote alike (D-146 "measurements only"). No money and no within-limit verdict on the measurer sheet;
+ * the carpenter decides any price difference on the protected price screen.
  */
 export function variance(s: QuoteSettings, fronts: JobFront[], q: JobQuote): Variance | null {
   const sg = q.signed;
@@ -355,16 +356,7 @@ export function variance(s: QuoteSettings, fronts: JobFront[], q: JobQuote): Var
   const rows: VarianceRow[] = [];
   const areaNow = quotedArea(mf, s);
   if (sg.area !== null) rows.push({ id: 'area', est: sg.area, now: areaNow, pct: pctChange(sg.area, areaNow) });
-  let ok: boolean | null = null;
-  if (sg.kind === 'calculated') {
-    const r = calcQuote(s, mf, q);
-    if (r.ok && sg.package !== null) {
-      rows.push({ id: 'package', est: sg.package, now: r.internal.package, pct: pctChange(sg.package, r.internal.package) });
-      rows.push({ id: 'beforeTax', est: sg.beforeTax, now: r.customer.beforeTax, pct: pctChange(sg.beforeTax, r.customer.beforeTax) });
-      ok = withinAllowance(sg.beforeTax, r.customer.beforeTax, s.allowancePct);
-    }
-  }
-  return { rows, measured, total: list.length, ok };
+  return { rows, measured, total: list.length };
 }
 
 // ---------------------------------------------------------------- PIN gate

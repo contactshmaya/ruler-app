@@ -173,17 +173,19 @@ describe('signing and the measurer sheet', () => {
     expect(copyToIdentical({}, fronts, 'p1/D1').copied).toEqual([]);   // nothing measured yet: nothing to copy
   });
 
-  it('measured sizes replace the estimate; the variance against the signed snapshot', () => {
+  it('measured sizes replace the estimate; the area change against the signed snapshot, no money (D-146)', () => {
     const ms = { 'p1/D1': { w: 600, h: 700 }, 'p1/D2': { w: 600, h: 700 }, 'p1/W': { w: 1200, h: 200 }, 'p1/K': { w: 1200, h: 100 } };
     expect(measuredFronts(fronts, ms).find((f) => f.id === 'D1')!.widthMm).toBe(600);
     const same = variance(S, fronts, { ...signed, measures: ms })!;
-    expect([same.measured, same.total, same.ok]).toEqual([4, 4, true]);
-    expect(same.rows.map((r) => [r.id, Math.round(r.pct * 10) / 10])).toEqual([['area', 0], ['package', 0], ['beforeTax', 0]]);
-    // 20 % more area: over the 5 % allowance → "check"
+    expect([same.measured, same.total]).toEqual([4, 4]);
+    expect(same.rows.map((r) => [r.id, Math.round(r.pct * 10) / 10])).toEqual([['area', 0]]);
+    // more area: still only the area %, no price rows and no within-limit verdict, even on a calculated quote
     const big = { ...ms, 'p1/W': { w: 1200, h: 440 } };
     const v = variance(S, fronts, { ...signed, measures: big })!;
+    expect(signed.signed!.kind).toBe('calculated');
+    expect(v.rows.map((r) => r.id)).toEqual(['area']);
     expect(v.rows[0]!.pct).toBeCloseTo(24, 6);
-    expect(v.ok).toBe(false);
+    expect('ok' in v).toBe(false);
     expect(variance(S, fronts, base)).toBeNull();
   });
 
@@ -193,7 +195,7 @@ describe('signing and the measurer sheet', () => {
     const q: JobQuote = { ...base, kind: 'simple', signed: signSnapshot('simple', sv.view, null, quotedArea(fronts, S), 'C', [[[0, 0], [1, 1]]], new Date()) };
     const v = variance(S, fronts, { ...q, measures: { 'p1/W': { w: 1200, h: 440 } } })!;
     expect(v.rows.map((r) => r.id)).toEqual(['area']);
-    expect(v.ok).toBeNull();
+    expect('ok' in v).toBe(false);
   });
 });
 

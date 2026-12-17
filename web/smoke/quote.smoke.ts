@@ -67,7 +67,8 @@ describe('quote step smoke (local cloud engine, synthetic kitchen)', () => {
     await quote.getState().update((x) => ({ ...x, measures }));
     const v = variance(s, fronts.fronts, quote.getState().quote!)!;
     expect([v.measured, v.total]).toEqual([keys.length, keys.length]);
-    expect(v.ok).toBe(true);
+    expect(v.rows.map((r) => r.id)).toEqual(['area']);   // measurements only, no money (D-146)
+    expect(Math.abs(v.rows[0]!.pct)).toBeLessThan(1);
     expect(emptyJobQuote().signed).toBeUndefined();
   });
 

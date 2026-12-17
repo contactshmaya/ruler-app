@@ -1,4 +1,4 @@
-// @NATIVE_MIGRATION navigation: window resize + scrollIntoView keep the open quote step in view in the scrolling step bar; native: ScrollView.scrollTo on layout.
+// @NATIVE_MIGRATION navigation: window resize + scrollIntoView keep the open quote step in view in the scrolling step bar, window.matchMedia tells a phone width (short titles); native: ScrollView.scrollTo on layout, useWindowDimensions.
 // Shared pieces of the quote screens: the job's quote hook, money / size formatting, number field, segmented
 // control, the quote flow bar (carpenter screens only, never on the customer's estimate) and the action bar.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -39,6 +39,19 @@ export function useJobQuote(job: string) {
 const locale = (lang: string) => (lang === 'en' ? 'en-US' : 'he-IL');
 
 /** Money with 2 decimals; `sym` adds the currency sign (totals). Figures are estimates: screens label them so. */
+const PHONE = '(max-width: 599px)';
+/** Phone width (the shell's phone breakpoint), for texts that need a shorter form there. */
+export function usePhone(): boolean {
+  const [on, setOn] = useState(() => window.matchMedia(PHONE).matches);
+  useEffect(() => {
+    const m = window.matchMedia(PHONE);
+    const f = () => setOn(m.matches);
+    m.addEventListener('change', f);
+    return () => m.removeEventListener('change', f);
+  }, []);
+  return on;
+}
+
 const DAY: Intl.DateTimeFormatOptions = { year: 'numeric', month: 'numeric', day: 'numeric' };
 
 export function useFmt() {
@@ -59,7 +72,8 @@ export function useFmt() {
       pct: (v: number) => `${v > 0 ? '+' : ''}${n1.format(Math.round(v * 10) / 10)}%`,
       sign,
       // one date format on every quote screen: the full year (en-US 12/16/2026, 4:22 PM; he-IL 16.12.2026, 16:22)
-      date: (iso: string) => new Date(iso).toLocaleString(locale(lang), { ...DAY, hour: 'numeric', minute: '2-digit' }),
+      // the time stays on one line ("4:47 PM" never breaks before PM)
+      date: (iso: string) => new Date(iso).toLocaleString(locale(lang), { ...DAY, hour: 'numeric', minute: '2-digit' }).replace(/[ \u202f](?=[AaPp]\.?[Mm])/g, '\u00a0'),
       day: (d: Date) => d.toLocaleDateString(locale(lang), DAY),
     };
   }, [lang]);

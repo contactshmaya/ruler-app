@@ -515,7 +515,8 @@
       "gate": "קוד למסך המחיר",
       "gatePin": "קוד",
       "gateConfirm": "אישור בלבד",
-      "newPin": "קוד חדש"
+      "newPin": "קוד חדש",
+      "titleShort": "תמחור"
     },
     "err": {
       "MATERIAL_MISSING": "חסר חומר עם מחיר",
@@ -726,10 +727,6 @@
       "estNow": "אומדן → נמדד",
       "change": "שינוי",
       "area": "שטח",
-      "package": "החבילה",
-      "beforeTax": "לפני {{tax}}",
-      "ok": "תקין",
-      "check": "לבדיקה",
       "finish": "סיים מדידה",
       "finished": "המדידה נשמרה · {{at}}",
       "backEst": "האומדן החתום"

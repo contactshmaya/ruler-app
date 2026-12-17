@@ -10,7 +10,7 @@ import { go } from '../../adapters/nav';
 import { MAX_MATERIALS, type PricingSettings, type TaxMode } from '../../core/pricing';
 import { FRONTS_PER_DAY, MAX_PAYMENTS, MIN_PAYMENTS, paymentsTotal, type GateMode, type QuoteKind, type QuoteSettings } from '../../core/quoteFlow';
 import { TopBar } from '../shell/parts';
-import { defaultTexts, NumField, Seg, useFmt } from './common';
+import { defaultTexts, NumField, Seg, useFmt, usePhone } from './common';
 import { quoteBackend, quoteStore } from './deps';
 import Gate from './Gate';
 import { lockPrice, unlockPrice, usePriceLock } from './lock';
@@ -29,6 +29,7 @@ export default function Settings() {
 
 function SettingsBody() {
   const { t } = useTranslation();
+  const phone = usePhone();
   const f = useFmt();
   const s = useStore(quoteStore, (x) => x.settings);
   const [more, setMore] = useState(false);
@@ -53,7 +54,7 @@ function SettingsBody() {
 
   return (
     <div className="quote-screen">
-      <TopBar title={t('quote.settings.title')} screen="quote-settings" onBack={() => go({ name: 'jobs' })}>
+      <TopBar title={phone ? t('quote.settings.titleShort') : t('quote.settings.title')} screen="quote-settings" onBack={() => go({ name: 'jobs' })}>
         <span className="chip chip-ok hide-phone"><Check size={16} />{t('quote.settings.saved')}</span>
       </TopBar>
       <div className="content">

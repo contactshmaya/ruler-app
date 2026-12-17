@@ -1,6 +1,6 @@
 // The measurer's sheet (after the customer signed): real sizes in mm per part, copy to same-size parts, notes, and the
-// comparison with the signed estimate. No difference rule on the screen (D-131): only the numbers and an OK / check chip.
-// Simple quote (§11.3-5): sizes and the area change only; the carpenter decides any price difference by hand.
+// comparison with the signed estimate. Measurements only (D-146): sizes and the area change in %, for the simple and the
+// calculated quote alike; no money, no OK / check chip. The carpenter decides any price difference by hand.
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowLeft, Check, CircleCheck, Copy, PenLine } from 'lucide-react';
@@ -98,13 +98,10 @@ export default function Measure({ job, s, q, fronts, maps, update }:
               <div className="var">
                 <span className="h">{t('quote.measure.row')}</span><span className="h">{t('quote.measure.estNow')}</span><span className="h">{t('quote.measure.change')}</span>
                 {v.rows.map((r) => (
-                  <Frag key={r.id} a={r.id === 'area' ? `${t('quote.measure.area')} (${unit})` : r.id === 'package' ? t('quote.measure.package') : t('quote.measure.beforeTax', { tax: s.tax.label })}
-                    b={r.id === 'area' ? `${f.area(r.est)} → ${f.area(r.now)}` : `${f.whole(r.est)} → ${f.whole(r.now)}`} c={f.pct(r.pct)} />
+                  <Frag key={r.id} a={`${t('quote.measure.area')} (${unit})`} b={`${f.area(r.est)} → ${f.area(r.now)}`} c={f.pct(r.pct)} />
                 ))}
               </div>
             )}
-            {v?.ok === true && <span className="chip chip-ok" style={{ alignSelf: 'flex-start' }}><CircleCheck size={16} />{t('quote.measure.ok')}</span>}
-            {v?.ok === false && <span className="chip chip-warn" style={{ alignSelf: 'flex-start' }}>{t('quote.measure.check')}</span>}
           </aside>
         </div>
       </div>

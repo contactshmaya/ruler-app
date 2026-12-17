@@ -104,3 +104,19 @@ describe('the first code is set by the carpenter after the email login only (CTO
     expect(st).toMatch(/stage === 'old'\) return <Gate mode="pin" onCancel=\{onDone\} onOpen=\{\(\) => setStage\('new'\)\}/);
   });
 });
+
+describe('measurements only on the measurer sheet (D-146)', () => {
+  it('the measurer view shows no money in either quote mode: no currency, price, tax or verdict', () => {
+    const m = code('Measure.tsx');
+    for (const bad of ['f.money', 'f.whole', 'f.sign', 'currency', 'calcQuote', 'simpleQuote', '.internal', '.customer', 'beforeTax',
+      'package', 'tax', 'quote.measure.ok', 'quote.measure.check', 'kind ===', 'sg.kind', '\u20aa'])
+      expect(m.includes(bad), bad).toBe(false);
+  });
+
+  it('no measure string mentions money', () => {
+    for (const msg of [he, en]) {
+      const all = JSON.stringify((msg as { quote: { measure: unknown } }).quote.measure);
+      expect(all).not.toMatch(/\u20aa|\$|VAT|מע״מ|price|מחיר|package|חבילה/i);
+    }
+  });
+});
