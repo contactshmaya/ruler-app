@@ -46,6 +46,42 @@ export function emptySettings(t: DefaultTexts): QuoteSettings {
     defaultKind: 'calculated', business: '', currency: 'ILS', exclusions: [...t.exclusions], gate: 'pin',
   };
 }
+/**
+ * Owner-eye 12-17 (D-157, English first): the default texts were kept as text in the language the settings were first
+ * made in, so an English screen showed «מע״מ» and Hebrew payment stages. Any text that is still one of the app's
+ * defaults (in ANY language, same place in its list) is shown in the current language; text the carpenter typed is
+ * kept exactly as typed. Applied on display, so settings saved earlier in Hebrew read right in English too.
+ */
+function swapDefault(text: string, all: DefaultTexts[], cur: DefaultTexts, pick: (d: DefaultTexts) => readonly string[]): string {
+  for (const d of all) {
+    const i = pick(d).indexOf(text);
+    if (i >= 0 && pick(cur)[i] !== undefined) return pick(cur)[i]!;
+  }
+  return text;
+}
+const taxOf = (d: DefaultTexts) => [d.taxLabel];
+const payOf = (d: DefaultTexts) => d.payments;
+const exOf = (d: DefaultTexts) => d.exclusions;
+
+export function localizeSettings(s: QuoteSettings, all: DefaultTexts[], cur: DefaultTexts): QuoteSettings {
+  return {
+    ...s,
+    tax: { ...s.tax, label: swapDefault(s.tax.label, all, cur, taxOf) },
+    payments: s.payments.map((m) => ({ ...m, label: swapDefault(m.label, all, cur, payOf) })),
+    exclusions: s.exclusions.map((x) => swapDefault(x, all, cur, exOf)),
+  };
+}
+
+/** The job's own copies of default texts (its exclusions list, its simple-quote tax). A signed snapshot is never
+ * changed: it stays as the customer signed it. */
+export function localizeJobQuote(q: JobQuote, all: DefaultTexts[], cur: DefaultTexts): JobQuote {
+  return {
+    ...q,
+    exclusions: q.exclusions?.map((x) => swapDefault(x, all, cur, exOf)),
+    simple: q.simple.tax ? { ...q.simple, tax: { ...q.simple.tax, label: swapDefault(q.simple.tax.label, all, cur, taxOf) } } : q.simple,
+  };
+}
+
 /** Install days are suggested from the front count (one day per this many quoted fronts; the carpenter changes it). */
 export const FRONTS_PER_DAY = 10;
 export const MIN_PAYMENTS = 2;

@@ -50,6 +50,10 @@ class SupabaseTrainingConsent(base.TestTrainingConsent):
     SUPABASE = True
 
 
+class SupabaseJobNumbers(base.TestJobNumbers):
+    SUPABASE = True
+
+
 class SupabaseCrossUser(base.TestCrossUser):
     SUPABASE = True
 

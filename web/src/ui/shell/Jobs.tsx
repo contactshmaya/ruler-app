@@ -64,11 +64,11 @@ export function Jobs({ onSignOut }: { onSignOut: () => void }) {
   );
 }
 
-/** The job's name, or its internal id when it has none (D-156); the id reads left-to-right in Hebrew too. */
-export function JobName({ p }: { p: { title: string; project_id: string } }) {
+/** The job's name, or its per-account job number when it has none (D-156, CTO 12-17). */
+export function JobName({ p }: { p: { title: string; job_number: number } }) {
   const { t } = useTranslation();
   const l = jobLabel(p);
-  return 'name' in l ? <>{l.name}</> : <>{t('shell.jobs.untitled')} <bdi dir="ltr" className="num">{l.id}</bdi></>;
+  return 'name' in l ? <bdi>{l.name}</bdi> : <>{t('shell.jobs.untitled', { n: l.number })}</>;
 }
 
 export function NewJob() {

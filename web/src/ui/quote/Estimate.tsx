@@ -60,7 +60,10 @@ export default function Estimate({ job, title, s, q, kind, fronts, firstPhoto, u
                 {/* no logo uploaded yet (no logo setting exists): nothing is shown on the customer's document */}
                 <div className="vstack" style={{ gap: 2, minWidth: 0 }}>
                   <h2>{kind === 'simple' ? t('quote.estimate.titleSimple') : t('quote.estimate.titleCalc')}</h2>
-                  <span className="muted">{[s.business.trim(), title && t('quote.estimate.for', { name: title }), f.day(signed ? new Date(signed.at) : new Date())].filter(Boolean).join(' · ')}</span>
+                  {/* owner-eye 12-17 (B2): each piece is isolated (a Hebrew job name in an English line no longer flips
+                      the order around the dot) and the date stays whole; the name is isolated inside "For:" too */}
+                  <span className="muted doc-sub">{[s.business.trim(), title && t('quote.estimate.for', { name: `\u2068${title}\u2069` }), f.day(signed ? new Date(signed.at) : new Date())]
+                    .filter(Boolean).map((x, i, xs) => <span key={i}><bdi style={i === xs.length - 1 ? { whiteSpace: 'nowrap' } : undefined}>{x}</bdi>{i < xs.length - 1 ? ' · ' : ''}</span>)}</span>
                 </div>
                 <span className="spacer" />
                 <span className="chip chip-est">{t(quoteWord('quote.est', kind))}</span>

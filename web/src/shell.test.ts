@@ -1,5 +1,7 @@
 // App shell checks across files: reason texts match the engine's codes (D-13), login adapters (D-138, D-105),
 // the shell keeps to the layer rules (§6a) and shows no decision numbers (D-131).
+// @ts-expect-error -- no Node types in this web project; vitest runs in Node (CSS imports are empty there)
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import he from '../messages/he.json';
 import en from '../messages/en.json';
@@ -250,10 +252,12 @@ describe('T-013 screen review (D-156)', () => {
     expect(E.shell.newJob.name).toBe('Job name');
     for (const m of [H, E]) {
       expect(m.shell.newJob.name).not.toMatch(/לא חובה|optional/i);
-      expect(m.shell.jobs.untitled).not.toMatch(/\{\{/);
+      expect(m.shell.jobs.untitled).toMatch(/^\S+ \{\{n\}\}$/);
     }
+    expect(H.shell.jobs.untitled).toBe('עבודה {{n}}');
+    expect(E.shell.jobs.untitled).toBe('Job {{n}}');
     expect(code('Jobs.tsx')).toMatch(/<JobName p=\{p\} \/>/);
-    expect(code('Jobs.tsx')).toMatch(/<bdi dir="ltr" className="num">\{l\.id\}<\/bdi>/);
+    expect(code('Jobs.tsx')).toMatch(/t\('shell\.jobs\.untitled', \{ n: l\.number \}\)/);
   });
 
   it('the new-job screen asks no photo-use question; the job is created without it', () => {
@@ -288,5 +292,14 @@ describe('T-013 screen review (D-156)', () => {
     // independent boxes: the optional one is the job's training_consent, the required one never touches it
     expect(ph).toMatch(/checked=\{homeowner\}/);
     expect(ph).not.toMatch(/setTrainingConsent\(homeowner|training_consent.*homeowner/);
+  });
+});
+
+describe('owner-eye 12-17: phone header margin', () => {
+  // vitest gives CSS imports as empty strings, so the file is read from disk
+  it('a two-row top bar on a phone keeps a margin above its buttons', () => {
+    const c = readFileSync(new URL('./ui/shell/shell.css', import.meta.url), 'utf8');
+    const phone = c.slice(c.indexOf('@media (max-width: 599px)'));
+    expect(phone).toMatch(/\.shell \.topbar:not\(\.one-row\) \{ padding-block: var\(--s-2\); \}/);
   });
 });

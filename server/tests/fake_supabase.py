@@ -123,6 +123,19 @@ class FakeSupabase:
         now = self.clock()
         if self.limits_missing and fn in ("engine_reserve", "engine_spend_status"):
             return self._json(400, {"code": "P0001", "message": "LIMITS_MISSING"})
+        if fn == "engine_add_project":              # same contract as the SQL function (20261217000002)
+            prof = next((p for p in self.tables["profiles"] if p["user_id"] == a["p_user"]), None)
+            if prof is None:
+                prof = {"user_id": a["p_user"], "tz": "Asia/Jerusalem", "lang": "he"}
+                self.tables["profiles"].append(prof)
+            prof["jobs_created"] = prof.get("jobs_created", 0) + 1
+            n = prof["jobs_created"]
+            if any(r["user_id"] == a["p_user"] and r.get("job_number") == n for r in self.tables["projects"]):
+                return self._json(409, {"code": "23505", "message": "duplicate key"})
+            self.tables["projects"].append({"id": a["p_id"], "user_id": a["p_user"], "title": a["p_title"],
+                                            "training_consent": a["p_consent"], "created_at": a["p_created"],
+                                            "job_number": n})
+            return self._json(200, n)
         if fn == "engine_save_map":
             photo = next((p for p in self.tables["photos"] if p["id"] == a["p_photo"] and p["user_id"] == a["p_user"]), None)
             if photo is None:

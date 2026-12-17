@@ -126,7 +126,7 @@ class SupabaseRepo:
 
     @staticmethod
     def _project(r):
-        return Project(r["id"], r["user_id"], r["title"], r["training_consent"], _ts(r["created_at"]))
+        return Project(r["id"], r["user_id"], r["title"], r["training_consent"], _ts(r["created_at"]), r["job_number"])
 
     @staticmethod
     def _photo(r):
@@ -164,8 +164,11 @@ class SupabaseRepo:
                       on_conflict="user_id", resolution="merge-duplicates")
 
     def add_project(self, p):
-        self.c.insert("projects", {"id": p.id, "user_id": p.user_id, "title": p.title,
-                                   "training_consent": p.training_consent, "created_at": _iso(p.created_at)})
+        """One call: the next per-account job number (profiles.jobs_created, never reused) + the row (migration
+        20261217000002_job_numbers.sql)."""
+        n = self.c.rpc("engine_add_project", {"p_id": p.id, "p_user": p.user_id, "p_title": p.title,
+                                              "p_consent": p.training_consent, "p_created": _iso(p.created_at)})
+        return Project(p.id, p.user_id, p.title, p.training_consent, p.created_at, int(n))
 
     def get_project(self, user_id, project_id):
         return self._one("projects", {"id": eq(project_id), "user_id": eq(user_id)}, self._project)

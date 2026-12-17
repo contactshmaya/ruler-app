@@ -10,7 +10,7 @@ import { go } from '../../adapters/nav';
 import { MAX_MATERIALS, type PricingSettings, type TaxMode } from '../../core/pricing';
 import { FRONTS_PER_DAY, MAX_PAYMENTS, MIN_PAYMENTS, paymentsTotal, type GateMode, type QuoteKind, type QuoteSettings } from '../../core/quoteFlow';
 import { TopBar } from '../shell/parts';
-import { CurText, defaultTexts, NumField, Seg, useFmt, usePhone } from './common';
+import { CurText, defaultTexts, NumField, Seg, useFmt, useLocalSettings, usePhone } from './common';
 import { quoteBackend, quoteStore } from './deps';
 import Gate from './Gate';
 import { lockPrice, unlockPrice, usePriceLock } from './lock';
@@ -31,7 +31,7 @@ function SettingsBody() {
   const { t } = useTranslation();
   const phone = usePhone();
   const f = useFmt();
-  const s = useStore(quoteStore, (x) => x.settings);
+  const s = useLocalSettings(useStore(quoteStore, (x) => x.settings));   // untouched default texts in this language
   const [more, setMore] = useState(false);
   const [newPin, setNewPin] = useState(false);
   const [gateTo, setGateTo] = useState<GateMode | null>(null);   // a gate change waiting for the current code

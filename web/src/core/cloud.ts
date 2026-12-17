@@ -11,7 +11,8 @@ export interface Health { ok: boolean; api: string; env: string; auto_map: Servi
 export interface Limits { maps_left_today: number; maps_per_day: number; maps_reset_at: string; paused?: string | null; paused_until?: string | null }
 export interface Me { user_id: string; tz: string; lang: 'he' | 'en'; limits: Limits }
 export interface Photo { photo_id: string; project_id: string; width: number; height: number; small_override: boolean; created_at: string }
-export interface Project { project_id: string; title: string; training_consent: boolean; created_at: string; photos: Photo[] }
+/** `job_number`: per-account number from 1, never reused (engine); shown when the job has no name. */
+export interface Project { project_id: string; job_number: number; title: string; training_consent: boolean; created_at: string; photos: Photo[] }
 export interface MapVersion { photo_id: string; version: number; source: 'auto' | 'edit'; saved_at: string; map?: unknown }
 export interface JobError { reason: string; message: string; resets_at?: string | null; params?: Record<string, unknown> | null }
 export interface Job {

@@ -343,7 +343,7 @@
       "title": "My jobs",
       "new": "New job",
       "empty": "No jobs yet.",
-      "untitled": "Job",
+      "untitled": "Job {{n}}",
       "photos": "Photos: {{n}}",
       "ready": "Ready to map",
       "needPhotos": "{{n}} more photos"

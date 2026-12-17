@@ -127,6 +127,8 @@
   .shell .hide-phone { display: none; }
   /* owner's eye 12-16 (A4): a top bar without extra buttons stays on one row at 390 pt; a long title ends in … */
   .shell .topbar.one-row { flex-wrap: nowrap; padding-inline: var(--s-3); }
+  /* owner's eye 12-17 (A4): a top bar that wraps to two rows (job list) keeps a margin above and below its buttons */
+  .shell .topbar:not(.one-row) { padding-block: var(--s-2); }
   .shell .topbar.one-row h1 { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .shell .topbar.one-row .spacer { display: none; }
   .shell .topbar.one-row .btn { flex: none; padding-inline: var(--s-3); }

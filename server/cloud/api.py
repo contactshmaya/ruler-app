@@ -109,6 +109,7 @@ class PhotoOut(BaseModel):
 
 class ProjectOut(BaseModel):
     project_id: str
+    job_number: int = Field(description="Per-account job number from 1, never reused; shown when the job has no name")
     title: str
     training_consent: bool
     created_at: str
@@ -383,14 +384,14 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
         return get_me(p)
 
     @app.delete("/api/v1/me", status_code=204, responses=ERRORS, tags=["account"],
-                summary="Delete my account data: projects, photos, maps, renders, jobs (training copies: TODO)")
+                summary="Delete my account data: projects, photos, maps, renders, jobs and training copies")
     def delete_me(p: Profile = Depends(current_user)):
         storage.delete_owner(p.user_id)
         repo.delete_user(p.user_id)
         return Response(status_code=204)
 
     def _project_out(pr: Project, photos=()) -> ProjectOut:
-        return ProjectOut(project_id=pr.id, title=pr.title, training_consent=pr.training_consent,
+        return ProjectOut(project_id=pr.id, job_number=pr.number, title=pr.title, training_consent=pr.training_consent,
                           created_at=_iso(pr.created_at), photos=[_photo_out(x) for x in photos])
 
     def _photo_out(ph: Photo) -> PhotoOut:
@@ -401,7 +402,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
               summary="Start a kitchen job")
     def create_project(body: ProjectIn, p: Profile = Depends(current_user)):
         pr = Project(new_id(), p.user_id, body.title, body.training_consent, clock())
-        repo.add_project(pr)
+        pr = repo.add_project(pr)
         return _project_out(pr)
 
     @app.get("/api/v1/projects", response_model=list[ProjectOut], responses=ERRORS, tags=["projects"])
@@ -424,7 +425,13 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
         if pr is None:
             raise ApiError("NOT_FOUND")
         if not pr.training_consent:                # withdraw rule (app-CLAUDE §3): no training copy stays
-            n = withdraw_training(storage, pr)
+            # the un-tick is already saved (no new copy can go in); a failed delete is reported, and sending
+            # false again retries it. The app then re-reads the job and shows the stored state.
+            try:
+                n = withdraw_training(storage, pr)
+            except Exception as e:                 # noqa: BLE001 – ids and the error type only in the log
+                log.error("project %s training consent off, training copy delete failed: %s", pr.id, type(e).__name__)
+                raise ApiError("SERVER_ERROR")
             log.info("project %s training consent off, %d training copies deleted", pr.id, n)
         return _project_out(pr, repo.list_photos(p.user_id, pr.id))
 

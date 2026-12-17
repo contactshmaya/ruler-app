@@ -99,10 +99,9 @@ describe('pollJob', () => {
 });
 
 describe('job label (D-156)', () => {
-  const id = '3f2a9c1b-0000-4000-8000-000000000001';
-  it('the name when there is one, else the internal job id (short)', () => {
-    expect(jobLabel({ title: 'Kitchen', project_id: id })).toEqual({ name: 'Kitchen' });
-    expect(jobLabel({ title: '  ', project_id: id })).toEqual({ id: '3F2A9C1B' });
-    expect(jobLabel({ title: '', project_id: id })).toEqual({ id: '3F2A9C1B' });
+  it('the name when there is one, else the per-account job number', () => {
+    expect(jobLabel({ title: 'Kitchen', job_number: 12 })).toEqual({ name: 'Kitchen' });
+    expect(jobLabel({ title: '  ', job_number: 12 })).toEqual({ number: 12 });
+    expect(jobLabel({ title: '', job_number: 1 })).toEqual({ number: 1 });
   });
 });

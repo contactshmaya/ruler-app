@@ -798,6 +798,11 @@
             "title": "Created At",
             "type": "string"
           },
+          "job_number": {
+            "description": "Per-account job number from 1, never reused; shown when the job has no name",
+            "title": "Job Number",
+            "type": "integer"
+          },
           "photos": {
             "default": [],
             "items": {
@@ -821,6 +826,7 @@
         },
         "required": [
           "project_id",
+          "job_number",
           "title",
           "training_consent",
           "created_at"
@@ -1834,7 +1840,7 @@
             "description": "Gateway Timeout"
           }
         },
-        "summary": "Delete my account data: projects, photos, maps, renders, jobs (training copies: TODO)",
+        "summary": "Delete my account data: projects, photos, maps, renders, jobs and training copies",
         "tags": [
           "account"
         ]

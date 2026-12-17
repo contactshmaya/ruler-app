@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { MapSpec } from './schema';
 import {
+  localizeJobQuote, localizeSettings,
   calcQuote, canSign, copyToIdentical, elevationDrawing, emptyJobQuote, emptySettings, flowSteps, frontLabels, identicalGroups,
   measurerAfter, measurerLock, quoteChrome, MEASURER_KEY, MONEY_STEPS, type QuoteStep,
   jobFronts, kindOf, mapCounts, measuredFronts, oneNumberCheck, pinOk, quoteEntry, quotedArea, signSnapshot, simpleQuote,
@@ -326,5 +327,37 @@ describe('gate and elevation', () => {
     expect(d.holes.map((h) => h.name)).toEqual(['sink']);
     expect(d.counter).toEqual({ x: 0, y: 1.15, w: 2, h: 0.05 });
     expect(JSON.stringify(d)).not.toMatch(/mm/);
+  });
+});
+
+describe('default texts follow the screen language; typed text stays (owner-eye 12-17, D-157)', () => {
+  const HE = { taxLabel: 'מע״מ', payments: ['מקדמה בחתימה', 'באספקת החומר', 'בסיום ההתקנה'] as [string, string, string], exclusions: ['משטח עבודה', 'אינסטלציה', 'גופי ארונות'] };
+  const EN = { taxLabel: 'Sales tax', payments: ['On signing', 'On delivery', 'On completion'] as [string, string, string], exclusions: ['Countertop', 'Plumbing', 'Cabinet boxes'] };
+  const all = [EN, HE];
+  it('settings first made in Hebrew read in English on an English screen, and back', () => {
+    const he = emptySettings(HE);
+    const en = localizeSettings(he, all, EN);
+    expect(en.tax.label).toBe('Sales tax');
+    expect(en.payments.map((m) => m.label)).toEqual(EN.payments);
+    expect(en.exclusions).toEqual(EN.exclusions);
+    expect(en.payments.map((m) => m.pct)).toEqual(he.payments.map((m) => m.pct));      // numbers untouched
+    expect(localizeSettings(en, all, HE)).toEqual(he);
+  });
+  it('text the carpenter typed is kept exactly as typed, in any language', () => {
+    const s = { ...emptySettings(HE), tax: { label: 'VAT IL', ratePct: 17, mode: 'add' as const },
+      payments: [{ label: 'מקדמה בחתימה', pct: 50 }, { label: 'שלב שלי', pct: 50 }], exclusions: ['משטח עבודה', 'My own item'] };
+    const en = localizeSettings(s, all, EN);
+    expect(en.tax.label).toBe('VAT IL');
+    expect(en.payments.map((m) => m.label)).toEqual(['On signing', 'שלב שלי']);
+    expect(en.exclusions).toEqual(['Countertop', 'My own item']);
+  });
+  it("the job's own copies (exclusions, simple-quote tax) too; a signed snapshot never changes", () => {
+    const signed = { at: '2026-12-17T00:00:00Z' } as unknown as NonNullable<JobQuote['signed']>;
+    const q: JobQuote = { ...emptyJobQuote(), exclusions: ['אינסטלציה', 'משהו שלי'], simple: { lines: [], tax: { label: 'מע״מ', ratePct: 18, mode: 'add' } }, signed };
+    const en = localizeJobQuote(q, all, EN);
+    expect(en.exclusions).toEqual(['Plumbing', 'משהו שלי']);
+    expect(en.simple.tax?.label).toBe('Sales tax');
+    expect(en.signed).toBe(signed);
+    expect(localizeJobQuote(emptyJobQuote(), all, EN).exclusions).toBeUndefined();
   });
 });

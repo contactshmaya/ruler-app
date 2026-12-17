@@ -341,3 +341,27 @@ describe('D-155: the simple quote\'s chip says «לפני מדידה» / "Before
     expect(code('Measure.tsx')).toMatch(/t\('quote\.est'\)/);
   });
 });
+
+describe('owner-eye 12-17 fixes (T-013f r2)', () => {
+  const d = (m: unknown) => (m as { quote: { defaults: Record<string, string> } }).quote.defaults;
+  it('English and Hebrew default texts differ (an English screen never shows the Hebrew defaults)', () => {
+    for (const k of ['taxLabel', 'pay1', 'pay2', 'pay3', 'ex1', 'ex2', 'ex3']) {
+      expect(d(en)[k], k).toBeTruthy();
+      expect(d(en)[k]).not.toBe(d(he)[k]);
+      expect(d(en)[k]).not.toMatch(/[\u0590-\u05FF]/);
+    }
+  });
+  it('every quote screen gets settings and the job quote through the localizing hooks', () => {
+    const c = code('common.tsx');
+    expect(c).toMatch(/const settings = useLocalSettings\(st\.settings\)/);
+    expect(c).toMatch(/localizeJobQuote\(st\.quote, d\.all, d\.cur\)/);
+    expect(c).toMatch(/s: settings, q, title:/);
+    expect(c).toMatch(/\(\['en', 'he'\] as const\)\.map\(\(l\) => defaultTexts\(i18n\.getFixedT\(l\)\)\)/);
+    expect(code('Settings.tsx')).toMatch(/const s = useLocalSettings\(useStore\(quoteStore/);
+  });
+  it('the estimate\'s "For: <name> · <date>" line: each piece isolated, the name isolated, the date unbroken', () => {
+    const e = code('Estimate.tsx');
+    expect(e).toMatch(/t\('quote\.estimate\.for', \{ name: `\\u2068\$\{title\}\\u2069` \}\)/);
+    expect(e).toMatch(/<bdi style=\{i === xs\.length - 1 \? \{ whiteSpace: 'nowrap' \} : undefined\}>\{x\}<\/bdi>/);
+  });
+});

@@ -13,11 +13,10 @@ export function photoCount(n: number) {
   return { n, min: PHOTO_MIN, max: PHOTO_MAX, enough: n >= PHOTO_MIN, full: n >= PHOTO_MAX };
 }
 
-/** D-156: a job without a name shows its internal job id (the first 8 characters of the engine's project id). */
-export const JOB_ID_SHORT = 8;
-export function jobLabel(p: { title: string; project_id: string }): { name: string } | { id: string } {
+/** D-156 + CTO 12-17: a job without a name shows its per-account job number («עבודה 12» / "Job 12"). */
+export function jobLabel(p: { title: string; job_number: number }): { name: string } | { number: number } {
   const name = p.title.trim();
-  return name ? { name } : { id: p.project_id.slice(0, JOB_ID_SHORT).toUpperCase() };
+  return name ? { name } : { number: p.job_number };
 }
 
 /** Size of the reduced work image for a photo of w × h (never scaled up). */

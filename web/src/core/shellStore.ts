@@ -177,7 +177,12 @@ export function createShellStore(d: ShellDeps) {
             project: cur?.project_id === p.project_id ? { ...cur, training_consent: r.training_consent } : cur });
           return true;
         } catch (e) {
-          set({ busy: false, refusal: refusal(e, 'project') });
+          // the change may be stored even though the answer is an error (an un-tick is saved before the training
+          // copies are deleted): show what the engine has now, with the error
+          const stored = await d.client.project(p.project_id).then((x) => x.training_consent).catch(() => null);
+          const cur = get().project;
+          set({ busy: false, refusal: refusal(e, 'project'),
+            project: stored !== null && cur?.project_id === p.project_id ? { ...cur, training_consent: stored } : cur });
           return false;
         }
       },
