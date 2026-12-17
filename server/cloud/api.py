@@ -566,19 +566,31 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             raise ApiError("REQUEST_ID_REUSED")
         return j
 
-    def started_job(p: Profile, ph: Photo) -> bool:
+    def started_job(p: Profile, ph: Photo, tz, now) -> bool:
         """D-151 – a STARTED job may finish past the user's daily map limit; a new job waits for the next day.
 
-        A job (project) is *started* when at least one of its OTHER photos already has an automatic map the engine
-        accepted (queued, running or done; not failed). Grace is only ever given to a started job, so the first
-        accepted map of any job was made within the limit: a started job is one whose automatic maps began before the
-        limit was reached. The photo being mapped must not have an accepted map itself (no second map of a photo past
-        the limit), and the job's photos are capped at MAX_PHOTOS_PER_PROJECT (8) by the upload route: so a started
-        job gets at most its remaining photos mapped, and stops hard at 8."""
-        if repo.has_auto_map_job(p.user_id, ph.id):
+        Started (same day, T-013d r2): at least one of the job's OTHER photos got an automatic map the engine accepted
+        within the limit (not a grace map; queued, running or done, not failed) TODAY – the user's day in their time
+        zone, as the daily count uses. A job from an earlier day is not started today. Grace maps never start a job,
+        so the first accepted map of the day was made before the limit was hit.
+        Cap (attempts, not successes): the job's accepted non-grace maps plus EVERY grace attempt (also failed ones,
+        each was paid) must stay under MAX_PHOTOS_PER_PROJECT (8). The photo itself must have no accepted map (no
+        second map of a photo past the limit); a failed grace map may be tried again only while the cap allows."""
+        today = now.astimezone(tz).date()
+        mine = repo.auto_map_jobs(p.user_id, ph.id)
+        if any(j.status != "failed" for j in mine):
             return False
-        others = [x for x in repo.list_photos(p.user_id, ph.project_id) if x.id != ph.id]
-        return len(others) < s.max_photos_per_project and any(repo.has_auto_map_job(p.user_id, x.id) for x in others)
+        started, used = False, 0
+        for x in repo.list_photos(p.user_id, ph.project_id):
+            for j in (mine if x.id == ph.id else repo.auto_map_jobs(p.user_id, x.id)):
+                grace = bool((j.params or {}).get("grace"))
+                if grace:
+                    used += 1                                         # every grace try counts, failed or not
+                elif j.status != "failed":
+                    used += 1
+                    if x.id != ph.id and j.created_at and j.created_at.astimezone(tz).date() == today:
+                        started = True
+        return started and used < s.max_photos_per_project
 
     @app.post("/api/v1/jobs/auto-map", response_model=JobOut, status_code=202, responses=ERRORS, tags=["jobs"],
               summary="Start an automatic map for a photo (paid: spend guard D-11; 429 = limit, with reason + reset)")
@@ -603,7 +615,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
                     res = reserve()
                 except ApiError as e:
                     # D-151: past the daily count, a started job may still finish (new jobs keep the hard stop)
-                    if e.reason != "USER_DAILY" or not started_job(p, ph):
+                    if e.reason != "USER_DAILY" or not started_job(p, ph, tz, clock()):
                         raise
                     res, over = reserve(grace=True), True
             except ApiError:
@@ -612,7 +624,8 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
                 log.error("spend reserve failed %s", type(e).__name__)
                 raise ApiError("ENGINE_DOWN")
             job = Job(job_id, p.user_id, "auto_map", rid, ph.id, ph.id,
-                      {"est_usd": s.auto_map_est_usd, "small_override": ph.small_override},
+                      {"est_usd": s.auto_map_est_usd, "small_override": ph.small_override,
+                       **({"grace": True} if over else {})},           # D-151: a grace try (counts against the cap)
                       ledger_id=res.ledger_id, created_at=clock())
             job, _ = repo.add_job_or_existing(job)
         runner.submit(job)

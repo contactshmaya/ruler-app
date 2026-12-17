@@ -99,12 +99,28 @@ export function quoteEntry(kind: QuoteKind, scaled: number): QuoteStep {
   if (kind === 'simple') return 'price';
   return scaled > 0 ? 'price' : 'scale';
 }
-/** The sub-steps the flow bar shows (no bar on the customer's estimate, §11.3-6). On the measurer's sheet the price
- * step is not shown at all, not even locked: the customer must not learn that a price screen exists (D-131, D-146). */
-export const flowSteps = (kind: QuoteKind, on?: QuoteStep): QuoteStep[] => {
+/** The sub-steps the flow bar shows (no bar on the customer's estimate, §11.3-6). In measurer mode the price step is
+ * not shown at all, not even locked: the customer must not learn that a price screen exists (D-131, D-146). */
+export const flowSteps = (kind: QuoteKind, measurer = false): QuoteStep[] => {
   const all: QuoteStep[] = kind === 'simple' ? ['price', 'estimate', 'measure'] : ['scale', 'price', 'estimate', 'measure'];
-  return on === 'measure' ? all.filter((s) => s !== 'price') : all;
+  return measurer ? all.filter((s) => s !== 'price') : all;
 };
+
+/** Measurer mode (D-131, T-013d r2): starts when the measuring step opens and stays on every quote screen reached from
+ * it (scale, customer estimate, drawing). It ends only when the carpenter leaves the job's quote screens (the shell
+ * clears it). The price step is never shown in it: asked for anyway, it opens the measuring step instead. */
+export const measurerAfter = (was: boolean, step: QuoteStep): boolean => was || step === 'measure';
+
+/** What the quote screens offer in measurer mode or not: the flow tabs, the pricing-settings gear, where the job's
+ * "quote" step goes, and the step actually shown for a requested one. */
+export function quoteChrome(kind: QuoteKind, measurer: boolean, step: QuoteStep) {
+  return {
+    steps: flowSteps(kind, measurer),
+    gear: !measurer,
+    quoteStep: (measurer ? 'measure' : 'price') as QuoteStep,
+    show: (measurer && step === 'price' ? 'measure' : step) as QuoteStep,
+  };
+}
 
 // ---------------------------------------------------------------- fronts and labels
 

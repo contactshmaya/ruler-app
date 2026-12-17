@@ -426,7 +426,8 @@
       "estimate": "Customer estimate",
       "measure": "Measuring",
       "elevation": "Drawing",
-      "estimateSimple": "Customer estimate"
+      "estimateSimple": "Customer estimate",
+      "estimateSimpleMeasure": "Customer estimate"
     },
     "est": "Estimate",
     "estPhotos": "≈ estimate from the photos",
@@ -685,7 +686,6 @@
       "titleCalc": "Preliminary estimate – kitchen front renewal",
       "titleSimple": "Price quote – kitchen front renewal",
       "for": "For: {{name}}",
-      "logo": "Logo",
       "packageLine": "Kitchen front renewal – full package",
       "packageWhy": "Material, hardware, packing, delivery and installation · {{n}} fronts · {{material}}",
       "oneLine": "Kitchen front renewal – total price",

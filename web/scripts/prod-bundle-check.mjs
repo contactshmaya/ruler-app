@@ -40,7 +40,7 @@ try {
   else {
     const r = scan(prod);
     console.log(r.text);
-    if (!r.ok) { console.error('prod-bundle check: FAILED – the production bundle still contains the fake login'); failed = true; }
+    if (!r.ok) { console.error('prod-bundle check: FAILED – the production bundle scan found the problems listed above'); failed = true; }
   }
   const local = join(tmp, 'local');
   if (!build('localtest', local, {})) { console.error('prod-bundle check: the local build failed'); failed = true; }

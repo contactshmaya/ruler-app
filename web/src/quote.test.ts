@@ -125,21 +125,47 @@ describe('D-154: in Hebrew the simple quote is «הצעת מחיר», never «א
     expect(e).toMatch(/quoteWord\('quote\.estimate\.notIncluded', kind\)/);
     const m = code('Measure.tsx');
     for (const k of ['signed', 'notSigned', 'toEstimate', 'vsEst', 'estNow', 'backEst']) expect(m).toContain(`quoteWord('quote.measure.${k}', qk)`);
-    expect(code('common.tsx')).toMatch(/quoteWord\(`quote\.flow\.\$\{s\}`, s === 'estimate' \? kind : 'calculated'\)/);
+    expect(code('common.tsx')).toMatch(/kind === 'simple' \? \(measurer \? 'quote\.flow\.estimateSimpleMeasure' : 'quote\.flow\.estimateSimple'\)/);
+  });
+  it('measurer mode: the simple quote tab carries no money word (D-146): «ההצעה ללקוח»', () => {
+    expect(q(he).flow!.estimateSimpleMeasure).toBe('ההצעה ללקוח');
+    expect(q(he).flow!.estimateSimpleMeasure).not.toMatch(/מחיר|\u20aa/);
+    expect(q(en).flow!.estimateSimpleMeasure).toBeTruthy();
   });
 });
 
-describe('measurer mode hides the price screen (D-131)', () => {
-  it('the flow bar is built from flowSteps(kind, on), so the price tab is gone on the measurer sheet', () => {
+describe('measurer mode hides the price screen on every quote screen (D-131, T-013d r2)', () => {
+  const extra = import.meta.glob(['./ui/quote/measurer.ts', './ui/shell/parts.tsx', './ui/shell/Shell.tsx'],
+    { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+  it('the flow bar is built from flowSteps(kind, measurer); no hard-coded price tab', () => {
     const c = code('common.tsx');
-    expect(c).toMatch(/const steps = flowSteps\(kind, on\);/);
-    expect(c).not.toMatch(/quote\.flow\.price/);        // no hard-coded price tab beside the list
+    expect(c).toMatch(/const steps = flowSteps\(kind, measurer\);/);
+    expect(c).not.toMatch(/quote\.flow\.price/);
   });
 
-  it('the settings gear is not on the measurer sheet', () => {
+  it('the quote route keeps measurer mode on every step and takes tabs, gear, step bar and shown step from core', () => {
     const r = code('QuoteRoute.tsx');
-    expect(r).toMatch(/const measurer = step === 'measure';/);
-    expect(r).toMatch(/!customer && !measurer && <button[^\n]*quote\.settings\.title/);
+    expect(r).toMatch(/const measurer = useMeasurer\(job, asked\);/);
+    expect(r).toMatch(/const chrome = quoteChrome\(jq\.kind, measurer, asked\);/);
+    expect(r).toMatch(/const step = chrome\.show;/);
+    expect(r).toMatch(/!customer && chrome\.gear && <button[^\n]*quote\.settings\.title/);
+    expect(r).toMatch(/quoteStep=\{chrome\.quoteStep\}/);
+    expect(r).toMatch(/<QuoteFlow [^\n]*measurer=\{measurer\}/);
+    expect(r).not.toMatch(/measurer = step === 'measure'/);   // no per-screen rule any more
+    expect(extra['./ui/quote/measurer.ts']).toMatch(/measurerAfter\(current === job, step\)/);
+    expect(extra['./ui/shell/parts.tsx']).toMatch(/go\(\{ name: 'quote', job, step: quoteStep \}\)/);
+    expect(extra['./ui/shell/Shell.tsx']).toMatch(/if \(route\.name !== 'quote'\) clearMeasurer\(\);/);
+  });
+});
+
+describe('owner-eye r2 fixes', () => {
+  it('no «לוגו» placeholder on the customer document', () => {
+    expect(code('Estimate.tsx')).not.toMatch(/quote\.estimate\.logo|className="logo"/);
+    for (const m of [he, en]) expect((m as { quote: { estimate: Record<string, string> } }).quote.estimate.logo).toBeUndefined();
+  });
+  it('the currency sign in number fields and the rounding chip is drawn by CurText (readable size)', () => {
+    expect(code('common.tsx')).toMatch(/<span className="u"><CurText text=\{unit\} \/><\/span>/);
+    expect(code('Settings.tsx')).toMatch(/<CurText text=\{t\('quote\.settings\.roundFixed'/);
   });
 });
 

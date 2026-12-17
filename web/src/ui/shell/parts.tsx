@@ -7,6 +7,7 @@ import { AlertTriangle, ArrowLeft, Clock, Languages, MessageSquare } from 'lucid
 import { fetchImageUrl, releaseImageUrl } from '../../adapters/authImage';
 import { saveFeedback } from '../../adapters/feedback';
 import { go } from '../../adapters/nav';
+import type { QuoteStep } from '../../core/quoteFlow';
 import { PHOTO_MAX, reasonText, type ReasonLike } from '../../core/shell';
 import { setLang, type Lang } from '../i18n';
 import { client, shellStore } from './deps';
@@ -61,13 +62,15 @@ export function TopBar({ title, onBack, screen, context, children }:
 
 export type Step = 'photos' | 'map' | 'preview' | 'quote';
 
-export function Stepper({ job, on, photos, firstPhoto }: { job: string; on: Step; photos: number; firstPhoto?: string }) {
+/** `quoteStep`: where the job's quote step opens (measurer mode: measuring, never the price step, D-131). */
+export function Stepper({ job, on, photos, firstPhoto, quoteStep = 'price' }:
+  { job: string; on: Step; photos: number; firstPhoto?: string; quoteStep?: QuoteStep }) {
   const { t } = useTranslation();
   const steps: { id: Step; go: () => void; ok: boolean }[] = [
     { id: 'photos', go: () => go({ name: 'photos', job }), ok: true },
     { id: 'map', go: () => go({ name: 'processing', job }), ok: photos > 0 },
     { id: 'preview', go: () => firstPhoto && go({ name: 'preview', job, photo: firstPhoto }), ok: !!firstPhoto },
-    { id: 'quote', go: () => go({ name: 'quote', job, step: 'price' }), ok: !!firstPhoto },
+    { id: 'quote', go: () => go({ name: 'quote', job, step: quoteStep }), ok: !!firstPhoto },
   ];
   return (
     <nav className="stepper no-select" aria-label={t('shell.steps.title')}>

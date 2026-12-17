@@ -223,9 +223,9 @@ class SupabaseRepo:
     def get_job(self, user_id, job_id):
         return self._one("jobs", {"id": eq(job_id), "user_id": eq(user_id)}, self._job)
 
-    def has_auto_map_job(self, user_id, photo_id):
-        rows = self.c.select("jobs", {"user_id": eq(user_id), "kind": eq("auto_map"), "photo_id": eq(photo_id)})
-        return any(r.get("status") != "failed" for r in rows)
+    def auto_map_jobs(self, user_id, photo_id):
+        return [self._job(r) for r in self.c.select(
+            "jobs", {"user_id": eq(user_id), "kind": eq("auto_map"), "photo_id": eq(photo_id)})]
 
     def update_job(self, job):
         row = self._job_row(job)

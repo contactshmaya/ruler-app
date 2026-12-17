@@ -400,6 +400,62 @@ class TestAutoMapJobs(ApiCase):
         self.guard.limits.kill_switch = True
         self.assertEqual(self.auto_map(ph[2]).json()["reason"], "KILL")
 
+    def test_started_means_today_an_older_job_waits(self):
+        """T-013d r2: started = an accepted map on another photo of the job TODAY (user's day); yesterday's does not count."""
+        self.make(caps=(1, 10.0, 200.0), est=0.5)
+        old = self._photos_in(self.project(), 2)
+        self.assertEqual(self.auto_map(old[0]).status_code, 202)            # day 1, within the limit
+        self.drain()
+        self.clock.t += timedelta(days=1)                                      # day 2
+        self.assertEqual(self.auto_map(self._photos_in(self.project(), 1)[0]).json()["maps_left_today"], 0)
+        r = self.auto_map(old[1])
+        self.assertEqual((r.status_code, r.json()["reason"]), (429, "USER_DAILY"))
+        # a job started today (map within today's limit) still gets the grace on day 2
+        self.clock.t += timedelta(days=1)                                      # day 3
+        today = self._photos_in(self.project(), 2)
+        self.assertEqual(self.auto_map(today[0]).json()["maps_left_today"], 0)
+        r = self.auto_map(today[1])
+        self.assertEqual((r.status_code, r.json().get("over_daily_limit")), (202, True))
+
+    def test_failed_grace_tries_count_against_the_job_cap(self):
+        """T-013d r2: every grace try counts against the job's cap of 8, also failed (paid) ones."""
+        self.make(caps=(1, 10.0, 200.0), est=0.5)
+        ph = self._photos_in(self.project(), 3)
+        self.assertEqual(self.auto_map(ph[0]).status_code, 202)              # 1 accepted map, limit reached
+        self.drain()
+        self.provider.fail = RuntimeError("provider down")
+        tries = 0
+        while True:
+            r = self.auto_map(ph[1])
+            if r.status_code != 202:
+                break
+            self.assertTrue(r.json()["over_daily_limit"])
+            tries += 1
+            self.drain()
+            self.assertEqual(self.a.get(f"/api/v1/jobs/{r.json()['job_id']}").json()["status"], "failed")
+            self.assertLess(tries, 20)
+        self.assertEqual(tries, 7)                                             # 1 accepted + 7 grace tries = 8
+        self.assertEqual((r.status_code, r.json()["reason"]), (429, "USER_DAILY"))
+        self.provider.fail = None
+        self.assertEqual(self.auto_map(ph[2]).json()["reason"], "USER_DAILY")  # the whole job is at its cap
+
+    def test_grace_maps_do_not_start_a_job(self):
+        """A grace map is never what makes a job started (only maps within the limit today do)."""
+        self.make(caps=(1, 10.0, 200.0), est=0.5)
+        a = self._photos_in(self.project(), 2)
+        self.assertEqual(self.auto_map(a[0]).status_code, 202)
+        self.assertTrue(self.auto_map(a[1]).json()["over_daily_limit"])
+        self.drain()
+        jobs = [j for x in a for j in self.app.state.repo.auto_map_jobs(self.A, x)]
+        self.assertEqual(sorted(bool(j.params.get("grace")) for j in jobs), [False, True])
+        # the job's other new photo, next day after the limit: yesterday's maps (incl. the grace one) start nothing
+        b = self._photos_in(self.project(), 1)
+        self.clock.t += timedelta(days=1)
+        self.assertEqual(self.auto_map(b[0]).json()["maps_left_today"], 0)   # today's limit used on another job
+        pid = self.a.get(f"/api/v1/photos/{a[0]}").json()["project_id"]
+        c = self._photos_in(pid, 1)
+        self.assertEqual(self.auto_map(c[0]).json()["reason"], "USER_DAILY")
+
     def test_failed_first_map_does_not_start_a_job(self):
         """A job whose only automatic map failed is not started (no accepted map): past the limit it waits."""
         self.make(caps=(1, 10.0, 200.0), est=0.5, provider=CountingProvider(fail=RuntimeError("provider down")))

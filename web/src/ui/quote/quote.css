@@ -208,3 +208,7 @@
   .shell .content { overflow: visible; }
   .shell .card { box-shadow: none; }
 }
+
+/* the currency sign at label size: a readable glyph and size (owner's eye 12-17, the UI font's shekel sign is tiny there) */
+.shell .cur { font-family: Arial, 'Segoe UI', sans-serif; font-size: 1.3em; font-weight: 600; line-height: 1; vertical-align: -0.05em; }
+.shell .cur-text { white-space: nowrap; }

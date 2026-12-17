@@ -57,7 +57,7 @@ export default function Estimate({ job, title, s, q, kind, fronts, firstPhoto, u
           <div className="vstack" style={{ gap: 'var(--s-4)' }}>
             <section className="card vstack">
               <div className="doc-h">
-                <div className="logo">{t('quote.estimate.logo')}</div>
+                {/* no logo uploaded yet (no logo setting exists): nothing is shown on the customer's document */}
                 <div className="vstack" style={{ gap: 2, minWidth: 0 }}>
                   <h2>{kind === 'simple' ? t('quote.estimate.titleSimple') : t('quote.estimate.titleCalc')}</h2>
                   <span className="muted">{[s.business.trim(), title && t('quote.estimate.for', { name: title }), f.day(signed ? new Date(signed.at) : new Date())].filter(Boolean).join(' · ')}</span>
