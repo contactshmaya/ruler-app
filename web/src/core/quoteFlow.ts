@@ -99,26 +99,50 @@ export function quoteEntry(kind: QuoteKind, scaled: number): QuoteStep {
   if (kind === 'simple') return 'price';
   return scaled > 0 ? 'price' : 'scale';
 }
-/** The sub-steps the flow bar shows (no bar on the customer's estimate, §11.3-6). In measurer mode the price step is
- * not shown at all, not even locked: the customer must not learn that a price screen exists (D-131, D-146). */
+/** Steps that show money (the price screen, the customer's estimate with its totals). Never shown in measurer mode. */
+export const MONEY_STEPS: readonly QuoteStep[] = ['price', 'estimate'];
+
+/** The sub-steps the flow bar shows (no bar on the customer's estimate, §11.3-6). In measurer mode the price step and
+ * the customer's estimate are not shown at all, not even locked: the measurer sees measurements only, never money, and
+ * must not learn that a price screen exists (D-131, D-146). */
 export const flowSteps = (kind: QuoteKind, measurer = false): QuoteStep[] => {
   const all: QuoteStep[] = kind === 'simple' ? ['price', 'estimate', 'measure'] : ['scale', 'price', 'estimate', 'measure'];
-  return measurer ? all.filter((s) => s !== 'price') : all;
+  return measurer ? all.filter((s) => !MONEY_STEPS.includes(s)) : all;
 };
 
-/** Measurer mode (D-131, T-013d r2): starts when the measuring step opens and stays on every quote screen reached from
- * it (scale, customer estimate, drawing). It ends only when the carpenter leaves the job's quote screens (the shell
- * clears it). The price step is never shown in it: asked for anyway, it opens the measuring step instead. */
+/** Measurer mode (D-131, D-146, T-016c): opening the measuring step turns on a device lock for this login. It stays on
+ * across every screen (job list included), route changes, new tabs and reloads, until the carpenter's code ends it
+ * (`measurerLock().end` behind the code gate) or the login ends (logout, a new login). */
 export const measurerAfter = (was: boolean, step: QuoteStep): boolean => was || step === 'measure';
 
 /** What the quote screens offer in measurer mode or not: the flow tabs, the pricing-settings gear, where the job's
- * "quote" step goes, and the step actually shown for a requested one. */
+ * "quote" step goes, and the step actually shown for a requested one (a money step asked for opens measuring). */
 export function quoteChrome(kind: QuoteKind, measurer: boolean, step: QuoteStep) {
   return {
     steps: flowSteps(kind, measurer),
     gear: !measurer,
     quoteStep: (measurer ? 'measure' : 'price') as QuoteStep,
-    show: (measurer && step === 'price' ? 'measure' : step) as QuoteStep,
+    show: (measurer && MONEY_STEPS.includes(step) ? 'measure' : step) as QuoteStep,
+  };
+}
+
+/** The device's measurer lock store (string key/value, no DOM): the storage adapter gives localStorage on the web. */
+export interface LockKv { get(k: string): string | null; set(k: string, v: string): void; del(k: string): void }
+export const MEASURER_KEY = 'ruler.measurer';
+const ANY_LOGIN = '*';   // started before the login was known: applies to whoever is logged in (fail closed)
+
+/** Measurer lock per login, kept on the device: the value is the login's user id. Every read goes to the store, so a
+ * reload or a new tab sees the same lock. Unknown login (null) with a lock present = locked (fail closed); a lock left
+ * by another login does not apply (a new login starts in carpenter mode; the shell also clears it at login). */
+export function measurerLock(kv: LockKv) {
+  return {
+    isOn: (user: string | null): boolean => {
+      const v = kv.get(MEASURER_KEY);
+      return !!v && (user === null || v === user || v === ANY_LOGIN);
+    },
+    start: (user: string | null) => kv.set(MEASURER_KEY, user ?? ANY_LOGIN),
+    /** Only after the carpenter's code (the UI's end-measuring gate) or when the login ends. */
+    end: () => kv.del(MEASURER_KEY),
   };
 }
 

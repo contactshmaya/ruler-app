@@ -3,6 +3,7 @@ import { createDeviceQuoteBackend } from '../../adapters/quoteStore';
 import { createQuoteStore } from '../../core/quoteStore';
 import { auth, client } from '../shell/deps';
 import { lockPrice } from './lock';
+import { clearMeasurerAtLogin } from './measurer';
 
 export const quoteBackend = createDeviceQuoteBackend(async () => (await auth.session())?.userId ?? null);
 export const quoteStore = createQuoteStore({ client, backend: quoteBackend });
@@ -11,6 +12,7 @@ export const quoteStore = createQuoteStore({ client, backend: quoteBackend });
  * scoped to the login). An expired login (engine refusal) does not wipe them: the same carpenter logs in again. */
 export async function signOutAndForget(): Promise<void> {
   lockPrice();
+  clearMeasurerAtLogin();   // logout ends measurer mode; the next login starts in carpenter mode (T-016c)
   await quoteStore.getState().forget();
   await auth.signOut();
 }

@@ -426,8 +426,10 @@
       "estimate": "אומדן ללקוח",
       "measure": "מדידה",
       "elevation": "שרטוט",
-      "estimateSimple": "הצעת מחיר ללקוח",
-      "estimateSimpleMeasure": "ההצעה ללקוח"
+      "estimateSimple": "הצעת מחיר ללקוח"
+    },
+    "measurer": {
+      "end": "יציאה ממצב מדידה"
     },
     "est": "אומדן",
     "estPhotos": "≈ אומדן מהתמונות",

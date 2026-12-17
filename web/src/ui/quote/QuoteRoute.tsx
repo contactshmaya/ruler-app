@@ -12,6 +12,7 @@ import Estimate from './Estimate';
 import Gate from './Gate';
 import { lockPrice, unlockPrice, usePriceLock } from './lock';
 import Measure from './Measure';
+import EndMeasuring from './EndMeasuring';
 import { useMeasurer } from './measurer';
 import Price from './Price';
 import Scale from './Scale';
@@ -23,9 +24,9 @@ export default function QuoteRoute({ job, step: asked }: { job: string; step: Qu
   const jq = useJobQuote(job);
   const unlocked = usePriceLock();
   const firstPhoto = jq.photos[0]?.photo_id ?? null;
-  // measurer mode (D-131): from the measuring step on, no price tab, no pricing gear and no price step on any quote
-  // screen of this job, until the carpenter leaves the quote screens (core quoteChrome; Shell clears it)
-  const measurer = useMeasurer(job, asked);
+  // measurer mode (D-131, D-146): from the measuring step on, a device lock: no price tab, no pricing gear, no price
+  // step and no customer estimate on any screen, until the carpenter's code ends it (EndMeasuring) or the login ends
+  const measurer = useMeasurer(asked);
   const chrome = quoteChrome(jq.kind, measurer, asked);
   const step = chrome.show;
   useEffect(() => { if (step !== asked) go({ name: 'quote', job, step }); }, [step, asked, job]);
@@ -43,21 +44,22 @@ export default function QuoteRoute({ job, step: asked }: { job: string; step: Qu
   if (jq.error) body = <div className="content"><div className="wrap"><ReasonBanner r={{ reason: jq.error }} /></div></div>;
   else if (!jq.loading && jq.s && jq.q && jq.fronts) {
     const p = { job, s: jq.s, q: jq.q, maps: jq.maps, fronts: jq.fronts.fronts, update: jq.update };
-    if (step === 'scale') body = <Scale {...p} />;
+    if (step === 'scale') body = <Scale {...p} measurer={measurer} />;
     else if (step === 'price') {
       body = jq.kind === 'simple' ? <Simple {...p} firstPhoto={firstPhoto} />
         : unlocked ? <Price {...p} />
         : <><div className="content"><div className="ghost blurred" aria-hidden="true"><div className="card" /><div className="card" /></div></div>
           <Gate mode={jq.s.gate} onOpen={unlockPrice} onCancel={leave} /></>;
     } else if (step === 'estimate') body = <Estimate {...p} title={jq.title} kind={jq.kind} firstPhoto={firstPhoto} />;
-    else if (step === 'measure') body = <Measure {...p} />;
-    else body = <Elevation job={job} maps={jq.maps} kind={jq.kind} />;
+    else if (step === 'measure') body = <Measure {...p} measurer={measurer} />;
+    else body = <Elevation job={job} maps={jq.maps} kind={jq.kind} measurer={measurer} />;
   }
 
   return (
     <div className="quote-screen">
       <TopBar title={customer ? t(quoteWord('quote.flow.estimate', jq.kind)) : t('shell.steps.quote')} screen={`quote-${step}`} context={{ job }}
         onBack={customer ? undefined : leave}>
+        {!customer && measurer && <EndMeasuring onEnded={() => { unlockPrice('pin'); go({ name: 'quote', job, step: 'price' }); }} />}
         {!customer && chrome.gear && <button type="button" className="btn btn-outline" aria-label={t('quote.settings.title')} onClick={() => go({ name: 'quoteSettings' })}><Gear size={20} /></button>}
       </TopBar>
       {!customer && <Stepper job={job} on="quote" photos={jq.photos.length} firstPhoto={firstPhoto ?? undefined} quoteStep={chrome.quoteStep} />}
