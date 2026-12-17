@@ -16,7 +16,8 @@ import { ActionBar, labelText, quoteWord } from './common';
 
 const FILLS: Fill[] = ['door', 'drawer', 'plinth', 'panel', 'glass', 'other'];
 
-export default function Elevation({ job, maps, kind = 'calculated' }: { job: string; maps: PhotoMap[]; kind?: QuoteKind }) {
+export default function Elevation({ job, maps, kind = 'calculated', measurer = false }:
+  { job: string; maps: PhotoMap[]; kind?: QuoteKind; measurer?: boolean }) {
   const { t, i18n } = useTranslation();
   const [photo, setPhoto] = useState<string | null>(maps[0]?.photo ?? null);
   const [data, setData] = useState<Record<string, Elev | { reason: string }>>({});
@@ -99,8 +100,9 @@ export default function Elevation({ job, maps, kind = 'calculated' }: { job: str
         )}
       </div>
       <ActionBar>
-        <button type="button" className="btn btn-outline btn-lg" onClick={() => go({ name: 'quote', job, step: 'estimate' })}>
-          <ArrowLeft size={20} className="rtl-flip" /><span className="hide-phone">{t(quoteWord('quote.elevation.back', kind))}</span></button>
+        {/* measurer mode: no way to the customer's estimate (money, D-146) */}
+        {!measurer && <button type="button" className="btn btn-outline btn-lg" onClick={() => go({ name: 'quote', job, step: 'estimate' })}>
+          <ArrowLeft size={20} className="rtl-flip" /><span className="hide-phone">{t(quoteWord('quote.elevation.back', kind))}</span></button>}
         <span className="spacer" />
         <button type="button" className="btn btn-primary btn-lg" disabled={!el || 'reason' in el} onClick={() => void pdf()}><FileText size={20} />{t('quote.elevation.pdf')}</button>
       </ActionBar>

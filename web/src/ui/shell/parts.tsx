@@ -10,6 +10,7 @@ import { go } from '../../adapters/nav';
 import type { QuoteStep } from '../../core/quoteFlow';
 import { PHOTO_MAX, reasonText, type ReasonLike } from '../../core/shell';
 import { setLang, type Lang } from '../i18n';
+import { useMeasurerLock } from '../quote/measurer';
 import { client, shellStore } from './deps';
 
 export function TopBar({ title, onBack, screen, context, children }:
@@ -62,10 +63,12 @@ export function TopBar({ title, onBack, screen, context, children }:
 
 export type Step = 'photos' | 'map' | 'preview' | 'quote';
 
-/** `quoteStep`: where the job's quote step opens (measurer mode: measuring, never the price step, D-131). */
-export function Stepper({ job, on, photos, firstPhoto, quoteStep = 'price' }:
+/** `quoteStep`: where the job's quote step opens. Measurer mode (device lock, every screen): measuring, never a money
+ * step (D-131, D-146). */
+export function Stepper({ job, on, photos, firstPhoto, quoteStep: wanted = 'price' }:
   { job: string; on: Step; photos: number; firstPhoto?: string; quoteStep?: QuoteStep }) {
   const { t } = useTranslation();
+  const quoteStep: QuoteStep = useMeasurerLock() ? 'measure' : wanted;
   const steps: { id: Step; go: () => void; ok: boolean }[] = [
     { id: 'photos', go: () => go({ name: 'photos', job }), ok: true },
     { id: 'map', go: () => go({ name: 'processing', job }), ok: photos > 0 },

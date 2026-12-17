@@ -426,8 +426,10 @@
       "estimate": "Customer estimate",
       "measure": "Measuring",
       "elevation": "Drawing",
-      "estimateSimple": "Customer estimate",
-      "estimateSimpleMeasure": "Customer estimate"
+      "estimateSimple": "Customer estimate"
+    },
+    "measurer": {
+      "end": "Exit measuring mode"
     },
     "est": "Estimate",
     "estPhotos": "≈ estimate from the photos",

@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from 'zustand';
-import { currentRoute, onRoute } from '../../adapters/nav';
+import { currentRoute, go, onRoute } from '../../adapters/nav';
 import type { Session } from '../../core/auth';
 import { isLoginReason, type Route } from '../../core/shell';
 import { auth, shellStore } from './deps';
@@ -16,7 +16,7 @@ import { LimitNotice } from './parts';
 import QuoteRoute from '../quote/QuoteRoute';
 import QuoteSettings from '../quote/Settings';
 import CodeSetup from '../quote/CodeSetup';
-import { clearMeasurer } from '../quote/measurer';
+import { clearMeasurerAtLogin, setMeasurerUser, syncMeasurer, useMeasurerLock } from '../quote/measurer';
 import './shell.css';
 
 export default function Shell() {
@@ -26,9 +26,14 @@ export default function Shell() {
   const refusal = useStore(shellStore, (x) => x.refusal);
   const [justIn, setJustIn] = useState(false);   // the email login just finished in this visit: first-login setup
 
+  const measuring = useMeasurerLock();
   useEffect(() => onRoute(setRoute), []);
-  // measurer mode (D-131) ends when the job's quote screens are left (another job's quote screens included)
-  useEffect(() => { if (route.name !== 'quote') clearMeasurer(); }, [route]);
+  // measurer mode (D-131, D-146) is a device lock per login: a route change never ends it, it only re-reads the
+  // device store (another tab may have turned it on). Only the carpenter's code (EndMeasuring) or the login's end does.
+  useEffect(() => { syncMeasurer(); }, [route]);
+  useEffect(() => { if (session !== undefined) setMeasurerUser(session?.userId ?? null); }, [session]);
+  // no pricing settings in measurer mode: back to the job list
+  useEffect(() => { if (measuring && route.name === 'quoteSettings') go({ name: 'jobs' }); }, [measuring, route]);
   useEffect(() => { auth.session().then(setSession, () => setSession(null)); }, []);
   // the engine refused the login (expired, invalid): back to the login screen; the work is on the server
   useEffect(() => {
@@ -45,7 +50,7 @@ export default function Shell() {
   return (
     <div className="shell">
       {session === undefined ? <div className="content muted">{t('shell.loading')}</div>
-        : !session ? <Login onDone={(s) => { setSession(s); setJustIn(true); }} />
+        : !session ? <Login onDone={(s) => { clearMeasurerAtLogin(); setSession(s); setJustIn(true); }} />
         : justIn ? <CodeSetup onDone={() => setJustIn(false)} />
         : route.name === 'jobs' ? <Jobs onSignOut={() => setSession(null)} />
         : route.name === 'newJob' ? <NewJob />
@@ -53,7 +58,7 @@ export default function Shell() {
         : route.name === 'processing' ? <Processing key={route.job} job={route.job} />
         : route.name === 'preview' ? <Preview key={route.photo} job={route.job} photo={route.photo} />
         : route.name === 'quote' ? <QuoteRoute key={route.job} job={route.job} step={route.step} />
-        : route.name === 'quoteSettings' ? <QuoteSettings />
+        : route.name === 'quoteSettings' ? (measuring ? null : <QuoteSettings />)
         : null}
       {session && !justIn && <LimitNotice />}
     </div>

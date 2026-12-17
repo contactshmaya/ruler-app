@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { MapSpec } from './schema';
 import {
   calcQuote, canSign, copyToIdentical, elevationDrawing, emptyJobQuote, emptySettings, flowSteps, frontLabels, identicalGroups,
-  measurerAfter, quoteChrome,
+  measurerAfter, measurerLock, quoteChrome, MEASURER_KEY, MONEY_STEPS, type QuoteStep,
   jobFronts, kindOf, mapCounts, measuredFronts, oneNumberCheck, pinOk, quoteEntry, quotedArea, signSnapshot, simpleQuote,
   strokesPath, suggestedDays, tileCheck, tileWidth, variance, type JobQuote, type PhotoMap, type QuoteSettings,
 } from './quoteFlow';
@@ -59,10 +59,26 @@ describe('settings and the job quote', () => {
     expect(flowSteps('calculated')).toEqual(['scale', 'price', 'estimate', 'measure']);
   });
 
-  it('measurer mode: the price step is not in the bar at all, for both kinds (D-131)', () => {
-    expect(flowSteps('simple', true)).toEqual(['estimate', 'measure']);
-    expect(flowSteps('calculated', true)).toEqual(['scale', 'estimate', 'measure']);
+  it('measurer mode: neither the price step nor the customer estimate is in the bar, for both kinds (D-131, D-146)', () => {
+    expect(flowSteps('simple', true)).toEqual(['measure']);
+    expect(flowSteps('calculated', true)).toEqual(['scale', 'measure']);
     expect(flowSteps('calculated', false)).toContain('price');
+    expect(flowSteps('calculated', false)).toContain('estimate');
+  });
+
+  it('measurer mode: no step that shows money is ever shown, whatever is asked (price links open measuring)', () => {
+    const all: QuoteStep[] = ['scale', 'price', 'estimate', 'measure', 'elevation'];
+    for (const kind of ['simple', 'calculated'] as const) {
+      for (const asked of all) {
+        const c = quoteChrome(kind, true, asked);
+        expect(MONEY_STEPS.includes(c.show), `${kind} ${asked}`).toBe(false);
+        expect(c.steps.some((s) => MONEY_STEPS.includes(s)), `${kind} ${asked}`).toBe(false);
+        expect(c.gear).toBe(false);
+        expect(c.quoteStep).toBe('measure');
+      }
+      expect(quoteChrome(kind, true, 'price').show).toBe('measure');
+      expect(quoteChrome(kind, true, 'estimate').show).toBe('measure');
+    }
   });
 
   it('measurer mode walk: from the measuring step through every tab, the price tab and the gear never come back', () => {
@@ -88,6 +104,62 @@ describe('settings and the job quote', () => {
     // the carpenter's own view (not measurer mode) keeps price and gear
     const c = quoteChrome('calculated', measurerAfter(false, 'elevation'), 'elevation');
     expect([c.steps.includes('price'), c.gear, c.quoteStep, c.show]).toEqual([true, true, 'price', 'elevation']);
+  });
+});
+
+describe('measurer lock: a device lock per login (D-131, D-146, T-016c)', () => {
+  // the device store: one Map shared by every "tab" / reload, like localStorage
+  const device = () => {
+    const m = new Map<string, string>();
+    return { m, kv: { get: (k: string) => m.get(k) ?? null, set: (k: string, v: string) => void m.set(k, v), del: (k: string) => void m.delete(k) } };
+  };
+  const view = (on: boolean, step: QuoteStep) => quoteChrome('calculated', measurerAfter(on, step), step);
+
+  it('leaving to the job list and coming back keeps measurer mode', () => {
+    const { kv } = device();
+    const tab = measurerLock(kv);
+    tab.start('u1');                         // the measuring step opened
+    // the job list, another job, back again: nothing but the code or the login's end calls end()
+    for (const step of ['scale', 'price', 'estimate', 'elevation'] as QuoteStep[]) {
+      expect(tab.isOn('u1')).toBe(true);
+      const c = view(tab.isOn('u1'), step);
+      expect(c.steps).not.toContain('price');
+      expect(c.steps).not.toContain('estimate');
+      expect(c.show === 'price' || c.show === 'estimate').toBe(false);
+    }
+  });
+
+  it('a reload or a new tab re-reads the device store and keeps the lock', () => {
+    const { kv, m } = device();
+    measurerLock(kv).start('u1');
+    expect(m.get(MEASURER_KEY)).toBe('u1');
+    const newTab = measurerLock(kv);        // a fresh instance = a reload or another tab
+    expect(newTab.isOn('u1')).toBe(true);
+    expect(view(newTab.isOn('u1'), 'price').show).toBe('measure');
+    expect(view(newTab.isOn('u1'), 'estimate').show).toBe('measure');
+  });
+
+  it('the carpenter\'s code ends it (end), on every tab', () => {
+    const { kv } = device();
+    const a = measurerLock(kv), b = measurerLock(kv);
+    a.start('u1');
+    a.end();                                 // EndMeasuring calls this only after the code passed
+    expect(a.isOn('u1')).toBe(false);
+    expect(b.isOn('u1')).toBe(false);
+    expect(view(b.isOn('u1'), 'price').show).toBe('price');
+  });
+
+  it('logout clears it; a new login starts in carpenter mode; another login\'s lock does not apply', () => {
+    const { kv } = device();
+    const l = measurerLock(kv);
+    l.start('u1');
+    l.end();                                 // logout (signOutAndForget) and a new login (Shell) both end it
+    expect(l.isOn('u1')).toBe(false);
+    l.start('u1');
+    expect(l.isOn('u2')).toBe(false);
+    expect(l.isOn(null)).toBe(true);         // login not known yet: fail closed
+    l.start(null);                           // started before the login was known: applies to any login
+    expect(l.isOn('u2')).toBe(true);
   });
 });
 

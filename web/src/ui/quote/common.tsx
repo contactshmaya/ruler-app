@@ -137,7 +137,7 @@ export const quoteWord = (key: string, kind: QuoteKind): string => (kind === 'si
 export function QuoteFlow({ job, kind, on, signed, measurer = false }:
   { job: string; kind: QuoteKind; on: QuoteStep; signed: boolean; measurer?: boolean }) {
   const { t } = useTranslation();
-  const steps = flowSteps(kind, measurer);   // measurer mode: no price tab at all, on every quote screen (D-131)
+  const steps = flowSteps(kind, measurer);   // measurer mode: no price and no estimate tab at all (D-131, D-146)
   const idx = steps.indexOf(on);
   const nav = useRef<HTMLElement>(null);
   // a narrow screen scrolls the bar: keep the open step fully in view, with a margin (after layout, and again when
@@ -161,9 +161,8 @@ export function QuoteFlow({ job, kind, on, signed, measurer = false }:
     window.addEventListener('resize', show);
     return () => { cancelAnimationFrame(raf); ro.disconnect(); window.removeEventListener('resize', show); };
   }, [on, steps.length]);
-  // tab words: the simple quote's own words (D-154); in measurer mode no money word on the tab either (D-146)
-  const label = (s: QuoteStep) => (s !== 'estimate' ? `quote.flow.${s}`
-    : kind === 'simple' ? (measurer ? 'quote.flow.estimateSimpleMeasure' : 'quote.flow.estimateSimple') : 'quote.flow.estimate');
+  // tab words: the simple quote's own words (D-154); measurer mode has no estimate tab at all (D-146, flowSteps)
+  const label = (s: QuoteStep) => (s !== 'estimate' ? `quote.flow.${s}` : quoteWord('quote.flow.estimate', kind));
   return (
     <nav ref={nav} className="qflow no-select" aria-label={t('quote.flow.title')}>
       {steps.map((s, i) => (

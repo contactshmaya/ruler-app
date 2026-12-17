@@ -10,12 +10,14 @@ import { gateView, pinOk, PIN_LENGTH, type GateMode } from '../../core/quoteFlow
 import { useFmt } from './common';
 import { shellStore } from '../shell/deps';
 import { quoteBackend } from './deps';
+import { isMeasuring, useMeasurerLock } from './measurer';
 
 export default function Gate({ mode, onOpen, onCancel, fresh }: {
   mode: GateMode; onOpen: (how: 'pin' | 'confirm') => void; onCancel: () => void; fresh?: boolean;
 }) {
   const { t } = useTranslation();
   const f = useFmt();
+  const measuring = useMeasurerLock();
   const [hasPin, setHasPin] = useState<boolean | null>(null);
   const [wait, setWait] = useState(0);   // ms the pad stays shut
   const [pin, setPin] = useState('');
@@ -55,6 +57,7 @@ export default function Gate({ mode, onOpen, onCancel, fresh }: {
   }
 
   async function forgot() {
+    if (isMeasuring()) return;   // measurer mode: the code stays (T-016c)
     await quoteBackend.clearPin();
     toLogin();
   }
@@ -100,7 +103,8 @@ export default function Gate({ mode, onOpen, onCancel, fresh }: {
             </div>
             <div className="hstack" style={{ justifyContent: 'center' }}>
               <button type="button" className="btn btn-outline" onClick={onCancel}>{t('quote.gate.cancel')}</button>
-              {view === 'enter' && <button type="button" className="btn btn-outline" onClick={() => void forgot()}>{t('quote.gate.forgot')}</button>}
+              {/* measurer mode: no "forgot" (it would wipe the carpenter's code); back after the code only (T-016c) */}
+              {view === 'enter' && !measuring && <button type="button" className="btn btn-outline" onClick={() => void forgot()}>{t('quote.gate.forgot')}</button>}
             </div>
           </>
         )}

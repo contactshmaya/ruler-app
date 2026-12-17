@@ -11,8 +11,9 @@ import {
 } from '../../core/quoteFlow';
 import { ActionBar, labelText, NumField, quoteWord, useFmt } from './common';
 
-export default function Measure({ job, s, q, fronts, maps, update }:
-  { job: string; s: QuoteSettings; q: JobQuote; fronts: JobFront[]; maps: PhotoMap[]; update: (f: (q: JobQuote) => JobQuote) => Promise<void> }) {
+export default function Measure({ job, s, q, fronts, maps, update, measurer = false }:
+  { job: string; s: QuoteSettings; q: JobQuote; fronts: JobFront[]; maps: PhotoMap[]; update: (f: (q: JobQuote) => JobQuote) => Promise<void>;
+    measurer?: boolean }) {
   const { t } = useTranslation();
   const f = useFmt();
   const [toast, setToast] = useState<{ text: string; before: Record<string, M> } | null>(null);
@@ -42,7 +43,8 @@ export default function Measure({ job, s, q, fronts, maps, update }:
       <div className="content"><div className="wrap">
         <div className="banner banner-info"><div className="banner-text vstack">
           <b>{t(quoteWord('quote.measure.notSigned', qk))}</b>
-          <div><button type="button" className="btn btn-primary" onClick={() => go({ name: 'quote', job, step: 'estimate' })}><PenLine size={18} />{t(quoteWord('quote.measure.toEstimate', qk))}</button></div>
+          {/* measurer mode: no way to the customer's estimate (money, D-146) */}
+          {!measurer && <div><button type="button" className="btn btn-primary" onClick={() => go({ name: 'quote', job, step: 'estimate' })}><PenLine size={18} />{t(quoteWord('quote.measure.toEstimate', qk))}</button></div>}
         </div></div>
       </div></div>
     );
@@ -109,8 +111,8 @@ export default function Measure({ job, s, q, fronts, maps, update }:
       {toast && <div className="toast hstack" role="status">{toast.text}<span className="spacer" />
         <button type="button" className="btn" onClick={() => { const b = toast.before; void update((x) => ({ ...x, measures: b })); setToast(null); }}>{t('quote.measure.undo')}</button></div>}
       <ActionBar>
-        <button type="button" className="btn btn-outline btn-lg" onClick={() => go({ name: 'quote', job, step: 'estimate' })}>
-          <ArrowLeft size={20} className="rtl-flip" /><span className="hide-phone">{t(quoteWord('quote.measure.backEst', qk))}</span></button>
+        {!measurer && <button type="button" className="btn btn-outline btn-lg" onClick={() => go({ name: 'quote', job, step: 'estimate' })}>
+          <ArrowLeft size={20} className="rtl-flip" /><span className="hide-phone">{t(quoteWord('quote.measure.backEst', qk))}</span></button>}
         <span className="spacer" />
         <button type="button" className="btn btn-primary btn-lg" onClick={() => void update((x) => ({ ...x, measuredAt: new Date().toISOString() }))}>
           <Check size={20} />{t('quote.measure.finish')}</button>

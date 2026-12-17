@@ -6,6 +6,8 @@ import { ChevronRight, Coins, LogOut, Plus } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import { photoCount } from '../../core/shell';
 import { signOutAndForget } from '../quote/deps';
+import EndMeasuring from '../quote/EndMeasuring';
+import { useMeasurerLock } from '../quote/measurer';
 import { shellStore } from './deps';
 import { ReasonBanner, TopBar } from './parts';
 
@@ -17,15 +19,19 @@ const date = (iso: string, lang: string) => (lang === 'he'
 export function Jobs({ onSignOut }: { onSignOut: () => void }) {
   const { t, i18n } = useTranslation();
   const s = useStore(shellStore);
+  const measuring = useMeasurerLock();
   useEffect(() => { void shellStore.getState().loadProjects(); }, []);
 
   return (
     <>
       <TopBar title={t('shell.jobs.title')} screen="jobs">
         <button type="button" className="btn btn-primary" onClick={() => go({ name: 'newJob' })}><Plus size={20} />{t('shell.jobs.new')}</button>
-        <button type="button" className="btn btn-outline" onClick={() => go({ name: 'quoteSettings' })}><Coins size={20} /><span className="hide-phone">{t('quote.settings.open')}</span></button>
-        <button type="button" className="btn btn-outline" onClick={() => void signOutAndForget().then(onSignOut)} aria-label={t('shell.signOut')}>
-          <LogOut size={20} className="rtl-flip" /><span className="hide-phone">{t('shell.signOut')}</span></button>
+        {/* measurer mode (device lock, D-131 / D-146): no pricing settings; only the carpenter's code ends it */}
+        {measuring ? <EndMeasuring />
+          : <button type="button" className="btn btn-outline" onClick={() => go({ name: 'quoteSettings' })}><Coins size={20} /><span className="hide-phone">{t('quote.settings.open')}</span></button>}
+        {/* measurer mode: no logout (it would wipe the carpenter's saved quotes); back after the code only */}
+        {!measuring && <button type="button" className="btn btn-outline" onClick={() => void signOutAndForget().then((out) => out && onSignOut())} aria-label={t('shell.signOut')}>
+          <LogOut size={20} className="rtl-flip" /><span className="hide-phone">{t('shell.signOut')}</span></button>}
       </TopBar>
       <div className="content">
         <div className="wrap">

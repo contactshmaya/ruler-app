@@ -3,7 +3,7 @@
 // across one whole tile) and its size, and the app cross-checks the two. One scale per photo. No how-to text (D-131).
 import { useMemo, useState, type PointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, ArrowLeft, Coins, Grid2x2 } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Coins, Grid2x2, Ruler as RulerIcon } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import { quads, centroid } from '../../core/geom';
 import { fitView, toImage } from '../../core/view';
@@ -15,8 +15,9 @@ import { client } from '../shell/deps';
 import { useEngineImage } from '../shell/parts';
 import { ActionBar, labelText, NumField, useFmt } from './common';
 
-export default function Scale({ job, s, q, maps, update }:
-  { job: string; s: QuoteSettings; q: JobQuote; maps: PhotoMap[]; update: (f: (q: JobQuote) => JobQuote) => Promise<void> }) {
+export default function Scale({ job, s, q, maps, update, measurer = false }:
+  { job: string; s: QuoteSettings; q: JobQuote; maps: PhotoMap[]; update: (f: (q: JobQuote) => JobQuote) => Promise<void>;
+    measurer?: boolean }) {
   const { t } = useTranslation();
   const f = useFmt();
   const [photo, setPhoto] = useState<string | null>(maps[0]?.photo ?? null);
@@ -149,8 +150,10 @@ export default function Scale({ job, s, q, maps, update }:
         <button type="button" className="btn btn-outline btn-lg" disabled={!pm} onClick={() => pm && go({ name: 'editor', job, photo: pm.photo })}>
           <ArrowLeft size={20} className="rtl-flip" /><span className="hide-phone">{t('quote.scale.backMap')}</span></button>
         <span className="spacer" />
-        <button type="button" className="btn btn-primary btn-lg" disabled={!all.scaled.length}
-          onClick={() => go({ name: 'quote', job, step: 'price' })}><Coins size={20} />{t('quote.scale.next')}</button>
+        {measurer
+          ? <button type="button" className="btn btn-primary btn-lg" onClick={() => go({ name: 'quote', job, step: 'measure' })}><RulerIcon size={20} />{t('quote.flow.measure')}</button>
+          : <button type="button" className="btn btn-primary btn-lg" disabled={!all.scaled.length}
+            onClick={() => go({ name: 'quote', job, step: 'price' })}><Coins size={20} />{t('quote.scale.next')}</button>}
       </ActionBar>
     </>
   );
