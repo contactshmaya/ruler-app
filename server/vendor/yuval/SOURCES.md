@@ -65,6 +65,15 @@ to a copy is listed in its row (what and why).
   a dark band along the strip that the photo does not show (D-137). Dark joint gaps (strip darker than the front)
   and strips the photo cannot tell apart keep the engine's output. Only mask pixels change (bleed 0.00 %), nothing
   past 1 px out (D-115), a darker spot in the photo stays darker by the same amount (no brightening).
+- 2026-12-17 (T-010 `t010-move2`, owner-eye review h, hp10 spots a / b green, a light): `strip_edges` also (1) on the
+  front sides that run along such a strip (`_strip_sides`: strip-edge pixels along ≥ half the side), lifts the
+  engine's soft dark band beside the strip (x0.73–0.83 luma 3–15 px in, against rows 16–20 px in; the photo there is
+  x0.89–1.02) to the photo's own light (`_strip_relight`: per 1 px row, gain = (photo row / photo ref) ÷ (render row /
+  render ref), local means over 21 px along the side, photo rows ±3 for the wood grain; target capped at the photo's
+  reference level; lift only, ≤ ×1.5; full to 12 px, none at 16 px); and (2) within 3 px of a front's other sides
+  (joints), re-mixes a pixel darker than the old front as paint × (photo / D) instead of photo + (P − D), so a joint
+  gap that runs into the strip stays dark (it showed grey). Only mask pixels; nothing past 1 px out (D-115); never
+  darker than the engine; hp03 / hp04 identical to api-v1.
 
 ## Yuval's renderer (T-010, D-105, 2026-12-14)
 Source: `Ruler/output/yuval_08/A1-A2-מנוע/agent/` (our local, git-ignored copy of delivery 08; never modified).

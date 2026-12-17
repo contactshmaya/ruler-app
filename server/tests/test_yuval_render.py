@@ -1052,5 +1052,97 @@ class TestStripEdges(unittest.TestCase):
         self.assertTrue(np.all(np.abs(lr[y, x - 2:x + 3] - (ref - 20)) <= 3))
 
 
+class TestStripLight(unittest.TestCase):
+    """t010-move2 (owner-eye review h, hp10 spots a / b green + a light): beside a light strip the engine shades the new
+    front in a soft band 3-15 px deep that the photo does not have (D-137), and where a joint gap runs into the strip
+    the re-mix drew it grey (paint minus a fixed amount) instead of dark. Synthetic: a 5 px light strip between two
+    dark old fronts, each split by a 2 px joint gap at x 199-200; the stand-in engine paints the quads flat."""
+    H, W = 90, 400
+    T, B_ = 40.0, 45.0                                                       # strip rows (real edges = map lines)
+
+    def build(self, dip=0.75, photo_band=None):
+        import cv2
+        Hh, Ww = self.H, self.W
+        photo = np.full((Hh, Ww), 40.0)
+        yy, xx = np.mgrid[0:Hh, 0:Ww].astype(float)
+        photo[(yy > self.T - 0.5) & (yy < self.B_ - 0.5)] = 200.0
+        gap = (xx >= 199) & (xx <= 200) & ((yy < self.T - 0.5) | (yy > self.B_ - 0.5))
+        photo[gap] = 6.0
+        if photo_band is not None:                                          # a darker band in the photo by the strip
+            d_up, d_dn = (self.T - 0.5) - yy, yy - (self.B_ - 0.5)
+            band = ((d_up >= 3) & (d_up <= 10)) | ((d_dn >= 3) & (d_dn <= 10))
+            photo[band & ~gap] *= photo_band
+        self.photo = np.repeat(np.round(photo)[..., None], 3, axis=2).astype(np.uint8)
+        t, b = self.T - 0.5, self.B_ - 0.5                                   # map lines on the real edges
+        self.q = [np.array([[0.0, 0.0], [198.5, 0.0], [198.5, t], [0.0, t]]),
+                  np.array([[200.5, 0.0], [Ww - 1.0, 0.0], [Ww - 1.0, t], [200.5, t]]),
+                  np.array([[0.0, b], [198.5, b], [198.5, Hh - 1.0], [0.0, Hh - 1.0]]),
+                  np.array([[200.5, b], [Ww - 1.0, b], [Ww - 1.0, Hh - 1.0], [200.5, Hh - 1.0]])]
+        self.mask = near_polys(self.photo.shape, self.q, 1.0)
+        sd = signed_dist_polys(self.photo.shape, self.q, EDGE_SD_REACH)
+        paint = np.array([70.0, 95.0, 60.0])
+        out = self.photo.astype(float)
+        inside = sd <= 0
+        mult = np.ones((Hh, Ww))
+        if dip is not None:                                                  # engine shade: x dip at 5 px, gone by 14
+            d_up, d_dn = (self.T - 0.5) - yy, yy - (self.B_ - 0.5)
+            dd = np.where(yy < self.T, d_up, d_dn)
+            mult = 1.0 - (1.0 - dip) * np.exp(-((dd - 5.0) / 3.5) ** 2)
+        out[inside] = paint * mult[inside][:, None]
+        self.out = np.clip(np.round(out), 0, 255).astype(np.uint8)
+        self.sd, self.yy = sd, yy
+
+    def luma(self, a):
+        import cv2
+        return cv2.cvtColor(a, cv2.COLOR_BGR2GRAY).astype(float)
+
+    def rows(self, a, d, x0=20, x1=180):
+        """mean luma of the row d px above the strip's top edge, columns x0..x1"""
+        return float(self.luma(a)[int(round(self.T - 0.5 - d)), x0:x1].mean())
+
+    def test_engine_shade_by_the_strip_follows_the_photo(self):
+        self.build()
+        lo = self.luma(self.out)
+        self.assertLess(self.rows(self.out, 5) / self.rows(self.out, 18), 0.8)    # control: the stand-in has the band
+        res, px = strip_edges(self.photo, self.out, self.mask, self.q)
+        self.assertGreater(px, 0)
+        ref = self.rows(res, 18)
+        for d in range(3, 13):                                              # the photo is even: so is the render now
+            self.assertAlmostEqual(self.rows(res, d) / ref, 1.0, delta=0.04, msg=d)
+            dn = float(self.luma(res)[int(round(self.B_ - 0.5 + d)), 20:180].mean())
+            self.assertAlmostEqual(dn / ref, 1.0, delta=0.04, msg=("under", d))
+        lr = self.luma(res)
+        deep = (self.sd < -16.0)
+        self.assertTrue(np.array_equal(res[deep], self.out[deep]))           # beyond the band: the engine's paint
+        far = self.sd < -4.0
+        self.assertFalse(np.any(lr[far] < lo[far] - 0.5))                    # the light fix only lifts
+        changed = (res != self.out).any(axis=2)
+        self.assertFalse(changed[self.sd > 1.0 + 1e-9].any())                # D-115
+        assert_no_bleed(self.photo, res, self.mask)
+        self.assertEqual(exterior_bleed_pct(self.photo, res, self.mask), 0.0)
+
+    def test_real_dark_band_in_the_photo_is_kept(self):
+        """D-137: a band the photo really has (x0.8 at 3-10 px) is not lifted away, and a flat render is not darkened
+        by it beyond the re-mix rows."""
+        self.build(dip=0.8, photo_band=0.8)
+        res, _ = strip_edges(self.photo, self.out, self.mask, self.q)
+        for d in (4, 5, 6):                                                 # the photo's band (x0.8) stays a band
+            self.assertLess(self.rows(res, d) / self.rows(res, 18), 0.86, d)
+        self.build(dip=None, photo_band=0.8)
+        res, _ = strip_edges(self.photo, self.out, self.mask, self.q)
+        far = self.sd < -4.0
+        self.assertTrue(np.array_equal(res[far], self.out[far]))             # never darkened
+
+    def test_joint_gap_into_the_strip_stays_dark(self):
+        self.build(dip=None)
+        res, _ = strip_edges(self.photo, self.out, self.mask, self.q)
+        lr = self.luma(res)
+        paint_l = float(self.luma(np.array([[[70, 95, 60]]], np.uint8))[0, 0])
+        for y in (int(self.T) - 3, int(self.T) - 2, int(self.B_) + 1, int(self.B_) + 2):
+            for x in (199, 200):
+                if self.mask[y, x]:
+                    self.assertLess(lr[y, x], 0.35 * paint_l, (x, y))       # dark like the photo's gap, not grey
+
+
 if __name__ == "__main__":
     unittest.main()
