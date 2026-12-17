@@ -145,7 +145,8 @@ describe('measurer mode: a device lock per login, no money anywhere (D-131, D-14
   it('the quote route takes the lock, tabs, gear, step bar and shown step from core', () => {
     const r = code('QuoteRoute.tsx');
     expect(r).toMatch(/const measurer = useMeasurer\(asked\);/);
-    expect(r).toMatch(/const chrome = quoteChrome\(jq\.kind, measurer, asked\);/);
+    expect(r).toMatch(/const chrome = quoteChrome\(jq\.kind, measurer, asked, jq\.q \? !!jq\.q\.signed : null\);/);
+    expect(r).toMatch(/locked=\{chrome\.locked\}/);                       // D-159: the gate is core's
     expect(r).toMatch(/const step = chrome\.show;/);
     expect(r).toMatch(/!customer && chrome\.gear && <button[^\n]*quote\.settings\.title/);
     expect(r).toMatch(/!customer && measurer && <EndMeasuring /);

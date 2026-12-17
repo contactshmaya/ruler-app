@@ -245,6 +245,9 @@
 .shell .op-cupv { min-width: 96px; justify-content: flex-end; font-variant-numeric: tabular-nums; }
 .shell .op-cupin { width: 96px; text-align: end; }
 .shell .op-wide { width: 100%; white-space: normal; }
+/* F15: Same for N similar and Confirm · next stay in view at the bottom of the screen while the inspector scrolls */
+.shell .op-walk { position: sticky; inset-block-end: 0; z-index: 1; margin-inline: calc(-1 * var(--s-4)); margin-block-end: calc(-1 * var(--s-4));
+  padding: var(--s-3) var(--s-4); background: var(--c-surface); border-block-start: 1px solid var(--c-border); border-end-start-radius: var(--r-md); border-end-end-radius: var(--r-md); }
 @media (max-width: 599px) {
   .shell .op-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .shell .op-btn { min-height: 64px; font-size: var(--fs-cap); }

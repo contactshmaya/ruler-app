@@ -9,7 +9,7 @@ import {
   copyToIdentical, identicalGroups, isMeasured, kindOf, openingCounts, sheetFronts, variance, type JobFront, type JobQuote, type Measure as M,
   type PhotoMap, type QuoteSettings,
 } from '../../core/quoteFlow';
-import { ActionBar, labelText, NumField, quoteWord, useFmt } from './common';
+import { ActionBar, labelText, NumField, OpeningsWarn, quoteWord, useFmt } from './common';
 
 export default function Measure({ job, s, q, fronts, maps, update, measurer = false }:
   { job: string; s: QuoteSettings; q: JobQuote; fronts: JobFront[]; maps: PhotoMap[]; update: (f: (q: JobQuote) => JobQuote) => Promise<void>;
@@ -114,7 +114,7 @@ export default function Measure({ job, s, q, fronts, maps, update, measurer = fa
       <ActionBar>
         {!measurer && <button type="button" className="btn btn-outline btn-lg" onClick={() => go({ name: 'quote', job, step: 'estimate' })}>
           <ArrowLeft size={20} className="rtl-flip" /><span className="hide-phone">{t(quoteWord('quote.measure.backEst', qk))}</span></button>}
-        {(oc.toCheck > 0 || oc.noHandle > 0) && <span className="warnline" role="status">{t('openings.warnFinish', { a: oc.toCheck, b: oc.noHandle })}</span>}
+        <OpeningsWarn toCheck={oc.toCheck} noHandle={oc.noHandle} />
         <span className="spacer" />
         <button type="button" className="btn btn-primary btn-lg" onClick={() => void update((x) => ({ ...x, measuredAt: new Date().toISOString() }))}>
           <Check size={20} />{t('quote.measure.finish')}</button>

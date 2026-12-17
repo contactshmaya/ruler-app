@@ -209,6 +209,13 @@ describe('schema checks on both sides (same rules as server/cloud/mapdoc.py)', (
   });
 });
 
+describe('front codes (F17): the PDF\'s W / B naming on every screen', () => {
+  it('rowCodes mirrors the engine: wall row W, base B, numbered left to right then top down', async () => {
+    const { rowCodes } = await import('./quoteFlow');
+    expect(Object.fromEntries(rowCodes(KITCHEN))).toEqual({ W1: 'W1', W2: 'W2', W3: 'W3', W4: 'W4', B1: 'B1', B2: 'B2', B3: 'B3', B4: 'B4' });
+  });
+});
+
 describe('unset handles and who set it (D-159)', () => {
   it('no handle is guessed: every door and drawer counts as "not set"; None counts as set; fixed needs none', () => {
     const m = applyGuesses(KITCHEN);
@@ -255,7 +262,14 @@ describe('editor store: the Openings tab (D-159)', () => {
     const st = createEditorStore(api);
     await st.getState().loadKitchens();
     await st.getState().open('k', 'hand');
-    st.getState().startOpenings('measurer');
+    st.getState().startOpenings('measurer', false);                       // D-159 gate: not signed – nothing happens
+    expect(st.getState().map!.fronts.some((f) => f.opening)).toBe(false);
+    st.getState().selectFront('W1');
+    st.getState().setOpening('hinge_right');
+    st.getState().confirmNext();
+    expect(st.getState().map!.fronts.some((f) => f.opening)).toBe(false);
+    expect(st.getState().past).toHaveLength(0);
+    st.getState().startOpenings('measurer', true);
     expect(ops(st.getState().map!)).toEqual(GUESS);
     expect(st.getState().selectedFront).toBe('W1');
     expect(st.getState().past).toHaveLength(1);
@@ -300,6 +314,8 @@ describe('shared rule cases (schema/rules.cases.json, the server runs the same o
     const got = snapSizes(cases.snap_sizes.fronts);
     for (const [k, e] of Object.entries(cases.snap_sizes.expect)) expect({ w: got.get(k)!.w, h: got.get(k)!.h }).toEqual(e);
     for (const c of cases.hinges) expect(defaultHinges(c.edge_mm)).toBe(c.n);
+    const { formatDay } = await import('./dates');                       // F16: one date format, app and PDF
+    for (const c of cases.dates) for (const lang of ['en', 'he'] as const) expect(formatDay(new Date(`${c.iso}T12:00:00Z`), lang, 'UTC')).toBe(c[lang]);
     for (const c of cases.cups) {
       const f = { id: 'X', sides: ['a', 'b', 'c', 'd'], ...c.front } as unknown as Front;
       expect(cupsOf(f, { w: c.w, h: c.h }).map((x) => [x.edge, x.mm])).toEqual(c.cups);

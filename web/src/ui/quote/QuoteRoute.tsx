@@ -28,7 +28,7 @@ export default function QuoteRoute({ job, step: asked }: { job: string; step: Qu
   // measurer mode (D-131, D-146): from the measuring step on, a device lock: no price tab, no pricing gear, no price
   // step and no customer estimate on any screen, until the carpenter's code ends it (EndMeasuring) or the login ends
   const measurer = useMeasurer(asked);
-  const chrome = quoteChrome(jq.kind, measurer, asked);
+  const chrome = quoteChrome(jq.kind, measurer, asked, jq.q ? !!jq.q.signed : null);   // D-159 gate in core
   const step = chrome.show;
   useEffect(() => { if (step !== asked) go({ name: 'quote', job, step }); }, [step, asked, job]);
   const customer = step === 'estimate';
@@ -65,7 +65,7 @@ export default function QuoteRoute({ job, step: asked }: { job: string; step: Qu
         {!customer && chrome.gear && <button type="button" className="btn btn-outline" aria-label={t('quote.settings.title')} onClick={() => go({ name: 'quoteSettings' })}><Gear size={20} /></button>}
       </TopBar>
       {!customer && <Stepper job={job} on="quote" photos={jq.photos.length} firstPhoto={firstPhoto ?? undefined} quoteStep={chrome.quoteStep} />}
-      {!customer && jq.q && jq.s && <QuoteFlow job={job} kind={jq.kind} on={step} signed={!!jq.q.signed} measurer={measurer}
+      {!customer && jq.q && jq.s && <QuoteFlow job={job} kind={jq.kind} on={step} locked={chrome.locked} measurer={measurer}
         badge={{ openings: openingCounts(jq.maps).toCheck }} />}
       {body}
     </div>

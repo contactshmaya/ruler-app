@@ -658,6 +658,25 @@ class TestOpenings(TestLayout):
             x0, y0, x1, y1 = lay["zones"]["drawing"]
             pw = lay["page"][0]
             self.assertAlmostEqual((x0 + x1) / 2, pw / 2, delta=1, msg=lang)
+        for lang in ("en", "he"):                                   # with openings too (round 3), both copies
+            for scale in (None, {"front_id": "F1", "width_mm": 600}):
+                texts, lay = self.render(lang, scale=scale, customer_openings=True)
+                self.check(lay, (lang, bool(scale)))
+                x0, _, x1, _ = lay["zones"]["drawing"]
+                self.assertAlmostEqual((x0 + x1) / 2, lay["page"][0] / 2, delta=1, msg=(lang, bool(scale)))
+
+    def test_drawer_line_is_in_the_legend(self):
+        """Owner's eye F18: the drawer's top line is drawn in the legend's drawer swatch; lists start with the wall row."""
+        import cloud.elevation_pdf as EP
+        self.assertEqual(sorted(["B2", "W10", "B1", "W2", "T1"], key=EP.label_order), ["W2", "W10", "B1", "B2", "T1"])
+        seen, orig = [], EP.draw_symbol
+        EP.draw_symbol = lambda d, kind, payload, u, y: (seen.append(payload), orig(d, kind, payload, u, y))
+        try:
+            self.render("en", scale={"front_id": "F1", "width_mm": 600})
+        finally:
+            EP.draw_symbol = orig
+        self.assertIn("fill_drawer_grip", seen)                    # opened_map has drawers that open as drawers
+        self.assertNotIn("fill_drawer", seen)
 
     def test_long_legend_he_en(self):
         for lang in ("en", "he"):
@@ -735,6 +754,14 @@ class TestSharedRules(unittest.TestCase):
         got = SZ.snap_sizes(self.C["snap_sizes"]["fronts"])
         for k, e in self.C["snap_sizes"]["expect"].items():
             self.assertEqual((got[k]["w"], got[k]["h"]), (e["w"], e["h"]), k)
+
+    def test_dates(self):
+        """F16: the PDF's date line in the app's format (web/src/core/dates.ts runs the same cases)."""
+        from datetime import date
+        from cloud.dates import format_day
+        for c in self.C["dates"]:
+            for lang in ("en", "he"):
+                self.assertEqual(format_day(date.fromisoformat(c["iso"]), lang), c[lang], (c, lang))
 
     def test_hinges_cups_handles(self):
         from cloud import openings as OP

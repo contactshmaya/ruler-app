@@ -23,6 +23,7 @@ from starlette.concurrency import run_in_threadpool
 from .auth import FakeVerifier, Identity, SupabaseVerifier, Verifier
 from .config import ConfigError, Settings, resolve_tz
 from .elevation import ElevationError, elevation_json
+from .dates import format_day
 from .elevation_pdf import MAX_MM, MIN_MM, ElevationTimeout, FontMissing, ScaleInvalid, TooManyFronts, build_pdf
 from .errors import ApiError, pick_lang
 from .jobs import JobRunner, photo_path, render_path
@@ -507,7 +508,8 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             raise ApiError("NOT_FOUND")
         proj = repo.get_project(p.user_id, ph.project_id)
         lang = lang or request.state.lang
-        date_text = clock().astimezone(user_tz(p)).strftime("%d.%m.%Y")
+        # F16: the date in the request's language (the app's), the same format the app shows (core/dates.ts)
+        date_text = format_day(clock().astimezone(user_tz(p)).date(), lang)
         try:
             pdf, _ = build_pdf(mv.map, ph.width, ph.height, lang, title=proj.title if proj else "", date_text=date_text,
                                font_path=s.elevation_font_path, bold_path=s.elevation_font_bold_path, scale=scale,

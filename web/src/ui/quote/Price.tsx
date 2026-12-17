@@ -105,7 +105,7 @@ export default function Price({ job, s, q, fronts, maps, update }:
                   <span className="spacer" /><span className="t">{t('quote.price.notReplaced', { n: fronts.filter((x) => x.cls === 'notReplaced').length })}</span></div>
                 {maps.map((pm) => {
                   const sc = q.scales[pm.photo];
-                  const lab = sc ? labelText(t, frontLabels(pm.map).get(sc.frontId), sc.frontId) : '';
+                  const lab = sc ? labelText(t, frontLabels(pm.map, pm.codes).get(sc.frontId), sc.frontId) : '';
                   const tc = sc ? tileCheck(pm.map, sc) : null;
                   return (
                     <button key={pm.photo} type="button" className="li" onClick={() => go({ name: 'quote', job, step: 'scale' })}>

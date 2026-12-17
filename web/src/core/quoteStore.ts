@@ -81,7 +81,14 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
         for (const ph of photos) {
           const mv = await d.client.getMap(ph.photo_id);
           const parsed = mv?.map ? parseMap(mv.map) : null;
-          if (parsed?.ok) maps.push({ photo: ph.photo_id, map: migrateMap(parsed.map).map, w: ph.width, h: ph.height });
+          if (!parsed?.ok) continue;
+          // F17: the fronts' codes as the engine's drawing and PDF name them (W1, B1 …); none when it can't draw
+          let codes: Record<string, string> | undefined;
+          try {
+            const el = await d.client.elevation(ph.photo_id);
+            codes = Object.fromEntries(el.walls.flatMap((w) => w.fronts).filter((f) => f.label).map((f) => [f.id, f.label!]));
+          } catch { codes = undefined; }
+          maps.push({ photo: ph.photo_id, map: migrateMap(parsed.map).map, w: ph.width, h: ph.height, ...(codes ? { codes } : {}) });
         }
         set({ title: p.title, quote: { ...emptyJobQuote(), ...(q ?? {}) }, photos, maps, loading: false });
       } catch (e) {

@@ -31,6 +31,10 @@
     { "edge_mm": 720, "n": 2 }, { "edge_mm": 900, "n": 2 }, { "edge_mm": 1000, "n": 3 }, { "edge_mm": 1700, "n": 4 },
     { "edge_mm": 2100, "n": 5 }, { "edge_mm": 2500, "n": 6 }, { "edge_mm": null, "n": 2 }
   ],
+  "dates": [
+    { "iso": "2026-12-18", "en": "12/18/2026", "he": "18.12.2026" },
+    { "iso": "2026-01-05", "en": "1/5/2026", "he": "5.1.2026" }
+  ],
   "cups": [
     { "front": { "opening": "hinge_left" }, "w": 600, "h": 800, "cups": [["top", 100], ["bottom", 100]] },
     { "front": { "opening": "hinge_left" }, "w": 600, "h": 1000, "cups": [["top", 100], ["bottom", 500], ["bottom", 100]], "$comment": "Vera: 1000 mm door, hinges unset → 3 cups by height" },

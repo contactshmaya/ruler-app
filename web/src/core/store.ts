@@ -141,7 +141,7 @@ export interface EditorActions {
   nudge(dx: number, dy: number): void;
   /** D-159: the Quote's Openings tab opens (after the customer signed): every front without a set opening gets its
    * guess (one undo step, none when nothing changes), the first front to check is selected; later edits record `by`. */
-  startOpenings(by: SetBy): void;
+  startOpenings(by: SetBy, signed: boolean): void;
   /** D-159: the selected front's handle on every front without one (one undo step). */
   handleForAll(): void;
   /** The Openings tab, on the selected front (each one undo step, saved at once). */
@@ -718,7 +718,9 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
         commit(migrateMap(next).map, 'type', { target: [selectedFront], detail: { from: { type: f?.type, kind: f?.kind }, to: k } });
       },
 
-      startOpenings(by) {
+      startOpenings(by, signed) {
+        // D-159 gate: openings are set only after the customer signed – before that nothing is guessed or editable
+        if (!signed) { set({ openingsBy: null, bulkSet: null }); return; }
         set({ openingsBy: by, tool: 'select', bulkSet: null, message: null, selectedLine: null });
         const { map, selectedFront } = get();
         if (!map) return;
@@ -733,52 +735,52 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
       },
 
       setOpening(o) {
-        const { map, selectedFront } = get();
-        if (!map || !selectedFront) return;
+        const { map, selectedFront, openingsBy } = get();
+        if (!map || !selectedFront || !openingsBy) return;   // D-159: only on the open Openings tab, after signing
         const next = setOpening(map, selectedFront, o);
         if (next !== map) commit(next, 'opening', { target: [selectedFront], detail: { opening: o } });
       },
 
       setHinges(n, size) {
-        const { map, selectedFront } = get();
-        if (!map || !selectedFront) return;
+        const { map, selectedFront, openingsBy } = get();
+        if (!map || !selectedFront || !openingsBy) return;   // D-159: only on the open Openings tab, after signing
         const next = setHinges(map, selectedFront, n, size);
         if (next !== map) commit(next, 'opening', { target: [selectedFront], detail: { hinges: n } });
       },
 
       setCup(index, mm, size) {
-        const { map, selectedFront } = get();
-        if (!map || !selectedFront) return;
+        const { map, selectedFront, openingsBy } = get();
+        if (!map || !selectedFront || !openingsBy) return;   // D-159: only on the open Openings tab, after signing
         const next = setCup(map, selectedFront, index, mm, size);
         if (next !== map) commit(next, 'opening', { target: [selectedFront], detail: { cup: index, mm } });
       },
 
       setHandle(patch) {
-        const { map, selectedFront } = get();
-        if (!map || !selectedFront) return;
+        const { map, selectedFront, openingsBy } = get();
+        if (!map || !selectedFront || !openingsBy) return;   // D-159: only on the open Openings tab, after signing
         const next = setHandle(map, selectedFront, patch);
         if (next !== map) commit(next, 'opening', { target: [selectedFront], detail: { handle: patch } });
       },
 
       sameForSimilar(mmPerPx) {
-        const { map, selectedFront } = get();
-        if (!map || !selectedFront) return;
+        const { map, selectedFront, openingsBy } = get();
+        if (!map || !selectedFront || !openingsBy) return;   // D-159: only on the open Openings tab, after signing
         const r = sameForSimilar(map, selectedFront, mmPerPx);
         if (!r.ids.length) return;
         commit(r.map, 'opening', { target: [selectedFront, ...r.ids], detail: { same_for: r.ids } }, { bulkSet: r.ids });
       },
 
       handleForAll() {
-        const { map, selectedFront } = get();
-        if (!map || !selectedFront) return;
+        const { map, selectedFront, openingsBy } = get();
+        if (!map || !selectedFront || !openingsBy) return;   // D-159: only on the open Openings tab, after signing
         const r = handleForAll(map, selectedFront);
         if (!r.ids.length) return;
         commit(r.map, 'opening', { target: r.ids, detail: { handle_for: r.ids } }, { bulkSet: r.ids });
       },
 
       confirmNext() {
-        const { map, selectedFront } = get();
-        if (!map || !selectedFront) return;
+        const { map, selectedFront, openingsBy } = get();
+        if (!map || !selectedFront || !openingsBy) return;   // D-159: only on the open Openings tab, after signing
         const next = confirmOpening(map, selectedFront);
         if (next !== map) commit(next, 'opening', { target: [selectedFront], detail: { confirmed: true } });
         const now = get().map!;

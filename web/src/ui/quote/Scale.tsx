@@ -25,7 +25,7 @@ export default function Scale({ job, s, q, maps, update, measurer = false }:
   const [tileMm, setTileMm] = useState<number | null>(null);   // typed before the tile is marked
   const pm = maps.find((m) => m.photo === photo) ?? maps[0] ?? null;
   const sc: PhotoScale | null = pm ? q.scales[pm.photo] ?? null : null;
-  const labels = useMemo(() => (pm ? frontLabels(pm.map) : new Map()), [pm]);
+  const labels = useMemo(() => (pm ? frontLabels(pm.map, pm.codes) : new Map()), [pm]);
   const qs = useMemo(() => (pm ? quads(pm.map) : new Map<string, Pt[]>()), [pm]);
   const img = useEngineImage(pm ? client.photoImagePath(pm.photo) : null);
   const tc = pm && sc ? tileCheck(pm.map, sc) : null;

@@ -241,6 +241,8 @@ def front_marks(d: _Doc, f: dict | None, row: str) -> list[str]:
         out.append("apex")
     if o == "lift_up":
         out.append("lift")
+    if o == "drawer":
+        out.append("grip")                                       # F18: the drawer swatch shows the top line too
     if o in OP.HINGED and d.scaled:
         out.append("cup")
     if o != "fixed":
@@ -269,9 +271,9 @@ def unconfirmed(d: _Doc, walls) -> list[str]:
 
 
 def label_order(label: str):
-    """Warning lists in label order (B1, B2 … W1, W2 …; 10 after 9)."""
+    """Warning lists in reading order of the codes: the wall row first (W1, W2 … B1 …), then the others; 10 after 9."""
     m = re.match(r"(\D*)(\d*)", label)
-    return (m[1], int(m[2]) if m[2] else 0, label)
+    return ("WBTPG".find(m[1]) % 99 if len(m[1]) == 1 else 99, m[1], int(m[2]) if m[2] else 0, label)
 
 
 def handle_not_set(d: _Doc, walls) -> list[str]:
@@ -621,7 +623,7 @@ def legend_rows(d: _Doc, walls) -> list[tuple[str, str, str]]:
     if d.open and any(w["base"] for w in walls):
         marks.add("fill_kick")
     order = ["fill_door", "fill_drawer", "fill_kick", "apex", "lift", "cup", "bar", "knob", "profile", "push", "guess"]
-    rows = [("mark", m, d.T["leg"][m]) for m in order if m in marks]
+    rows = [("mark", m + ("_grip" if m == "fill_drawer" and "grip" in marks else ""), d.T["leg"][m]) for m in order if m in marks]
     return rows + [("code", c, names[c]) for c in CODES if c in used]
 
 
@@ -656,7 +658,9 @@ def draw_symbol(d: _Doc, kind, payload, u, y):
     bx = min(d.X(u), d.X(u + 16))                                # page x of the box (16 x 10); the symbol never mirrors
     c.saveState(); c.setStrokeColorRGB(*INK); c.setFillColorRGB(*INK); c.setLineWidth(0.5)
     if payload.startswith("fill_"):
-        c.setFillColorRGB(*FILL[payload[5:]]); c.rect(bx, y, 16, 10, stroke=1, fill=1)
+        c.setFillColorRGB(*FILL[payload[5:].replace("_grip", "")]); c.rect(bx, y, 16, 10, stroke=1, fill=1)
+        if payload.endswith("_grip"):                              # the drawer's top line, as drawn on the fronts
+            c.setLineWidth(0.8); c.line(bx + 2, y + 8, bx + 14, y + 8)
     elif payload in ("apex", "lift"):
         c.rect(bx, y, 16, 10, stroke=1, fill=0); c.setDash(2, 1.5)
         pts = [(bx + 16, y + 10), (bx, y + 5), (bx + 16, y)] if payload == "apex" else [(bx, y), (bx + 8, y + 10), (bx + 16, y)]
@@ -723,8 +727,8 @@ def page_drawing(d: _Doc, A, pw, ph, name, date_text, note, item=None):
     y_lo, y_hi = table_top + GAP, head_bottom - 4
     lw = legend(d, pw, legend_rows(d, walls), y_hi, y_hi - y_lo)
     u_lo, u_hi = M, pw - M - (lw + 12 if lw else 0)             # the drawing's room, from the start side
-    if lw and not d.open:
-        # owner's eye S1: without openings the drawing is centred on the page, if that keeps at least 90 % of its size:
+    if lw:
+        # owner's eye S1 (with and without openings): the drawing is centred on the page, if that keeps ≥ 90 % of its size:
         # either under the short legend across the page width (the drawing's top is the legend's bottom), or in a room
         # with the legend column's width kept free on both sides – whichever draws it larger. Zones never overlap.
         ext0 = [wall_extent(w) for w in walls]
@@ -841,7 +845,7 @@ def render_pdf(A, fronts: list[dict], lang: str, *, title: str, date_text: str, 
                scale: dict | None = None, deadline: float | None = None, layout: dict | None = None,
                handle_default: dict | None = None, customer_openings: bool = False, pagesize=None):
     """Draw an analysed elevation. → (pdf bytes, strings drawn in display order). `layout` (tests): filled with the
-    page's zones and every text box (rule L5). `customer_openings` (CTO O1, off until the owner answers Q11): the
+    page's zones and every text box (rule L5). `customer_openings` (one switch, ELEVATION_CUSTOMER_OPENINGS; D-160 tentative: on by default): the
     customer copy draws openings and handles only when on; the ordering sheet always does. `pagesize` (tests, L5):
     any page size, default A4 landscape."""
     if lang not in LANGS:

@@ -233,9 +233,9 @@
     "handleForAllAsk": "Fronts without a handle: {{n}}. Give all {{n}} the handle \"{{handle}}\"?",
     "handleForAllYes": "Yes, {{n}} fronts",
     "cancel": "Cancel",
-    "warnFinish": "Not blocking: openings to check: {{a}}, handles not set: {{b}}. The ordering sheet lists them.",
     "measured": "measured",
-    "drawing": "Fronts, schematic (not to scale)"
+    "drawing": "Fronts, schematic (not to scale)",
+    "warnToCheck": "Openings to check: {{n}}"
   },
   "tower": {
     "closeGap": "Close 1 gap",

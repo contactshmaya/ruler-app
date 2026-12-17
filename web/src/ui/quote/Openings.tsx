@@ -19,7 +19,7 @@ import type { Front, MapSpec, Pt } from '../../core/schema';
 import { createEditorStore, type EditorStore } from '../../core/store';
 import { client } from '../shell/deps';
 import { ReasonBanner } from '../shell/parts';
-import { ActionBar, labelText, quoteWord } from './common';
+import { ActionBar, labelText, OpeningsWarn, quoteWord } from './common';
 import { quoteStore } from './deps';
 import OpeningsPanel, { type ShownSize } from './OpeningsPanel';
 
@@ -30,7 +30,7 @@ export default function Openings({ job, q, maps, kind, measurer, update }:
   const pm = maps.find((m) => m.photo === photo) ?? maps[0] ?? null;
   const counts = useMemo(() => openingCounts(maps), [maps]);
 
-  if (!q.signed) {
+  if (!q.signed) {   // display only: core (quoteChrome, the editor store) refuses Openings before signing
     return (
       <div className="content"><div className="wrap">
         <div className="banner banner-info"><div className="banner-text vstack">
@@ -55,9 +55,7 @@ export default function Openings({ job, q, maps, kind, measurer, update }:
         {pm && <PhotoOpenings key={pm.photo} pm={pm} q={q} measurer={measurer} />}
       </div>
       <ActionBar>
-        {(counts.toCheck > 0 || counts.noHandle > 0) && (
-          <span className="warnline" role="status">{t('openings.warnFinish', { a: counts.toCheck, b: counts.noHandle })}</span>
-        )}
+        <OpeningsWarn toCheck={counts.toCheck} noHandle={counts.noHandle} />
         <span className="spacer" />
         <button type="button" className="btn btn-primary btn-lg" onClick={() => void update((x) => ({ ...x, measuredAt: new Date().toISOString() }))}>
           <Check size={20} />{t('quote.measure.finish')}</button>
@@ -87,13 +85,14 @@ function PhotoOpenings({ pm, q, measurer }: { pm: PhotoMap; q: JobQuote; measure
       await store.getState().loadKitchens();
       await store.getState().open(pm.photo, 'agent');
       if (!alive) return;
-      store.getState().startOpenings(by);   // the guess runs here the first time (one undo step)
+      store.getState().startOpenings(by, !!q.signed);   // the guess runs here the first time (one undo step); core refuses before signing
       setReady(true);
     })();
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [store]);
-  useEffect(() => { if (ready) store.setState({ openingsBy: by }); }, [by, ready, store]);
+  // measurer mode on / off while open: later edits record the right person (never opens the gate: only startOpenings does)
+  useEffect(() => { if (ready && store.getState().openingsBy) store.setState({ openingsBy: by }); }, [by, ready, store]);
   // the other tabs (badge, measuring sheet, drawing) see each change at once
   useEffect(() => { if (ready && s.map) quoteStore.getState().setMap(pm.photo, s.map); }, [s.map, ready, pm.photo]);
   // "Set on …" with Undo stays at least 6 s (design §2.2)
@@ -107,7 +106,7 @@ function PhotoOpenings({ pm, q, measurer }: { pm: PhotoMap; q: JobQuote; measure
   const sc = q.scales[pm.photo] ?? null;
   const mmPx = useMemo(() => (map && sc ? mmPerPx(map, sc) : null), [map, sc]);
   const sizes = useMemo(() => (map && sc ? photoSizes(pm.photo, map, sc) : null), [map, sc, pm.photo]);
-  const labels = useMemo(() => (map ? frontLabels(map) : new Map()), [map]);
+  const labels = useMemo(() => (map ? frontLabels(map, pm.codes) : new Map()), [map, pm.codes]);
   const label = (id: string) => labelText(t, labels.get(id), id);
   const sizeOf = (f: Front): ShownSize => {
     const m = q.measures[measureKey(pm.photo, f.id)];
