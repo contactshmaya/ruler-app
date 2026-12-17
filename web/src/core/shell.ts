@@ -13,6 +13,12 @@ export function photoCount(n: number) {
   return { n, min: PHOTO_MIN, max: PHOTO_MAX, enough: n >= PHOTO_MIN, full: n >= PHOTO_MAX };
 }
 
+/** D-156 + CTO 12-17: a job without a name shows its per-account job number («עבודה 12» / "Job 12"). */
+export function jobLabel(p: { title: string; job_number: number }): { name: string } | { number: number } {
+  const name = p.title.trim();
+  return name ? { name } : { number: p.job_number };
+}
+
 /** Size of the reduced work image for a photo of w × h (never scaled up). */
 export function workSize(w: number, h: number, limit = WORK_LONG_SIDE): { w: number; h: number; scale: number } {
   const long = Math.max(w, h);

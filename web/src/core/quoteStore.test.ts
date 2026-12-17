@@ -14,7 +14,7 @@ const MAP = {
 const photo = (id: string, t: string): Photo => ({ photo_id: id, project_id: 'j1', width: 1800, height: 1200, small_override: false, created_at: t });
 
 function setup(o: { fail?: boolean } = {}) {
-  const project: Project = { project_id: 'j1', title: 'Kitchen', training_consent: false, created_at: '',
+  const project: Project = { project_id: 'j1', job_number: 1, title: 'Kitchen', training_consent: false, created_at: '',
     photos: [photo('p2', '2026-12-16T00:00:02Z'), photo('p1', '2026-12-16T00:00:01Z'), photo('p3', '2026-12-16T00:00:03Z')] };
   const client = {
     project: async () => { if (o.fail) throw new EngineError('ENGINE_DOWN', 0); return project; },

@@ -11,7 +11,8 @@ export interface Health { ok: boolean; api: string; env: string; auto_map: Servi
 export interface Limits { maps_left_today: number; maps_per_day: number; maps_reset_at: string; paused?: string | null; paused_until?: string | null }
 export interface Me { user_id: string; tz: string; lang: 'he' | 'en'; limits: Limits }
 export interface Photo { photo_id: string; project_id: string; width: number; height: number; small_override: boolean; created_at: string }
-export interface Project { project_id: string; title: string; training_consent: boolean; created_at: string; photos: Photo[] }
+/** `job_number`: per-account number from 1, never reused (engine); shown when the job has no name. */
+export interface Project { project_id: string; job_number: number; title: string; training_consent: boolean; created_at: string; photos: Photo[] }
 export interface MapVersion { photo_id: string; version: number; source: 'auto' | 'edit'; saved_at: string; map?: unknown }
 export interface JobError { reason: string; message: string; resets_at?: string | null; params?: Record<string, unknown> | null }
 export interface Job {
@@ -31,7 +32,7 @@ export class EngineError extends Error {
 /** Elevation without measurements (D-91): relative boxes per wall, never mm (server/openapi/v1.json ElevationOut). */
 export interface Elevation { photo_id: string; map_version: number; measurements: false; to_scale: boolean; walls: ElevationWallIn[] }
 
-export interface UploadOptions { requestId: string; homeownerConsent: boolean; allowSmall: boolean }
+export interface UploadOptions { requestId: string; allowSmall: boolean }
 
 export interface CloudClient {
   health(): Promise<Health>;
@@ -39,6 +40,8 @@ export interface CloudClient {
   projects(): Promise<Project[]>;
   project(id: string): Promise<Project>;
   createProject(title: string, trainingConsent: boolean): Promise<Project>;
+  /** D-156: the job's photo-use tick (internal quality control, opt-in). false deletes the job's training copies. */
+  setTrainingConsent(projectId: string, consent: boolean): Promise<Project>;
   uploadPhoto(projectId: string, bytes: Uint8Array, contentType: string, o: UploadOptions): Promise<Photo>;
   /** The latest map, or null when the photo has none yet. */
   getMap(photoId: string): Promise<MapVersion | null>;
@@ -100,8 +103,9 @@ export function createCloudClient(o: CloudClientOptions): CloudClient {
     projects: () => call('/projects'),
     project: (id) => call(`/projects/${enc(id)}`),
     createProject: (title, trainingConsent) => call('/projects', json('POST', { title, training_consent: trainingConsent })),
+    setTrainingConsent: (projectId, consent) => call(`/projects/${enc(projectId)}`, json('PATCH', { training_consent: consent })),
     uploadPhoto: (projectId, bytes, contentType, u) => call(
-      `/projects/${enc(projectId)}/photos?request_id=${enc(u.requestId)}&homeowner_consent=${u.homeownerConsent}&allow_small=${u.allowSmall}`,
+      `/projects/${enc(projectId)}/photos?request_id=${enc(u.requestId)}&allow_small=${u.allowSmall}`,
       { method: 'POST', body: bytes, headers: { 'Content-Type': contentType } }),
     async getMap(photoId) {
       try {

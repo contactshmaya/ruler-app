@@ -126,7 +126,7 @@ class SupabaseRepo:
 
     @staticmethod
     def _project(r):
-        return Project(r["id"], r["user_id"], r["title"], r["training_consent"], _ts(r["created_at"]))
+        return Project(r["id"], r["user_id"], r["title"], r["training_consent"], _ts(r["created_at"]), r["job_number"])
 
     @staticmethod
     def _photo(r):
@@ -164,14 +164,22 @@ class SupabaseRepo:
                       on_conflict="user_id", resolution="merge-duplicates")
 
     def add_project(self, p):
-        self.c.insert("projects", {"id": p.id, "user_id": p.user_id, "title": p.title,
-                                   "training_consent": p.training_consent, "created_at": _iso(p.created_at)})
+        """One call: the next per-account job number (profiles.jobs_created, never reused) + the row (migration
+        20261217000002_job_numbers.sql)."""
+        n = self.c.rpc("engine_add_project", {"p_id": p.id, "p_user": p.user_id, "p_title": p.title,
+                                              "p_consent": p.training_consent, "p_created": _iso(p.created_at)})
+        return Project(p.id, p.user_id, p.title, p.training_consent, p.created_at, int(n))
 
     def get_project(self, user_id, project_id):
         return self._one("projects", {"id": eq(project_id), "user_id": eq(user_id)}, self._project)
 
     def list_projects(self, user_id):
         return [self._project(r) for r in self.c.select("projects", {"user_id": eq(user_id), "order": "created_at.asc"})]
+
+    def set_training_consent(self, user_id, project_id, consent):
+        rows = self.c.update("projects", {"id": eq(project_id), "user_id": eq(user_id)},
+                             {"training_consent": bool(consent)})
+        return self._project(rows[0]) if rows else None
 
     def add_photo(self, p):
         self.c.insert("photos", {"id": p.id, "user_id": p.user_id, "project_id": p.project_id, "width": p.width,
@@ -290,17 +298,20 @@ class SupabaseStorage:
                 return names
             offset += 1000
 
+    def _delete(self, bucket, names) -> int:
+        for i in range(0, len(names), 500):
+            r = self.c._send("DELETE", f"/storage/v1/object/{bucket}", json={"prefixes": names[i:i + 500]})
+            if r.status_code != 200:
+                self.c._fail(r)
+        return len(names)
+
+    def delete_prefix(self, bucket, owner, prefix) -> int:
+        """Delete every object under `<owner>/<prefix>/` in one bucket (e.g. one job's training copies)."""
+        return self._delete(bucket, self._list(bucket, self._key(bucket, owner, prefix) + "/"))
+
     def delete_owner(self, owner: str) -> int:
         uuid.UUID(owner)
-        n = 0
-        for bucket in BUCKETS:
-            names = self._list(bucket, f"{owner}/")
-            for i in range(0, len(names), 500):
-                r = self.c._send("DELETE", f"/storage/v1/object/{bucket}", json={"prefixes": names[i:i + 500]})
-                if r.status_code != 200:
-                    self.c._fail(r)
-            n += len(names)
-        return n
+        return sum(self._delete(bucket, self._list(bucket, f"{owner}/")) for bucket in BUCKETS)
 
 
 # ---------------------------------------------------------------- spend guard

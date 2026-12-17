@@ -50,11 +50,20 @@ describe('cloud client', () => {
     await expect(client(fake(() => ({ status: 502, body: null })).http).projects()).rejects.toMatchObject({ reason: 'ENGINE_DOWN' });
   });
 
-  it('upload: raw body, request id, consent and "use it anyway" in the query', async () => {
+  it('photo-use tick: PATCH on the job, create sends the flag (D-156)', async () => {
+    const f = fake(() => ({ status: 200, body: { project_id: 'j1', training_consent: true } }));
+    await client(f.http).setTrainingConsent('j1', true);
+    expect(f.calls[0]!.url).toBe('/cloud/api/v1/projects/j1');
+    expect(f.calls[0]!.init).toMatchObject({ method: 'PATCH', body: JSON.stringify({ training_consent: true }) });
+    await client(f.http).createProject('K', false);
+    expect(f.calls[1]!.init).toMatchObject({ method: 'POST', body: JSON.stringify({ title: 'K', training_consent: false }) });
+  });
+
+  it('upload: raw body, request id and "use it anyway" in the query (no homeowner flag, D-156)', async () => {
     const f = fake(() => ({ status: 201, body: { photo_id: 'p1' } }));
     const bytes = new Uint8Array([1, 2, 3]);
-    await client(f.http).uploadPhoto('j1', bytes, 'image/jpeg', { requestId: 'r-1', homeownerConsent: true, allowSmall: false });
-    expect(f.calls[0]!.url).toBe('/cloud/api/v1/projects/j1/photos?request_id=r-1&homeowner_consent=true&allow_small=false');
+    await client(f.http).uploadPhoto('j1', bytes, 'image/jpeg', { requestId: 'r-1', allowSmall: false });
+    expect(f.calls[0]!.url).toBe('/cloud/api/v1/projects/j1/photos?request_id=r-1&allow_small=false');
     expect(f.calls[0]!.init).toMatchObject({ method: 'POST', body: bytes, headers: { 'Content-Type': 'image/jpeg' } });
   });
 

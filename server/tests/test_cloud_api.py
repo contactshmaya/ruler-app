@@ -217,11 +217,12 @@ class TestPhotos(ApiCase):
         self.assertNotIn(b"SecretCamera", data)
         self.assertNotIn(b"Exif", data)
 
-    def test_consent_required(self):
+    def test_upload_needs_no_homeowner_tick(self):
+        # D-156: the upload screen's tick is the job's training consent, not an upload gate
         self.make()
         pid = self.project()
         r = self.a.post(f"/api/v1/projects/{pid}/photos", content=jpeg(synthetic_kitchen()), params={"request_id": rid()})
-        self.assertEqual((r.status_code, r.json()["reason"]), (422, "CONSENT_REQUIRED"))
+        self.assertEqual(r.status_code, 201, r.content)
 
     def test_small_photo_refused_unless_insisted(self):
         self.make()
@@ -600,6 +601,130 @@ class TestRenderAndElevation(ApiCase):
         self.assertEqual((r.status_code, r.json()["reason"]), (422, "ELEVATION_TOO_FEW"))
 
 
+class TestTrainingConsent(ApiCase):
+    """D-156 / app-CLAUDE §3: the per-job tick (off by default) is the only way into the training library."""
+
+    def _storage(self):
+        return self.app.state.storage
+
+    def _training_keys(self, owner):
+        if self.SUPABASE:
+            return sorted(k for (b, k) in self.fake.objects if b == "training" and k.startswith(owner))
+        d = os.path.join(self.tmp, "training", owner)
+        return sorted(os.path.relpath(os.path.join(r, f), d).replace(os.sep, "/")
+                      for r, _, fs in os.walk(d) for f in fs) if os.path.isdir(d) else []
+
+    def test_off_by_default_and_set_per_job(self):
+        self.make()
+        p1, p2 = self.project(), self.project()
+        self.assertFalse(self.a.get(f"/api/v1/projects/{p1}").json()["training_consent"])
+        r = self.a.request("PATCH", f"/api/v1/projects/{p1}", json={"training_consent": True})
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertTrue(r.json()["training_consent"])
+        self.assertTrue(self.a.get(f"/api/v1/projects/{p1}").json()["training_consent"])
+        self.assertFalse(self.a.get(f"/api/v1/projects/{p2}").json()["training_consent"])   # per job
+
+    def test_bad_body_and_unknown_job(self):
+        self.make()
+        pid = self.project()
+        r = self.a.request("PATCH", f"/api/v1/projects/{pid}", json={"training_consent": True, "title": "x"})
+        self.assertEqual((r.status_code, r.json()["reason"]), (422, "REQUEST_INVALID"))
+        r = self.a.request("PATCH", f"/api/v1/projects/{uuid.uuid4()}", json={"training_consent": True})
+        self.assertEqual((r.status_code, r.json()["reason"]), (404, "NOT_FOUND"))
+
+    def test_no_tick_no_training_copy(self):
+        from cloud.repo import Project
+        from cloud.training import NoTrainingConsent, put_training_copy
+        self.make()
+        ph = self.photo()
+        pr = Project(ph["project_id"], self.A, "", False, self.clock())
+        with self.assertRaises(NoTrainingConsent):
+            put_training_copy(self._storage(), pr, ph["photo_id"], b"x")
+        self.assertEqual(self._training_keys(self.A), [])
+
+    def test_untick_deletes_training_copies_of_that_job_only(self):
+        from cloud.training import put_training_copy, training_path
+        self.make()
+        keep, drop = self.photo(), self.photo()
+        for ph in (keep, drop):
+            r = self.a.request("PATCH", f"/api/v1/projects/{ph['project_id']}", json={"training_consent": True})
+            self.assertEqual(r.status_code, 200, r.content)
+            pr = self.app.state.repo.get_project(self.A, ph["project_id"])
+            put_training_copy(self._storage(), pr, ph["photo_id"], b"copy")
+        self.assertEqual(len(self._training_keys(self.A)), 2)
+        r = self.a.request("PATCH", f"/api/v1/projects/{drop['project_id']}", json={"training_consent": False})
+        self.assertEqual((r.status_code, r.json()["training_consent"]), (200, False))
+        left = self._training_keys(self.A)
+        self.assertEqual(len(left), 1)
+        self.assertTrue(left[0].endswith(training_path(keep["project_id"], keep["photo_id"])))
+        # the work photos themselves stay (only the training copy goes)
+        self.assertEqual(self.a.get(f"/api/v1/photos/{drop['photo_id']}/image").status_code, 200)
+        # un-ticking again (nothing left) is fine
+        r = self.a.request("PATCH", f"/api/v1/projects/{drop['project_id']}", json={"training_consent": False})
+        self.assertEqual(r.status_code, 200)
+
+    def test_delete_account_deletes_training_copies(self):
+        from cloud.training import put_training_copy
+        self.make()
+        ph = self.photo()
+        self.a.request("PATCH", f"/api/v1/projects/{ph['project_id']}", json={"training_consent": True})
+        put_training_copy(self._storage(), self.app.state.repo.get_project(self.A, ph["project_id"]), ph["photo_id"], b"c")
+        self.assertEqual(self.a.delete("/api/v1/me").status_code, 204)
+        self.assertEqual(self._training_keys(self.A), [])
+
+
+class TestJobNumbers(ApiCase):
+    """CTO 12-17: an unnamed job shows a per-account number from 1; unique, stable, never reused."""
+
+    def _drop_project(self, owner, project_id):          # no delete-job route yet: remove the row as a delete would
+        if self.SUPABASE:
+            self.fake.tables["projects"] = [r for r in self.fake.tables["projects"] if r["id"] != project_id]
+        else:
+            self.app.state.repo._projects.pop(project_id)
+
+    def test_two_accounts_each_start_at_1(self):
+        self.make()
+        a1, a2 = self.project(), self.project()
+        b1 = self.project(self.b)
+        num = lambda c, pid: c.get(f"/api/v1/projects/{pid}").json()["job_number"]
+        self.assertEqual((num(self.a, a1), num(self.a, a2), num(self.b, b1)), (1, 2, 1))
+        r = self.a.post("/api/v1/projects", json={"title": ""})
+        self.assertEqual(r.json()["job_number"], 3)                      # in the create answer too
+
+    def test_numbers_survive_a_reload(self):
+        self.make()
+        pids = [self.project() for _ in range(3)]
+        first = {p["project_id"]: p["job_number"] for p in self.a.get("/api/v1/projects").json()}
+        again = {p["project_id"]: p["job_number"] for p in self.a.get("/api/v1/projects").json()}
+        self.assertEqual(first, again)
+        self.assertEqual([first[p] for p in pids], [1, 2, 3])
+        self.a.request("PATCH", f"/api/v1/projects/{pids[0]}", json={"training_consent": True})
+        self.assertEqual(self.a.get(f"/api/v1/projects/{pids[0]}").json()["job_number"], 1)   # an update keeps it
+
+    def test_a_deleted_jobs_number_is_not_reused(self):
+        self.make()
+        self.project()
+        last = self.project()
+        self._drop_project(self.A, last)                                 # job 2 deleted
+        r = self.a.post("/api/v1/projects", json={"title": ""})
+        self.assertEqual(r.json()["job_number"], 3)
+        self.assertEqual(sorted(p["job_number"] for p in self.a.get("/api/v1/projects").json()), [1, 3])
+
+    def test_untick_whose_deletion_fails_is_still_stored_and_reported(self):
+        # Vera: the un-tick is saved first (no new copies can go in), then a failed delete answers with an error;
+        # the app re-reads the job and shows the stored (unticked) state with the error
+        self.make()
+        pid = self.project()
+        self.a.request("PATCH", f"/api/v1/projects/{pid}", json={"training_consent": True})
+        st = self.app.state.storage
+        def broken(*a, **k):
+            raise OSError("storage down")
+        st.delete_prefix = broken
+        r = self.a.request("PATCH", f"/api/v1/projects/{pid}", json={"training_consent": False})
+        self.assertEqual((r.status_code, r.json()["reason"]), (500, "SERVER_ERROR"))
+        self.assertFalse(self.a.get(f"/api/v1/projects/{pid}").json()["training_consent"])
+
+
 class TestCrossUser(ApiCase):
     """app-CLAUDE §4: user B tries to read / write user A's rows and files – every call must fail."""
 
@@ -612,6 +737,8 @@ class TestCrossUser(ApiCase):
         pid, phid = ph["project_id"], ph["photo_id"]
         calls = [
             ("GET", f"/api/v1/projects/{pid}", None),
+            ("PATCH", f"/api/v1/projects/{pid}", {"training_consent": True}),
+            ("PATCH", f"/api/v1/projects/{pid}", {"training_consent": False}),
             ("POST", f"/api/v1/projects/{pid}/photos", None),
             ("GET", f"/api/v1/photos/{phid}", None),
             ("GET", f"/api/v1/photos/{phid}/image", None),
@@ -634,7 +761,9 @@ class TestCrossUser(ApiCase):
             r = self.b.request(method, path, **kw)
             self.assertEqual((r.status_code, r.json()["reason"]), (404, "NOT_FOUND"), f"{method} {path}")
         self.assertEqual(self.b.get("/api/v1/projects").json(), [])
+        self.assertEqual(self.b.post("/api/v1/projects", json={"title": ""}).json()["job_number"], 1)   # B's own count
         self.assertEqual(self.a.get(f"/api/v1/photos/{phid}/map").json()["version"], 1)   # A's map untouched
+        self.assertFalse(self.a.get(f"/api/v1/projects/{pid}").json()["training_consent"])  # A's tick untouched
         self.assertEqual(self.provider.calls, 1)                                           # B started nothing
 
     def test_storage_paths_are_per_user(self):

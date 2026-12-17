@@ -1,5 +1,7 @@
 // App shell checks across files: reason texts match the engine's codes (D-13), login adapters (D-138, D-105),
 // the shell keeps to the layer rules (§6a) and shows no decision numbers (D-131).
+// @ts-expect-error -- no Node types in this web project; vitest runs in Node (CSS imports are empty there)
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import he from '../messages/he.json';
 import en from '../messages/en.json';
@@ -229,5 +231,73 @@ describe('daily photo limit notice (D-149)', () => {
       expect(m.shell.limitWarn.text).not.toMatch(/D-\d/);
       expect(m.shell.limitWarn.ok.length).toBeGreaterThan(0);
     }
+  });
+});
+
+describe('T-013 screen review (D-156)', () => {
+  const ui = import.meta.glob(['./ui/shell/*.tsx'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+  const code = (f: string) => ui[`./ui/shell/${f}`]!.replace(/\/\/.*$/gm, '').replace(/\{\/\*[\s\S]*?\*\/\}/g, '');
+  type Shell = { shell: { newJob: Record<string, string>; photos: Record<string, string>; jobs: Record<string, string> }; login: Record<string, unknown> };
+  const H = he as unknown as Shell, E = en as unknown as Shell;
+
+  it('no local test login on any screen: no text key, the login screen never names it', () => {
+    expect(H.login.fake).toBeUndefined();
+    expect(E.login.fake).toBeUndefined();
+    expect(JSON.stringify([he, en])).not.toMatch(/כניסת בדיקה|test login|local login/i);
+    expect(code('Login.tsx')).not.toMatch(/fake|Fake|FAKE/);
+  });
+
+  it('job name: no "optional"; an empty name shows the internal job id', () => {
+    expect(H.shell.newJob.name).toBe('שם העבודה');
+    expect(E.shell.newJob.name).toBe('Job name');
+    for (const m of [H, E]) {
+      expect(m.shell.newJob.name).not.toMatch(/לא חובה|optional/i);
+      expect(m.shell.jobs.untitled).toMatch(/^\S+ \{\{n\}\}$/);
+    }
+    expect(H.shell.jobs.untitled).toBe('עבודה {{n}}');
+    expect(E.shell.jobs.untitled).toBe('Job {{n}}');
+    expect(code('Jobs.tsx')).toMatch(/<JobName p=\{p\} \/>/);
+    expect(code('Jobs.tsx')).toMatch(/t\('shell\.jobs\.untitled', \{ n: l\.number \}\)/);
+  });
+
+  it('the new-job screen asks no photo-use question; the job is created without it', () => {
+    const j = code('Jobs.tsx');
+    const newJob = j.slice(j.indexOf('export function NewJob'));
+    expect(newJob).not.toMatch(/checkbox|training|consent/i);
+    expect(newJob).toMatch(/createProject\(title\)/);
+    expect(H.shell.newJob.training).toBeUndefined();
+    expect(E.shell.newJob.training).toBeUndefined();
+  });
+
+  it('the photo screen carries the photo-use tick: the owner\'s wording, the job\'s stored value, unticked by default', () => {
+    expect(H.shell.photos.consent).toBe('אנחנו עשויים להשתמש בתמונות לצורך בקרת איכות פנימית בלבד');
+    expect(E.shell.photos.consent).toBe('We may use the photos for internal quality control only');
+    const ph = code('Photos.tsx');
+    expect(ph).toMatch(/checked=\{p\?\.training_consent \?\? false\}/);
+    expect(ph).toMatch(/setTrainingConsent\(e\.target\.checked\)/);
+    expect(ph).not.toMatch(/deviceKv|homeownerConsent|!consent/);           // no device-only copy; uploads not gated by it
+    // D-158 (owner chose (a)): one box only, no required homeowner tick, no "required" marker
+    expect(ph.match(/type="checkbox"/g)).toHaveLength(1);
+    expect(H.shell.photos.homeowner).toBeUndefined();
+    expect(E.shell.photos.homeowner).toBeUndefined();
+    expect(H.shell.photos.required).toBeUndefined();
+  });
+});
+
+describe('owner-eye 12-17: phone header margin', () => {
+  // vitest gives CSS imports as empty strings, so the file is read from disk
+  it('a two-row top bar on a phone keeps a margin above its buttons', () => {
+    const c = readFileSync(new URL('./ui/shell/shell.css', import.meta.url), 'utf8');
+    const phone = c.slice(c.indexOf('@media (max-width: 599px)'));
+    expect(phone).toMatch(/\.shell \.topbar:not\(\.one-row\) \{ padding-block: var\(--s-2\); \}/);
+  });
+});
+
+describe('owner-eye 12-17 r2: checkbox size', () => {
+  it('every shell checkbox has one fixed size that does not flex; the label row is the >= 44 pt target', () => {
+    const c = readFileSync(new URL('./ui/shell/shell.css', import.meta.url), 'utf8');
+    expect(c).toMatch(/\.shell \.check input \{ flex: none; inline-size: 24px; block-size: 24px; min-inline-size: 24px; min-block-size: 24px;/);
+    expect(c).toMatch(/\.shell \.check \{[^}]*min-height: var\(--t-min\)/);
+    expect(c).toMatch(/--t-min: (4[4-9]|[5-9]\d)px/);
   });
 });

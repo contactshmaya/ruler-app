@@ -43,20 +43,25 @@ describe('app shell smoke (local cloud engine, synthetic kitchen)', () => {
   });
 
   it('new job, photos, the small-photo rule', async () => {
-    const p = await st().createProject('Synthetic kitchen', false);
+    const p = await st().createProject('Synthetic kitchen');
     expect(p?.project_id).toBeTruthy();
-    for (let i = 0; i < 6; i++) expect(await st().upload(PHOTO, 'image/jpeg', { homeownerConsent: true, allowSmall: false, longSide: 1800 })).toBe(true);
-    // without the homeowner's consent: refused with its reason
-    expect(await st().upload(PHOTO, 'image/jpeg', { homeownerConsent: false, allowSmall: false, longSide: 1800 })).toBe(false);
-    expect(st().refusal?.reason).toBe('CONSENT_REQUIRED');
+    for (let i = 0; i < 6; i++) expect(await st().upload(PHOTO, 'image/jpeg', { allowSmall: false, longSide: 1800 })).toBe(true);
+    // D-156: photo use is unticked on a new job (opt-in); the tick is stored on the job by the engine, per job
+    expect(st().project?.training_consent).toBe(false);
+    expect(await st().setTrainingConsent(true)).toBe(true);
+    await st().openProject(p!.project_id);
+    expect(st().project?.training_consent).toBe(true);
+    expect(await st().setTrainingConsent(false)).toBe(true);           // un-tick (withdraw)
+    await st().openProject(p!.project_id);
+    expect(st().project?.training_consent).toBe(false);
     // under 1600 px: refused, then accepted with "use it anyway"
-    expect(await st().upload(SMALL, 'image/jpeg', { homeownerConsent: true, allowSmall: false, longSide: 1000 })).toBe(false);
+    expect(await st().upload(SMALL, 'image/jpeg', { allowSmall: false, longSide: 1000 })).toBe(false);
     expect(st().refusal).toMatchObject({ reason: 'PHOTO_TOO_SMALL' });
     expect(reasonText(st().refusal!, new Date(), st().refusal!.extra).key).toBe('reason.PHOTO_TOO_SMALL');
-    expect(await st().upload(SMALL, 'image/jpeg', { homeownerConsent: true, allowSmall: true, longSide: 1000 })).toBe(true);
-    expect(await st().upload(PHOTO, 'image/jpeg', { homeownerConsent: true, allowSmall: false, longSide: 1800 })).toBe(true);
+    expect(await st().upload(SMALL, 'image/jpeg', { allowSmall: true, longSide: 1000 })).toBe(true);
+    expect(await st().upload(PHOTO, 'image/jpeg', { allowSmall: false, longSide: 1800 })).toBe(true);
     expect(st().project?.photos).toHaveLength(8);
-    expect(await st().upload(PHOTO, 'image/jpeg', { homeownerConsent: true, allowSmall: false, longSide: 1800 })).toBe(false);
+    expect(await st().upload(PHOTO, 'image/jpeg', { allowSmall: false, longSide: 1800 })).toBe(false);
     expect(st().refusal).toMatchObject({ reason: 'PHOTO_LIMIT' });
     await st().loadProjects();
     expect(st().projects?.[0]?.project_id).toBe(p!.project_id);
@@ -76,8 +81,8 @@ describe('app shell smoke (local cloud engine, synthetic kitchen)', () => {
     expect(st().overLimit).toBeNull();
     // a NEW job waits for the next day: the USER_DAILY hard stop, with its reset time
     const fresh = createShellStore({ client, kv, uuid: () => crypto.randomUUID(), sleep: (ms) => new Promise((r) => setTimeout(r, ms)), pollMs: 200 });
-    const p2 = await fresh.getState().createProject('Synthetic kitchen 2', false);
-    expect(await fresh.getState().upload(PHOTO, 'image/jpeg', { homeownerConsent: true, allowSmall: false, longSide: 1800 })).toBe(true);
+    const p2 = await fresh.getState().createProject('Synthetic kitchen 2');
+    expect(await fresh.getState().upload(PHOTO, 'image/jpeg', { allowSmall: false, longSide: 1800 })).toBe(true);
     await fresh.getState().openProject(p2!.project_id);
     await fresh.getState().startMaps();
     unmapped = fresh.getState().project!.photos[0]!.photo_id;

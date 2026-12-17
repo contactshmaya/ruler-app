@@ -8,7 +8,7 @@ import { useStore } from 'zustand';
 import { Coins, LayoutTemplate, PenLine, Ruler } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import {
-  flowSteps, jobFronts, kindOf, type Currency, type DefaultTexts, type FrontLabel, type QuoteKind, type QuoteStep,
+  flowSteps, jobFronts, kindOf, localizeJobQuote, localizeSettings, type Currency, type DefaultTexts, type FrontLabel, type QuoteKind, type QuoteStep,
 } from '../../core/quoteFlow';
 import { quoteStore } from './deps';
 
@@ -20,18 +20,35 @@ export function defaultTexts(t: TFunction): DefaultTexts {
   };
 }
 
+/** The default texts in every app language and in the current one (for `localizeSettings` / `localizeJobQuote`). */
+export function useDefaultTexts() {
+  const { i18n } = useTranslation();
+  return useMemo(() => ({
+    all: (['en', 'he'] as const).map((l) => defaultTexts(i18n.getFixedT(l))),
+    cur: defaultTexts(i18n.getFixedT(i18n.language)),
+  }), [i18n, i18n.language]);
+}
+
+/** The pricing settings as the screens show them: untouched default texts in the current language. */
+export function useLocalSettings<S extends Parameters<typeof localizeSettings>[0] | null>(s: S): S {
+  const d = useDefaultTexts();
+  return useMemo(() => (s ? localizeSettings(s, d.all, d.cur) : s) as S, [s, d]);
+}
+
 /** The open job's quote: settings, the job's quote, its maps and the fronts with real-size estimates. */
 export function useJobQuote(job: string) {
   const { t } = useTranslation();
   const st = useStore(quoteStore);
+  const d = useDefaultTexts();
   useEffect(() => { void quoteStore.getState().openJob(job, defaultTexts(t)); }, [job]);   // the texts only seed new settings
   const mine = st.job === job;
-  const q = mine ? st.quote : null;
+  const settings = useLocalSettings(st.settings);
+  const q = useMemo(() => (mine && st.quote ? localizeJobQuote(st.quote, d.all, d.cur) : null), [mine, st.quote, d]);
   const fronts = useMemo(() => (q ? jobFronts(st.maps, q.scales) : null), [q, st.maps]);
   return {
-    s: st.settings, q, title: mine ? st.title : '', maps: mine ? st.maps : [], photos: mine ? st.photos : [], fronts,
-    loading: st.loading || !q || !st.settings, error: st.error,
-    kind: (st.settings && q ? kindOf(st.settings, q) : 'calculated') as QuoteKind,
+    s: settings, q, title: mine ? st.title : '', maps: mine ? st.maps : [], photos: mine ? st.photos : [], fronts,
+    loading: st.loading || !q || !settings, error: st.error,
+    kind: (settings && q ? kindOf(settings, q) : 'calculated') as QuoteKind,
     update: st.update,
   };
 }

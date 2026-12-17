@@ -6,9 +6,11 @@ const photo = (id: string): Photo => ({ photo_id: id, project_id: 'j1', width: 1
 const job = (photoId: string, status: Job['status'], rid = 'r'): Job =>
   ({ job_id: `job-${photoId}-${rid}`, kind: 'auto_map', status, request_id: rid, photo_id: photoId, attempts: 0, created_at: '' });
 
-function setup(o: { photos?: number; autoMap?: (photoId: string, rid: string) => Promise<Job>; maps?: Set<string> } = {}) {
+function setup(o: { photos?: number; autoMap?: (photoId: string, rid: string) => Promise<Job>; maps?: Set<string>; consentDown?: boolean; consentSavedThenFails?: boolean } = {}) {
+  const created: [string, boolean][] = [];
+  const consents: [string, boolean][] = [];
   const photos = Array.from({ length: o.photos ?? 2 }, (_, i) => photo(`p${i + 1}`));
-  const project: Project = { project_id: 'j1', title: '', training_consent: false, created_at: '', photos };
+  const project: Project = { project_id: 'j1', job_number: 1, title: '', training_consent: false, created_at: '', photos };
   const maps = o.maps ?? new Set<string>();
   const submitted: [string, string][] = [];
   const statuses = new Map<string, Job['status'][]>();
@@ -30,12 +32,18 @@ function setup(o: { photos?: number; autoMap?: (photoId: string, rid: string) =>
     },
     render: async (id: string, rid: string, color: string) => ({ ...job(id, 'queued', rid), kind: 'render' as const, color }),
     uploadPhoto: async () => photo('p9'),
+    createProject: async (title: string, consent: boolean) => { created.push([title, consent]); return { ...project, title, training_consent: consent }; },
+    setTrainingConsent: async (id: string, consent: boolean) => {
+      if (o.consentDown) throw new EngineError('ENGINE_DOWN', 0, null, {});
+      if (o.consentSavedThenFails) { project.training_consent = consent; throw new EngineError('SERVER_ERROR', 500, null, {}); }
+      consents.push([id, consent]); project.training_consent = consent; return { ...project, photos: [] };
+    },
   } as unknown as CloudClient;
   const kvData = new Map<string, string>();
   const kv: Kv = { get: (k) => kvData.get(k) ?? null, set: (k, v) => void kvData.set(k, v), del: (k) => void kvData.delete(k) };
   let n = 0;
   const store = createShellStore({ client, kv, uuid: () => `u${++n}`, sleep: async () => {}, pollMs: 0 });
-  return { store, submitted, kvData, maps };
+  return { store, submitted, kvData, maps, created, consents };
 }
 
 describe('shell store', () => {
@@ -94,14 +102,14 @@ describe('shell store', () => {
   it('upload refused at the photo limit without a request (D-98: 8)', async () => {
     const { store } = setup({ photos: 8 });
     await store.getState().openProject('j1');
-    expect(await store.getState().upload(new Uint8Array([1]), 'image/jpeg', { homeownerConsent: true, allowSmall: false, longSide: 2000 })).toBe(false);
+    expect(await store.getState().upload(new Uint8Array([1]), 'image/jpeg', { allowSmall: false, longSide: 2000 })).toBe(false);
     expect(store.getState().refusal).toMatchObject({ reason: 'PHOTO_LIMIT', params: { max: 8 } });
   });
 
   it('upload adds the photo with no map yet', async () => {
     const { store } = setup({ photos: 1 });
     await store.getState().openProject('j1');
-    expect(await store.getState().upload(new Uint8Array([1]), 'image/jpeg', { homeownerConsent: true, allowSmall: false, longSide: 2000 })).toBe(true);
+    expect(await store.getState().upload(new Uint8Array([1]), 'image/jpeg', { allowSmall: false, longSide: 2000 })).toBe(true);
     expect(store.getState().project?.photos.map((p) => p.photo_id)).toEqual(['p1', 'p9']);
     expect(store.getState().maps.p9).toBeNull();
   });
@@ -115,7 +123,7 @@ describe('shell store', () => {
 
   it('job list: one list request; counts only for unknown jobs, capped, a few at a time', async () => {
     const list: Project[] = Array.from({ length: 30 }, (_, i) =>
-      ({ project_id: `j${i}`, title: '', training_consent: false, created_at: `2026-12-${String(i % 28 + 1).padStart(2, '0')}`, photos: [] }));
+      ({ project_id: `j${i}`, job_number: i + 1, title: '', training_consent: false, created_at: `2026-12-${String(i % 28 + 1).padStart(2, '0')}`, photos: [] }));
     let reads = 0, open = 0, peak = 0, listCalls = 0;
     const client = {
       projects: async () => { listCalls++; return list; },
@@ -201,13 +209,65 @@ describe('shell store', () => {
   });
 });
 
+describe('photo-use tick per job (D-156)', () => {
+  it('a new job is created without the tick (opt-in; asked on the photo screen)', async () => {
+    const { store, created } = setup();
+    const p = await store.getState().createProject('  Kitchen  ');
+    expect(created).toEqual([['Kitchen', false]]);
+    expect(p?.training_consent).toBe(false);
+  });
+
+  it('tick and un-tick go to the engine for the open job and update it there', async () => {
+    const { store, consents } = setup({ photos: 2 });
+    await store.getState().openProject('j1');
+    expect(store.getState().project?.training_consent).toBe(false);
+    expect(await store.getState().setTrainingConsent(true)).toBe(true);
+    expect(store.getState().project?.training_consent).toBe(true);
+    expect(store.getState().project?.photos).toHaveLength(2);           // the photos stay
+    expect(await store.getState().setTrainingConsent(false)).toBe(true);
+    expect(store.getState().project?.training_consent).toBe(false);
+    expect(consents).toEqual([['j1', true], ['j1', false]]);
+  });
+
+  it('a refused change keeps the old value and shows the reason', async () => {
+    const { store } = setup({ consentDown: true });
+    await store.getState().openProject('j1');
+    expect(await store.getState().setTrainingConsent(true)).toBe(false);
+    expect(store.getState().project?.training_consent).toBe(false);
+    expect(store.getState().refusal).toMatchObject({ at: 'project', reason: 'ENGINE_DOWN' });
+  });
+
+  it('D-158: an upload needs no tick at all; the optional box stays as it was', async () => {
+    const { store, consents } = setup({ photos: 1 });
+    await store.getState().openProject('j1');
+    expect(await store.getState().upload(new Uint8Array([1]), 'image/jpeg', { allowSmall: false, longSide: 2000 })).toBe(true);
+    expect(store.getState().project?.training_consent).toBe(false);
+    expect(consents).toEqual([]);
+  });
+
+  it('an un-tick saved before its copy delete failed: the screen shows the stored (unticked) state and the error', async () => {
+    const { store } = setup({ consentSavedThenFails: true });
+    await store.getState().openProject('j1');
+    store.setState({ project: { ...store.getState().project!, training_consent: true } });
+    expect(await store.getState().setTrainingConsent(false)).toBe(false);
+    expect(store.getState().project?.training_consent).toBe(false);
+    expect(store.getState().refusal).toMatchObject({ at: 'project', reason: 'SERVER_ERROR' });
+  });
+
+  it('no open job: nothing is sent', async () => {
+    const { store, consents } = setup();
+    expect(await store.getState().setTrainingConsent(true)).toBe(false);
+    expect(consents).toEqual([]);
+  });
+});
+
 describe('daily photo limit: one early notice (D-149)', () => {
   const RESET = '2026-12-18T00:00:00+02:00';
   function make(left: { v: number }, user = { id: 'user-a' }, reset = { at: RESET }) {
     const autoLeft: (number | null)[] = [];
     const client = {
       me: async () => ({ user_id: user.id, tz: 'Asia/Jerusalem', lang: 'he', limits: { maps_left_today: left.v, maps_per_day: 30, maps_reset_at: reset.at } }),
-      project: async () => ({ project_id: 'j1', title: '', training_consent: false, created_at: '', photos: [photo('p1')] }),
+      project: async () => ({ project_id: 'j1', job_number: 1, title: '', training_consent: false, created_at: '', photos: [photo('p1')] }),
       getMap: async () => null,
       autoMap: async (id: string, rid: string) => ({ ...job(id, 'done', rid), maps_left_today: autoLeft.shift() ?? null }),
       job: async (jid: string) => job(jid.split('-')[1]!, 'done'),
@@ -264,8 +324,8 @@ describe('started job past the daily limit (D-151)', () => {
   const RESET = '2026-12-18T00:00:00+02:00';
   function make(o: { over: Set<string>; refuse: Set<string> }) {
     const projects: Record<string, Project> = {
-      started: { project_id: 'started', title: '', training_consent: false, created_at: '', photos: [photo('p1'), photo('p2'), photo('p3')] },
-      fresh: { project_id: 'fresh', title: '', training_consent: false, created_at: '', photos: [photo('p4')] },
+      started: { project_id: 'started', job_number: 1, title: '', training_consent: false, created_at: '', photos: [photo('p1'), photo('p2'), photo('p3')] },
+      fresh: { project_id: 'fresh', job_number: 1, title: '', training_consent: false, created_at: '', photos: [photo('p4')] },
     };
     const client = {
       me: async () => ({ user_id: 'user-a', tz: 'Asia/Jerusalem', lang: 'he', limits: { maps_left_today: 0, maps_per_day: 30, maps_reset_at: RESET } }),

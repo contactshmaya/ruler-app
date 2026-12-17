@@ -784,7 +784,7 @@
           },
           "training_consent": {
             "default": false,
-            "description": "Photos may also be used to improve the system (off by default)",
+            "description": "Photos may also be used for internal quality control (off by default)",
             "title": "Training Consent",
             "type": "boolean"
           }
@@ -797,6 +797,11 @@
           "created_at": {
             "title": "Created At",
             "type": "string"
+          },
+          "job_number": {
+            "description": "Per-account job number from 1, never reused; shown when the job has no name",
+            "title": "Job Number",
+            "type": "integer"
           },
           "photos": {
             "default": [],
@@ -821,11 +826,27 @@
         },
         "required": [
           "project_id",
+          "job_number",
           "title",
           "training_consent",
           "created_at"
         ],
         "title": "ProjectOut",
+        "type": "object"
+      },
+      "ProjectUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "training_consent": {
+            "description": "The carpenter's per-job tick on the photo-upload screen (D-156, opt-in). false deletes every training copy of this job",
+            "title": "Training Consent",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "training_consent"
+        ],
+        "title": "ProjectUpdate",
         "type": "object"
       },
       "RenderIn": {
@@ -1819,7 +1840,7 @@
             "description": "Gateway Timeout"
           }
         },
-        "summary": "Delete my account data: projects, photos, maps, renders, jobs (training copies: TODO)",
+        "summary": "Delete my account data: projects, photos, maps, renders, jobs and training copies",
         "tags": [
           "account"
         ]
@@ -3998,6 +4019,192 @@
         "tags": [
           "projects"
         ]
+      },
+      "patch": {
+        "operationId": "update_project_api_v1_projects__project_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Content Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Implemented"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Gateway Timeout"
+          }
+        },
+        "summary": "Set the job's photo-use tick (internal quality control; un-ticking deletes its training copies)",
+        "tags": [
+          "projects"
+        ]
       }
     },
     "/api/v1/projects/{project_id}/photos": {
@@ -4025,13 +4232,13 @@
             }
           },
           {
-            "description": "The homeowner agreed to this photo (required)",
+            "description": "Deprecated, ignored (D-156: the upload screen's tick is the job's training_consent)",
             "in": "query",
             "name": "homeowner_consent",
             "required": false,
             "schema": {
               "default": false,
-              "description": "The homeowner agreed to this photo (required)",
+              "description": "Deprecated, ignored (D-156: the upload screen's tick is the job's training_consent)",
               "title": "Homeowner Consent",
               "type": "boolean"
             }

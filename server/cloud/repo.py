@@ -37,6 +37,7 @@ class Project:
     title: str
     training_consent: bool
     created_at: datetime
+    number: int = 0               # per-account job number, set by the repo on add_project; never reused
 
 
 @dataclass
@@ -83,9 +84,10 @@ class Job:
 class Repo(Protocol):
     def get_profile(self, user_id: str) -> Profile | None: ...
     def put_profile(self, p: Profile) -> None: ...
-    def add_project(self, p: Project) -> None: ...
+    def add_project(self, p: Project) -> Project: ...
     def get_project(self, user_id: str, project_id: str) -> Project | None: ...
     def list_projects(self, user_id: str) -> list[Project]: ...
+    def set_training_consent(self, user_id: str, project_id: str, consent: bool) -> Project | None: ...
     def add_photo(self, p: Photo) -> None: ...
     def get_photo(self, user_id: str, photo_id: str) -> Photo | None: ...
     def photo_by_request(self, user_id: str, request_id: str) -> Photo | None: ...
@@ -117,6 +119,7 @@ class InMemoryRepo:
         self._photos: dict[str, Photo] = {}
         self._maps: dict[str, list[MapVersion]] = {}
         self._jobs: dict[str, Job] = {}
+        self._jobs_created: dict[str, int] = {}     # per-account job counter (only goes up; like profiles.jobs_created)
 
     @staticmethod
     def _own(row, user_id):
@@ -132,7 +135,12 @@ class InMemoryRepo:
 
     def add_project(self, p):
         with self._lock:
-            self._projects[p.id] = copy.deepcopy(p)
+            n = self._jobs_created.get(p.user_id, 0) + 1
+            self._jobs_created[p.user_id] = n
+            p = copy.deepcopy(p)
+            p.number = n
+            self._projects[p.id] = p
+            return copy.deepcopy(p)
 
     def get_project(self, user_id, project_id):
         with self._lock:
@@ -141,6 +149,14 @@ class InMemoryRepo:
     def list_projects(self, user_id):
         with self._lock:
             return [copy.deepcopy(p) for p in self._projects.values() if p.user_id == user_id]
+
+    def set_training_consent(self, user_id, project_id, consent):
+        with self._lock:
+            pr = self._projects.get(project_id)
+            if pr is None or pr.user_id != user_id:
+                return None
+            pr.training_consent = bool(consent)
+            return copy.deepcopy(pr)
 
     def add_photo(self, p):
         with self._lock:
@@ -214,6 +230,7 @@ class InMemoryRepo:
     def delete_user(self, user_id):
         with self._lock:
             self._profiles.pop(user_id, None)
+            self._jobs_created.pop(user_id, None)       # the account is gone (its profile and counter too)
             for d in (self._projects, self._photos, self._jobs):
                 for k in [k for k, v in d.items() if v.user_id == user_id]:
                     del d[k]

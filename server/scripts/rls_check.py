@@ -149,7 +149,8 @@ class RlsCheck:
         n = lambda v: str(uuid.uuid4()) if new else v
         return {
             "profiles": {"user_id": owner.id, "tz": "UTC", "lang": "en"},
-            "projects": {"id": n(owner.project), "user_id": owner.id, "title": "rls-check", "training_consent": False},
+            "projects": {"id": n(owner.project), "user_id": owner.id, "title": "rls-check", "training_consent": False,
+                         "job_number": 99 if new else 1},
             "photos": {"id": n(owner.photo), "user_id": owner.id, "project_id": owner.project, "width": 1600,
                        "height": 1200, "small_override": False, "request_id": str(uuid.uuid4())},
             "map_versions": {"photo_id": owner.photo, "user_id": owner.id, "version": 99 if new else 1,
