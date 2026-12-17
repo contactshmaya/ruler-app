@@ -265,7 +265,26 @@ def unconfirmed(d: _Doc, walls) -> list[str]:
             f = d.fronts.get(k)
             if f is not None and "opening" in f and f.get("opening_src") != "set":
                 out.append(w["label"][k])
-    return out
+    return sorted(out, key=label_order)
+
+
+def label_order(label: str):
+    """Warning lists in label order (B1, B2 … W1, W2 …; 10 after 9)."""
+    m = re.match(r"(\D*)(\d*)", label)
+    return (m[1], int(m[2]) if m[2] else 0, label)
+
+
+def handle_not_set(d: _Doc, walls) -> list[str]:
+    """Labels of the fronts with an opening (not fixed) and no handle of their own or from the kitchen (D-159: an unset
+    handle draws nothing; the ordering sheet lists it, Q13: warn, don't block). "None" counts as set."""
+    out = []
+    for w in walls:
+        for k in w["boxes"]:
+            f = d.fronts.get(k)
+            if f is not None and f.get("opening") not in (None, "fixed") \
+                    and OP.handle_of(f, front_kind(f), w["cat"][k], d.kitchen_handle) is None:
+                out.append(w["label"][k])
+    return sorted(out, key=label_order)
 
 
 def draw_opening(d: _Doc, f: dict, row: str, b, X, Y, S):
@@ -697,10 +716,30 @@ def page_drawing(d: _Doc, A, pw, ph, name, date_text, note, item=None):
     if todo:                                                    # Q13: a warning, never a refusal
         key = "unconfirmed_one" if len(todo) == 1 else "unconfirmed_other"    # F9: real plurals
         warn.append(T[key].format(n=len(todo), list=", ".join(todo)))
+    no_handle = handle_not_set(d, walls) if d.open and d.scaled else []
+    if no_handle:                                               # D-159: listed under the table, never a refusal
+        warn.append(T["handle_not_set"].format(list=", ".join(no_handle)))
     table_top = qty_table(d, A, pw, note_top + GAP, warn)
     y_lo, y_hi = table_top + GAP, head_bottom - 4
     lw = legend(d, pw, legend_rows(d, walls), y_hi, y_hi - y_lo)
     u_lo, u_hi = M, pw - M - (lw + 12 if lw else 0)             # the drawing's room, from the start side
+    if lw and not d.open:
+        # owner's eye S1: without openings the drawing is centred on the page, if that keeps at least 90 % of its size:
+        # either under the short legend across the page width (the drawing's top is the legend's bottom), or in a room
+        # with the legend column's width kept free on both sides – whichever draws it larger. Zones never overlap.
+        ext0 = [wall_extent(w) for w in walls]
+        tw0 = sum(e[2] - e[0] for e in ext0) + 0.18 * (len(walls) - 1)
+        th0 = max(e[3] - e[1] for e in ext0)
+        leg_bottom = d.zones["legend"][1] - GAP
+        side_s = min((u_hi - u_lo) / tw0, (y_hi - y_lo - 30) / th0)
+        wide_s = min((pw - 2 * M) / tw0, (leg_bottom - y_lo - 30) / th0)
+        side0 = max(pdfmetrics.stringWidth(d.s(T[k]), d.R, 6.5) for k in ("ct", "pl")) + 4
+        sym_s = min((pw - 2 * (M + lw + 12) - side0) / tw0, side_s)
+        if max(wide_s, sym_s) >= 0.9 * side_s:
+            if wide_s >= sym_s:
+                u_hi, y_hi = pw - M, leg_bottom
+            else:
+                u_lo = M + lw + 12
     d.set_zone("drawing", u_lo, y_lo, u_hi, y_hi)
     x_lo, x_hi = d.zones["drawing"][0], d.zones["drawing"][2]   # the drawing itself is never mirrored
     # wall heads: name, and the D-111 "no sizes" note, wrapped to the wall's room
@@ -719,7 +758,8 @@ def page_drawing(d: _Doc, A, pw, ph, name, date_text, note, item=None):
     yl = y_hi - 11                                              # wall-name baseline
     top = yl - 9 - max(0, extra - 1) * 8
     S = min(S, (top - 18 - y_lo - 2) / toth)
-    x = x_lo + ((x_hi - x_lo - side) - totw * S) / 2
+    # the drawing itself centred in its room, the countertop / toe-kick labels at its end in the room left (S1)
+    x = x_lo + min((x_hi - x_lo - totw * S) / 2, x_hi - x_lo - side - totw * S)
     for w, e in zip(walls, ext):                # walls stay in photo order (left → right) in both languages
         wi = A["walls"].index(w)
         d.k = d.scales.get(wi)

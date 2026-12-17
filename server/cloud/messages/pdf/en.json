@@ -79,5 +79,6 @@
   "measured": "measured {size}",
   "push_mark": "P",
   "unconfirmed_one": "1 front not confirmed: {list}",
-  "unconfirmed_other": "{n} fronts not confirmed: {list}"
+  "unconfirmed_other": "{n} fronts not confirmed: {list}",
+  "handle_not_set": "Handle not set: {list}"
 }

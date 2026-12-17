@@ -4,7 +4,7 @@ import { useEffect, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Settings as Gear } from 'lucide-react';
 import { go } from '../../adapters/nav';
-import { quoteChrome, type QuoteStep } from '../../core/quoteFlow';
+import { openingCounts, quoteChrome, type QuoteStep } from '../../core/quoteFlow';
 import { ReasonBanner, Stepper, TopBar } from '../shell/parts';
 import { QuoteFlow, quoteWord, useJobQuote } from './common';
 import Elevation from './Elevation';
@@ -12,6 +12,7 @@ import Estimate from './Estimate';
 import Gate from './Gate';
 import { lockPrice, unlockPrice, usePriceLock } from './lock';
 import Measure from './Measure';
+import Openings from './Openings';
 import EndMeasuring from './EndMeasuring';
 import { useMeasurer } from './measurer';
 import Price from './Price';
@@ -52,6 +53,7 @@ export default function QuoteRoute({ job, step: asked }: { job: string; step: Qu
           <Gate mode={jq.s.gate} onOpen={unlockPrice} onCancel={leave} /></>;
     } else if (step === 'estimate') body = <Estimate {...p} title={jq.title} kind={jq.kind} firstPhoto={firstPhoto} />;
     else if (step === 'measure') body = <Measure {...p} measurer={measurer} />;
+    else if (step === 'openings') body = <Openings job={job} q={jq.q} maps={jq.maps} kind={jq.kind} measurer={measurer} update={jq.update} />;
     else body = <Elevation job={job} maps={jq.maps} kind={jq.kind} measurer={measurer} />;
   }
 
@@ -63,7 +65,8 @@ export default function QuoteRoute({ job, step: asked }: { job: string; step: Qu
         {!customer && chrome.gear && <button type="button" className="btn btn-outline" aria-label={t('quote.settings.title')} onClick={() => go({ name: 'quoteSettings' })}><Gear size={20} /></button>}
       </TopBar>
       {!customer && <Stepper job={job} on="quote" photos={jq.photos.length} firstPhoto={firstPhoto ?? undefined} quoteStep={chrome.quoteStep} />}
-      {!customer && jq.q && jq.s && <QuoteFlow job={job} kind={jq.kind} on={step} signed={!!jq.q.signed} measurer={measurer} />}
+      {!customer && jq.q && jq.s && <QuoteFlow job={job} kind={jq.kind} on={step} signed={!!jq.q.signed} measurer={measurer}
+        badge={{ openings: openingCounts(jq.maps).toCheck }} />}
       {body}
     </div>
   );

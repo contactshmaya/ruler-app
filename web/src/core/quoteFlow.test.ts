@@ -55,19 +55,19 @@ describe('settings and the job quote', () => {
     expect(quoteEntry('simple', 0)).toBe('price');
     expect(quoteEntry('calculated', 0)).toBe('scale');
     expect(quoteEntry('calculated', 1)).toBe('price');
-    expect(flowSteps('simple')).toEqual(['price', 'estimate', 'measure']);
-    expect(flowSteps('calculated')).toEqual(['scale', 'price', 'estimate', 'measure']);
+    expect(flowSteps('simple')).toEqual(['price', 'estimate', 'measure', 'openings']);
+    expect(flowSteps('calculated')).toEqual(['scale', 'price', 'estimate', 'measure', 'openings']);
   });
 
   it('measurer mode: neither the price step nor the customer estimate is in the bar, for both kinds (D-131, D-146)', () => {
-    expect(flowSteps('simple', true)).toEqual(['measure']);
-    expect(flowSteps('calculated', true)).toEqual(['scale', 'measure']);
+    expect(flowSteps('simple', true)).toEqual(['measure', 'openings']);         // D-159: the measurer sets openings
+    expect(flowSteps('calculated', true)).toEqual(['scale', 'measure', 'openings']);
     expect(flowSteps('calculated', false)).toContain('price');
     expect(flowSteps('calculated', false)).toContain('estimate');
   });
 
   it('measurer mode: no step that shows money is ever shown, whatever is asked (price links open measuring)', () => {
-    const all: QuoteStep[] = ['scale', 'price', 'estimate', 'measure', 'elevation'];
+    const all: QuoteStep[] = ['scale', 'price', 'estimate', 'measure', 'openings', 'elevation'];
     for (const kind of ['simple', 'calculated'] as const) {
       for (const asked of all) {
         const c = quoteChrome(kind, true, asked);

@@ -4,9 +4,9 @@ import { describe, expect, it } from 'vitest';
 import rules from '../../../schema/hinge-rules.json';
 import { parseMap, type Front, type MapSpec } from './schema';
 import {
-  applyGuesses, confirmOpening, cupsOf, defaultHinges, frontSizeMm, guessOpening, handleOf, hingeCount, HINGE_RULES,
-  nextToConfirm, openingSymbols, readingOrder, sameForSimilar, setCup, setHandle, setHinges, setOpening, similarFronts,
-  toConfirm, type Opening,
+  applyGuesses, confirmOpening, cupsOf, defaultHinges, frontSizeMm, guessOpening, handleForAll, handleOf, handlesNotSet,
+  hingeCount, HINGE_RULES, nextToConfirm, openingSymbols, readingOrder, sameForSimilar, setCup, setHandle, setHinges,
+  setOpening, similarFronts, stampSetBy, toConfirm, type Opening,
 } from './openings';
 import { setFrontKind } from './ops';
 import { createEditorStore } from './store';
@@ -209,7 +209,43 @@ describe('schema checks on both sides (same rules as server/cloud/mapdoc.py)', (
   });
 });
 
-describe('editor store: Openings mode', () => {
+describe('unset handles and who set it (D-159)', () => {
+  it('no handle is guessed: every door and drawer counts as "not set"; None counts as set; fixed needs none', () => {
+    const m = applyGuesses(KITCHEN);
+    expect(handlesNotSet(m)).toEqual(['W1', 'W2', 'W3', 'W4', 'B1', 'B2', 'B3', 'B4']);
+    const none = setHandle(m, 'W1', { type: 'none' });
+    const fixed = setOpening(none, 'B1', 'fixed');
+    expect(handlesNotSet(fixed)).toEqual(['W2', 'W3', 'W4', 'B2', 'B3', 'B4']);
+    expect(openingSymbols(m, m.fronts.find((f) => f.id === 'W2')!).some((s) => ['bar', 'knob', 'push', 'profile'].includes(s.k))).toBe(false);
+  });
+
+  it('"Use this handle on N fronts" copies the type, places it per front, keeps the guesses unconfirmed', () => {
+    const m = setHandle(applyGuesses(KITCHEN), 'W1', { type: 'bar' });
+    const r = handleForAll(m, 'W1');
+    expect(r.ids).toEqual(['W2', 'W3', 'W4', 'B1', 'B2', 'B3', 'B4']);
+    const by = (id: string) => r.map.fronts.find((f) => f.id === id)!;
+    expect(by('W3').handle).toEqual({ type: 'bar', place: 'bottom' });   // wall door
+    expect(by('B1').handle).toEqual({ type: 'bar', place: 'top' });      // base door
+    expect(by('B2').handle).toEqual({ type: 'bar', place: 'center' });   // drawer
+    expect(by('W3').opening_src).toBe('guess');
+    expect(handlesNotSet(r.map)).toEqual([]);
+    expect(handleForAll(r.map, 'W1').ids).toEqual([]);                   // nothing left: no step
+    expect(handleForAll(applyGuesses(KITCHEN), 'W1').ids).toEqual([]);   // the source has no handle
+  });
+
+  it('set_by: stamped on what the person changed, never on a guess; checked by the schema', () => {
+    const g = applyGuesses(KITCHEN);
+    expect(stampSetBy(KITCHEN, g, 'measurer')).toBe(g);                 // guesses only: nothing stamped
+    const m = stampSetBy(g, setOpening(g, 'W2', 'hinge_left'), 'measurer');
+    expect(m.fronts.filter((f) => f.set_by).map((f) => [f.id, f.set_by])).toEqual([['W2', 'measurer']]);
+    const h = stampSetBy(m, handleForAll(setHandle(m, 'W2', { type: 'knob' }), 'W2').map, 'carpenter');
+    expect(h.fronts.find((f) => f.id === 'B4')!.set_by).toBe('carpenter');   // a handle set on a guessed front
+    expect(parseMap(h).ok).toBe(true);
+    expect(parseMap({ ...g, fronts: g.fronts.map((f) => (f.id === 'W1' ? { ...f, set_by: 'boss' } : f)) }).ok).toBe(false);
+  });
+});
+
+describe('editor store: the Openings tab (D-159)', () => {
   const api = {
     kitchens: async () => [{ id: 'k', maps: ['hand'], edits: [] }], getMap: async () => KITCHEN, saveMap: async () => {},
     log: async () => {}, history: async () => [], getSet: async () => { throw new Error('none'); },
@@ -219,12 +255,14 @@ describe('editor store: Openings mode', () => {
     const st = createEditorStore(api);
     await st.getState().loadKitchens();
     await st.getState().open('k', 'hand');
-    st.getState().setMode('openings');
+    st.getState().startOpenings('measurer');
     expect(ops(st.getState().map!)).toEqual(GUESS);
     expect(st.getState().selectedFront).toBe('W1');
     expect(st.getState().past).toHaveLength(1);
     st.getState().selectFront('W2');
     st.getState().setOpening('hinge_right');
+    expect(st.getState().map!.fronts.find((f) => f.id === 'W2')!.set_by).toBe('measurer');
+    expect(st.getState().map!.fronts.find((f) => f.id === 'W1')!.set_by).toBeUndefined();
     st.getState().sameForSimilar(null);
     expect(st.getState().bulkSet?.sort()).toEqual(['W1', 'W3', 'W4']);
     st.getState().undo();                                                   // the bulk step only
@@ -232,7 +270,11 @@ describe('editor store: Openings mode', () => {
     expect(st.getState().map!.fronts.find((f) => f.id === 'W2')!.opening_src).toBe('set');
     st.getState().confirmNext();
     expect(st.getState().selectedFront).toBe('W3');
-    st.getState().setMode('shape');
+    st.getState().setHandle({ type: 'knob' });                             // W3
+    const before = st.getState().past.length;
+    st.getState().handleForAll();
+    expect(st.getState().past.length).toBe(before + 1);                    // one undo step
+    expect(st.getState().bulkSet).toHaveLength(7);
     st.getState().selectFront('W4');
     st.getState().setKind('drawer');                                       // a shape edit: the guess follows
     expect(st.getState().map!.fronts.find((f) => f.id === 'W4')!.opening).toBe('drawer');
@@ -269,10 +311,15 @@ describe('shared rule cases (schema/rules.cases.json, the server runs the same o
     }
   });
 
-  it('hinges 3.0 is read as 3 on both sides (JSON Schema integer)', () => {
-    const base = applyGuesses(KITCHEN);
-    const m = JSON.parse(JSON.stringify(base).replace('"opening":"hinge_left","opening_src":"guess"', '"opening":"hinge_left","opening_src":"guess","hinges":3.0'));
-    expect(parseMap(m).ok).toBe(true);
-    expect(parseMap({ ...base, fronts: base.fronts.map((f) => (f.id === 'W1' ? { ...f, hinges: 3.5 } : f)) }).ok).toBe(false);
+  // Vera: the old 3.0 test built a number 3 and always passed. In JS, JSON text "3.0" and "3" give the same number, so
+  // this side can only check that the text form is read as 3 hinges and that a real fraction is refused; the engine's
+  // own "3.0" (a float in Python) is tested in server/tests/test_map_openings.py.
+  it('JSON text with "hinges": 3.0 is read as 3 hinges; 3.5 is refused', () => {
+    const text = JSON.stringify(applyGuesses(KITCHEN)).replace('"opening":"hinge_left","opening_src":"guess"', '"opening":"hinge_left","opening_src":"guess","hinges":3.0');
+    expect(text).toContain('"hinges":3.0');
+    const r = parseMap(JSON.parse(text));
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(hingeCount(r.map.fronts.find((f) => f.id === 'W1')!, { w: 600, h: 760 })).toBe(3);
+    expect(parseMap(JSON.parse(text.replace('"hinges":3.0', '"hinges":3.5'))).ok).toBe(false);
   });
 });

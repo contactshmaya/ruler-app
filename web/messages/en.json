@@ -180,11 +180,6 @@
     "leave": "Appliance space: leave it"
   },
   "openings": {
-    "mode": {
-      "label": "Editor mode",
-      "shape": "Shape",
-      "openings": "Openings"
-    },
     "opening": {
       "title": "Opening",
       "hinge_left": "Hinges left",
@@ -214,7 +209,8 @@
       "push": "Push",
       "top": "Top",
       "middle": "Middle",
-      "bottom": "Bottom"
+      "bottom": "Bottom",
+      "notSet": "Not set"
     },
     "row": {
       "W": "Wall row",
@@ -224,14 +220,22 @@
     "setOn": "Set on {{list}}",
     "toCheck": "{{n}} to check",
     "allChecked": "All checked",
-    "guess": "Guessed",
     "confirmed": "Confirmed",
     "confirmNext": "Confirm · next",
     "planned": "Planned",
     "pick": "Tap a door or drawer",
     "none": "This part has no opening",
     "estimate": "estimate",
-    "pushMark": "P"
+    "pushMark": "P",
+    "default": "? Default",
+    "handlesNotSet": "Handles not set: {{n}}",
+    "handleForAll": "Use this handle on every front without one ({{n}})",
+    "handleForAllAsk": "Fronts without a handle: {{n}}. Give all {{n}} the handle \"{{handle}}\"?",
+    "handleForAllYes": "Yes, {{n}} fronts",
+    "cancel": "Cancel",
+    "warnFinish": "Not blocking: openings to check: {{a}}, handles not set: {{b}}. The ordering sheet lists them.",
+    "measured": "measured",
+    "drawing": "Fronts, schematic (not to scale)"
   },
   "tower": {
     "closeGap": "Close 1 gap",
@@ -480,7 +484,8 @@
       "estimate": "Customer estimate",
       "measure": "Measuring",
       "elevation": "Drawing",
-      "estimateSimple": "Customer estimate"
+      "estimateSimple": "Customer estimate",
+      "openings": "Openings"
     },
     "measurer": {
       "end": "Exit measuring mode"

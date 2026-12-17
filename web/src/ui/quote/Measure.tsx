@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { ArrowLeft, Check, CircleCheck, Copy, PenLine } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import {
-  copyToIdentical, identicalGroups, isMeasured, kindOf, sheetFronts, variance, type JobFront, type JobQuote, type Measure as M,
+  copyToIdentical, identicalGroups, isMeasured, kindOf, openingCounts, sheetFronts, variance, type JobFront, type JobQuote, type Measure as M,
   type PhotoMap, type QuoteSettings,
 } from '../../core/quoteFlow';
 import { ActionBar, labelText, NumField, quoteWord, useFmt } from './common';
@@ -21,6 +21,7 @@ export default function Measure({ job, s, q, fronts, maps, update, measurer = fa
   const list = sheetFronts(fronts);
   const groups = useMemo(() => identicalGroups(fronts), [fronts]);
   const v = useMemo(() => variance(s, fronts, q), [s, fronts, q]);
+  const oc = useMemo(() => openingCounts(maps), [maps]);   // D-159: warn above "Finish measuring", never block (Q13)
   const byKey = new Map(list.map((x) => [x.key, x] as const));
   const qk = kindOf(s, q);   // wording only (D-154): the simple quote is «הצעת מחיר»; no money on this sheet (D-146)
   const lab = (x: JobFront | undefined) => (x ? labelText(t, x.label, x.id) : '');
@@ -113,6 +114,7 @@ export default function Measure({ job, s, q, fronts, maps, update, measurer = fa
       <ActionBar>
         {!measurer && <button type="button" className="btn btn-outline btn-lg" onClick={() => go({ name: 'quote', job, step: 'estimate' })}>
           <ArrowLeft size={20} className="rtl-flip" /><span className="hide-phone">{t(quoteWord('quote.measure.backEst', qk))}</span></button>}
+        {(oc.toCheck > 0 || oc.noHandle > 0) && <span className="warnline" role="status">{t('openings.warnFinish', { a: oc.toCheck, b: oc.noHandle })}</span>}
         <span className="spacer" />
         <button type="button" className="btn btn-primary btn-lg" onClick={() => void update((x) => ({ ...x, measuredAt: new Date().toISOString() }))}>
           <Check size={20} />{t('quote.measure.finish')}</button>

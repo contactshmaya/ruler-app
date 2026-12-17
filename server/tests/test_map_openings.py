@@ -25,9 +25,11 @@ class MapOpeningsTest(unittest.TestCase):
         validate_map(doc(opening="lift_up", hinges=3))
         validate_map({**doc(opening="drawer"), "handle_default": {"type": "knob"}})
         validate_map(doc(opening="hinge_left", hinges=3.0))     # JSON Schema: 3.0 is an integer – Zod reads it so too
+        validate_map(doc(opening="hinge_left", opening_src="set", set_by="measurer"))   # D-159: who set it
+        validate_map(doc(opening="hinge_left", opening_src="set", set_by="carpenter"))
 
     def test_schema_refuses(self):
-        for bad in (dict(opening="sideways"), dict(opening_src="maybe"), dict(opening="hinge_left", hinges=7),
+        for bad in (dict(opening="sideways"), dict(opening_src="maybe"), dict(opening="hinge_left", set_by="boss"), dict(opening="hinge_left", hinges=7),
                     dict(opening="hinge_left", hinges=2.5), dict(opening="hinge_left", hinges=True), dict(opening="hinge_left", hinges=7.0),
                     dict(opening="hinge_left", hinges=-1), dict(handle={"type": "bar", "place": "left"}),
                     dict(handle={"place": "top"}),

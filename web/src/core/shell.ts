@@ -129,7 +129,7 @@ export type Route =
   | { name: 'quote'; job: string; step: QuoteStep }
   | { name: 'quoteSettings' };
 
-export const QUOTE_STEPS: readonly QuoteStep[] = ['scale', 'price', 'estimate', 'measure', 'elevation'];
+export const QUOTE_STEPS: readonly QuoteStep[] = ['scale', 'price', 'estimate', 'measure', 'openings', 'elevation'];
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 

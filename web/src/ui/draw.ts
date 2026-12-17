@@ -6,7 +6,6 @@ import { frontKind, type FrontKind } from '../core/ops';
 import { toScreen, type View } from '../core/view';
 import { inQuote, type PhotoSize } from '../core/quote';
 import { paintsFront } from '../core/classes';
-import type { Sym } from '../core/openings';
 
 export const KIND_TINT: Record<FrontKind, string> = {
   door: 'rgba(59,130,246,0.16)',
@@ -36,10 +35,6 @@ export interface DrawInput {
   toCheck: Set<string>;       // parts the carpenter still has to confirm (shown with "?")
   focus?: string | null;      // D-80 inspect: only this front is drawn in full; neighbours dashed and faint
   label: (f: Front) => string;
-  /** Openings mode (elevation (b)): symbols in photo px from core/openings.ts, and the word for a fixed front. */
-  symbols?: Sym[];
-  fixedLabel?: string;
-  pushLabel?: string;
 }
 
 export function draw(ctx: CanvasRenderingContext2D, w: number, h: number, dpr: number, d: DrawInput) {
@@ -217,8 +212,6 @@ export function draw(ctx: CanvasRenderingContext2D, w: number, h: number, dpr: n
     ctx.fillText(tag, tx + 5, ty);
   }
 
-  if (d.symbols?.length) drawSymbols(ctx, v, d.symbols, d.fixedLabel ?? '', d.pushLabel ?? '');
-
   // selected front outline + corners
   if (d.selectedFront && qs.get(d.selectedFront)) {
     const q = qs.get(d.selectedFront)!;
@@ -287,59 +280,6 @@ export function draw(ctx: CanvasRenderingContext2D, w: number, h: number, dpr: n
     ctx.strokeStyle = '#facc15';
     ctx.stroke();
     ctx.setLineDash([]);
-  }
-}
-
-/** Openings: the PDF's language on the photo – dashed apex (hinge side), cups, handles, drawer grip. Dark lines with a
- * light halo so they read on any photo. The "?" of a guess is on the front's label (toCheck). */
-function drawSymbols(ctx: CanvasRenderingContext2D, v: View, syms: Sym[], fixed: string, push: string) {
-  const r = Math.max(2.5, Math.min(6, 14 * v.scale));          // cups / knobs shrink with the view (phone, F1)
-  const S = (p: Pt) => toScreen(v, p);
-  const stroke = (fn: () => void, width: number, dash: number[] = []) => {
-    for (const [c, w] of [['rgba(255,255,255,0.85)', width + 2.5], ['#1f2937', width]] as const) {
-      ctx.setLineDash(dash);
-      ctx.lineWidth = w;
-      ctx.strokeStyle = c;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      fn();
-      ctx.stroke();
-    }
-    ctx.setLineDash([]);
-    ctx.lineCap = 'butt';
-  };
-  for (const s of syms) {
-    if (s.k === 'apex') stroke(() => s.pts.map(S).forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]))), 1.6, [8, 5]);
-    else if (s.k === 'grip' || s.k === 'bar') {
-      const a = S(s.a), b = S(s.b);
-      stroke(() => { ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); }, s.k === 'bar' ? 4 : 1.6);
-    } else if (s.k === 'profile') {
-      const a = S(s.a), b = S(s.b);
-      ctx.lineWidth = 5;
-      ctx.strokeStyle = 'rgba(148,163,184,0.95)';
-      ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
-    } else if (s.k === 'cup' || s.k === 'knob') {
-      const p = S(s.at);
-      ctx.beginPath();
-      ctx.arc(p[0], p[1], s.k === 'cup' ? r : r * 0.85, 0, Math.PI * 2);
-      ctx.fillStyle = s.k === 'cup' ? 'rgba(255,255,255,0.9)' : '#1f2937';
-      ctx.fill();
-      ctx.lineWidth = 1.5;
-      ctx.strokeStyle = '#1f2937';
-      ctx.stroke();
-      if (s.k === 'cup') { ctx.beginPath(); ctx.arc(p[0], p[1], r * 0.27, 0, Math.PI * 2); ctx.fillStyle = '#1f2937'; ctx.fill(); }
-    } else if (s.k === 'push' || s.k === 'fixed') {
-      const p = S(s.at);
-      const text = s.k === 'push' ? push : fixed;
-      ctx.font = 'bold 12px system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      const tw = ctx.measureText(text).width + 8;
-      ctx.fillStyle = 'rgba(255,255,255,0.9)';
-      ctx.fillRect(p[0] - tw / 2, p[1] - 9, tw, 18);
-      ctx.fillStyle = '#1f2937';
-      ctx.fillText(text, p[0], p[1]);
-    }
   }
 }
 

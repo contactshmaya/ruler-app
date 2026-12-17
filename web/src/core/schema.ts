@@ -10,6 +10,7 @@ export const OPENINGS = ['hinge_left', 'hinge_right', 'lift_up', 'drop_down', 'd
 export const HANDLE_TYPES = ['none', 'knob', 'bar', 'profile', 'push'] as const;
 export const HANDLE_PLACES = ['top', 'middle', 'bottom', 'center'] as const;
 export const CUP_EDGES = ['top', 'bottom', 'left', 'right'] as const;
+export const SET_BY = ['carpenter', 'measurer'] as const;
 const Mm = z.number().min(0).max(3000);
 export const HandleSchema = z
   .object({
@@ -36,7 +37,8 @@ export const FrontSchema = z
     own_size: z.boolean().optional(),            // quoted at its own size, not the same as its column partner (I14)
     size_like: z.string().optional(),            // quoted at the size of this other front (owner 12-12)
     opening: z.enum(OPENINGS).optional(),        // how it opens, seen from the front (physical left / right)
-    opening_src: z.enum(['guess', 'set']).optional(),   // guess = core/openings.ts rules; set = the carpenter's
+    opening_src: z.enum(['guess', 'set']).optional(),
+    set_by: z.enum(SET_BY).optional(),                   // D-159: who set or confirmed it (carpenter / measurer)   // guess = core/openings.ts rules; set = the carpenter's
     hinges: z.number().int().min(0).max(6).optional(),
     hinge_cups: z.array(CupSchema).max(6).optional(),
     handle: HandleSchema.optional(),

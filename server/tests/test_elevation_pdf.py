@@ -541,10 +541,12 @@ class TestOpenings(TestLayout):
         from cloud.mapdoc import validate_map
         validate_map(copy.deepcopy(self.m))
 
-    def test_customer_copy_switch_off_by_default(self):
-        """CTO O1: openings and handles stay off the customer copy until the owner answers Q11 (one switch)."""
+    def test_customer_copy_switch_on_by_default_and_off(self):
+        """D-160 (tentative): the one switch is on by default; off keeps openings and handles off the customer copy."""
         from cloud.config import Settings
-        self.assertFalse(Settings().elevation_customer_openings)
+        self.assertTrue(Settings().elevation_customer_openings)
+        self.assertTrue(Settings.from_env({"ELEVATION_CUSTOMER_OPENINGS": "on"}).elevation_customer_openings)
+        self.assertFalse(Settings.from_env({"ELEVATION_CUSTOMER_OPENINGS": "off"}).elevation_customer_openings)
         for lang in ("en", "he"):
             texts, lay = self.render(lang)
             self.check(lay, lang)
@@ -628,6 +630,34 @@ class TestOpenings(TestLayout):
             for k in ("bar", "knob", "profile", "push"):
                 self.assertNotIn(self.leg(lang, k), texts, (lang, k))
             self.assertIn("0", [b[2] for b in lay["boxes"] if b[0] == "table"])
+            # D-159: the ordering sheet lists the fronts without a handle (a warning, the PDF is still made)
+            line = [t for t in texts if t.startswith(tx(lang, TXT[lang]["handle_not_set"].split(":")[0])) or
+                    t.endswith(tx(lang, TXT[lang]["handle_not_set"].split(":")[0]))]
+            self.assertEqual(len(line), 1, (lang, texts))
+            self.assertIn("W1", line[0])
+            # the customer copy shows no warnings
+            texts, _ = self.render(lang, A=A, fronts=m["fronts"], customer_openings=True)
+            self.assertFalse([t for t in texts if tx(lang, TXT[lang]["handle_not_set"].split(":")[0]) in t], lang)
+
+    def test_measured_front_has_its_label_in_hebrew_too(self):
+        """Owner's eye F12: «חזית נמדדת W1: 600 מ״מ» like the English "Measured front …"; no «(בשורת התאריך)»."""
+        self.assertIn("חזית נמדדת", TXT["he"]["measured_front"])
+        self.assertNotIn("בשורת התאריך", TXT["he"]["note_mm"])
+        item = TXT["he"]["measured_front"].format(front="W1", width="600", unit=TXT["he"]["unit"])
+        self.assertEqual(item, "חזית נמדדת W1: 600 מ״מ")
+        texts, _ = self.render("he", scale={"front_id": "F1", "width_mm": 600})
+        self.assertIn(visual(item), texts)
+
+    def test_no_openings_drawing_is_centred(self):
+        """Owner's eye S1: without openings the drawing is centred across the page (zones still apart: check)."""
+        m, w, h = kitchen_map()
+        A = analyse_map(m, w, h)
+        for lang in ("en", "he"):
+            texts, lay = self.render(lang, A=A, fronts=m["fronts"], customer_openings=True)
+            self.check(lay, lang)
+            x0, y0, x1, y1 = lay["zones"]["drawing"]
+            pw = lay["page"][0]
+            self.assertAlmostEqual((x0 + x1) / 2, pw / 2, delta=1, msg=lang)
 
     def test_long_legend_he_en(self):
         for lang in ("en", "he"):

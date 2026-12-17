@@ -5,10 +5,10 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { useStore } from 'zustand';
-import { Coins, LayoutTemplate, PenLine, Ruler } from 'lucide-react';
+import { Coins, DoorOpen, LayoutTemplate, PenLine, Ruler } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import {
-  flowSteps, jobFronts, kindOf, type Currency, type DefaultTexts, type FrontLabel, type QuoteKind, type QuoteStep,
+  flowSteps, jobFronts, kindOf, SIGNED_STEPS, type Currency, type DefaultTexts, type FrontLabel, type QuoteKind, type QuoteStep,
 } from '../../core/quoteFlow';
 import { quoteStore } from './deps';
 
@@ -126,16 +126,17 @@ export function Seg<T extends string>({ value, options, onChange, label, dark }:
 
 const ICON: Record<QuoteStep, ReactNode> = {
   scale: <Ruler size={18} />, price: <Coins size={18} />, estimate: <PenLine size={18} />, measure: <Ruler size={18} />,
-  elevation: <LayoutTemplate size={18} />,
+  openings: <DoorOpen size={18} />, elevation: <LayoutTemplate size={18} />,
 };
 
 /** D-154: the simple quote has its own words for "estimate" (Hebrew «הצעת מחיר», not «אומדן»): the key's `…Simple`
  * twin for a simple quote, else the key itself. */
 export const quoteWord = (key: string, kind: QuoteKind): string => (kind === 'simple' ? `${key}Simple` : key);
 
-/** The quote's sub-steps (neutral words only, D-131). Measuring opens after the customer signed. */
-export function QuoteFlow({ job, kind, on, signed, measurer = false }:
-  { job: string; kind: QuoteKind; on: QuoteStep; signed: boolean; measurer?: boolean }) {
+/** The quote's sub-steps (neutral words only, D-131). Measuring and Openings open after the customer signed; a tab
+ * may carry an orange count (Openings: still on the default, D-159). */
+export function QuoteFlow({ job, kind, on, signed, measurer = false, badge = {} }:
+  { job: string; kind: QuoteKind; on: QuoteStep; signed: boolean; measurer?: boolean; badge?: Partial<Record<QuoteStep, number>> }) {
   const { t } = useTranslation();
   const steps = flowSteps(kind, measurer);   // measurer mode: no price and no estimate tab at all (D-131, D-146)
   const idx = steps.indexOf(on);
@@ -167,8 +168,9 @@ export function QuoteFlow({ job, kind, on, signed, measurer = false }:
     <nav ref={nav} className="qflow no-select" aria-label={t('quote.flow.title')}>
       {steps.map((s, i) => (
         <button key={s} type="button" className={s === on ? 'on' : idx >= 0 && i < idx ? 'done' : ''}
-          aria-current={s === on ? 'step' : undefined} disabled={s === 'measure' && !signed}
-          onClick={() => go({ name: 'quote', job, step: s })}>{ICON[s]}{t(label(s))}</button>
+          aria-current={s === on ? 'step' : undefined} disabled={SIGNED_STEPS.includes(s) && !signed}
+          onClick={() => go({ name: 'quote', job, step: s })}>{ICON[s]}{t(label(s))}
+          {signed && !!badge[s] && <span className="qbadge num">{badge[s]}</span>}</button>
       ))}
       <span className="spacer" />
       <button type="button" className={on === 'elevation' ? 'on' : ''} aria-current={on === 'elevation' ? 'step' : undefined}

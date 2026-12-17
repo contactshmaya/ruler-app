@@ -12,6 +12,7 @@ import {
   type QuotedFront, type QuoteResult, type TaxRule,
 } from './pricing';
 import { snapSizes } from './sizes';
+import { handlesNotSet, toConfirm } from './openings';
 
 // ---------------------------------------------------------------- settings
 
@@ -94,7 +95,7 @@ export const emptyJobQuote = (): JobQuote => ({ scales: {}, calc: {}, simple: { 
 export const kindOf = (s: QuoteSettings, q: JobQuote): QuoteKind => q.kind ?? s.defaultKind;
 export const exclusionsOf = (s: QuoteSettings, q: JobQuote): string[] => q.exclusions ?? s.exclusions;
 
-export type QuoteStep = 'scale' | 'price' | 'estimate' | 'measure' | 'elevation';
+export type QuoteStep = 'scale' | 'price' | 'estimate' | 'measure' | 'openings' | 'elevation';
 /** Where the job's quote step opens: the simple quote has no scale step; the calculated one needs a scale first. */
 export function quoteEntry(kind: QuoteKind, scaled: number): QuoteStep {
   if (kind === 'simple') return 'price';
@@ -103,11 +104,14 @@ export function quoteEntry(kind: QuoteKind, scaled: number): QuoteStep {
 /** Steps that show money (the price screen, the customer's estimate with its totals). Never shown in measurer mode. */
 export const MONEY_STEPS: readonly QuoteStep[] = ['price', 'estimate'];
 
+/** Steps opened only after the customer signed: measuring and, from it, the openings (D-159). */
+export const SIGNED_STEPS: readonly QuoteStep[] = ['measure', 'openings'];
+
 /** The sub-steps the flow bar shows (no bar on the customer's estimate, §11.3-6). In measurer mode the price step and
  * the customer's estimate are not shown at all, not even locked: the measurer sees measurements only, never money, and
  * must not learn that a price screen exists (D-131, D-146). */
 export const flowSteps = (kind: QuoteKind, measurer = false): QuoteStep[] => {
-  const all: QuoteStep[] = kind === 'simple' ? ['price', 'estimate', 'measure'] : ['scale', 'price', 'estimate', 'measure'];
+  const all: QuoteStep[] = kind === 'simple' ? ['price', 'estimate', 'measure', 'openings'] : ['scale', 'price', 'estimate', 'measure', 'openings'];
   return measurer ? all.filter((s) => !MONEY_STEPS.includes(s)) : all;
 };
 
@@ -221,6 +225,14 @@ export function jobFronts(maps: PhotoMap[], scales: Record<string, PhotoScale>):
 
 /** Elevation (b): one photo's front sizes as the measure sheet shows them (snapped, the typed width exact), by front
  * id – so the editor's Openings mode and the measure sheet show the same numbers. */
+/** D-159: the Openings tab's counts over the job's maps – openings still on the guess (the tab's orange badge) and
+ * opening fronts without a handle. Both are warnings, never a block (Q13). */
+export function openingCounts(maps: PhotoMap[]): { toCheck: number; noHandle: number; toCheckIds: string[][]; noHandleIds: string[][] } {
+  const toCheckIds = maps.map((m) => toConfirm(m.map));
+  const noHandleIds = maps.map((m) => handlesNotSet(m.map));
+  return { toCheck: toCheckIds.flat().length, noHandle: noHandleIds.flat().length, toCheckIds, noHandleIds };
+}
+
 export function photoSizes(photo: string, map: MapSpec, sc: PhotoScale): Map<string, { w: number; h: number }> {
   const r = jobFronts([{ photo, map, w: 0, h: 0 }], { [photo]: sc });
   return new Map(r.fronts.map((f) => [f.id, { w: f.snapWidthMm, h: f.snapHeightMm }] as const));

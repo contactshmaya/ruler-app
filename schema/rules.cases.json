@@ -33,6 +33,7 @@
   ],
   "cups": [
     { "front": { "opening": "hinge_left" }, "w": 600, "h": 800, "cups": [["top", 100], ["bottom", 100]] },
+    { "front": { "opening": "hinge_left" }, "w": 600, "h": 1000, "cups": [["top", 100], ["bottom", 500], ["bottom", 100]], "$comment": "Vera: 1000 mm door, hinges unset → 3 cups by height" },
     { "front": { "opening": "hinge_right", "hinges": 3 }, "w": 600, "h": 1000, "cups": [["top", 100], ["bottom", 500], ["bottom", 100]] },
     { "front": { "opening": "hinge_left", "hinges": 3 }, "w": null, "h": null, "cups": [["top", 100], ["bottom", null], ["bottom", 100]] },
     { "front": { "opening": "lift_up" }, "w": 900, "h": 300, "cups": [["left", 100], ["right", 100]] },

@@ -4,7 +4,7 @@
 import { createStore } from 'zustand/vanilla';
 import { EngineError, type CloudClient, type Photo } from './cloud';
 import { migrateMap } from './classes';
-import { parseMap } from './schema';
+import { parseMap, type MapSpec } from './schema';
 import { photoOrder } from './shell';
 import {
   emptyJobQuote, emptySettings, type DefaultTexts, type JobQuote, type PhotoMap, type PinCheck, type QuoteSettings,
@@ -45,6 +45,8 @@ export interface QuoteActions {
   update(f: (q: JobQuote) => JobQuote): Promise<void>;
   /** Logout: forget every job quote of this login, on the device and in memory. */
   forget(): Promise<void>;
+  /** D-159: a photo's map changed on the Openings tab (saved by its editor store): the other tabs see it at once. */
+  setMap(photo: string, map: MapSpec): void;
 }
 
 export type QuoteStore = ReturnType<typeof createQuoteStore>;
@@ -93,6 +95,10 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
       const next = f(quote);
       set({ quote: next });
       await d.backend.saveJob(job, next);
+    },
+
+    setMap(photo, map) {
+      set({ maps: get().maps.map((m) => (m.photo === photo ? { ...m, map } : m)) });
     },
 
     async forget() {

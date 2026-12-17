@@ -15,14 +15,12 @@ import { addFill, clearFills, FILL_TOL_DEFAULT, FILL_TOL_MAX, FILL_TOL_MIN, FILL
 import { parseMap, type Line, type MapSpec, type Pt } from './schema';
 import { migrateMap, setQuoteClass, type QuoteClass } from './classes';
 import {
-  applyGuesses, confirmOpening, hasOpenings, needsOpening, nextToConfirm, sameForSimilar, setCup, setHandle, setHinges,
-  setOpening, toConfirm, type Handle, type Opening, type SizeMm,
+  applyGuesses, confirmOpening, handleForAll, hasOpenings, needsOpening, nextToConfirm, sameForSimilar, setCup, setHandle,
+  setHinges, setOpening, stampSetBy, toConfirm, type Handle, type Opening, type SetBy, type SizeMm,
 } from './openings';
 import { isPainted } from './ops';
 
 export type Tool = 'select' | 'add' | 'join' | 'behind' | 'copy' | 'like' | 'fill';
-/** Editor mode (elevation (b)): the map's shape, or each front's opening, hinges and handle. */
-export type EditorMode = 'shape' | 'openings';
 export const SNAP_PX_DEFAULT = 10;
 export const UNDO_LIMIT = 500;   // undo steps kept (also loaded back from the server after a reload)
 
@@ -65,8 +63,9 @@ export interface EditorState {
   /** Last keep-from-photo fill (I35): more / less redo this one. */
   lastFill: string | null;
   fillTol: number;
-  mode: EditorMode;
-  /** After "Same for N similar": the fronts it set (the UI shows them with Undo for at least 6 s). */
+  /** D-159: the Quote's Openings tab is open for this person (null = not opened): edits there record `set_by`. */
+  openingsBy: SetBy | null;
+  /** After "Same for N similar" or "Use this handle on N fronts": the fronts it set (shown with Undo for at least 6 s). */
   bulkSet: string[] | null;
 }
 
@@ -140,9 +139,12 @@ export interface EditorActions {
   splitSeam(all?: boolean): Promise<void>;
   /** D-80: move the selected line by (dx, dy) image px across itself (no photo snap: a fine adjustment). */
   nudge(dx: number, dy: number): void;
-  /** Shape or Openings mode; the first time Openings opens, every front gets its guess (one undo step). */
-  setMode(m: EditorMode): void;
-  /** Openings mode, on the selected front (each one undo step, saved at once). */
+  /** D-159: the Quote's Openings tab opens (after the customer signed): every front without a set opening gets its
+   * guess (one undo step, none when nothing changes), the first front to check is selected; later edits record `by`. */
+  startOpenings(by: SetBy): void;
+  /** D-159: the selected front's handle on every front without one (one undo step). */
+  handleForAll(): void;
+  /** The Openings tab, on the selected front (each one undo step, saved at once). */
   setOpening(o: Opening): void;
   setHinges(n: number, size: SizeMm): void;
   setCup(index: number, mm: number, size: SizeMm): void;
@@ -218,6 +220,8 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
       if (pb.added.length) { next = pb.map; extra = { ...extra, detail: { ...(extra.detail ?? {}), plinth_behind: pb.added } }; }
       // elevation (b): once a map has openings, guessed ones follow every edit (kind, size); set ones never change
       if (hasOpenings(next)) next = applyGuesses(next);
+      const by = get().openingsBy;
+      if (op === 'opening' && by) next = stampSetBy(map, next, by);   // D-159: who set it
       set({ map: next, past: [...past, map].slice(-UNDO_LIMIT), future: [], edits: edits + 1, bulkSet: null, ...patch });
       queueSave(next, event(op, extra));
     }
@@ -257,7 +261,7 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
       precise: false,
       lastFill: null,
       fillTol: FILL_TOL_DEFAULT,
-      mode: 'shape',
+      openingsBy: null,
       bulkSet: null,
 
       async loadKitchens() {
@@ -331,7 +335,7 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
           set({
             agentMap,
             kitchen: k, base, fromEdit: edited, map, past, future: [], edits: 0, selectedFront: null,
-            selectedLine: null, lastMove: null, busy: false, tool: 'select', finished: false, inspect: null, mode: 'shape', bulkSet: null,
+            selectedLine: null, lastMove: null, busy: false, tool: 'select', finished: false, inspect: null, openingsBy: null, bulkSet: null,
             precise: preciseFor(base), edgeOnly: preciseFor(base),
             message: joined ? { code: 'info.joined', params: { n: joined } } : null,
           });
@@ -714,10 +718,10 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
         commit(migrateMap(next).map, 'type', { target: [selectedFront], detail: { from: { type: f?.type, kind: f?.kind }, to: k } });
       },
 
-      setMode(m) {
-        set({ mode: m, tool: 'select', bulkSet: null, message: null, selectedLine: null });
+      startOpenings(by) {
+        set({ openingsBy: by, tool: 'select', bulkSet: null, message: null, selectedLine: null });
         const { map, selectedFront } = get();
-        if (m !== 'openings' || !map) return;
+        if (!map) return;
         const guessed = applyGuesses(map);
         if (guessed !== map) {
           const n = guessed.fronts.filter((f, i) => f.opening !== map.fronts[i]?.opening).length;
@@ -762,6 +766,14 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
         const r = sameForSimilar(map, selectedFront, mmPerPx);
         if (!r.ids.length) return;
         commit(r.map, 'opening', { target: [selectedFront, ...r.ids], detail: { same_for: r.ids } }, { bulkSet: r.ids });
+      },
+
+      handleForAll() {
+        const { map, selectedFront } = get();
+        if (!map || !selectedFront) return;
+        const r = handleForAll(map, selectedFront);
+        if (!r.ids.length) return;
+        commit(r.map, 'opening', { target: r.ids, detail: { handle_for: r.ids } }, { bulkSet: r.ids });
       },
 
       confirmNext() {

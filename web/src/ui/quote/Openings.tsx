@@ -1,0 +1,232 @@
+// D-159: the Quote's Openings tab (addendum 2026-12-18): after the customer signed, the carpenter – or the measurer,
+// sizes only, never money (D-146) – sets each front's opening, hinges and handle on a schematic drawing of the fronts
+// (no photo). The map is edited through the editor store (one undo step per tap, saved to the engine at once); the
+// guess runs the first time the tab opens. An unset handle draws nothing; ordering only warns (Q13).
+import { useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { useStore } from 'zustand';
+import { Check, PenLine } from 'lucide-react';
+import { saveFeedback } from '../../adapters/feedback';
+import { go } from '../../adapters/nav';
+import { createCloudEditorApi } from '../../core/cloudEditor';
+import { quads } from '../../core/geom';
+import { frontKind } from '../../core/ops';
+import { handlesNotSet, isSet, needsOpening, openingSymbols, toConfirm, type Sym } from '../../core/openings';
+import {
+  frontLabels, isMeasured, measureKey, mmPerPx, openingCounts, photoSizes, type JobQuote, type PhotoMap, type QuoteKind,
+} from '../../core/quoteFlow';
+import type { Front, MapSpec, Pt } from '../../core/schema';
+import { createEditorStore, type EditorStore } from '../../core/store';
+import { client } from '../shell/deps';
+import { ReasonBanner } from '../shell/parts';
+import { ActionBar, labelText, quoteWord } from './common';
+import { quoteStore } from './deps';
+import OpeningsPanel, { type ShownSize } from './OpeningsPanel';
+
+export default function Openings({ job, q, maps, kind, measurer, update }:
+  { job: string; q: JobQuote; maps: PhotoMap[]; kind: QuoteKind; measurer: boolean; update: (f: (q: JobQuote) => JobQuote) => Promise<void> }) {
+  const { t } = useTranslation();
+  const [photo, setPhoto] = useState<string | null>(maps[0]?.photo ?? null);
+  const pm = maps.find((m) => m.photo === photo) ?? maps[0] ?? null;
+  const counts = useMemo(() => openingCounts(maps), [maps]);
+
+  if (!q.signed) {
+    return (
+      <div className="content"><div className="wrap">
+        <div className="banner banner-info"><div className="banner-text vstack">
+          <b>{t(quoteWord('quote.measure.notSigned', kind))}</b>
+          {/* measurer mode: no way to the customer's estimate (money, D-146) */}
+          {!measurer && <div><button type="button" className="btn btn-primary" onClick={() => go({ name: 'quote', job, step: 'estimate' })}><PenLine size={18} />{t(quoteWord('quote.measure.toEstimate', kind))}</button></div>}
+        </div></div>
+      </div></div>
+    );
+  }
+  return (
+    <>
+      <div className="content">
+        {maps.length > 1 && (
+          <div className="hstack tabs" role="tablist">
+            {maps.map((m, i) => (
+              <button key={m.photo} type="button" role="tab" aria-selected={m.photo === pm?.photo}
+                className={`chip chip-tap${m.photo === pm?.photo ? ' on' : ''}`} onClick={() => setPhoto(m.photo)}>{t('shell.photo', { n: i + 1 })}</button>
+            ))}
+          </div>
+        )}
+        {pm && <PhotoOpenings key={pm.photo} pm={pm} q={q} measurer={measurer} />}
+      </div>
+      <ActionBar>
+        {(counts.toCheck > 0 || counts.noHandle > 0) && (
+          <span className="warnline" role="status">{t('openings.warnFinish', { a: counts.toCheck, b: counts.noHandle })}</span>
+        )}
+        <span className="spacer" />
+        <button type="button" className="btn btn-primary btn-lg" onClick={() => void update((x) => ({ ...x, measuredAt: new Date().toISOString() }))}>
+          <Check size={20} />{t('quote.measure.finish')}</button>
+      </ActionBar>
+    </>
+  );
+}
+
+/** One photo's fronts: its own editor store (load, guess, edits, save), the drawing and the inspector. */
+function PhotoOpenings({ pm, q, measurer }: { pm: PhotoMap; q: JobQuote; measurer: boolean }) {
+  const { t } = useTranslation();
+  const store = useMemo<EditorStore>(() => {
+    const api = createCloudEditorApi({ client, photoUrl: () => '', feedback: saveFeedback });
+    api.photos.push(pm.photo);
+    return createEditorStore(api);
+    // one store per photo
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pm.photo]);
+  const s = useStore(store);
+  const [ready, setReady] = useState(false);
+  const [ask, setAsk] = useState<number | null>(null);
+  const by = measurer ? 'measurer' : 'carpenter';
+
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      await store.getState().loadKitchens();
+      await store.getState().open(pm.photo, 'agent');
+      if (!alive) return;
+      store.getState().startOpenings(by);   // the guess runs here the first time (one undo step)
+      setReady(true);
+    })();
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [store]);
+  useEffect(() => { if (ready) store.setState({ openingsBy: by }); }, [by, ready, store]);
+  // the other tabs (badge, measuring sheet, drawing) see each change at once
+  useEffect(() => { if (ready && s.map) quoteStore.getState().setMap(pm.photo, s.map); }, [s.map, ready, pm.photo]);
+  // "Set on …" with Undo stays at least 6 s (design §2.2)
+  useEffect(() => {
+    if (!s.bulkSet) return;
+    const id = setTimeout(() => store.setState({ bulkSet: null }), 8000);
+    return () => clearTimeout(id);
+  }, [s.bulkSet, store]);
+
+  const map = s.map;
+  const sc = q.scales[pm.photo] ?? null;
+  const mmPx = useMemo(() => (map && sc ? mmPerPx(map, sc) : null), [map, sc]);
+  const sizes = useMemo(() => (map && sc ? photoSizes(pm.photo, map, sc) : null), [map, sc, pm.photo]);
+  const labels = useMemo(() => (map ? frontLabels(map) : new Map()), [map]);
+  const label = (id: string) => labelText(t, labels.get(id), id);
+  const sizeOf = (f: Front): ShownSize => {
+    const m = q.measures[measureKey(pm.photo, f.id)];
+    if (isMeasured(m)) return { w: m!.w!, h: m!.h!, measured: true };
+    const e = sizes?.get(f.id);
+    return e ? { ...e, measured: false } : { w: null, h: null, measured: false };
+  };
+
+  if (ready && !map) return <ReasonBanner r={{ reason: s.message?.code === 'error.engineDown' ? 'ENGINE_DOWN' : 'SERVER_ERROR' }} />;
+  if (!ready || !map) return <span className="spin" />;
+  const left = toConfirm(map).length;
+  const noHandle = handlesNotSet(map).length;
+  const sel = map.fronts.find((f) => f.id === s.selectedFront) ?? null;
+  const selHandle = sel?.handle?.type;
+
+  return (
+    <div className="qgrid op">
+      <section className="card op-draw" aria-label={t('openings.drawing')}>
+        {/* the counts sit above the drawing, never over the top row (owner's eye F11) */}
+        <div className="hstack op-counts">
+          <span className={`chip ${left ? 'chip-warn' : 'chip-ok'}`}>{left ? t('openings.toCheck', { n: left }) : t('openings.allChecked')}</span>
+          {noHandle > 0 && <span className="chip chip-unset">{t('openings.handlesNotSet', { n: noHandle })}</span>}
+        </div>
+        <FrontsDrawing map={map} selected={s.selectedFront} label={label} sizeOf={sizeOf} onPick={(id) => s.selectFront(id)}
+          fixedWord={t('openings.opening.fixed')} pushWord={t('openings.pushMark')} />
+      </section>
+      <aside className="card op-side">
+        <OpeningsPanel s={s} label={label} mmPerPx={mmPx} sizeOf={sizeOf} onHandleForAll={(n) => setAsk(n)} />
+      </aside>
+      {s.bulkSet && (
+        <div className="toast hstack" role="status">{t('openings.setOn', { list: s.bulkSet.map(label).join(', ') })}<span className="spacer" />
+          <button type="button" className="btn" onClick={() => s.undo()}>{t('quote.measure.undo')}</button></div>
+      )}
+      {ask !== null && (
+        <div className="scrim" role="dialog" aria-modal="true" aria-labelledby="op-ask">
+          <div className="dialog">
+            <p id="op-ask">{t('openings.handleForAllAsk', { n: ask, handle: selHandle ? t(`openings.handle.${selHandle}`) : '' })}</p>
+            <div className="hstack"><span className="spacer" />
+              <button type="button" className="btn btn-outline btn-lg" onClick={() => setAsk(null)}>{t('openings.cancel')}</button>
+              <button type="button" className="btn btn-primary btn-lg" onClick={() => { s.handleForAll(); setAsk(null); }}>{t('openings.handleForAllYes', { n: ask })}</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const FILL: Record<string, string> = { door: '#D6E4F2', drawer: '#FFFFFF', panel: '#F3D9DF', plinth: '#DCEBD5', glass: '#E8F1F4' };
+
+/** The fronts as a schematic drawing in photo px (no photo, never mirrored): kind fills, the PDF's symbols from core,
+ * and each front's label with "?" while its opening is the default. Fills the card's width in both languages (F1). */
+function FrontsDrawing({ map, selected, label, sizeOf, onPick, fixedWord, pushWord }:
+  { map: MapSpec; selected: string | null; label: (id: string) => string; sizeOf: (f: Front) => ShownSize;
+    onPick: (id: string) => void; fixedWord: string; pushWord: string }) {
+  const qs = quads(map);
+  const shown = map.fronts.filter((f) => qs.has(f.id) && frontKind(f) !== 'appliance' && frontKind(f) !== 'opening');
+  const pts = shown.flatMap((f) => qs.get(f.id)!);
+  if (!pts.length) return null;
+  const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const pad = 0.04 * Math.max(x1 - x0, y1 - y0);
+  const vw = x1 - x0 + 2 * pad, vh = y1 - y0 + 2 * pad;
+  const u = Math.max(vw, vh) / 100;                                        // one drawing unit (~1 % of the drawing)
+  const P = (p: Pt) => `${p[0]},${p[1]}`;
+  return (
+    <svg viewBox={`${x0 - pad} ${y0 - pad} ${vw} ${vh}`} className="op-svg">
+      {shown.map((f) => {
+        const q = qs.get(f.id)!;
+        return <polygon key={f.id} points={q.map(P).join(' ')} fill={FILL[frontKind(f)] ?? '#EEECE8'} stroke="#1B1A18"
+          strokeWidth={1.2} vectorEffect="non-scaling-stroke" className="op-front" onClick={() => onPick(f.id)} />;
+      })}
+      {shown.map((f) => openingSymbols(map, f, sizeOf(f)).map((sy, i) => <Symbol key={`${f.id}${i}`} s={sy} u={u} fixedWord={fixedWord} pushWord={pushWord} />))}
+      {shown.map((f) => {
+        const q = qs.get(f.id)!;
+        const cx = q.reduce((a, p) => a + p[0], 0) / 4, cy = q.reduce((a, p) => a + p[1], 0) / 4;
+        const w = Math.max(...q.map((p) => p[0])) - Math.min(...q.map((p) => p[0]));
+        const guess = needsOpening(f) && !isSet(f);
+        const z = sizeOf(f);
+        const size = z.w !== null && z.h !== null ? `${z.measured ? '' : '≈ '}${z.w} × ${z.h}` : '';
+        const fs = Math.min(3.2 * u, w / 6);
+        const text = `${guess ? '? ' : ''}${label(f.id)}`;
+        const bw = Math.min(w * 0.92, fs * (text.length * 0.62 + 1.2));
+        return (
+          <g key={`l${f.id}`} pointerEvents="none">
+            <rect x={cx - bw / 2} y={cy - fs * 0.85} width={bw} height={fs * 1.4} rx={fs * 0.25}
+              fill={guess ? '#9A4A00' : '#FFFFFF'} stroke={guess ? 'none' : '#8C877D'} strokeWidth={0.8} vectorEffect="non-scaling-stroke" />
+            <text x={cx} y={cy + fs * 0.25} fontSize={fs} textAnchor="middle" fill={guess ? '#FFFFFF' : '#1B1A18'} fontWeight={600}
+              style={{ direction: 'ltr', unicodeBidi: 'plaintext' }}>{text}</text>
+            {size && w > size.length * 0.62 * fs * 0.75 && (
+              <>
+                <rect x={cx - size.length * 0.29 * fs * 0.75} y={cy + fs * 0.85} width={size.length * 0.58 * fs * 0.75} height={fs * 1.05}
+                  rx={fs * 0.2} fill="#FFFFFF" fillOpacity={0.9} />
+                <text x={cx} y={cy + fs * 1.65} fontSize={fs * 0.75} textAnchor="middle" fill="#4A4740" style={{ direction: 'ltr' }}>{size}</text>
+              </>
+            )}
+          </g>
+        );
+      })}
+      {selected && qs.get(selected) && (
+        <polygon points={qs.get(selected)!.map(P).join(' ')} fill="none" stroke="#F5B800" strokeWidth={4} vectorEffect="non-scaling-stroke" pointerEvents="none" />
+      )}
+    </svg>
+  );
+}
+
+function Symbol({ s, u, fixedWord, pushWord }: { s: Sym; u: number; fixedWord: string; pushWord: string }) {
+  const ink = '#4A4740';
+  if (s.k === 'apex') return <polyline points={s.pts.map((p) => `${p[0]},${p[1]}`).join(' ')} fill="none" stroke={ink} strokeWidth={1.4} strokeDasharray="7 4" vectorEffect="non-scaling-stroke" pointerEvents="none" />;
+  if (s.k === 'grip') return <line x1={s.a[0]} y1={s.a[1]} x2={s.b[0]} y2={s.b[1]} stroke={ink} strokeWidth={2} vectorEffect="non-scaling-stroke" pointerEvents="none" />;
+  if (s.k === 'bar') return <line x1={s.a[0]} y1={s.a[1]} x2={s.b[0]} y2={s.b[1]} stroke="#1B1A18" strokeWidth={0.9 * u} strokeLinecap="round" pointerEvents="none" />;
+  if (s.k === 'profile') return <line x1={s.a[0]} y1={s.a[1]} x2={s.b[0]} y2={s.b[1]} stroke="#9A968D" strokeWidth={0.9 * u} pointerEvents="none" />;
+  if (s.k === 'knob') return <circle cx={s.at[0]} cy={s.at[1]} r={0.8 * u} fill="#1B1A18" pointerEvents="none" />;
+  if (s.k === 'cup') {
+    return <g pointerEvents="none"><circle cx={s.at[0]} cy={s.at[1]} r={u} fill="#FFFFFF" stroke={ink} strokeWidth={1} vectorEffect="non-scaling-stroke" />
+      <circle cx={s.at[0]} cy={s.at[1]} r={0.27 * u} fill={ink} /></g>;
+  }
+  if (s.k === 'push' || s.k === 'fixed') {
+    return <text x={s.at[0]} y={s.at[1]} fontSize={2.6 * u} fontWeight={700} textAnchor="middle" fill="#1B1A18" pointerEvents="none">{s.k === 'push' ? pushWord : fixedWord}</text>;
+  }
+  return null;   // 'guess': the label carries the "?"
+}

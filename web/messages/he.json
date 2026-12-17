@@ -180,11 +180,6 @@
     "leave": "מקום למכשיר: להשאיר"
   },
   "openings": {
-    "mode": {
-      "label": "מצב העריכה",
-      "shape": "צורה",
-      "openings": "פתיחה"
-    },
     "opening": {
       "title": "פתיחה",
       "hinge_left": "צירים משמאל",
@@ -214,7 +209,8 @@
       "push": "בלחיצה",
       "top": "למעלה",
       "middle": "באמצע",
-      "bottom": "למטה"
+      "bottom": "למטה",
+      "notSet": "לא נקבע"
     },
     "row": {
       "W": "שורה עליונה",
@@ -224,14 +220,22 @@
     "setOn": "עודכן: {{list}}",
     "toCheck": "{{n}} לבדיקה",
     "allChecked": "הכול נבדק",
-    "guess": "ניחוש",
     "confirmed": "אושר",
     "confirmNext": "אשר · הבא",
     "planned": "מתוכנן",
     "pick": "הקישו על דלת או מגירה",
     "none": "לחלק הזה אין פתיחה",
     "estimate": "הערכה",
-    "pushMark": "P"
+    "pushMark": "P",
+    "default": "? ברירת מחדל",
+    "handlesNotSet": "ידיות שלא נקבעו: {{n}}",
+    "handleForAll": "אותה ידית לכל חזית בלי ידית ({{n}})",
+    "handleForAllAsk": "חזיתות בלי ידית: {{n}}. לתת לכל {{n}} את הידית «{{handle}}»?",
+    "handleForAllYes": "כן, {{n}} חזיתות",
+    "cancel": "ביטול",
+    "warnFinish": "לא חוסם: פתיחות לבדיקה: {{a}}, ידיות שלא נקבעו: {{b}}. גיליון ההזמנה יפרט אותן.",
+    "measured": "נמדד",
+    "drawing": "החזיתות, סכמטי (לא בקנה מידה)"
   },
   "tower": {
     "closeGap": "לסגור רווח אחד",
@@ -480,7 +484,8 @@
       "estimate": "אומדן ללקוח",
       "measure": "מדידה",
       "elevation": "שרטוט",
-      "estimateSimple": "הצעת מחיר ללקוח"
+      "estimateSimple": "הצעת מחיר ללקוח",
+      "openings": "פתיחה"
     },
     "measurer": {
       "end": "יציאה ממצב מדידה"

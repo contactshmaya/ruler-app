@@ -5,7 +5,7 @@
 // Left / right are physical (as seen facing the kitchen) and never mirror in Hebrew.
 import rulesJson from '../../../schema/hinge-rules.json';
 import type { Front, MapSpec, Pt } from './schema';
-import { OPENINGS, type CupSchema, type HANDLE_PLACES, type HANDLE_TYPES, type CUP_EDGES, type HandleSchema } from './schema';
+import { OPENINGS, SET_BY, type CupSchema, type HANDLE_PLACES, type HANDLE_TYPES, type CUP_EDGES, type HandleSchema } from './schema';
 import type { z } from 'zod';
 import { quad, quads } from './geom';
 import { frontKind } from './ops';
@@ -324,6 +324,51 @@ export function setHandle(map: MapSpec, id: string, patch: Partial<Handle>): Map
     else delete h.place;
     return { ...f, handle: h, ...(o ? { opening: o, opening_src: 'set' as const } : {}) };
   });
+}
+
+/** D-159: fronts that open (not fixed) and have no handle of their own or from the kitchen – drawn without a handle
+ * mark, counted as "N handles not set" and listed on the ordering sheet (warn, never block). "None" counts as set. */
+export function handlesNotSet(map: MapSpec): string[] {
+  const byId = new Map(map.fronts.map((f) => [f.id, f] as const));
+  return readingOrder(map).filter((id) => {
+    const f = byId.get(id)!;
+    return needsOpening(f) && f.opening !== 'fixed' && handleOf(map, f) === null;
+  });
+}
+
+/** D-159 bulk: the selected front's handle on every front without one (each placed as its kind needs), one step.
+ * The fronts' openings are not confirmed by this. → the new map and the ids set. */
+export function handleForAll(map: MapSpec, id: string): { map: MapSpec; ids: string[] } {
+  const src = map.fronts.find((x) => x.id === id);
+  const h = src?.handle as Handle | undefined;
+  if (!src || !h) return { map, ids: [] };
+  const ids = handlesNotSet(map).filter((x) => x !== id);
+  if (!ids.length) return { map, ids: [] };
+  const next = patchFront(map, ids, (f) => {
+    const out: Handle = { ...h };
+    delete out.place;
+    if (out.type === 'bar' || out.type === 'knob') out.place = placeFor(f, rowOfFront(map, f.id));
+    return { ...f, handle: out };
+  });
+  return { map: next, ids };
+}
+
+export type SetBy = (typeof SET_BY)[number];
+const OPENING_FIELDS = ['opening', 'opening_src', 'hinges', 'hinge_cups', 'handle'] as const;
+
+/** D-159: who set it. Every front whose opening, hinges or handle changed from `before` – and is now the person's, not a
+ * guess (a set opening, or a handle) – gets `set_by`. Guesses are never stamped. */
+export function stampSetBy(before: MapSpec, after: MapSpec, by: SetBy): MapSpec {
+  const old = new Map(before.fronts.map((f) => [f.id, f] as const));
+  let changed = false;
+  const fronts = after.fronts.map((f) => {
+    const o = old.get(f.id);
+    const diff = (k: (typeof OPENING_FIELDS)[number]) => JSON.stringify(f[k]) !== JSON.stringify(o?.[k]);
+    if (!OPENING_FIELDS.some(diff) || !(isSet(f) || diff('handle')) || f.set_by === by) return f;
+    changed = true;
+    return { ...f, set_by: by };
+  });
+  return changed ? { ...after, fronts } : after;
 }
 
 // ---------------------------------------------------------------- "Same for N similar" and the walk
