@@ -28,5 +28,6 @@
 | `ui/quote/Estimate.tsx` | photo: Pointer Events + getBoundingClientRect on the signature pad; native: react-native-gesture-handler Pan + react-native-svg. |
 | `ui/quote/lock.ts` | navigation: window pointerdown + setTimeout for the price screen's idle lock; native: AppState + a touch responder on the screen root. |
 | `ui/quote/measurer.ts` | storage: the measurer lock lives in localStorage through the storage adapter (deviceKv) and follows other tabs by the window 'storage' event; native: AsyncStorage / MMKV through the same adapter, re-read on AppState 'active'. |
+| `ui/quote/OpeningsPanel.tsx` | layout: IntersectionObserver + window.innerHeight pin Confirm · next only once the inspector fills the phone screen (F21); native: ScrollView onScroll + onLayout of the header. |
 | `ui/quote/Scale.tsx` | photo: SVG <image> + getBoundingClientRect to turn a tap into photo pixels (maths in core/view.ts); native: react-native-svg + onLayout. |
 | `ui/shell/Photos.tsx` | photo: <input type="file"> picks camera or library photos (the OS offers both); native: expo-image-picker / camera. |

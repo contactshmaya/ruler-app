@@ -4,6 +4,7 @@ The analysis functions below are copied from Yuval's `שרטוט-2/code/draw.py`
 geometry is his `vendor/yuval/elev.py`, unchanged. Only JSON comes out: boxes are relative (not mm, not to scale).
 The PDF / drawing part of draw.py is in `elevation_pdf.py` (T-012).
 """
+import math
 import time
 
 import numpy as np
@@ -77,12 +78,18 @@ def classify(w, fmeta):
         w['cat'][k] = c
 
 
+def _r3(v):
+    """x rounded to 3 places, halves up (not Python's banker's rounding): the same as web/src/core/quoteFlow.ts
+    `frontCodes` (shared cases in schema/rules.cases.json "codes"; ours, Vera T-009c)."""
+    return math.floor(v * 1000 + 0.5) / 1000
+
+
 def number(walls, fmeta):
     cnt = {}
     for w in walls:
         w['label'] = {}
         if not w['drawn']: continue
-        for k in sorted(w['boxes'], key=lambda k: (round(w['boxes'][k][0], 3), w['boxes'][k][1])):
+        for k in sorted(w['boxes'], key=lambda k: (_r3(w['boxes'][k][0]), w['boxes'][k][1])):
             c = w['cat'][k]; cnt[c] = cnt.get(c, 0) + 1
             w['label'][k] = f'{c}{cnt[c]}'
 
@@ -203,12 +210,36 @@ def _num(v, nd=4):
     return None if v is None else round(float(v), nd)
 
 
+def infer_groups(boxes: dict, fmeta: dict) -> dict:
+    """Owner's eye F19 (CTO): a map without row groups gets them inferred, so its upper row is W (wall), not T (tall).
+    Upper = entirely above the top of the floor-standing parts (by the photo's boxes, y down). Same rule as
+    web/src/core/openings.ts `inferUpper` (shared cases "codes"). → fmeta copies with group "U" / "B"."""
+    if not boxes:
+        return fmeta
+    floor = max(b[3] for b in boxes.values())
+    standing = sorted(b[1] for b in boxes.values() if floor - b[3] <= 0.1 * max(b[3] - b[1], 1))
+    n = len(standing)                                   # the median top: a tall unit standing on the floor is no row
+    top = standing[n // 2] if n % 2 else (standing[n // 2 - 1] + standing[n // 2]) / 2
+    out = {}
+    for k, f in fmeta.items():
+        b = boxes.get(k)
+        up = b is not None and b[3] < top - 0.02 * max(b[3] - b[1], 1)
+        out[k] = {**f, "group": "U" if up else "B"}
+    return out
+
+
 def analyse_map(map_doc: dict, width: int, height: int) -> dict:
-    """`analyse` on a saved map (only fronts with 4 sides). Raises ElevationError when it can't be drawn."""
+    """`analyse` on a saved map (only fronts with 4 sides). Raises ElevationError when it can't be drawn. A map
+    without row groups gets them inferred first (F19)."""
     fronts = [f for f in map_doc.get("fronts", []) if len(f.get("sides", [])) >= 4]
     m = {"lines": map_doc.get("lines", {}), "fronts": fronts}
-    if len(front_quads(m)) < 2:
+    q = front_quads(m)
+    if len(q) < 2:
         raise ElevationError("TOO_FEW_FRONTS")
+    if not any("group" in f for f in fronts):
+        boxes = {k: [float(v[:, 0].min()), float(v[:, 1].min()), float(v[:, 0].max()), float(v[:, 1].max())] for k, v in q.items()}
+        g = infer_groups(boxes, {f["id"]: f for f in fronts})
+        m = {"lines": m["lines"], "fronts": [g[f["id"]] for f in fronts]}
     try:
         return analyse(m, (height, width))
     except (ValueError, ZeroDivisionError, np.linalg.LinAlgError, KeyError, IndexError) as e:

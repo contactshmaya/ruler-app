@@ -31,6 +31,26 @@
     { "edge_mm": 720, "n": 2 }, { "edge_mm": 900, "n": 2 }, { "edge_mm": 1000, "n": 3 }, { "edge_mm": 1700, "n": 4 },
     { "edge_mm": 2100, "n": 5 }, { "edge_mm": 2500, "n": 6 }, { "edge_mm": null, "n": 2 }
   ],
+  "codes": [
+    { "$comment": "F19: no row groups – the upper band is inferred as W; the floor-standing pantry is the only T; B numbered left to right, then top down",
+      "infer": true,
+      "walls": [{ "boxes": { "w1": [100, 100, 300, 400], "w2": [300, 100, 500, 400], "b1": [100, 600, 366, 900], "d1": [366, 600, 633, 720],
+                             "d2": [366, 720, 633, 900], "b2": [633, 600, 900, 900], "p": [900, 100, 1000, 900] } }],
+      "fronts": { "w1": { "kind": "door" }, "w2": { "kind": "door" }, "b1": { "kind": "door" }, "d1": { "kind": "drawer" },
+                  "d2": { "kind": "drawer" }, "b2": { "kind": "door" }, "p": { "kind": "door" } },
+      "expect": { "w1": "W1", "w2": "W2", "b1": "B1", "d1": "B2", "d2": "B3", "b2": "B4", "p": "T1" } },
+    { "$comment": "x rounded to 3 places, halves up on both sides (0.0625 → 0.063, the same as b): then top down",
+      "infer": false,
+      "walls": [{ "boxes": { "a": [0.0625, 1, 2, 2], "b": [0.063, 0, 2, 0.9] } }],
+      "fronts": { "a": { "kind": "door", "group": "B" }, "b": { "kind": "door", "group": "B" } },
+      "expect": { "b": "B1", "a": "B2" } },
+    { "$comment": "numbers run on across walls (the engine counts per letter over the whole photo); glass G, panels P",
+      "infer": false,
+      "walls": [{ "boxes": { "a": [0, 0, 1, 1], "b": [1, 0, 2, 1], "g": [2, 0, 3, 1] } }, { "boxes": { "c": [0, 0, 1, 1], "pn": [1, 0, 1.1, 1] } }],
+      "fronts": { "a": { "kind": "door", "group": "B" }, "b": { "kind": "drawer", "group": "B" }, "g": { "kind": "door", "type": "glass", "group": "B" },
+                  "c": { "kind": "door", "group": "B" }, "pn": { "kind": "panel", "group": "B" } },
+      "expect": { "a": "B1", "b": "B2", "g": "G1", "c": "B3", "pn": "P1" } }
+  ],
   "dates": [
     { "iso": "2026-12-18", "en": "12/18/2026", "he": "18.12.2026" },
     { "iso": "2026-01-05", "en": "1/5/2026", "he": "5.1.2026" }

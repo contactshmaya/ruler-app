@@ -31,7 +31,7 @@ export function useJobQuote(job: string) {
   const fronts = useMemo(() => (q ? jobFronts(st.maps, q.scales) : null), [q, st.maps]);
   return {
     s: st.settings, q, title: mine ? st.title : '', maps: mine ? st.maps : [], photos: mine ? st.photos : [], fronts,
-    loading: st.loading || !q || !st.settings, error: st.error,
+    loading: st.loading || !q || !st.settings, error: st.error, codesError: mine ? st.codesError : null,
     kind: (st.settings && q ? kindOf(st.settings, q) : 'calculated') as QuoteKind,
     update: st.update,
   };

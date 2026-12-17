@@ -68,11 +68,20 @@ export function rowOf(map: MapSpec, boxes: Map<string, Box>, f: Front): 'W' | 'B
   if (f.group !== undefined || map.fronts.some((x) => x.group !== undefined)) return f.group === 'U' ? 'W' : 'B';
   const b = boxes.get(f.id);
   if (!b) return 'B';
-  const all = [...boxes.values()];
-  const floor = Math.max(...all.map((x) => x.y1));
-  const standing = all.filter((x) => floor - x.y1 <= 0.1 * Math.max(x.h, 1));
-  const topOfStanding = Math.min(...standing.map((x) => x.y0));
-  return b.y1 < topOfStanding - 0.02 * Math.max(b.h, 1) ? 'W' : 'B';
+  return inferUpper([...boxes].map(([id, x]) => [id, [x.x0, x.y0, x.x1, x.y1]] as const)).has(f.id) ? 'W' : 'B';
+}
+
+/** Owner's eye F19: rows of a map without row groups. Upper = entirely above the top of the floor-standing parts
+ * (the median top of the boxes standing on the lowest line, so one tall unit is no row; y down). The engine's
+ * cloud/elevation.py `infer_groups` is the same rule (shared cases schema/rules.cases.json "codes"). */
+export function inferUpper(boxes: Iterable<readonly [string, readonly [number, number, number, number]]>): Set<string> {
+  const all = [...boxes];
+  if (!all.length) return new Set();
+  const floor = Math.max(...all.map(([, b]) => b[3]));
+  const tops = all.filter(([, b]) => floor - b[3] <= 0.1 * Math.max(b[3] - b[1], 1)).map(([, b]) => b[1]).sort((a, b) => a - b);
+  const n = tops.length;
+  const top = n % 2 ? tops[(n - 1) / 2]! : (tops[n / 2 - 1]! + tops[n / 2]!) / 2;
+  return new Set(all.filter(([, b]) => b[3] < top - 0.02 * Math.max(b[3] - b[1], 1)).map(([id]) => id));
 }
 
 function boxesOf(map: MapSpec): Map<string, Box> {

@@ -105,7 +105,8 @@ class FakeMapProvider:
             lines[b] = [[0.0, float(y + h)], [float(W), float(y + h)]]
             lines[l] = [[float(x), 0.0], [float(x), float(H)]]
             lines[r] = [[float(x + w), 0.0], [float(x + w), float(H)]]
-            fronts.append({"id": f"F{i}", "type": "front", "kind": "door", "sides": [t, r, b, l]})
+            # synthetic fixture: a front clearly wider than high is a drawer (T-009c, so the screens show drawers)
+            fronts.append({"id": f"F{i}", "type": "front", "kind": "drawer" if w > 1.8 * h else "door", "sides": [t, r, b, l]})
         return MapResult({"lines": lines, "fronts": fronts}, self.cost_usd, {"fronts": len(fronts)})
 
 

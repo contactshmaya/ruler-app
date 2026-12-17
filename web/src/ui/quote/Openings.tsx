@@ -68,9 +68,11 @@ export default function Openings({ job, q, maps, kind, measurer, update }:
 function PhotoOpenings({ pm, q, measurer }: { pm: PhotoMap; q: JobQuote; measurer: boolean }) {
   const { t } = useTranslation();
   const store = useMemo<EditorStore>(() => {
-    const api = createCloudEditorApi({ client, photoUrl: () => '', feedback: saveFeedback });
+    let st: EditorStore | null = null;           // the engine's gate follows the core one: signed = openings mode is on
+    const api = createCloudEditorApi({ client, photoUrl: () => '', feedback: saveFeedback, openingsSigned: () => !!st?.getState().openingsBy });
     api.photos.push(pm.photo);
-    return createEditorStore(api);
+    st = createEditorStore(api);
+    return st;
     // one store per photo
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pm.photo]);
@@ -132,6 +134,7 @@ function PhotoOpenings({ pm, q, measurer }: { pm: PhotoMap; q: JobQuote; measure
         </div>
         <FrontsDrawing map={map} selected={s.selectedFront} label={label} sizeOf={sizeOf} onPick={(id) => s.selectFront(id)}
           fixedWord={t('openings.opening.fixed')} pushWord={t('openings.pushMark')} />
+        {t('quote.codesNote') && <p className="codes-note">{t('quote.codesNote')}</p>}
       </section>
       <aside className="card op-side">
         <OpeningsPanel s={s} label={label} mmPerPx={mmPx} sizeOf={sizeOf} onHandleForAll={(n) => setAsk(n)} />

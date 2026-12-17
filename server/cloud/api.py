@@ -24,6 +24,7 @@ from .auth import FakeVerifier, Identity, SupabaseVerifier, Verifier
 from .config import ConfigError, Settings, resolve_tz
 from .elevation import ElevationError, elevation_json
 from .dates import format_day
+from . import openings as OP
 from .elevation_pdf import MAX_MM, MIN_MM, ElevationTimeout, FontMissing, ScaleInvalid, TooManyFronts, build_pdf
 from .errors import ApiError, pick_lang
 from .jobs import JobRunner, photo_path, render_path
@@ -112,6 +113,9 @@ class ProjectOut(BaseModel):
 class MapIn(BaseModel):
     map: dict[str, Any]
     base_version: int | None = Field(None, description="Version this edit started from; another version now → 409 MAP_CONFLICT")
+    openings_signed: bool = Field(False, description="D-159: the customer signed this job's estimate, so openings, hinges and "
+                                  "handles may be set. Without it a save that sets or changes them → 403 OPENINGS_LOCKED. "
+                                  "The client's word until the engine keeps a signed-quote record (as D-113)")
 
 
 class MapOut(BaseModel):
@@ -481,6 +485,10 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             doc = validate_map(body.map)
         except MapInvalid as e:
             raise ApiError("MAP_INVALID", detail=str(e))
+        if not body.openings_signed:              # D-159: the core gate, on the engine too (guesses and removals pass)
+            prev = repo.latest_map(p.user_id, ph.id)
+            if OP.person_changes(prev.map if prev else None, doc):
+                raise ApiError("OPENINGS_LOCKED")
         try:
             mv = repo.save_map(p.user_id, ph.id, "edit", doc, body.base_version)
         except MapConflict as e:

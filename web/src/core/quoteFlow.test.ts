@@ -284,7 +284,7 @@ describe('signing and the measurer sheet', () => {
 
   it('same-size parts group on one photo; copy fills the others and records the source', () => {
     const g = identicalGroups(fronts);
-    expect(g).toEqual([['p1/D2', 'p1/D1']]);
+    expect(g).toEqual([['p1/D1', 'p1/D2']]);                       // F20: in code order
     const r = copyToIdentical({ 'p1/D1': { w: 610, h: 705 } }, fronts, 'p1/D1');
     expect(r.copied).toEqual(['p1/D2']);
     expect(r.measures['p1/D2']).toEqual({ w: 610, h: 705, from: 'D1' });

@@ -325,6 +325,13 @@ describe('shared rule cases (schema/rules.cases.json, the server runs the same o
       const map = { lines: {}, fronts: [f], ...(c.kitchen ? { handle_default: c.kitchen } : {}) } as unknown as MapSpec;
       expect(handleOf(map, f, c.row as 'W' | 'B')).toEqual(c.handle);
     }
+    const { frontCodes, labelOrder } = await import('./quoteFlow');
+    const byOrder = (a: string, b: string) => { const x = labelOrder(a), y = labelOrder(b); return x[0] - y[0] || x[1] - y[1]; };
+    expect(['B4', 'W10', 'B3', 'W2', 'T1', 'G1', 'P1'].sort(byOrder)).toEqual(['W2', 'W10', 'T1', 'B3', 'B4', 'P1', 'G1']);   // F20                  // F17 / F19 / F20: the engine's front codes
+    for (const c of cases.codes) {
+      const walls = c.walls as unknown as { boxes: Record<string, [number, number, number, number]> }[];
+      expect(Object.fromEntries(frontCodes(walls, c.fronts as unknown as Record<string, { kind?: string }>, c.infer)), c.$comment).toEqual(c.expect);
+    }
   });
 
   // Vera: the old 3.0 test built a number 3 and always passed. In JS, JSON text "3.0" and "3" give the same number, so

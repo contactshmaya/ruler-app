@@ -1,9 +1,10 @@
+// @NATIVE_MIGRATION layout: IntersectionObserver + window.innerHeight pin Confirm · next only once the inspector fills the phone screen (F21); native: ScrollView onScroll + onLayout of the header.
 // D-159: the inspector of the Quote's Openings tab (design 2026-12-17 §2, addendum 2026-12-18 §2 / §4), light quote
 // theme. One tap per option, each one undo step; "Same for N similar" and "Use this handle on N fronts" copy in one
 // step; "Confirm · next" walks the fronts in physical reading order. Sizes only, never money (D-146: the measurer uses it).
 // Every value and rule comes from core/openings.ts (no geometry here); every string from messages/{he,en}.json.
 // Physical left / right: the opening grid and its icons never mirror in Hebrew (design §2.2).
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Minus, Plus } from 'lucide-react';
 import type { EditorActions, EditorState } from '../../core/store';
@@ -62,6 +63,16 @@ export default function OpeningsPanel({ s, label, mmPerPx, sizeOf, onHandleForAl
   const map = s.map;
   const front = map?.fronts.find((f) => f.id === s.selectedFront) ?? null;
   useEffect(() => setCupEdit(null), [s.selectedFront]);
+  // F21: on the phone Confirm · next is pinned only once the card fills the screen (its header scrolled out of view)
+  const head = useRef<HTMLDivElement>(null);
+  const [filled, setFilled] = useState(false);
+  useEffect(() => {
+    const el = head.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver(([e]) => setFilled(!!e && !e.isIntersecting && e.boundingClientRect.bottom < window.innerHeight / 2));
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
   if (!map) return null;
   if (!front || !needsOpening(front) && !openingAllowed(front)) {
     return <p className="help">{front ? t('openings.none') : t('openings.pick')}</p>;
@@ -89,9 +100,9 @@ export default function OpeningsPanel({ s, label, mmPerPx, sizeOf, onHandleForAl
   };
 
   return (
-    <section className="op-panel" aria-label={t('quote.flow.openings')}>
+    <section className={`op-panel${filled ? ' op-filled' : ''}`} aria-label={t('quote.flow.openings')}>
       {/* header: label, row and size (measured, else the estimate); Default (to check) / Confirmed */}
-      <div className="op-head">
+      <div className="op-head" ref={head}>
         <h2>{label(front.id)}</h2>
         <span className={`chip ${set ? 'chip-ok' : 'chip-warn'}`}>{set ? t('openings.confirmed') : t('openings.default')}</span>
         <span className="help op-size">

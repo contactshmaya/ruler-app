@@ -11,6 +11,9 @@ export interface CloudEditorOptions {
   photoUrl: (photoId: string) => string;
   /** D-101: feedback from any screen; stored by the feedback adapter. */
   feedback: (note: FeedbackNote) => Promise<void>;
+  /** D-159: true while the editor's openings gate is open (the customer signed); sent with each save so the engine
+   * applies the same gate. Absent: never signed (the map editor). */
+  openingsSigned?: () => boolean;
 }
 
 /** An empty map: the carpenter marks fronts by hand when no automatic map exists (what still works, D-13). */
@@ -36,7 +39,7 @@ export function createCloudEditorApi(o: CloudEditorOptions): Api & { version(pho
     },
     async saveMap(k, _base, map) {
       try {
-        const mv = await o.client.putMap(k, map, versions.get(k) ?? null);
+        const mv = await o.client.putMap(k, map, versions.get(k) ?? null, o.openingsSigned?.() ?? false);
         versions.set(k, mv.version);
       } catch (e) { throw toApiError(e); }
     },

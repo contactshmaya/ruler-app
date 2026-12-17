@@ -67,6 +67,8 @@ export default function QuoteRoute({ job, step: asked }: { job: string; step: Qu
       {!customer && <Stepper job={job} on="quote" photos={jq.photos.length} firstPhoto={firstPhoto ?? undefined} quoteStep={chrome.quoteStep} />}
       {!customer && jq.q && jq.s && <QuoteFlow job={job} kind={jq.kind} on={step} locked={chrome.locked} measurer={measurer}
         badge={{ openings: openingCounts(jq.maps).toCheck }} />}
+      {!customer && !jq.error && jq.codesError && (
+        <div className="wrap codes-err"><ReasonBanner r={{ reason: jq.codesError }}><span>{t('quote.codesLocal')}</span></ReasonBanner></div>)}
       {body}
     </div>
   );

@@ -31,6 +31,7 @@
   "REQUEST_ID_INVALID": "A request id (UUID) is required for this action.",
   "MAP_INVALID": "The map isn't valid: {detail}.",
   "MAP_CONFLICT": "The map was changed elsewhere (now version {current}). Reload it and make your change again.",
+  "OPENINGS_LOCKED": "Openings, hinges and handles can be set once the customer has signed. The map's shape can still be edited.",
   "COLOR_INVALID": "The colour must look like #RRGGBB.",
   "TZ_INVALID": "Unknown time zone. Choose one from the list.",
   "SERVER_ERROR": "Something went wrong on the server. Your work is saved. We've been notified.",

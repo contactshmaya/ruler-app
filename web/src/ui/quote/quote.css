@@ -245,10 +245,17 @@
 .shell .op-cupv { min-width: 96px; justify-content: flex-end; font-variant-numeric: tabular-nums; }
 .shell .op-cupin { width: 96px; text-align: end; }
 .shell .op-wide { width: 100%; white-space: normal; }
+/* O3 (interim): Hebrew keeps the Latin codes; one line says so (quote.codesNote, empty in English) */
+.shell .codes-note { margin: 0; font-size: var(--fs-cap); color: var(--c-text-2); }
+.shell .codes-err { padding-block-start: var(--s-3); }
 /* F15: Same for N similar and Confirm · next stay in view at the bottom of the screen while the inspector scrolls */
 .shell .op-walk { position: sticky; inset-block-end: 0; z-index: 1; margin-inline: calc(-1 * var(--s-4)); margin-block-end: calc(-1 * var(--s-4));
   padding: var(--s-3) var(--s-4); background: var(--c-surface); border-block-start: 1px solid var(--c-border); border-end-start-radius: var(--r-md); border-end-end-radius: var(--r-md); }
 @media (max-width: 599px) {
+  /* F21: on the phone only Confirm · next is pinned, and only once the card fills the screen (its header scrolled
+     away): two pinned buttons sat right under the header and cut the opening buttons */
+  .shell .op-walk { position: static; display: contents; }
+  .shell .op-filled .op-walk .btn-primary { position: sticky; inset-block-end: var(--s-2); z-index: 1; box-shadow: 0 2px 10px rgb(0 0 0 / 0.18); }
   .shell .op-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .shell .op-btn { min-height: 64px; font-size: var(--fs-cap); }
   .shell .op-btn.planned { display: none; }

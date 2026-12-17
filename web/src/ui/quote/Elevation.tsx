@@ -92,6 +92,7 @@ export default function Elevation({ job, maps, kind = 'calculated', measurer = f
                       ])}
                       {d.counter && <><span className="sw sw-counter" aria-hidden="true" /><span>{t('quote.fill.counter')}</span><span /></>}
                     </div>
+                    {t('quote.codesNote') && <p className="codes-note">{t('quote.codesNote')}</p>}
                   </aside>
                 )}
               </div>

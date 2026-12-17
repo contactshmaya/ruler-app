@@ -668,7 +668,7 @@ class TestOpenings(TestLayout):
     def test_drawer_line_is_in_the_legend(self):
         """Owner's eye F18: the drawer's top line is drawn in the legend's drawer swatch; lists start with the wall row."""
         import cloud.elevation_pdf as EP
-        self.assertEqual(sorted(["B2", "W10", "B1", "W2", "T1"], key=EP.label_order), ["W2", "W10", "B1", "B2", "T1"])
+        self.assertEqual(sorted(["B2", "W10", "B1", "W2", "T1"], key=EP.label_order), ["W2", "W10", "T1", "B1", "B2"])
         seen, orig = [], EP.draw_symbol
         EP.draw_symbol = lambda d, kind, payload, u, y: (seen.append(payload), orig(d, kind, payload, u, y))
         try:
@@ -754,6 +754,38 @@ class TestSharedRules(unittest.TestCase):
         got = SZ.snap_sizes(self.C["snap_sizes"]["fronts"])
         for k, e in self.C["snap_sizes"]["expect"].items():
             self.assertEqual((got[k]["w"], got[k]["h"]), (e["w"], e["h"]), k)
+
+    def test_codes(self):
+        """F17 / F19 / F20: the engine's front codes against the shared cases (core/quoteFlow.ts frontCodes runs them too)."""
+        from cloud.elevation import classify, infer_groups, number
+        for c in self.C["codes"]:
+            fmeta = {k: dict(v) for k, v in c["fronts"].items()}
+            walls = [{"boxes": {k: list(b) for k, b in w["boxes"].items()}, "drawn": True} for w in c["walls"]]
+            if c["infer"]:
+                fmeta = infer_groups({k: b for w in walls for k, b in w["boxes"].items()}, fmeta)
+            for w in walls:
+                classify(w, fmeta)
+            number(walls, fmeta)
+            got = {k: v for w in walls for k, v in w["label"].items()}
+            self.assertEqual(got, c["expect"], c["$comment"])
+
+    def test_map_without_row_groups_names_the_wall_row_w(self):
+        """F19 (CTO): the synthetic map has no row groups – the engine infers them: upper row W, no T, legend matches."""
+        from cloud.elevation import analyse_map
+        m, w, h = kitchen_map()
+        m["fronts"] = [{k: v for k, v in f.items() if k != "group"} for f in m["fronts"]]   # as the fake engine saves it
+        A = analyse_map(m, w, h)
+        cats = {c for wall in A["walls"] for c in wall["cat"].values()}
+        labels = sorted(v for wall in A["walls"] for v in wall["label"].values())
+        self.assertNotIn("T", cats)
+        self.assertEqual([x for x in labels if x.startswith("W")], ["W1", "W2", "W3", "W4"])
+        pdf, texts = build_pdf(m, w, h, "en", title="t", date_text="1")
+        names = dict(TXT["en"]["codes"])
+        self.assertIn(names["W"], texts)                                # "Wall"
+        self.assertNotIn(names["T"], texts)                             # no "Tall"
+        _, he = build_pdf(m, w, h, "he", title="t", date_text="1", font_path=FONT)
+        self.assertIn(visual("באותיות לועזיות"), " ".join(he), "O3: the Hebrew legend says the codes are Latin")
+        self.assertEqual(TXT["en"]["codes_note"], "")                    # one swap: English has no such line
 
     def test_dates(self):
         """F16: the PDF's date line in the app's format (web/src/core/dates.ts runs the same cases)."""

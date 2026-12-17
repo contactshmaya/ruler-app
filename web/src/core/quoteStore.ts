@@ -35,6 +35,9 @@ export interface QuoteState {
   maps: PhotoMap[];              // photos that have a map, in the order they were taken
   loading: boolean;
   error: string | null;          // a reason code (shown with its text)
+  /** Vera T-009c: why the engine's front codes are missing for some photo (a reason code, shown with its text and
+   * "codes worked out on this device"); null when every photo has them or has too few fronts to draw. */
+  codesError: string | null;
 }
 
 export interface QuoteActions {
@@ -56,7 +59,7 @@ export const withDefaults = (s: Partial<QuoteSettings>, t: DefaultTexts): QuoteS
 
 export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend }) {
   return createStore<QuoteState & QuoteActions>()((set, get) => ({
-    settings: null, job: null, title: '', quote: null, photos: [], maps: [], loading: false, error: null,
+    settings: null, job: null, title: '', quote: null, photos: [], maps: [], loading: false, error: null, codesError: null,
 
     async loadSettings(t) {
       // always from the backend: another login on this device must never see the previous carpenter's prices
@@ -72,25 +75,31 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
 
     async openJob(job, t) {
       if (get().job !== job) set({ job, title: '', quote: null, photos: [], maps: [] });
-      set({ loading: true, error: null });
+      set({ loading: true, error: null, codesError: null });
       try {
         await get().loadSettings(t);
         const [p, q] = await Promise.all([d.client.project(job), d.backend.loadJob(job)]);
         const photos = photoOrder(p.photos);
-        const maps: PhotoMap[] = [];
-        for (const ph of photos) {
+        // all photos at once; a missing map is skipped, a failed map load fails the job (as before)
+        let codesError: string | null = null;
+        const got = await Promise.all(photos.map(async (ph): Promise<PhotoMap | null> => {
           const mv = await d.client.getMap(ph.photo_id);
           const parsed = mv?.map ? parseMap(mv.map) : null;
-          if (!parsed?.ok) continue;
-          // F17: the fronts' codes as the engine's drawing and PDF name them (W1, B1 …); none when it can't draw
+          if (!parsed?.ok) return null;
+          // F17: the fronts' codes as the engine's drawing and PDF name them (W1, B1 …). When it can't give them the
+          // app works them out itself (rowCodes) and says why (CLAUDE.md §6); too few fronts to draw is no fault.
           let codes: Record<string, string> | undefined;
           try {
             const el = await d.client.elevation(ph.photo_id);
             codes = Object.fromEntries(el.walls.flatMap((w) => w.fronts).filter((f) => f.label).map((f) => [f.id, f.label!]));
-          } catch { codes = undefined; }
-          maps.push({ photo: ph.photo_id, map: migrateMap(parsed.map).map, w: ph.width, h: ph.height, ...(codes ? { codes } : {}) });
-        }
-        set({ title: p.title, quote: { ...emptyJobQuote(), ...(q ?? {}) }, photos, maps, loading: false });
+          } catch (e) {
+            const reason = e instanceof EngineError ? e.reason : 'SERVER_ERROR';
+            if (reason !== 'ELEVATION_TOO_FEW') codesError ??= reason;
+          }
+          return { photo: ph.photo_id, map: migrateMap(parsed.map).map, w: ph.width, h: ph.height, ...(codes ? { codes } : {}) };
+        }));
+        const maps = got.filter((m): m is PhotoMap => m !== null);
+        set({ title: p.title, quote: { ...emptyJobQuote(), ...(q ?? {}) }, photos, maps, loading: false, codesError });
       } catch (e) {
         set({ loading: false, error: e instanceof EngineError ? e.reason : 'SERVER_ERROR' });
       }

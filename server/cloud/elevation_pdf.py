@@ -118,7 +118,10 @@ M = 28                 # page margin (pt)
 FOOT_Y = 20            # footer baseline: at least 18 pt above the paper edge, clear of the printer's edge (L3)
 LEGEND_W = 150         # one legend column (pt); a second column is added when one is too tall (L4)
 GAP = 6                # between zones (pt)
-CODES = "BWTPG"        # row codes, in legend order
+CODES = "WTBPG"        # row codes, in legend and list order: wall row, tall, base (owner's eye F20), then P, G
+# O3 (interim, CTO 2026-12-18): Hebrew keeps the Latin codes; the message "codes_note" (empty in English) adds one
+# legend line saying so. The one swap if the owner chooses Hebrew letters: the letters here + that message.
+CODE_NOTE = "codes_note"
 # elevation (b): fills follow owner-eye rule A5 (as q-elevation.html); symbols dark grey, not Yuval's tan (design §3.1)
 FILL = {"door": (0xDC / 255, 0xEB / 255, 0xF5 / 255), "drawer": (1, 1, 1), "kick": (0xDD / 255, 0xEE / 255, 0xD6 / 255)}
 INK = (0x4A / 255, 0x47 / 255, 0x40 / 255)
@@ -271,9 +274,9 @@ def unconfirmed(d: _Doc, walls) -> list[str]:
 
 
 def label_order(label: str):
-    """Warning lists in reading order of the codes: the wall row first (W1, W2 … B1 …), then the others; 10 after 9."""
+    """Warning lists in reading order of the codes: the wall row first (W1, W2 …), tall T, base B, then P, G; 10 after 9."""
     m = re.match(r"(\D*)(\d*)", label)
-    return ("WBTPG".find(m[1]) % 99 if len(m[1]) == 1 else 99, m[1], int(m[2]) if m[2] else 0, label)
+    return (CODES.find(m[1]) % 99 if len(m[1]) == 1 else 99, m[1], int(m[2]) if m[2] else 0, label)
 
 
 def handle_not_set(d: _Doc, walls) -> list[str]:
@@ -624,7 +627,9 @@ def legend_rows(d: _Doc, walls) -> list[tuple[str, str, str]]:
         marks.add("fill_kick")
     order = ["fill_door", "fill_drawer", "fill_kick", "apex", "lift", "cup", "bar", "knob", "profile", "push", "guess"]
     rows = [("mark", m + ("_grip" if m == "fill_drawer" and "grip" in marks else ""), d.T["leg"][m]) for m in order if m in marks]
-    return rows + [("code", c, names[c]) for c in CODES if c in used]
+    codes = [("code", c, names[c]) for c in CODES if c in used]
+    note = [("note", "", d.T[CODE_NOTE])] if codes and d.T.get(CODE_NOTE) else []
+    return rows + codes + note
 
 
 def legend_size(d: _Doc, rows, avail_h):
@@ -633,17 +638,13 @@ def legend_size(d: _Doc, rows, avail_h):
     tw = LEGEND_W - LEG_TEXT_U - 8
     items = []
     for r in rows:
-        lines = d.wrap(r[2], d.R, LEG_FS, tw)
+        lines = d.wrap(r[2], d.R, LEG_FS, LEGEND_W - 16 if r[0] == "note" else tw)
         items.append((r, lines, max(12.0, LEG_LH * len(lines) + 2.5)))
     total = LEG_TITLE + sum(h for *_, h in items) + 6
     if total <= avail_h or len(items) < 2:
         return [items], LEGEND_W, total
-    half, acc, cut = (total - LEG_TITLE) / 2, 0.0, len(items)
-    for i, (*_, h) in enumerate(items):
-        acc += h
-        if acc >= half:
-            cut = i + 1
-            break
+    hs = [h for *_, h in items]                                  # the cut that makes the taller column lowest
+    cut = min(range(1, len(items)), key=lambda i: max(sum(hs[:i]), sum(hs[i:])))
     cols = [items[:cut], items[cut:]]
     return cols, 2 * LEGEND_W, LEG_TITLE + max(sum(h for *_, h in col) for col in cols) + 6
 
@@ -698,9 +699,10 @@ def legend(d: _Doc, pw, rows, y_top, avail_h):
         cu = u0 + ci * LEGEND_W
         y = y_top - LEG_TITLE - 4
         for (kind, payload, _), lines, h in col:
-            draw_symbol(d, kind, payload, cu + 8, y - 8)
+            if kind != "note":                                    # O3: the note line has no symbol, full width
+                draw_symbol(d, kind, payload, cu + 8, y - 8)
             for i, ln in enumerate(lines):
-                d.put("start", cu + LEG_TEXT_U, y - 6 - i * LEG_LH, ln, d.R, LEG_FS)
+                d.put("start", cu + (8 if kind == "note" else LEG_TEXT_U), y - 6 - i * LEG_LH, ln, d.R, LEG_FS)
             y -= h
     return lw
 

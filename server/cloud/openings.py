@@ -73,6 +73,32 @@ def place_for(f: dict, kind: str, row: str) -> str:
         p["wall_door"] if row == "W" else p["base_door"]
 
 
+PERSON_FIELDS = ("opening", "opening_src", "hinges", "hinge_cups")
+
+
+def _person(f: dict) -> dict:
+    """What a person set on a front (never a guess): handle and set_by always; opening, hinges and cups when set."""
+    out = {k: f[k] for k in ("handle", "set_by") if k in f}
+    if f.get("opening_src") == "set":
+        out.update({k: f[k] for k in PERSON_FIELDS if k in f})
+    return out
+
+
+def person_changes(old: dict | None, new: dict) -> list[str]:
+    """D-159 gate on the engine (Vera T-009c): ids of fronts whose person-set opening fields are new or changed against
+    the last saved map (a guess, or fields removed by a shape edit, are not "set"); "map" when the kitchen handle
+    changed. The API refuses these on a job whose customer has not signed."""
+    before = {f.get("id"): f for f in (old or {}).get("fronts", []) if isinstance(f, dict)}
+    out = []
+    for f in new.get("fronts", []):
+        mine, was = _person(f), _person(before.get(f.get("id"), {}))
+        if any(was.get(k) != v for k, v in mine.items()):
+            out.append(f.get("id"))
+    if new.get("handle_default") is not None and new.get("handle_default") != (old or {}).get("handle_default"):
+        out.append("map")
+    return out
+
+
 def handle_of(f: dict, kind: str, row: str, kitchen: dict | None) -> dict | None:
     """The handle drawn: the front's own, else the kitchen's default (placed as the kind needs), else None – no
     handle is guessed (owner 2026-12-18). Same as the TS `handleOf`."""

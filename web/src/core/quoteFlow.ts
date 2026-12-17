@@ -12,7 +12,7 @@ import {
   type QuotedFront, type QuoteResult, type TaxRule,
 } from './pricing';
 import { snapSizes } from './sizes';
-import { handlesNotSet, toConfirm } from './openings';
+import { handlesNotSet, inferUpper, toConfirm } from './openings';
 
 // ---------------------------------------------------------------- settings
 
@@ -170,26 +170,55 @@ const labelKind = (k: FrontKind): LabelKind =>
 
 /**
  * The engine's codes when it could not give them (server/cloud/elevation.py `classify` + `number`, ported on the photo's
- * boxes instead of the straightened ones, one wall): W = wall row (group U), G glass, P panel / appliance, T tall
- * (a base column more than 2.6 × its width high, or reaching up to the wall row), B base; numbered per letter left to
- * right, then top down. The engine's own codes (PhotoMap.codes) win wherever it drew the wall.
+ * boxes instead of the straightened ones, one wall): W = wall row (group U, or inferred when the map has none, F19),
+ * G glass, P panel / appliance, T tall (a base column more than 2.6 × its width high, or reaching up to the wall row),
+ * B base; numbered per letter left to right, then top down. The engine's own codes (PhotoMap.codes) win wherever it
+ * drew the wall.
  */
 export function rowCodes(map: MapSpec): Map<string, string> {
-  type B = [number, number, number, number];
-  const box = new Map<string, B>();
+  const box: Record<string, CodeBox> = {};
   for (const f of map.fronts) {
     const q = quad(map, f);
     if (!q) continue;
     const xs = q.map((p) => p[0]), ys = q.map((p) => p[1]);
-    box.set(f.id, [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]);
+    box[f.id] = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
   }
-  const byId = new Map(map.fronts.map((f) => [f.id, f] as const));
-  const upper = (id: string) => byId.get(id)?.group === 'U';
+  const meta = Object.fromEntries(map.fronts.map((f) => [f.id, f] as const));
+  return frontCodes([{ boxes: box }], meta, !map.fronts.some((f) => f.group !== undefined));
+}
+
+type CodeBox = [number, number, number, number];
+type CodeMeta = { kind?: string; type?: string; group?: string };
+
+/** The engine's classify + number (cloud/elevation.py) on boxes [x0, y0, x1, y1], y down, one entry per wall; the
+ * numbers run on across walls as the engine's do. `infer`: the map has no row groups, so they are inferred first
+ * (F19). Shared cases: schema/rules.cases.json "codes" (Vera T-009c, so the two cannot drift). */
+export function frontCodes(walls: { boxes: Record<string, CodeBox> }[], fronts: Record<string, CodeMeta>, infer: boolean): Map<string, string> {
+  let meta = fronts;
+  if (infer) {
+    const up = inferUpper(walls.flatMap((w) => Object.entries(w.boxes)));
+    meta = Object.fromEntries(Object.entries(fronts).map(([k, f]) => [k, { ...f, group: up.has(k) ? 'U' : 'B' }]));
+  }
+  const n: Record<string, number> = {};
+  const out = new Map<string, string>();
+  for (const w of walls) {
+    const cat = classifyWall(new Map(Object.entries(w.boxes)), meta);
+    const r3 = (v: number) => Math.floor(v * 1000 + 0.5);
+    const bx = (id: string) => w.boxes[id]!;
+    const order = [...cat.keys()].sort((a, b) => r3(bx(a)[0]) - r3(bx(b)[0]) || bx(a)[1] - bx(b)[1]);
+    for (const id of order) { const c = cat.get(id)!; n[c] = (n[c] ?? 0) + 1; out.set(id, `${c}${n[c]}`); }
+  }
+  return out;
+}
+
+function classifyWall(box: Map<string, CodeBox>, byId: Record<string, CodeMeta>): Map<string, string> {
+  type B = CodeBox;
+  const upper = (id: string) => byId[id]?.group === 'U';
   const base = [...box].filter(([id]) => !upper(id));
   const hasU = [...box.keys()].some(upper);
   const cat = new Map<string, string>();
   for (const [id, b] of box) {
-    const f = byId.get(id)!;
+    const f = byId[id] ?? {};
     const kind = f.kind ?? 'door', typ = f.type ?? 'front';
     if (typ === 'glass' || kind === 'glass') { cat.set(id, 'G'); continue; }
     if (kind === 'panel' || typ === 'appliance') { cat.set(id, 'P'); continue; }
@@ -205,11 +234,7 @@ export function rowCodes(map: MapSpec): Map<string, string> {
     }
     cat.set(id, tall ? 'T' : 'B');
   }
-  const order = [...box.keys()].sort((a, b) => Math.round(box.get(a)![0] * 1000) - Math.round(box.get(b)![0] * 1000) || box.get(a)![1] - box.get(b)![1]);
-  const n: Record<string, number> = {};
-  const out = new Map<string, string>();
-  for (const id of order) { const c = cat.get(id)!; n[c] = (n[c] ?? 0) + 1; out.set(id, `${c}${n[c]}`); }
-  return out;
+  return cat;
 }
 
 /** Each front's kind and code: the engine's code (`codes`, from its elevation) where it has one, else rowCodes.
@@ -244,6 +269,16 @@ export const measureKey = (photo: string, front: string) => `${photo}/${front}`;
  * another photo is marked "paint, don't quote" in the editor (D-96), so photos simply add up. Photos without a scale
  * are listed and not counted.
  */
+/** Owner's eye F20: lists follow one row order, W (wall) → T (tall) → B (base) → P → G, then the number – on screen
+ * as in the PDF (cloud/elevation_pdf.py `label_order`). Fronts without a code come last, in map order. */
+export const CODE_ROWS = 'WTBPG';
+export function labelOrder(code: string | null): [number, number] {
+  const m = code ? /^([A-Z])(\d+)$/.exec(code) : null;
+  if (!m) return [99, 0];
+  const i = CODE_ROWS.indexOf(m[1]!);
+  return [i < 0 ? 98 : i, Number(m[2])];
+}
+
 export function jobFronts(maps: PhotoMap[], scales: Record<string, PhotoScale>): JobFronts {
   const out: JobFronts = { fronts: [], scaled: [], unscaled: [], errors: [] };
   const typed = new Set<string>();
@@ -256,7 +291,9 @@ export function jobFronts(maps: PhotoMap[], scales: Record<string, PhotoScale>):
     typed.add(measureKey(pm.photo, sc.frontId));
     const labels = frontLabels(pm.map, pm.codes);
     const byId = new Map(pm.map.fronts.map((f) => [f.id, f] as const));
-    for (const f of r.fronts) {
+    const rank = (id: string) => labelOrder(labels.get(id)?.code ?? null);
+    const sorted = [...r.fronts].sort((a, b) => { const x = rank(a.id), y = rank(b.id); return x[0] - y[0] || x[1] - y[1]; });
+    for (const f of sorted) {
       out.fronts.push({ ...f, photo: pm.photo, label: labels.get(f.id) ?? null, key: measureKey(pm.photo, f.id),
         snapWidthMm: f.widthMm, snapHeightMm: f.heightMm,
         ...(byId.get(f.id)?.size_like ? { sizeLike: byId.get(f.id)!.size_like } : {}) });

@@ -13,12 +13,17 @@ const MAP = {
 };
 const photo = (id: string, t: string): Photo => ({ photo_id: id, project_id: 'j1', width: 1800, height: 1200, small_override: false, created_at: t });
 
-function setup(o: { fail?: boolean } = {}) {
+function setup(o: { fail?: boolean; codes?: 'down' | 'few' } = {}) {
   const project: Project = { project_id: 'j1', title: 'Kitchen', training_consent: false, created_at: '',
     photos: [photo('p2', '2026-12-16T00:00:02Z'), photo('p1', '2026-12-16T00:00:01Z'), photo('p3', '2026-12-16T00:00:03Z')] };
   const client = {
     project: async () => { if (o.fail) throw new EngineError('ENGINE_DOWN', 0); return project; },
     getMap: async (id: string) => (id === 'p3' ? null : { photo_id: id, version: 1, source: 'auto', saved_at: '', map: MAP }),
+    elevation: async (id: string) => {
+      if (o.codes === 'down' && id === 'p2') throw new EngineError('ENGINE_DOWN', 0);
+      if (o.codes === 'few') throw new EngineError('ELEVATION_TOO_FEW', 422);
+      return { walls: [{ fronts: [{ id: 'F1', label: 'W1' }] }] };
+    },
   } as unknown as CloudClient;
   const data = new Map<string, unknown>();
   let pin: string | null = null;
@@ -35,6 +40,20 @@ function setup(o: { fail?: boolean } = {}) {
 }
 
 describe('quote store', () => {
+  it('Vera T-009c: a failed elevation is said (its reason), never swallowed; too few fronts is no fault', async () => {
+    const ok = setup();
+    await ok.store.getState().openJob('j1', TEXTS);
+    expect(ok.store.getState().codesError).toBeNull();
+    expect(ok.store.getState().maps.map((m) => [m.photo, m.codes])).toEqual([['p1', { F1: 'W1' }], ['p2', { F1: 'W1' }]]);
+    const down = setup({ codes: 'down' });
+    await down.store.getState().openJob('j1', TEXTS);
+    expect(down.store.getState().codesError).toBe('ENGINE_DOWN');
+    expect(down.store.getState().maps.map((m) => !!m.codes)).toEqual([true, false]);   // p1 keeps the engine's codes
+    const few = setup({ codes: 'few' });
+    await few.store.getState().openJob('j1', TEXTS);
+    expect(few.store.getState().codesError).toBeNull();
+  });
+
   it('logout forgets the job quotes (device and memory); the settings stay', async () => {
     const { store, data } = setup();
     await store.getState().openJob('j1', TEXTS);

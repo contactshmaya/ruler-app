@@ -19,16 +19,16 @@
   "legend_title": "Legend",
   "codes": [
     [
-      "B",
-      "Base"
-    ],
-    [
       "W",
       "Wall"
     ],
     [
       "T",
       "Tall"
+    ],
+    [
+      "B",
+      "Base"
     ],
     [
       "P",
@@ -39,6 +39,7 @@
       "Glass"
     ]
   ],
+  "codes_note": "",
   "qty": [
     "",
     "Doors",
