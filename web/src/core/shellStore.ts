@@ -53,7 +53,7 @@ export interface ShellActions {
   setTrainingConsent(consent: boolean): Promise<boolean>;
   openProject(id: string): Promise<void>;
   /** Upload one reduced work image; `allowSmall` = the carpenter chose "use it anyway" (D-37). */
-  upload(bytes: Uint8Array, contentType: string, o: { allowSmall: boolean; longSide: number }): Promise<boolean>;
+  upload(bytes: Uint8Array, contentType: string, o: { homeownerConsent: boolean; allowSmall: boolean; longSide: number }): Promise<boolean>;
   loadHealth(): Promise<void>;
   /** Start (or re-attach to) the automatic map of every photo without a map, then follow them to the end. */
   startMaps(): Promise<void>;
@@ -206,7 +206,7 @@ export function createShellStore(d: ShellDeps) {
         set({ busy: true });
         try {
           const ph = await d.client.uploadPhoto(p.project_id, bytes, contentType,
-            { requestId: d.uuid(), allowSmall: o.allowSmall });
+            { requestId: d.uuid(), homeownerConsent: o.homeownerConsent, allowSmall: o.allowSmall });
           const cur = get().project;
           const photos = cur && !cur.photos.some((x) => x.photo_id === ph.photo_id) ? [...cur.photos, ph] : cur?.photos ?? [ph];
           set({ busy: false, project: cur ? { ...cur, photos } : cur, maps: { ...get().maps, [ph.photo_id]: null }, refusal: null });

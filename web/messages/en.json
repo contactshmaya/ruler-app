@@ -358,6 +358,8 @@
       "heading": "Photos",
       "count": "{{n}} / {{min}}–{{max}}",
       "next": "Map the photos",
+      "homeowner": "The homeowner agreed to photos of the kitchen",
+      "required": "Required",
       "consent": "We may use the photos for internal quality control only",
       "add": "Add a photo",
       "useAnyway": "Use it anyway",

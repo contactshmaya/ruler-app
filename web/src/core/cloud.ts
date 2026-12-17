@@ -31,7 +31,8 @@ export class EngineError extends Error {
 /** Elevation without measurements (D-91): relative boxes per wall, never mm (server/openapi/v1.json ElevationOut). */
 export interface Elevation { photo_id: string; map_version: number; measurements: false; to_scale: boolean; walls: ElevationWallIn[] }
 
-export interface UploadOptions { requestId: string; allowSmall: boolean }
+/** `homeownerConsent`: the required D-133 tick (the engine refuses an upload without it); not the job's training_consent. */
+export interface UploadOptions { requestId: string; homeownerConsent: boolean; allowSmall: boolean }
 
 export interface CloudClient {
   health(): Promise<Health>;
@@ -104,7 +105,7 @@ export function createCloudClient(o: CloudClientOptions): CloudClient {
     createProject: (title, trainingConsent) => call('/projects', json('POST', { title, training_consent: trainingConsent })),
     setTrainingConsent: (projectId, consent) => call(`/projects/${enc(projectId)}`, json('PATCH', { training_consent: consent })),
     uploadPhoto: (projectId, bytes, contentType, u) => call(
-      `/projects/${enc(projectId)}/photos?request_id=${enc(u.requestId)}&allow_small=${u.allowSmall}`,
+      `/projects/${enc(projectId)}/photos?request_id=${enc(u.requestId)}&homeowner_consent=${u.homeownerConsent}&allow_small=${u.allowSmall}`,
       { method: 'POST', body: bytes, headers: { 'Content-Type': contentType } }),
     async getMap(photoId) {
       try {

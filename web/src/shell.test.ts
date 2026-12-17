@@ -271,6 +271,22 @@ describe('T-013 screen review (D-156)', () => {
     const ph = code('Photos.tsx');
     expect(ph).toMatch(/checked=\{p\?\.training_consent \?\? false\}/);
     expect(ph).toMatch(/setTrainingConsent\(e\.target\.checked\)/);
-    expect(ph).not.toMatch(/deviceKv|homeownerConsent|!consent/);           // no device-only copy; uploads not gated by it
+    expect(ph).not.toMatch(/!consent|homeownerConsent: consent/);            // the optional box never gates uploads
+  });
+
+  it('option (b): the required homeowner tick (D-133) sits next to the optional box, marked required, and gates uploads', () => {
+    expect(H.shell.photos.homeowner).toBe('בעל/ת הבית הסכים/ה לצילום המטבח');
+    expect(E.shell.photos.homeowner).toBe('The homeowner agreed to photos of the kitchen');
+    expect(H.shell.photos.required).toBe('חובה');
+    expect(E.shell.photos.required).toBe('Required');
+    for (const m of [H, E]) expect((m as unknown as { reason: Record<string, string> }).reason.CONSENT_REQUIRED).toBeTruthy();
+    const ph = code('Photos.tsx');
+    expect(ph).toMatch(/t\('shell\.photos\.homeowner'\)\} <span className="chip chip-warn">\{t\('shell\.photos\.required'\)\}/);
+    expect(ph).toMatch(/className="ph add" disabled=\{!homeowner \|\| working > 0\}/);
+    expect(ph).toMatch(/disabled=\{!homeowner \|\| s\.busy\} onClick=\{\(\) => void useAnyway/);
+    expect(ph.match(/homeownerConsent: homeowner/g)).toHaveLength(2);       // both upload paths send it
+    // independent boxes: the optional one is the job's training_consent, the required one never touches it
+    expect(ph).toMatch(/checked=\{homeowner\}/);
+    expect(ph).not.toMatch(/setTrainingConsent\(homeowner|training_consent.*homeowner/);
   });
 });

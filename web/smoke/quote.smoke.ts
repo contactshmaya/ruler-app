@@ -34,7 +34,7 @@ describe('quote step smoke (local cloud engine, synthetic kitchen)', () => {
   it('a mapped synthetic job opens in the quote store', async () => {
     const p = await shell.getState().createProject('Synthetic quote');
     job = p!.project_id;
-    expect(await shell.getState().upload(PHOTO, 'image/jpeg', { allowSmall: false, longSide: 1800 })).toBe(true);
+    expect(await shell.getState().upload(PHOTO, 'image/jpeg', { homeownerConsent: true, allowSmall: false, longSide: 1800 })).toBe(true);
     await shell.getState().openProject(job);
     await shell.getState().startMaps();
     await quote.getState().openJob(job, TEXTS);

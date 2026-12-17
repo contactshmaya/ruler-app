@@ -217,12 +217,29 @@ class TestPhotos(ApiCase):
         self.assertNotIn(b"SecretCamera", data)
         self.assertNotIn(b"Exif", data)
 
-    def test_upload_needs_no_homeowner_tick(self):
-        # D-156: the upload screen's tick is the job's training consent, not an upload gate
+    def test_consent_required(self):
+        # D-133: the homeowner's agreement is required for every upload; nothing is stored without it
         self.make()
         pid = self.project()
-        r = self.a.post(f"/api/v1/projects/{pid}/photos", content=jpeg(synthetic_kitchen()), params={"request_id": rid()})
+        for params in ({"request_id": rid()}, {"request_id": rid(), "homeowner_consent": False}):
+            r = self.a.post(f"/api/v1/projects/{pid}/photos", content=jpeg(synthetic_kitchen()), params=params)
+            self.assertEqual((r.status_code, r.json()["reason"]), (422, "CONSENT_REQUIRED"))
+        self.assertEqual(self.a.get(f"/api/v1/projects/{pid}").json()["photos"], [])
+        r = self.a.post(f"/api/v1/projects/{pid}/photos", content=jpeg(synthetic_kitchen()),
+                        params={"request_id": rid(), "homeowner_consent": True})
         self.assertEqual(r.status_code, 201, r.content)
+
+    def test_homeowner_tick_and_quality_tick_are_independent(self):
+        # D-133 required tick vs D-156 optional per-job tick: neither sets or replaces the other
+        self.make()
+        pid = self.project()
+        ok = {"homeowner_consent": True}
+        r = self.a.post(f"/api/v1/projects/{pid}/photos", content=jpeg(synthetic_kitchen()), params={"request_id": rid(), **ok})
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertFalse(self.a.get(f"/api/v1/projects/{pid}").json()["training_consent"])   # optional stays off
+        self.a.request("PATCH", f"/api/v1/projects/{pid}", json={"training_consent": True})
+        r = self.a.post(f"/api/v1/projects/{pid}/photos", content=jpeg(synthetic_kitchen()), params={"request_id": rid()})
+        self.assertEqual((r.status_code, r.json()["reason"]), (422, "CONSENT_REQUIRED"))   # optional tick is no substitute
 
     def test_small_photo_refused_unless_insisted(self):
         self.make()

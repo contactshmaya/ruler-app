@@ -4226,13 +4226,13 @@
             }
           },
           {
-            "description": "Deprecated, ignored (D-156: the upload screen's tick is the job's training_consent)",
+            "description": "The homeowner agreed to photos of the kitchen (required, D-133; separate from training_consent)",
             "in": "query",
             "name": "homeowner_consent",
             "required": false,
             "schema": {
               "default": false,
-              "description": "Deprecated, ignored (D-156: the upload screen's tick is the job's training_consent)",
+              "description": "The homeowner agreed to photos of the kitchen (required, D-133; separate from training_consent)",
               "title": "Homeowner Consent",
               "type": "boolean"
             }
