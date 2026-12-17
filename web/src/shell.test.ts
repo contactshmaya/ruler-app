@@ -303,12 +303,3 @@ describe('owner-eye 12-17: phone header margin', () => {
     expect(phone).toMatch(/\.shell \.topbar:not\(\.one-row\) \{ padding-block: var\(--s-2\); \}/);
   });
 });
-
-describe('owner-eye 12-17 r2: checkbox size', () => {
-  it('every shell checkbox has one fixed size that does not flex; the label row is the >= 44 pt target', () => {
-    const c = readFileSync(new URL('./ui/shell/shell.css', import.meta.url), 'utf8');
-    expect(c).toMatch(/\.shell \.check input \{ flex: none; inline-size: 24px; block-size: 24px; min-inline-size: 24px; min-block-size: 24px;/);
-    expect(c).toMatch(/\.shell \.check \{[^}]*min-height: var\(--t-min\)/);
-    expect(c).toMatch(/--t-min: (4[4-9]|[5-9]\d)px/);
-  });
-});

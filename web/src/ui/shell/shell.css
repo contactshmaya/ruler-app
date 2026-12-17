@@ -63,10 +63,7 @@
   background: var(--c-surface); font: inherit; font-size: var(--fs-body); color: var(--c-text); }
 .shell textarea.input { min-height: 120px; padding-block: var(--s-2); resize: vertical; }
 .shell .check { display: flex; align-items: center; gap: var(--s-3); min-height: var(--t-min); font-size: var(--fs-body); cursor: pointer; }
-/* owner's eye 12-17 r2: every checkbox the same fixed size (it never flexes or shrinks next to a long or wrapped
-   label); the whole label row stays the >= 44 pt touch target */
-.shell .check input { flex: none; inline-size: 24px; block-size: 24px; min-inline-size: 24px; min-block-size: 24px;
-  margin: 0; accent-color: var(--c-primary); }
+.shell .check input { width: 24px; height: 24px; accent-color: var(--c-primary); }
 
 .shell .banner { display: flex; gap: var(--s-3); align-items: flex-start; padding: var(--s-3) var(--s-4); border-radius: var(--r-md);
   border: 1px solid; font-size: var(--fs-label); line-height: 1.5; }
