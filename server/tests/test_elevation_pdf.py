@@ -16,8 +16,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from cloud.config import DEFAULT_FONT_BOLD_PATH, DEFAULT_FONT_PATH, ConfigError, Settings  # noqa: E402
 from cloud.elevation import analyse_map  # noqa: E402
-from cloud.elevation_pdf import (ElevationTimeout, FontMissing, ScaleInvalid, TooManyFronts, build_pdf,  # noqa: E402
-                                 render_pdf, safe_title, visual)
+from cloud.elevation_pdf import (TXT, ElevationTimeout, FontMissing, ScaleInvalid, TooManyFronts,  # noqa: E402
+                                 build_pdf, render_pdf, safe_title, visual)
 from cloud.providers import FakeMapProvider  # noqa: E402
 from reportlab.pdfbase.ttfonts import TTFontFile  # noqa: E402
 from tests.test_cloud_api import ApiCase, synthetic_kitchen  # noqa: E402
@@ -237,6 +237,123 @@ class TestScalePerWall(unittest.TestCase):
         A["walls"][0]["drawn"] = False
         with self.assertRaises(ScaleInvalid):
             self.render(A, fronts, {"front_id": "F1", "width_mm": 600})
+
+
+LONG_CODES = {
+    "en": [["B", "Base cabinets standing on the floor under the countertop, with doors and drawers"],
+           ["W", "Wall cabinets hung above the countertop"],
+           ["T", "Tall cabinets from the floor to the ceiling (pantry, oven tower, fridge housing)"],
+           ["P", "Panels and integrated appliance fronts"],
+           ["G", "Glass doors kept as they are – Supercalifragilisticexpialidociousglassdoorframeword"]],
+    "he": [["B", "ארונות תחתונים שעומדים על הרצפה מתחת לשיש, עם דלתות ומגירות"],
+           ["W", "ארונות עליונים שתלויים מעל השיש"],
+           ["T", "ארונות גבוהים מהרצפה עד התקרה (מזווה, עמוד תנור, בית למקרר)"],
+           ["P", "פנלים וחזיתות אינטגרליות של מכשירים"],
+           ["G", "דלתות זכוכית שנשארות כמו שהן – מילהארוכהמאודשלאנכנסתבשורהאחתבכללבמקרא"]],
+}
+
+
+class TestLayout(unittest.TestCase):
+    """Elevation (c) and layout rules L1–L7: zones that never meet, every text inside its zone, the footer band holds
+    the page number only, the legend is a measured box of its own – also with a long legend, in he and en."""
+
+    def setUp(self):
+        self.m, self.w, self.h = kitchen_map()
+        self.A = analyse_map(self.m, self.w, self.h)
+
+    def render(self, lang, A=None, fronts=None, scale=None):
+        lay = {}
+        _, texts = render_pdf(A or self.A, fronts or self.m["fronts"], lang, title="Synthetic", date_text="18.12.2026",
+                              font_path=FONT if lang == "he" else None, scale=scale, layout=lay)
+        return texts, lay
+
+    def check(self, lay, what):
+        zones, boxes = lay["zones"], lay["boxes"]
+        pw, ph = lay["page"]
+        self.assertEqual(set(zones) - {"legend"}, {"header", "drawing", "table", "note", "footer"}, what)
+        names = sorted(zones)
+        for i, a in enumerate(names):                                 # L1: zones never meet
+            za = zones[a]
+            self.assertTrue(0 <= za[0] < za[2] <= pw and 0 <= za[1] < za[3] <= ph, (what, a, za))
+            for b in names[i + 1:]:
+                zb = zones[b]
+                meet = min(za[2], zb[2]) > max(za[0], zb[0]) and min(za[3], zb[3]) > max(za[1], zb[1])
+                self.assertFalse(meet, (what, a, za, b, zb))
+        for zone, (x0, y0, x1, y1), s in boxes:                      # L5: every text box stays in its zone
+            zx0, zy0, zx1, zy1 = zones[zone]
+            self.assertTrue(x0 >= zx0 - 0.5 and x1 <= zx1 + 0.5 and y0 >= zy0 - 0.5 and y1 <= zy1 + 0.5,
+                            (what, zone, s, (x0, y0, x1, y1), zones[zone]))
+        foot = [b for b in boxes if b[0] == "footer"]                # L2: the page number, alone
+        self.assertEqual(len(foot), 1, foot)
+        self.assertGreaterEqual(foot[0][1][1], 18 - 2.1, what)       # L3: baseline ≥ 18 pt from the paper edge
+        return foot[0]
+
+    def test_zones_and_footer_en_he(self):
+        for lang in ("en", "he"):
+            for scale in (None, {"front_id": "F1", "width_mm": 600}):
+                texts, lay = self.render(lang, scale=scale)
+                _, box, s = self.check(lay, (lang, bool(scale)))
+                if lang == "en":
+                    self.assertEqual(s, "Page 1 of 1")
+                    self.assertAlmostEqual(box[2], lay["page"][0] - 28, 3)     # end side = right
+                else:
+                    self.assertEqual(s, visual("עמוד 1 מתוך 1"))
+                    self.assertAlmostEqual(box[0], 28, 3)                       # end side = left in Hebrew
+                legend = [b[2] for b in lay["boxes"] if b[0] == "legend"]
+                self.assertTrue(legend, lang)
+                self.assertNotIn(s, legend)
+
+    def test_legend_column_at_the_end_side(self):
+        for lang, end_right in (("en", True), ("he", False)):
+            _, lay = self.render(lang)
+            lg, dr = lay["zones"]["legend"], lay["zones"]["drawing"]
+            self.assertEqual(lg[0] > dr[2], end_right, lang)
+            texts = [b[2] for b in lay["boxes"] if b[0] == "legend"]
+            word = {"en": "Wall", "he": visual("עליון")}[lang]
+            self.assertIn(word, texts)                              # row codes: boxed letter + one word (B2)
+            self.assertIn("W", texts)
+            self.assertNotIn("T", texts)                            # only the codes used on the page
+
+    def test_long_legend_wraps_and_never_meets_the_footer(self):
+        for lang in ("en", "he"):
+            old = TXT[lang]["codes"]
+            TXT[lang]["codes"] = LONG_CODES[lang]
+            try:
+                for scale in (None, {"front_id": "F1", "width_mm": 600}):
+                    texts, lay = self.render(lang, scale=scale)
+                    self.check(lay, ("long", lang, bool(scale)))
+                    leg = [b for b in lay["boxes"] if b[0] == "legend"]
+                    self.assertGreater(len(leg), 2 * 3, lang)       # wrapped into several lines
+                    foot = next(b for b in lay["boxes"] if b[0] == "footer")
+                    self.assertGreater(min(b[1][1] for b in leg), foot[1][3])
+            finally:
+                TXT[lang]["codes"] = old
+
+    def test_very_long_legend_takes_a_second_column(self):
+        lang = "en"
+        old = TXT[lang]["codes"]
+        TXT[lang]["codes"] = [[c, (w + " ") * 12] for c, w in LONG_CODES[lang]]
+        try:
+            _, lay = self.render(lang)
+            self.check(lay, "two columns")
+            lg = lay["zones"]["legend"]
+            self.assertAlmostEqual(lg[2] - lg[0], 300, 3)
+        finally:
+            TXT[lang]["codes"] = old
+
+    def test_two_walls_with_the_no_sizes_note(self):
+        A, fronts = two_walls(self.m, self.w, self.h)
+        for lang in ("en", "he"):
+            _, lay = self.render(lang, A=A, fronts=fronts, scale={"front_id": "F1", "width_mm": 600})
+            self.check(lay, ("two walls", lang))
+
+    def test_text_layer_keeps_the_page_number_apart(self):
+        """L7: the page number is its own text call, never on one string with the legend."""
+        for lang in ("en", "he"):
+            texts, _ = self.render(lang)
+            page = [t for t in texts if ("Page" in t) or (visual("עמוד") in t)]
+            self.assertEqual(len(page), 1, lang)
+            self.assertFalse(any(w in page[0] for _, w in TXT[lang]["codes"]))
 
 
 class TestElevationSettings(unittest.TestCase):

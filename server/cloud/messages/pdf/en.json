@@ -15,8 +15,30 @@
     "F"
   ],
   "date": "Date",
-  "page": "Page",
-  "legend": "B base · W wall · T tall · P panel · G glass",
+  "page": "Page {n} of {total}",
+  "legend_title": "Legend",
+  "codes": [
+    [
+      "B",
+      "Base"
+    ],
+    [
+      "W",
+      "Wall"
+    ],
+    [
+      "T",
+      "Tall"
+    ],
+    [
+      "P",
+      "Panel"
+    ],
+    [
+      "G",
+      "Glass"
+    ]
+  ],
   "qty": [
     "",
     "Doors",
