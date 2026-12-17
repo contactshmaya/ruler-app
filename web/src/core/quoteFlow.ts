@@ -11,6 +11,7 @@ import {
   type CustomerView, type Discount, type ExtraLine, type Milestone, type PricingSettings, type ProjectQuote,
   type QuotedFront, type QuoteResult, type TaxRule,
 } from './pricing';
+import { snapSizes } from './sizes';
 
 // ---------------------------------------------------------------- settings
 
@@ -174,7 +175,14 @@ export function frontLabels(map: MapSpec): Map<string, FrontLabel> {
 }
 
 export interface PhotoMap { photo: string; map: MapSpec; w: number; h: number }
-export interface JobFront extends QuotedFront { photo: string; label: FrontLabel | null; key: string; sizeLike?: string }
+/**
+ * `widthMm` / `heightMm` stay the raw estimate from the photo (the quote's area uses them, unchanged); `snapWidthMm` /
+ * `snapHeightMm` are the same estimate snapped to the standard sizes (sizes.ts, Yuval 8(a)) – what the screens show.
+ */
+export interface JobFront extends QuotedFront {
+  photo: string; label: FrontLabel | null; key: string; sizeLike?: string;
+  snapWidthMm: number; snapHeightMm: number;
+}
 export interface JobFronts { fronts: JobFront[]; scaled: string[]; unscaled: string[]; errors: string[] }
 
 export const measureKey = (photo: string, front: string) => `${photo}/${front}`;
@@ -186,18 +194,27 @@ export const measureKey = (photo: string, front: string) => `${photo}/${front}`;
  */
 export function jobFronts(maps: PhotoMap[], scales: Record<string, PhotoScale>): JobFronts {
   const out: JobFronts = { fronts: [], scaled: [], unscaled: [], errors: [] };
+  const typed = new Set<string>();
   for (const pm of maps) {
     const sc = scales[pm.photo];
     if (!sc) { out.unscaled.push(pm.photo); continue; }
     const r = frontsFromMap(pm.map, { frontId: sc.frontId, widthMm: sc.widthMm });
     if (!r.ok) { out.errors.push(...r.errors.map((e) => `${e}@${pm.photo}`)); out.unscaled.push(pm.photo); continue; }
     out.scaled.push(pm.photo);
+    typed.add(measureKey(pm.photo, sc.frontId));
     const labels = frontLabels(pm.map);
     const byId = new Map(pm.map.fronts.map((f) => [f.id, f] as const));
     for (const f of r.fronts) {
       out.fronts.push({ ...f, photo: pm.photo, label: labels.get(f.id) ?? null, key: measureKey(pm.photo, f.id),
+        snapWidthMm: f.widthMm, snapHeightMm: f.heightMm,
         ...(byId.get(f.id)?.size_like ? { sizeLike: byId.get(f.id)!.size_like } : {}) });
     }
+  }
+  // Yuval 8(a): standard sizes minus the gap, identical fronts one size; the typed width stays exact (D-111)
+  const snap = snapSizes(out.fronts.map((f) => ({ ...f, typedW: typed.has(f.key) })));
+  for (const f of out.fronts) {
+    const s = snap.get(f.key);
+    if (s) { f.snapWidthMm = s.w; f.snapHeightMm = s.h; }
   }
   return out;
 }

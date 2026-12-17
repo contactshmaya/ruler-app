@@ -76,7 +76,7 @@ export default function Measure({ job, s, q, fronts, maps, update, measurer = fa
                         <tr key={x.key}>
                           <td><span className="hstack"><span className={`kind k-${x.label?.kind ?? 'other'}`}>{t(`quote.kindShort.${x.label?.kind ?? 'other'}`)}</span>{l}
                             {lead && <span className="same">{t('quote.measure.same', { list: g.map((k) => lab(byKey.get(k))).join(', ') })}</span>}</span></td>
-                          <td data-h={t('quote.measure.fromPhoto')}><span className="estv" dir="ltr">≈ {f.mm(x.widthMm)} × {f.mm(x.heightMm)}</span></td>
+                          <td data-h={t('quote.measure.fromPhoto')}><span className="estv" dir="ltr">≈ {f.mm(x.snapWidthMm)} × {f.mm(x.snapHeightMm)}</span></td>
                           <td data-h={t('quote.measure.realW')}><MmInput label={t('quote.measure.widthOf', { label: l })} value={m?.w} copied={!!m?.from} onChange={(w) => setM(x.key, { w })} /></td>
                           <td data-h={t('quote.measure.realH')}><MmInput label={t('quote.measure.heightOf', { label: l })} value={m?.h} copied={!!m?.from} onChange={(h) => setM(x.key, { h })} /></td>
                           <td>{lead ? <button type="button" className="btn" disabled={!isMeasured(m)} onClick={() => copy(x.key)}><Copy size={18} />{t('quote.measure.copy')}</button>
