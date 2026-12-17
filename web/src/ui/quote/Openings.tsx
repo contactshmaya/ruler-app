@@ -19,7 +19,7 @@ import type { Front, MapSpec, Pt } from '../../core/schema';
 import { createEditorStore, type EditorStore } from '../../core/store';
 import { client } from '../shell/deps';
 import { ReasonBanner } from '../shell/parts';
-import { ActionBar, labelText, OpeningsWarn, quoteWord } from './common';
+import { ActionBar, CodesKey, labelText, OpeningsWarn, quoteWord } from './common';
 import { quoteStore } from './deps';
 import OpeningsPanel, { type ShownSize } from './OpeningsPanel';
 
@@ -134,7 +134,7 @@ function PhotoOpenings({ pm, q, measurer }: { pm: PhotoMap; q: JobQuote; measure
         </div>
         <FrontsDrawing map={map} selected={s.selectedFront} label={label} sizeOf={sizeOf} onPick={(id) => s.selectFront(id)}
           fixedWord={t('openings.opening.fixed')} pushWord={t('openings.pushMark')} />
-        {t('quote.codesNote') && <p className="codes-note">{t('quote.codesNote')}</p>}
+        <CodesKey codes={[...labels.values()].map((l) => l.code)} />
       </section>
       <aside className="card op-side">
         <OpeningsPanel s={s} label={label} mmPerPx={mmPx} sizeOf={sizeOf} onHandleForAll={(n) => setAsk(n)} />

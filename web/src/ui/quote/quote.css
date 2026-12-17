@@ -245,8 +245,12 @@
 .shell .op-cupv { min-width: 96px; justify-content: flex-end; font-variant-numeric: tabular-nums; }
 .shell .op-cupin { width: 96px; text-align: end; }
 .shell .op-wide { width: 100%; white-space: normal; }
-/* O3 (interim): Hebrew keeps the Latin codes; one line says so (quote.codesNote, empty in English) */
+/* O3 (interim) + F22: Hebrew keeps the Latin codes; a short key, one code per row (quote.codesNote, empty in English) */
 .shell .codes-note { margin: 0; font-size: var(--fs-cap); color: var(--c-text-2); }
+.shell .codes-note p { margin: 0 0 var(--s-1); }
+.shell .codes-key { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-4); }
+.shell .codes-key li { display: inline-flex; gap: var(--s-2); align-items: center; white-space: nowrap; }
+.shell .codes-key b { min-width: 1.6em; text-align: center; background: var(--c-surface-3); border-radius: 4px; color: var(--c-text); }
 .shell .codes-err { padding-block-start: var(--s-3); }
 /* F15: Same for N similar and Confirm · next stay in view at the bottom of the screen while the inspector scrolls */
 .shell .op-walk { position: sticky; inset-block-end: 0; z-index: 1; margin-inline: calc(-1 * var(--s-4)); margin-block-end: calc(-1 * var(--s-4));

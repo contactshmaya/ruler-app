@@ -824,7 +824,14 @@
       "backSimple": "To the estimate"
     },
     "codesLocal": "The front codes below were worked out on this device; the PDF may number them differently.",
-    "codesNote": ""
+    "codesNote": "",
+    "codeName": {
+      "W": "Wall",
+      "T": "Tall",
+      "B": "Base",
+      "P": "Panel",
+      "G": "Glass"
+    }
   },
   "swatch": {
     "green": "Green",

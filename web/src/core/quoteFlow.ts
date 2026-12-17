@@ -196,7 +196,7 @@ type CodeMeta = { kind?: string; type?: string; group?: string };
 export function frontCodes(walls: { boxes: Record<string, CodeBox> }[], fronts: Record<string, CodeMeta>, infer: boolean): Map<string, string> {
   let meta = fronts;
   if (infer) {
-    const up = inferUpper(walls.flatMap((w) => Object.entries(w.boxes)));
+    const up = inferUpper(walls.flatMap((w) => Object.entries(w.boxes)), (k) => fronts[k]?.kind);
     meta = Object.fromEntries(Object.entries(fronts).map(([k, f]) => [k, { ...f, group: up.has(k) ? 'U' : 'B' }]));
   }
   const n: Record<string, number> = {};
@@ -227,8 +227,12 @@ function classifyWall(box: Map<string, CodeBox>, byId: Record<string, CodeMeta>)
     let col = base.map(([, bb]) => bb).filter((bb) => Math.min(b[2], bb[2]) - Math.max(b[0], bb[0]) > 0.6 * Math.min(wid, bb[2] - bb[0]));
     if (!col.length) col = [b];
     const top = Math.min(...col.map((bb) => bb[1])), bot = Math.max(...col.map((bb) => bb[3]));
-    let tall = (bot - top) / Math.max(wid, 1e-6) > 2.6;
-    if (hasU && !tall) {
+    // ours (Vera T-009c), as the engine: with a wall row, T only for a full-height part (its column rises above the
+    // wall fronts' middle bottom, or meets the wall front over it); without one, Yuval's ratio rule
+    let tall = !hasU && (bot - top) / Math.max(wid, 1e-6) > 2.6;
+    if (hasU) {
+      const ubs = [...box].filter(([k]) => upper(k)).map(([, u]) => u[3]).sort((x, y) => x - y);
+      tall = top < ubs[Math.floor(ubs.length / 2)]!;
       const ub = [...box].filter(([k, u]) => upper(k) && Math.min(b[2], u[2]) - Math.max(b[0], u[0]) > 0.3 * wid).map(([, u]) => u);
       if (ub.length && top - Math.max(...ub.map((u) => u[3])) < 0.08 * (bot - top)) tall = true;
     }

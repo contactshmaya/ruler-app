@@ -12,7 +12,7 @@ import { EngineError, type Elevation as Elev } from '../../core/cloud';
 import { elevationDrawing, type Fill, type PhotoMap, type QuoteKind } from '../../core/quoteFlow';
 import { client } from '../shell/deps';
 import { ReasonBanner } from '../shell/parts';
-import { ActionBar, labelText, quoteWord } from './common';
+import { ActionBar, CodesKey, labelText, quoteWord } from './common';
 
 const FILLS: Fill[] = ['door', 'drawer', 'plinth', 'panel', 'glass', 'other'];
 
@@ -92,7 +92,7 @@ export default function Elevation({ job, maps, kind = 'calculated', measurer = f
                       ])}
                       {d.counter && <><span className="sw sw-counter" aria-hidden="true" /><span>{t('quote.fill.counter')}</span><span /></>}
                     </div>
-                    {t('quote.codesNote') && <p className="codes-note">{t('quote.codesNote')}</p>}
+                    <CodesKey codes={d.rects.flatMap((r) => (r.label ? [r.label.code] : []))} />
                   </aside>
                 )}
               </div>

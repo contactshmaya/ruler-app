@@ -784,8 +784,19 @@ class TestSharedRules(unittest.TestCase):
         self.assertIn(names["W"], texts)                                # "Wall"
         self.assertNotIn(names["T"], texts)                             # no "Tall"
         _, he = build_pdf(m, w, h, "he", title="t", date_text="1", font_path=FONT)
-        self.assertIn(visual("באותיות לועזיות"), " ".join(he), "O3: the Hebrew legend says the codes are Latin")
+        self.assertIn(visual(TXT["he"]["codes_note"]), he, "O3 / F22: one short legend line, never split, no letters in it")
+        self.assertFalse(re.search("[A-Z]", TXT["he"]["codes_note"]))  # the code rows above it pair each letter with its word
         self.assertEqual(TXT["en"]["codes_note"], "")                    # one swap: English has no such line
+
+    def test_backsplash_is_never_an_oven(self):
+        """Owner's eye T-009c: the synthetic kitchen's gap between the wall row and the worktop is the backsplash. Even
+        with every front marked base (no wall row to tell them apart) it is not named "oven"; a gap inside a run is."""
+        from cloud.elevation import analyse_map
+        m, w, h = kitchen_map()
+        for f in m["fronts"]:
+            f["group"] = "B"
+        names = [x["name"] for wall in analyse_map(m, w, h)["walls"] for x in wall["holes"]]
+        self.assertNotIn("oven", names)
 
     def test_dates(self):
         """F16: the PDF's date line in the app's format (web/src/core/dates.ts runs the same cases)."""

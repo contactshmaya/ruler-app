@@ -9,6 +9,7 @@ import { Coins, DoorOpen, LayoutTemplate, PenLine, Ruler } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import {
   flowSteps, jobFronts, kindOf, type Currency, type DefaultTexts, type FrontLabel, type QuoteKind, type QuoteStep,
+  CODE_ROWS,
 } from '../../core/quoteFlow';
 import { quoteStore } from './deps';
 import { formatDateTime, formatDay, localeOf } from '../../core/dates';
@@ -79,6 +80,22 @@ export function useFmt() {
 }
 
 /** A front's name on every screen: the PDF's code (W1, B1 …; F17), Latin in both languages. */
+/** O3 (interim) + owner's eye F22: in Hebrew the Latin codes get a key, one code per row with its word (a letter is
+ * never split from its word), only the codes on this screen. Nothing in English (quote.codesNote is empty there). */
+export function CodesKey({ codes }: { codes: Iterable<string> }) {
+  const { t } = useTranslation();
+  const intro = t('quote.codesNote');
+  const all = [...codes];
+  const letters = CODE_ROWS.split('').filter((c) => all.some((x) => x.startsWith(c)));
+  if (!intro || !letters.length) return null;
+  return (
+    <div className="codes-note">
+      <p>{intro}</p>
+      <ul className="codes-key">{letters.map((c) => <li key={c}><b dir="ltr">{c}</b><span>{t(`quote.codeName.${c}`)}</span></li>)}</ul>
+    </div>
+  );
+}
+
 export const labelText = (_t: TFunction, l: FrontLabel | null | undefined, fallback = '') => (l ? l.code : fallback);
 
 /** Number input with a unit box; empty = null. Accepts "1,000" and "12.5". */

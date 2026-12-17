@@ -69,11 +69,17 @@ def classify(w, fmeta):
             col = [bb for kk, bb in B.items() if min(b[2], bb[2]) - max(b[0], bb[0]) > 0.6 * min(wid, bb[2] - bb[0])]
             col = col or [b]
             top = min(bb[1] for bb in col); bot = max(bb[3] for bb in col)
-            tall = (bot - top) / max(wid, 1e-6) > 2.6
-            if hasU and not tall:
+            if hasU:
+                # ours (Vera T-009c): with a wall row, T only for a full-height part – its column rises into the wall
+                # row (above the wall fronts' middle bottom) or meets the wall front over it; a narrow base pull-out
+                # is no tall unit. Without a wall row Yuval's ratio rule stays.
+                ubs = sorted(u[3] for kk, u in w['boxes'].items() if fmeta[kk].get('group') == 'U')
+                tall = top < ubs[len(ubs) // 2]
                 ub = [u for kk, u in w['boxes'].items() if fmeta[kk].get('group') == 'U'
                       and min(b[2], u[2]) - max(b[0], u[0]) > 0.3 * wid]
                 if ub and top - max(u[3] for u in ub) < 0.08 * (bot - top): tall = True
+            else:
+                tall = (bot - top) / max(wid, 1e-6) > 2.6
             c = 'T' if tall else 'B'
         w['cat'][k] = c
 
@@ -129,7 +135,9 @@ def find_holes(w, fmeta):
             r = [xs[i0], ys[j0], xs[i1 + 1], ys[j1 + 1]]
             if r[2] - r[0] < minw or r[3] - r[1] < 0.03: continue
             name = None
-            if up and down and fmeta[who[(j0 - 1, i0)]].get('group') != 'U' and fmeta[who[(j1 + 1, i0)]].get('group') != 'U':
+            # ours (owner's eye T-009c): an oven sits inside a run, a front beside it – a gap as wide as the run
+            # between two rows is the backsplash, never an oven
+            if up and down and (left or right) and fmeta[who[(j0 - 1, i0)]].get('group') != 'U' and fmeta[who[(j1 + 1, i0)]].get('group') != 'U':
                 name = 'oven'
             elif left and right:
                 touches_floor = j1 == ny - 1
@@ -210,22 +218,76 @@ def _num(v, nd=4):
     return None if v is None else round(float(v), nd)
 
 
+def _runs(boxes, keys, tol):
+    """Vertical runs of boxes (y down): [top, bottom, keys], boxes joined when they overlap or touch within tol."""
+    out = []
+    for k in sorted(keys, key=lambda k: (boxes[k][1], boxes[k][3])):
+        b = boxes[k]
+        if out and b[1] <= out[-1][1] + tol:
+            out[-1][1] = max(out[-1][1], b[3]); out[-1][2].append(k)
+        else:
+            out.append([b[1], b[3], [k]])
+    return out
+
+
 def infer_groups(boxes: dict, fmeta: dict) -> dict:
-    """Owner's eye F19 (CTO): a map without row groups gets them inferred, so its upper row is W (wall), not T (tall).
-    Upper = entirely above the top of the floor-standing parts (by the photo's boxes, y down). Same rule as
-    web/src/core/openings.ts `inferUpper` (shared cases "codes"). → fmeta copies with group "U" / "B"."""
+    """Owner's eye F19 (CTO) + Vera's edge cases (T-009c): row groups for a map that has none, by the photo's boxes
+    (y down). Same rule as web/src/core/openings.ts `inferUpper`; shared cases schema/rules.cases.json "codes".
+    1. Tall parts: the tallest fronts are taken out one by one until an empty band shows (the backsplash); those
+       that span it are tall (group B; classify makes them T only when they rise into the wall row).
+    2. The rest falls into vertical runs. The lowest run is base, unless it has no floor sign (a drawer, a plinth
+       under it, a tall part standing level with it) and the floor lies well below it or it is the only run.
+    3. Going up, a run is base while it has a floor sign or sits close over the run below (a back run seen over an
+       island); the first one over a clear gap is the wall row, and so is all above it.
+    A photo of one row with no floor sign reads as W (Vera's case c: the photo of the upper row alone).
+    → fmeta copies with group "U" / "B"."""
     if not boxes:
         return fmeta
-    floor = max(b[3] for b in boxes.values())
-    standing = sorted(b[1] for b in boxes.values() if floor - b[3] <= 0.1 * max(b[3] - b[1], 1))
-    n = len(standing)                                   # the median top: a tall unit standing on the floor is no row
-    top = standing[n // 2] if n % 2 else (standing[n // 2 - 1] + standing[n // 2]) / 2
-    out = {}
-    for k, f in fmeta.items():
-        b = boxes.get(k)
-        up = b is not None and b[3] < top - 0.02 * max(b[3] - b[1], 1)
-        out[k] = {**f, "group": "U" if up else "B"}
-    return out
+    kind = lambda k: fmeta.get(k, {}).get("kind", "door")
+    h = lambda k: boxes[k][3] - boxes[k][1]
+    plinths = [k for k in boxes if kind(k) == "plinth"]
+    fr = [k for k in boxes if kind(k) != "plinth"]
+    up: set = set()
+    if fr:
+        hs = sorted(h(k) for k in fr)
+        med = hs[len(hs) // 2] if len(hs) % 2 else (hs[len(hs) // 2 - 1] + hs[len(hs) // 2]) / 2
+        tol, y0, y1 = 0.05 * med, min(boxes[k][1] for k in fr), max(boxes[k][3] for k in fr)
+
+        def gaps(keys):
+            g, at = [], y0
+            for t, b, _ in _runs(boxes, keys, tol):
+                if t - at > 0.15 * med: g.append((at, t))
+                at = max(at, b)
+            if y1 - at > 0.15 * med: g.append((at, y1))
+            return g
+        rest, cand = list(fr), sorted((k for k in fr if h(k) > 1.5 * hs[0]), key=lambda k: (-h(k), k))
+        g = gaps(rest)
+        while not g and cand and len(rest) > 1:
+            rest.remove(cand.pop(0))
+            g = gaps(rest)
+        tall = {k for k in fr if k not in rest and any(boxes[k][1] <= a + tol and boxes[k][3] >= b - tol for a, b in g)} if g else set()
+        runs = _runs(boxes, [k for k in fr if k not in tall], tol)
+        floor = max(boxes[k][3] for k in boxes)
+
+        def floor_sign(r):
+            t, b, keys = r
+            if any(kind(k) == "drawer" for k in keys):
+                return True
+            if any(abs(boxes[p][1] - b) < 0.3 * med and any(min(boxes[p][2], boxes[k][2]) - max(boxes[p][0], boxes[k][0]) > 0 for k in keys)
+                   for p in plinths):
+                return True
+            return any(abs(boxes[k][3] - b) < 0.25 * (b - t) for k in tall)
+        wall = False
+        for i in range(len(runs) - 1, -1, -1):                    # bottom up
+            t, b, keys = runs[i]
+            if i == len(runs) - 1:
+                wall = not floor_sign(runs[i]) and (len(runs) == 1 or floor - b > 0.5 * (b - t))
+            elif not wall:
+                below = runs[i + 1]
+                wall = not floor_sign(runs[i]) and below[0] - b > 0.35 * (below[1] - below[0])
+            if wall:
+                up.update(keys)
+    return {k: {**f, "group": "U" if k in up else "B"} for k, f in fmeta.items()}
 
 
 def analyse_map(map_doc: dict, width: int, height: int) -> dict:

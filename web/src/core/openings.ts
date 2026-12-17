@@ -68,20 +68,68 @@ export function rowOf(map: MapSpec, boxes: Map<string, Box>, f: Front): 'W' | 'B
   if (f.group !== undefined || map.fronts.some((x) => x.group !== undefined)) return f.group === 'U' ? 'W' : 'B';
   const b = boxes.get(f.id);
   if (!b) return 'B';
-  return inferUpper([...boxes].map(([id, x]) => [id, [x.x0, x.y0, x.x1, x.y1]] as const)).has(f.id) ? 'W' : 'B';
+  const kinds = new Map(map.fronts.map((x) => [x.id, x.kind] as const));
+  return inferUpper([...boxes].map(([id, x]) => [id, [x.x0, x.y0, x.x1, x.y1]] as const), (id) => kinds.get(id)).has(f.id) ? 'W' : 'B';
 }
 
-/** Owner's eye F19: rows of a map without row groups. Upper = entirely above the top of the floor-standing parts
- * (the median top of the boxes standing on the lowest line, so one tall unit is no row; y down). The engine's
- * cloud/elevation.py `infer_groups` is the same rule (shared cases schema/rules.cases.json "codes"). */
-export function inferUpper(boxes: Iterable<readonly [string, readonly [number, number, number, number]]>): Set<string> {
-  const all = [...boxes];
-  if (!all.length) return new Set();
-  const floor = Math.max(...all.map(([, b]) => b[3]));
-  const tops = all.filter(([, b]) => floor - b[3] <= 0.1 * Math.max(b[3] - b[1], 1)).map(([, b]) => b[1]).sort((a, b) => a - b);
-  const n = tops.length;
-  const top = n % 2 ? tops[(n - 1) / 2]! : (tops[n / 2 - 1]! + tops[n / 2]!) / 2;
-  return new Set(all.filter(([, b]) => b[3] < top - 0.02 * Math.max(b[3] - b[1], 1)).map(([id]) => id));
+type Run = [number, number, string[]];
+/** Vertical runs of boxes (y down): [top, bottom, ids], joined when they overlap or touch within tol. */
+function runsOf(bx: Map<string, readonly [number, number, number, number]>, ids: string[], tol: number): Run[] {
+  const out: Run[] = [];
+  const sorted = [...ids].sort((a, b) => bx.get(a)![1] - bx.get(b)![1] || bx.get(a)![3] - bx.get(b)![3]);
+  for (const k of sorted) {
+    const b = bx.get(k)!, last = out[out.length - 1];
+    if (last && b[1] <= last[1] + tol) { last[1] = Math.max(last[1], b[3]); last[2].push(k); } else out.push([b[1], b[3], [k]]);
+  }
+  return out;
+}
+
+/** Owner's eye F19 + Vera's edge cases (T-009c): the wall-row fronts of a map without row groups, by the photo's
+ * boxes (y down). The engine's cloud/elevation.py `infer_groups` is the same rule, step for step (shared cases
+ * schema/rules.cases.json "codes"): tall parts are taken out until the backsplash shows; the lowest run is base
+ * unless it has no floor sign (drawer, plinth under it, a tall part level with it) and the floor is well below it
+ * or it is the only run; going up, runs stay base while they have a floor sign or sit close over the run below
+ * (behind an island); the first run over a clear gap is the wall row, and all above it. One row with no floor
+ * sign reads as W (Vera's case c). */
+export function inferUpper(boxes: Iterable<readonly [string, readonly [number, number, number, number]]>,
+  kindOf: (id: string) => string | undefined = () => undefined): Set<string> {
+  const bx = new Map(boxes);
+  const kind = (k: string) => kindOf(k) ?? 'door';
+  const h = (k: string) => bx.get(k)![3] - bx.get(k)![1];
+  const plinths = [...bx.keys()].filter((k) => kind(k) === 'plinth');
+  const fr = [...bx.keys()].filter((k) => kind(k) !== 'plinth');
+  const up = new Set<string>();
+  if (!fr.length) return up;
+  const hs = fr.map(h).sort((a, b) => a - b), n = hs.length;
+  const med = n % 2 ? hs[(n - 1) / 2]! : (hs[n / 2 - 1]! + hs[n / 2]!) / 2;
+  const tol = 0.05 * med, y0 = Math.min(...fr.map((k) => bx.get(k)![1])), y1 = Math.max(...fr.map((k) => bx.get(k)![3]));
+  const gaps = (ids: string[]) => {
+    const g: [number, number][] = [];
+    let at = y0;
+    for (const [t, b] of runsOf(bx, ids, tol)) { if (t - at > 0.15 * med) g.push([at, t]); at = Math.max(at, b); }
+    if (y1 - at > 0.15 * med) g.push([at, y1]);
+    return g;
+  };
+  const rest = [...fr];
+  const cand = fr.filter((k) => h(k) > 1.5 * hs[0]!).sort((a, b) => h(b) - h(a) || (a < b ? -1 : a > b ? 1 : 0));
+  let g = gaps(rest);
+  while (!g.length && cand.length && rest.length > 1) { rest.splice(rest.indexOf(cand.shift()!), 1); g = gaps(rest); }
+  const tall = new Set(g.length ? fr.filter((k) => !rest.includes(k) && g.some(([a, b]) => bx.get(k)![1] <= a + tol && bx.get(k)![3] >= b - tol)) : []);
+  const runs = runsOf(bx, fr.filter((k) => !tall.has(k)), tol);
+  const floor = Math.max(...[...bx.values()].map((b) => b[3]));
+  const floorSign = ([t, b, ids]: Run) =>
+    ids.some((k) => kind(k) === 'drawer')
+    || plinths.some((p) => Math.abs(bx.get(p)![1] - b) < 0.3 * med
+      && ids.some((k) => Math.min(bx.get(p)![2], bx.get(k)![2]) - Math.max(bx.get(p)![0], bx.get(k)![0]) > 0))
+    || [...tall].some((k) => Math.abs(bx.get(k)![3] - b) < 0.25 * (b - t));
+  let wall = false;
+  for (let i = runs.length - 1; i >= 0; i--) {
+    const r = runs[i]!;
+    if (i === runs.length - 1) wall = !floorSign(r) && (runs.length === 1 || floor - r[1] > 0.5 * (r[1] - r[0]));
+    else if (!wall) { const below = runs[i + 1]!; wall = !floorSign(r) && below[0] - r[1] > 0.35 * (below[1] - below[0]); }
+    if (wall) for (const k of r[2]) up.add(k);
+  }
+  return up;
 }
 
 function boxesOf(map: MapSpec): Map<string, Box> {
