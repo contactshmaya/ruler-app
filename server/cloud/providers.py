@@ -363,10 +363,12 @@ EDGE_LIFT_MAX = 0.9                 # fix5: never replace a pixel fully (keeps s
 
 
 def _local_mean(values, valid, k):
-    """Mean of `values` (H x W x C float) over the valid pixels in a k x k box; (mean, weight share)."""
-    w = cv2.boxFilter(valid.astype(np.float32), -1, (k, k), normalize=True, borderType=cv2.BORDER_CONSTANT)
+    """Mean of `values` (H x W x C float) over the valid pixels in a k x k box (or a (width, height) box); (mean,
+    weight share)."""
+    k = (k, k) if np.isscalar(k) else tuple(k)
+    w = cv2.boxFilter(valid.astype(np.float32), -1, k, normalize=True, borderType=cv2.BORDER_CONSTANT)
     v = values * valid[..., None]
-    s = cv2.boxFilter(v.astype(np.float32), -1, (k, k), normalize=True, borderType=cv2.BORDER_CONSTANT)
+    s = cv2.boxFilter(v.astype(np.float32), -1, k, normalize=True, borderType=cv2.BORDER_CONSTANT)
     if s.ndim == 2:
         s = s[..., None]
     return s / np.maximum(w, 1e-6)[..., None], w
@@ -423,6 +425,150 @@ STRIP_GAP_SD = 1.0         # t010-strip: strip (gap) reference pixels lie at lea
 STRIP_MIN_CONTRAST = 40.0  # t010-strip: the strip must be this much lighter (luma) than the old front beside it
 STRIP_BOX = 15             # t010-strip: box (px) of the local strip / old-front / paint references
 STRIP_MIN_WIDTH_PX = 3.0   # t010-strip: the photo's strip must be at least this wide (a lit joint gap is ~1-2 px)
+STRIP_SIDE_SHARE = 0.5     # t010-move2: a front side is a strip side when strip-edge pixels lie along >= this share
+STRIP_JOINT_KEEP_PX = 3.0  # t010-move2: within this of a front's other sides, a pixel darker than the old front is a
+                           # joint gap: paint x the photo's darkness ratio (the gap stays dark, as in the photo)
+STRIP_LIGHT_PX = (12.0, 16.0)   # t010-move2: light beside a strip follows the photo fully to 12 px, fading out at 16
+STRIP_LIGHT_REF_PX = 4.0   # t010-move2: the reference rows lie STRIP_LIGHT_PX[1] .. + this from the strip side
+STRIP_LIGHT_BOX = 21       # t010-move2: box (px) of the per-row light references along the strip
+STRIP_LIGHT_FROM_PX = 2.5  # t010-move2: rows nearer the strip hold its blur: strip_edges' re-mix handles them
+STRIP_LIGHT_GAIN_MAX = 1.5  # t010-move2: sanity cap of the lift (a ratio of local means; the hp10 dips need <= 1.35)
+STRIP_LIGHT_PHOTO_ROWS = 3.0   # t010-move2: the photo's row reference takes this many rows either side (grain)
+
+
+def _seg_frame(a, b, inside_pt, x, y):
+    """Coordinates of pixel centres (x, y) against segment a->b: t (0..1 along it) and d (px, + toward inside_pt)."""
+    v = b - a
+    ln = max(float(np.hypot(*v)), 1e-9)
+    n = np.array([-v[1], v[0]]) / ln
+    if float(np.dot(inside_pt - a, n)) < 0:
+        n = -n
+    t = ((x - a[0]) * v[0] + (y - a[1]) * v[1]) / (ln * ln)
+    d = (x - a[0]) * n[0] + (y - a[1]) * n[1]
+    return t, d
+
+
+def _seg_dist(a, b, x, y):
+    v = b - a
+    t = np.clip(((x - a[0]) * v[0] + (y - a[1]) * v[1]) / max(float(v @ v), 1e-12), 0.0, 1.0)
+    return np.hypot(x - a[0] - t * v[0], y - a[1] - t * v[1])
+
+
+def _strip_sides(fronts_q, strip_px, shape):
+    """t010-move2: [(front index, front quad, side index)] of the sides that run along a qualifying strip: strip-edge pixels
+    (`strip_px`, the pixels strip_edges re-mixes) within 4.5 px of >= STRIP_SIDE_SHARE of the side's length."""
+    H, W = shape[:2]
+    near = cv2.dilate(strip_px.astype(np.uint8), np.ones((9, 9), np.uint8)) > 0
+    out = []
+    for fi, q in enumerate(fronts_q or []):
+        q = np.asarray(q, float).reshape(-1, 2)
+        if len(q) < 3 or not np.isfinite(q).all():
+            continue
+        for i in range(len(q)):
+            a, b = q[i], q[(i + 1) % len(q)]
+            n = int(max(np.hypot(*(b - a)), 1.0))
+            s = np.linspace(0.0, 1.0, n + 1)
+            px = np.clip(np.round(a[0] + s * (b[0] - a[0])).astype(int), 0, W - 1)
+            py = np.clip(np.round(a[1] + s * (b[1] - a[1])).astype(int), 0, H - 1)
+            if near[py, px].mean() >= STRIP_SIDE_SHARE:
+                out.append((fi, q, i))
+    return out
+
+
+def _strip_relight(image_bgr, out, mask, sides):
+    """t010-move2 (owner-eye review h, hp10 spots a / b green, D-137): beside a strip, the engine shades the new front
+    in a soft band 3-15 px deep (green: luma x0.73-0.83 against the rows 16-20 px in) that the photo does not have -
+    the photo is x0.89-1.02 there. Here that band is lifted to the PHOTO's light: per front side along a strip, per
+    1 px row at depth k from the side, with local means along the side (STRIP_LIGHT_BOX; pixels >= 3 px from the
+    front's other sides; the photo's row mean over +-STRIP_LIGHT_PHOTO_ROWS rows, against its wood grain):
+        gain = clip(min(photo_k / photo_ref, 1) / (render_k / render_ref), 1, STRIP_LIGHT_GAIN_MAX)
+                                                                     ref = rows STRIP_LIGHT_PX[1] .. + REF_PX deep
+    applied to the render (all channels), fully up to STRIP_LIGHT_PX[0] deep and fading to none at STRIP_LIGHT_PX[1].
+    Lift only (never darker than the engine) and never above the photo's own reference level (no light the photo
+    does not show, D-137); a band the photo really has stays. Only mask pixels inside the front change.
+    Returns (out, changed mask)."""
+    H, W = out.shape[:2]
+    L = lambda a: cv2.cvtColor(a, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    lp, lo = L(image_bgr), L(out)
+    r0, r1 = STRIP_LIGHT_PX
+    rr = r1 + STRIP_LIGHT_REF_PX
+    gain = np.ones((H, W), np.float32)
+    done = np.zeros((H, W), bool)
+    B = STRIP_LIGHT_BOX
+    for _fi, q, i in sides:
+        a, b = q[i], q[(i + 1) % len(q)]
+        c = q.mean(axis=0)
+        across = 2 * int(np.ceil(rr)) + 1                     # the box: STRIP_LIGHT_BOX along the side, and deep
+        kb = (B, across) if abs(b[0] - a[0]) >= abs(b[1] - a[1]) else (across, B)   # enough to reach the ref rows
+        min_w = 8.0 / (B * across)                            # >= 8 px of a row in the box
+        x0, y0 = np.floor(q.min(axis=0)).astype(int)
+        x1, y1 = np.ceil(q.max(axis=0)).astype(int)
+        x0, y0, x1, y1 = max(x0, 0), max(y0, 0), min(x1, W - 1), min(y1, H - 1)
+        if x1 <= x0 or y1 <= y0:
+            continue
+        ys, xs = np.mgrid[y0:y1 + 1, x0:x1 + 1].astype(np.float64)
+        t, d = _seg_frame(a, b, c, xs, ys)
+        inside = np.zeros(xs.shape, np.uint8)
+        cv2.fillPoly(inside, [np.round((q - [x0, y0]) * 16).astype(np.int32)], 1, cv2.LINE_8, 4)
+        others = np.full(xs.shape, np.inf)
+        for j in range(len(q)):
+            if j != i:
+                others = np.minimum(others, _seg_dist(q[j], q[(j + 1) % len(q)], xs, ys))
+        mk = mask[y0:y1 + 1, x0:x1 + 1]
+        base = (inside > 0) & mk & (t >= 0.0) & (t <= 1.0)
+        stat = base & (others >= 3.0)
+        wp, wo = lp[y0:y1 + 1, x0:x1 + 1, None], lo[y0:y1 + 1, x0:x1 + 1, None]
+        ref = stat & (d >= r1) & (d < rr)
+        pref, w_ref = _local_mean(wp, ref, kb)
+        oref, _ = _local_mean(wo, ref, kb)
+        g = np.ones(xs.shape, np.float32)
+        zone = base & (d >= STRIP_LIGHT_FROM_PX) & (d < r1) & ~done[y0:y1 + 1, x0:x1 + 1]
+        for k in range(int(np.ceil(STRIP_LIGHT_FROM_PX)), int(np.ceil(r1)) + 1):
+            row = stat & (d >= k - 0.5) & (d < k + 0.5)
+            if not row.any():
+                continue
+            prow = stat & (d >= max(k - STRIP_LIGHT_PHOTO_ROWS, STRIP_LIGHT_FROM_PX)) & \
+                (d < k + STRIP_LIGHT_PHOTO_ROWS + 0.5)
+            pk, w_k = _local_mean(wp, prow, kb)
+            ok_, _ = _local_mean(wo, row, kb)
+            sel = zone & (d >= k - 0.5) & (d < k + 0.5) & (w_k > min_w) & (w_ref > min_w)
+            target = np.minimum(pk[..., 0] / np.maximum(pref[..., 0], 1e-3), 1.0)   # the photo's light, <= its ref
+            have = ok_[..., 0] / np.maximum(oref[..., 0], 1e-3)                    # the render's
+            gk = np.clip(target / np.maximum(have, 1e-3), 1.0, STRIP_LIGHT_GAIN_MAX)  # lift only, never darken
+            g[sel] = gk[sel]
+        wd = np.clip((r1 - d) / (r1 - r0), 0.0, 1.0)
+        gz = np.where(zone, 1.0 + wd * (g - 1.0), 1.0).astype(np.float32)
+        win = gain[y0:y1 + 1, x0:x1 + 1]
+        win[zone] = gz[zone]
+        done[y0:y1 + 1, x0:x1 + 1] |= zone
+    ch = done & mask & (np.abs(gain - 1.0) > 1e-4)
+    if not ch.any():
+        return out, ch
+    res = out.copy()
+    res[ch] = np.clip(np.round(out[ch].astype(np.float32) * gain[ch][:, None]), 0, 255).astype(np.uint8)
+    return res, ch & (res != out).any(axis=2)
+
+
+def _strip_joint_dist(sides, shape):
+    """t010-move2: the distance to the nearest NON-strip side (a joint or an outer side) of the fronts that have a
+    strip side, within 4 px of those sides; inf elsewhere."""
+    H, W = shape[:2]
+    jd = np.full((H, W), np.inf)
+    keep = {(fi, i) for fi, _q, i in sides}
+    fronts = {fi: q for fi, q, _i in sides}
+    for fi, q in fronts.items():
+        for j in range(len(q)):
+            if (fi, j) in keep:
+                continue
+            a, b = q[j], q[(j + 1) % len(q)]
+            x0 = int(max(np.floor(min(a[0], b[0])) - 4, 0)); x1 = int(min(np.ceil(max(a[0], b[0])) + 4, W - 1))
+            y0 = int(max(np.floor(min(a[1], b[1])) - 4, 0)); y1 = int(min(np.ceil(max(a[1], b[1])) + 4, H - 1))
+            if x1 < x0 or y1 < y0:
+                continue
+            ys, xs = np.mgrid[y0:y1 + 1, x0:x1 + 1].astype(np.float64)
+            win = jd[y0:y1 + 1, x0:x1 + 1]
+            np.minimum(win, _seg_dist(a, b, xs, ys), out=win)
+    return jd
 
 
 def strip_edges(image_bgr, out, mask, fronts_q, named=None, sd=None):
@@ -446,7 +592,13 @@ def strip_edges(image_bgr, out, mask, fronts_q, named=None, sd=None):
     left alone. Only
     pixels inside the mask change (bleed stays 0.00 %); a darker spot in the photo stays darker by the same amount
     (no brightening beyond the photo's own light). `sd` = the shared signed_dist_polys (reach >= 9). Returns
-    (out, px changed by > 0.5)."""
+    (out, px changed by > 0.5).
+    t010-move2 (owner-eye review h): on the sides of the fronts that run along such a strip, first `_strip_relight`
+    lifts the engine's soft dark band beside the strip (3-16 px in) to the photo's own light there (lift only, never
+    above the photo's reference rows, never darker); then, within STRIP_JOINT_KEEP_PX of a front's other sides, a pixel
+    darker than the old front is a joint gap running into the strip: paint x (photo / D), so the gap stays as dark as
+    the photo's (and as the engine's own joint line above it on hp10) instead of turning a light grey patch (paint -
+    a fixed amount)."""
     if not fronts_q or not mask.any():
         return out, 0
     if sd is None:
@@ -486,15 +638,30 @@ def strip_edges(image_bgr, out, mask, fronts_q, named=None, sd=None):
     if not ok.any():
         return out, 0
     ys, xs, Dl, Sl = ys[ok], xs[ok], Dl[ok], Sl[ok]
+    base_out = out
+    strip_px = np.zeros(mask.shape, bool)
+    strip_px[ys, xs] = True
+    sides = _strip_sides(fronts_q, strip_px, image_bgr.shape)
+    if sides:                                                           # t010-move2: light beside the strip, joints
+        out, lit = _strip_relight(image_bgr, out, mask, sides)
+        if lit.any():
+            P, pw = _local_mean(out.astype(np.float32), psrc, STRIP_BOX)
     c = np.clip((Sl - lp[ys, xs]) / (Sl - Dl), 0.0, 1.0)[:, None]
     matte = pf[ys, xs] + c * (P[ys, xs] - D[ys, xs])
+    if sides:                                       # t010-move2: a joint gap that runs into the strip stays a gap:
+        jd = _strip_joint_dist(sides, image_bgr.shape)                  # paint x the photo's own darkness there,
+        gapd = (jd[ys, xs] <= STRIP_JOINT_KEEP_PX) & (lp[ys, xs] < Dl)  # not paint minus a fixed amount (grey)
+        if gapd.any():
+            r = (lp[ys, xs][gapd] / np.maximum(Dl[gapd], 1.0))[:, None]
+            matte[gapd] = P[ys, xs][gapd] * r
     depth = np.clip((sd[ys, xs] + STRIP_IN_PX[1]) / (STRIP_IN_PX[1] - STRIP_IN_PX[0]), 0.0, 1.0)[:, None]
     w = np.maximum(1.0 - c, depth)
     o = out[ys, xs].astype(np.float32)
     new = np.clip(np.round(o + w * (matte - o)), 0, 255).astype(np.uint8)
     res = out.copy()
     res[ys, xs] = new
-    return res, int((np.abs(new.astype(np.float32) - o).max(1) > 0.5).sum())
+    moved = np.abs(res.astype(np.float32) - base_out.astype(np.float32)).max(axis=2) > 0.5
+    return res, int(moved.sum())
 
 
 OCC_ON_FRONT_SHARE = 0.7   # = render._tighten_occluders: an occluder with >= this share on one front hangs on it
