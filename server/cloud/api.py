@@ -32,6 +32,7 @@ from .providers import make_map_provider, make_render_engine
 from .repo import InMemoryRepo, Job, Photo, Profile, Project, MapConflict, new_id, now_utc
 from .spend import InMemorySpendGuard, Limits
 from .storage import LocalDiskStorage
+from .training import withdraw as withdraw_training
 from .supabase import SupabaseClient, SupabaseError, SupabaseRepo, SupabaseSpendGuard, SupabaseStorage, SupabaseUnavailable
 
 API_VERSION = "1.0.0"
@@ -88,7 +89,13 @@ class MeUpdate(BaseModel):
 
 class ProjectIn(BaseModel):
     title: str = Field("", max_length=120, description="Carpenter's own label; never logged")
-    training_consent: bool = Field(False, description="Photos may also be used to improve the system (off by default)")
+    training_consent: bool = Field(False, description="Photos may also be used for internal quality control (off by default)")
+
+
+class ProjectUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    training_consent: bool = Field(description="The carpenter's per-job tick on the photo-upload screen (D-156, opt-in). "
+                                               "false deletes every training copy of this job")
 
 
 class PhotoOut(BaseModel):
@@ -261,7 +268,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
     app.state.runner, app.state.repo, app.state.spend, app.state.storage = runner, repo, spend, storage
     if s.cors_origins:
         app.add_middleware(CORSMiddleware, allow_origins=list(s.cors_origins), allow_credentials=False,
-                           allow_methods=["GET", "POST", "PUT", "DELETE"],
+                           allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
                            allow_headers=["Authorization", "Content-Type", "Accept-Language"])
 
     # -- errors (reason code + message in the caller's language)
@@ -408,6 +415,19 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             raise ApiError("NOT_FOUND")
         return _project_out(pr, repo.list_photos(p.user_id, pr.id))
 
+    @app.patch("/api/v1/projects/{project_id}", response_model=ProjectOut, responses=ERRORS, tags=["projects"],
+               summary="Set the job's photo-use tick (internal quality control; un-ticking deletes its training copies)")
+    def update_project(project_id: str, body: ProjectUpdate, p: Profile = Depends(current_user)):
+        if repo.get_project(p.user_id, project_id) is None:
+            raise ApiError("NOT_FOUND")
+        pr = repo.set_training_consent(p.user_id, project_id, body.training_consent)
+        if pr is None:
+            raise ApiError("NOT_FOUND")
+        if not pr.training_consent:                # withdraw rule (app-CLAUDE §3): no training copy stays
+            n = withdraw_training(storage, pr)
+            log.info("project %s training consent off, %d training copies deleted", pr.id, n)
+        return _project_out(pr, repo.list_photos(p.user_id, pr.id))
+
     @app.post("/api/v1/projects/{project_id}/photos", response_model=PhotoOut, status_code=201, responses=ERRORS,
               tags=["photos"], summary="Upload the work image (raw JPEG / PNG / HEIC body); cleaned on the server",
               openapi_extra={"requestBody": {"required": True, "content": {
@@ -416,12 +436,11 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
                   "image/heic": {"schema": {"type": "string", "format": "binary"}}}}})
     async def upload_photo(request: Request, response: Response, project_id: str,
                            request_id: str = Query(..., description="Client UUID; a repeat returns the same photo"),
-                           homeowner_consent: bool = Query(False, description="The homeowner agreed to this photo (required)"),
+                           homeowner_consent: bool = Query(False, description="Deprecated, ignored (D-156: the upload "
+                                                           "screen's tick is the job's training_consent)"),
                            allow_small: bool = Query(False, description="Use a < 1600 px photo anyway (D-37; logged)"),
                            p: Profile = Depends(current_user)):
         rid = _uuid_or("REQUEST_ID_INVALID", request_id)
-        if not homeowner_consent:
-            raise ApiError("CONSENT_REQUIRED")
         pr = repo.get_project(p.user_id, project_id)
         if pr is None:
             raise ApiError("NOT_FOUND")

@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useStore } from 'zustand';
 import { ChevronRight, Coins, LogOut, Plus } from 'lucide-react';
 import { go } from '../../adapters/nav';
-import { photoCount } from '../../core/shell';
+import { jobLabel, photoCount } from '../../core/shell';
 import { signOutAndForget } from '../quote/deps';
 import EndMeasuring from '../quote/EndMeasuring';
 import { useMeasurerLock } from '../quote/measurer';
@@ -46,7 +46,7 @@ export function Jobs({ onSignOut }: { onSignOut: () => void }) {
                 <button key={p.project_id} type="button" className="li"
                   onClick={() => go(c?.enough ? { name: 'processing', job: p.project_id } : { name: 'photos', job: p.project_id })}>
                   <span className="vstack" style={{ gap: 2, minWidth: 0 }}>
-                    <span className="t">{p.title || t('shell.jobs.untitled', { date: date(p.created_at, i18n.language) })}</span>
+                    <span className="t"><JobName p={p} /></span>
                     <span className="s">{c && <>{t('shell.jobs.photos', { n: c.n })} · </>}{date(p.created_at, i18n.language)}</span>
                   </span>
                   <span className="spacer" />
@@ -64,14 +64,21 @@ export function Jobs({ onSignOut }: { onSignOut: () => void }) {
   );
 }
 
+/** The job's name, or its internal id when it has none (D-156); the id reads left-to-right in Hebrew too. */
+export function JobName({ p }: { p: { title: string; project_id: string } }) {
+  const { t } = useTranslation();
+  const l = jobLabel(p);
+  return 'name' in l ? <>{l.name}</> : <>{t('shell.jobs.untitled')} <bdi dir="ltr" className="num">{l.id}</bdi></>;
+}
+
 export function NewJob() {
   const { t } = useTranslation();
   const s = useStore(shellStore);
   const [title, setTitle] = useState('');
-  const [training, setTraining] = useState(false);     // off by default (consent is opt-in)
 
+  // the photo-use tick is asked for on the photo-upload screen, per job (D-156)
   async function create() {
-    const p = await shellStore.getState().createProject(title, training);
+    const p = await shellStore.getState().createProject(title);
     if (p) go({ name: 'photos', job: p.project_id });
   }
 
@@ -82,8 +89,6 @@ export function NewJob() {
         <form className="wrap card vstack" style={{ maxWidth: 560 }} onSubmit={(e) => { e.preventDefault(); void create(); }}>
           <label className="field"><span>{t('shell.newJob.name')}</span>
             <input className="input" value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} autoFocus /></label>
-          <label className="check"><input type="checkbox" checked={training} onChange={(e) => setTraining(e.target.checked)} />
-            {t('shell.newJob.training')}</label>
           {s.refusal?.at === 'project' && <ReasonBanner r={s.refusal} />}
           <button type="submit" className="btn btn-primary btn-lg" disabled={s.busy}>{t('shell.newJob.create')}</button>
         </form>

@@ -328,3 +328,16 @@ describe('measurements only on the measurer sheet (D-146)', () => {
     }
   });
 });
+
+describe('D-155: the simple quote\'s chip says «לפני מדידה» / "Before measuring"', () => {
+  const q = (m: unknown) => (m as { quote: Record<string, string> }).quote;
+  it('only that chip changes: the estimate chip on photo figures keeps «אומדן»', () => {
+    expect(q(he).estSimple).toBe('לפני מדידה');
+    expect(q(en).estSimple).toBe('Before measuring');
+    expect(q(he).est).toBe('אומדן');
+    expect(q(en).est).toBe('Estimate');
+    expect(code('Estimate.tsx')).toMatch(/<span className="chip chip-est">\{t\(quoteWord\('quote\.est', kind\)\)\}<\/span>/);
+    expect(code('Scale.tsx')).toMatch(/t\('quote\.est'\)/);
+    expect(code('Measure.tsx')).toMatch(/t\('quote\.est'\)/);
+  });
+});

@@ -46,10 +46,14 @@ export interface ShellState {
 
 export interface ShellActions {
   loadProjects(): Promise<void>;
-  createProject(title: string, trainingConsent: boolean): Promise<Project | null>;
+  /** A new job never has the photo-use tick: it is asked for on the photo-upload screen (D-156, opt-in). */
+  createProject(title: string): Promise<Project | null>;
+  /** D-156: tick / un-tick photo use for the open job (stored on the job by the engine; un-ticking deletes training
+   * copies). On a refusal the job keeps its old value. */
+  setTrainingConsent(consent: boolean): Promise<boolean>;
   openProject(id: string): Promise<void>;
   /** Upload one reduced work image; `allowSmall` = the carpenter chose "use it anyway" (D-37). */
-  upload(bytes: Uint8Array, contentType: string, o: { homeownerConsent: boolean; allowSmall: boolean; longSide: number }): Promise<boolean>;
+  upload(bytes: Uint8Array, contentType: string, o: { allowSmall: boolean; longSide: number }): Promise<boolean>;
   loadHealth(): Promise<void>;
   /** Start (or re-attach to) the automatic map of every photo without a map, then follow them to the end. */
   startMaps(): Promise<void>;
@@ -149,16 +153,32 @@ export function createShellStore(d: ShellDeps) {
         });
       },
 
-      async createProject(title, trainingConsent) {
+      async createProject(title) {
         set({ busy: true });
         try {
-          const p = await d.client.createProject(title.trim(), trainingConsent);
+          const p = await d.client.createProject(title.trim(), false);
           set({ busy: false, project: p, maps: {}, jobs: {}, previews: {}, refusal: null });
           counted(p);
           return p;
         } catch (e) {
           set({ busy: false, refusal: refusal(e, 'project') });
           return null;
+        }
+      },
+
+      async setTrainingConsent(consent) {
+        const p = get().project;
+        if (!p) return false;
+        set({ busy: true });
+        try {
+          const r = await d.client.setTrainingConsent(p.project_id, consent);
+          const cur = get().project;
+          set({ busy: false, refusal: null,
+            project: cur?.project_id === p.project_id ? { ...cur, training_consent: r.training_consent } : cur });
+          return true;
+        } catch (e) {
+          set({ busy: false, refusal: refusal(e, 'project') });
+          return false;
         }
       },
 
@@ -186,7 +206,7 @@ export function createShellStore(d: ShellDeps) {
         set({ busy: true });
         try {
           const ph = await d.client.uploadPhoto(p.project_id, bytes, contentType,
-            { requestId: d.uuid(), homeownerConsent: o.homeownerConsent, allowSmall: o.allowSmall });
+            { requestId: d.uuid(), allowSmall: o.allowSmall });
           const cur = get().project;
           const photos = cur && !cur.photos.some((x) => x.photo_id === ph.photo_id) ? [...cur.photos, ph] : cur?.photos ?? [ph];
           set({ busy: false, project: cur ? { ...cur, photos } : cur, maps: { ...get().maps, [ph.photo_id]: null }, refusal: null });

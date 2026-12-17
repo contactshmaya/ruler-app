@@ -173,6 +173,11 @@ class SupabaseRepo:
     def list_projects(self, user_id):
         return [self._project(r) for r in self.c.select("projects", {"user_id": eq(user_id), "order": "created_at.asc"})]
 
+    def set_training_consent(self, user_id, project_id, consent):
+        rows = self.c.update("projects", {"id": eq(project_id), "user_id": eq(user_id)},
+                             {"training_consent": bool(consent)})
+        return self._project(rows[0]) if rows else None
+
     def add_photo(self, p):
         self.c.insert("photos", {"id": p.id, "user_id": p.user_id, "project_id": p.project_id, "width": p.width,
                                  "height": p.height, "small_override": p.small_override, "request_id": p.request_id,
@@ -290,17 +295,20 @@ class SupabaseStorage:
                 return names
             offset += 1000
 
+    def _delete(self, bucket, names) -> int:
+        for i in range(0, len(names), 500):
+            r = self.c._send("DELETE", f"/storage/v1/object/{bucket}", json={"prefixes": names[i:i + 500]})
+            if r.status_code != 200:
+                self.c._fail(r)
+        return len(names)
+
+    def delete_prefix(self, bucket, owner, prefix) -> int:
+        """Delete every object under `<owner>/<prefix>/` in one bucket (e.g. one job's training copies)."""
+        return self._delete(bucket, self._list(bucket, self._key(bucket, owner, prefix) + "/"))
+
     def delete_owner(self, owner: str) -> int:
         uuid.UUID(owner)
-        n = 0
-        for bucket in BUCKETS:
-            names = self._list(bucket, f"{owner}/")
-            for i in range(0, len(names), 500):
-                r = self.c._send("DELETE", f"/storage/v1/object/{bucket}", json={"prefixes": names[i:i + 500]})
-                if r.status_code != 200:
-                    self.c._fail(r)
-            n += len(names)
-        return n
+        return sum(self._delete(bucket, self._list(bucket, f"{owner}/")) for bucket in BUCKETS)
 
 
 # ---------------------------------------------------------------- spend guard

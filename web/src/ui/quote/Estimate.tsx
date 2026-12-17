@@ -63,7 +63,7 @@ export default function Estimate({ job, title, s, q, kind, fronts, firstPhoto, u
                   <span className="muted">{[s.business.trim(), title && t('quote.estimate.for', { name: title }), f.day(signed ? new Date(signed.at) : new Date())].filter(Boolean).join(' · ')}</span>
                 </div>
                 <span className="spacer" />
-                <span className="chip chip-est">{t('quote.est')}</span>
+                <span className="chip chip-est">{t(quoteWord('quote.est', kind))}</span>
               </div>
               {view && (
                 <>

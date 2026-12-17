@@ -6,7 +6,9 @@ const photo = (id: string): Photo => ({ photo_id: id, project_id: 'j1', width: 1
 const job = (photoId: string, status: Job['status'], rid = 'r'): Job =>
   ({ job_id: `job-${photoId}-${rid}`, kind: 'auto_map', status, request_id: rid, photo_id: photoId, attempts: 0, created_at: '' });
 
-function setup(o: { photos?: number; autoMap?: (photoId: string, rid: string) => Promise<Job>; maps?: Set<string> } = {}) {
+function setup(o: { photos?: number; autoMap?: (photoId: string, rid: string) => Promise<Job>; maps?: Set<string>; consentDown?: boolean } = {}) {
+  const created: [string, boolean][] = [];
+  const consents: [string, boolean][] = [];
   const photos = Array.from({ length: o.photos ?? 2 }, (_, i) => photo(`p${i + 1}`));
   const project: Project = { project_id: 'j1', title: '', training_consent: false, created_at: '', photos };
   const maps = o.maps ?? new Set<string>();
@@ -30,12 +32,17 @@ function setup(o: { photos?: number; autoMap?: (photoId: string, rid: string) =>
     },
     render: async (id: string, rid: string, color: string) => ({ ...job(id, 'queued', rid), kind: 'render' as const, color }),
     uploadPhoto: async () => photo('p9'),
+    createProject: async (title: string, consent: boolean) => { created.push([title, consent]); return { ...project, title, training_consent: consent }; },
+    setTrainingConsent: async (id: string, consent: boolean) => {
+      if (o.consentDown) throw new EngineError('ENGINE_DOWN', 0, null, {});
+      consents.push([id, consent]); project.training_consent = consent; return { ...project, photos: [] };
+    },
   } as unknown as CloudClient;
   const kvData = new Map<string, string>();
   const kv: Kv = { get: (k) => kvData.get(k) ?? null, set: (k, v) => void kvData.set(k, v), del: (k) => void kvData.delete(k) };
   let n = 0;
   const store = createShellStore({ client, kv, uuid: () => `u${++n}`, sleep: async () => {}, pollMs: 0 });
-  return { store, submitted, kvData, maps };
+  return { store, submitted, kvData, maps, created, consents };
 }
 
 describe('shell store', () => {
@@ -94,14 +101,14 @@ describe('shell store', () => {
   it('upload refused at the photo limit without a request (D-98: 8)', async () => {
     const { store } = setup({ photos: 8 });
     await store.getState().openProject('j1');
-    expect(await store.getState().upload(new Uint8Array([1]), 'image/jpeg', { homeownerConsent: true, allowSmall: false, longSide: 2000 })).toBe(false);
+    expect(await store.getState().upload(new Uint8Array([1]), 'image/jpeg', { allowSmall: false, longSide: 2000 })).toBe(false);
     expect(store.getState().refusal).toMatchObject({ reason: 'PHOTO_LIMIT', params: { max: 8 } });
   });
 
   it('upload adds the photo with no map yet', async () => {
     const { store } = setup({ photos: 1 });
     await store.getState().openProject('j1');
-    expect(await store.getState().upload(new Uint8Array([1]), 'image/jpeg', { homeownerConsent: true, allowSmall: false, longSide: 2000 })).toBe(true);
+    expect(await store.getState().upload(new Uint8Array([1]), 'image/jpeg', { allowSmall: false, longSide: 2000 })).toBe(true);
     expect(store.getState().project?.photos.map((p) => p.photo_id)).toEqual(['p1', 'p9']);
     expect(store.getState().maps.p9).toBeNull();
   });
@@ -198,6 +205,41 @@ describe('shell store', () => {
     mode = 'ok';
     await st.getState().preview('p1', '#2F3E4E');                      // after a refusal: a new id
     expect(calls).toEqual(['r1', 'r1', 'r2', 'r3']);
+  });
+});
+
+describe('photo-use tick per job (D-156)', () => {
+  it('a new job is created without the tick (opt-in; asked on the photo screen)', async () => {
+    const { store, created } = setup();
+    const p = await store.getState().createProject('  Kitchen  ');
+    expect(created).toEqual([['Kitchen', false]]);
+    expect(p?.training_consent).toBe(false);
+  });
+
+  it('tick and un-tick go to the engine for the open job and update it there', async () => {
+    const { store, consents } = setup({ photos: 2 });
+    await store.getState().openProject('j1');
+    expect(store.getState().project?.training_consent).toBe(false);
+    expect(await store.getState().setTrainingConsent(true)).toBe(true);
+    expect(store.getState().project?.training_consent).toBe(true);
+    expect(store.getState().project?.photos).toHaveLength(2);           // the photos stay
+    expect(await store.getState().setTrainingConsent(false)).toBe(true);
+    expect(store.getState().project?.training_consent).toBe(false);
+    expect(consents).toEqual([['j1', true], ['j1', false]]);
+  });
+
+  it('a refused change keeps the old value and shows the reason', async () => {
+    const { store } = setup({ consentDown: true });
+    await store.getState().openProject('j1');
+    expect(await store.getState().setTrainingConsent(true)).toBe(false);
+    expect(store.getState().project?.training_consent).toBe(false);
+    expect(store.getState().refusal).toMatchObject({ at: 'project', reason: 'ENGINE_DOWN' });
+  });
+
+  it('no open job: nothing is sent', async () => {
+    const { store, consents } = setup();
+    expect(await store.getState().setTrainingConsent(true)).toBe(false);
+    expect(consents).toEqual([]);
   });
 });
 

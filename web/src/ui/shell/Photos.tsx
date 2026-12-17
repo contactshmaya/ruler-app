@@ -7,18 +7,14 @@ import { useStore } from 'zustand';
 import { Camera, ChevronRight } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import { toWorkImage, type WorkImage } from '../../adapters/photo';
-import { deviceKv } from '../../adapters/storage';
 import { MIN_LONG_SIDE, photoCount } from '../../core/shell';
 import { client, shellStore } from './deps';
 import { EngineImage, ReasonBanner, Stepper, TopBar } from './parts';
-
-const consentKey = (job: string) => `ruler.consent.${job}`;
 
 export default function Photos({ job }: { job: string }) {
   const { t } = useTranslation();
   const s = useStore(shellStore);
   const input = useRef<HTMLInputElement>(null);
-  const [consent, setConsent] = useState(() => deviceKv.get(consentKey(job)) === '1');
   const [small, setSmall] = useState<WorkImage[]>([]);           // waiting for "use it anyway" / skip
   const [working, setWorking] = useState(0);
   const [bad, setBad] = useState(false);
@@ -37,7 +33,7 @@ export default function Photos({ job }: { job: string }) {
       try {
         const w = await toWorkImage(f);
         if (w.longSide < MIN_LONG_SIDE) setSmall((x) => [...x, w]);
-        else await shellStore.getState().upload(w.bytes, w.contentType, { homeownerConsent: consent, allowSmall: false, longSide: w.longSide });
+        else await shellStore.getState().upload(w.bytes, w.contentType, { allowSmall: false, longSide: w.longSide });
       } catch {
         setBad(true);
       }
@@ -48,7 +44,7 @@ export default function Photos({ job }: { job: string }) {
 
   async function useAnyway(w: WorkImage) {
     setSmall((x) => x.filter((y) => y !== w));
-    await shellStore.getState().upload(w.bytes, w.contentType, { homeownerConsent: consent, allowSmall: true, longSide: w.longSide });
+    await shellStore.getState().upload(w.bytes, w.contentType, { allowSmall: true, longSide: w.longSide });
   }
 
   return (
@@ -64,8 +60,10 @@ export default function Photos({ job }: { job: string }) {
             <button type="button" className="btn btn-primary btn-lg" disabled={!c.enough || working > 0 || s.busy}
               onClick={() => go({ name: 'processing', job })}>{t('shell.photos.next')}<ChevronRight size={20} className="rtl-flip" /></button>
           </div>
-          <label className="check"><input type="checkbox" checked={consent}
-            onChange={(e) => { setConsent(e.target.checked); deviceKv.set(consentKey(job), e.target.checked ? '1' : '0'); }} />
+          {/* D-156: photo use for internal quality control, per job, stored by the engine. Unticked until the carpenter
+              ticks it (opt-in until the lawyer answers); un-ticking later deletes any training copy (app-CLAUDE §3). */}
+          <label className="check"><input type="checkbox" checked={p?.training_consent ?? false} disabled={!p || s.busy}
+            onChange={(e) => void shellStore.getState().setTrainingConsent(e.target.checked)} />
             {t('shell.photos.consent')}</label>
           {s.refusal?.at === 'upload' && <ReasonBanner r={s.refusal} />}
           {s.refusal?.at === 'project' && <ReasonBanner r={s.refusal} />}
@@ -73,7 +71,7 @@ export default function Photos({ job }: { job: string }) {
           {small.map((w, i) => (
             <ReasonBanner key={i} r={{ reason: 'PHOTO_TOO_SMALL' }} extra={{ long_side: w.longSide }}>
               <div className="hstack">
-                <button type="button" className="btn btn-outline" disabled={!consent || s.busy} onClick={() => void useAnyway(w)}>{t('shell.photos.useAnyway')}</button>
+                <button type="button" className="btn btn-outline" disabled={s.busy} onClick={() => void useAnyway(w)}>{t('shell.photos.useAnyway')}</button>
                 <button type="button" className="btn btn-outline" onClick={() => setSmall((x) => x.filter((y) => y !== w))}>{t('shell.photos.skip')}</button>
               </div>
             </ReasonBanner>
@@ -87,8 +85,7 @@ export default function Photos({ job }: { job: string }) {
             ))}
             {working > 0 && <div className="ph" style={{ display: 'grid', placeItems: 'center' }}><span className="spin" aria-label={t('shell.loading')} /></div>}
             {!c.full && (
-              <button type="button" className="ph add" disabled={!consent || working > 0} onClick={() => input.current?.click()}
-                style={!consent ? { opacity: 0.4 } : undefined}>
+              <button type="button" className="ph add" disabled={working > 0} onClick={() => input.current?.click()}>
                 <span className="vstack" style={{ alignItems: 'center', gap: 4 }}><Camera size={28} />{t('shell.photos.add')}</span>
               </button>
             )}

@@ -231,3 +231,46 @@ describe('daily photo limit notice (D-149)', () => {
     }
   });
 });
+
+describe('T-013 screen review (D-156)', () => {
+  const ui = import.meta.glob(['./ui/shell/*.tsx'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+  const code = (f: string) => ui[`./ui/shell/${f}`]!.replace(/\/\/.*$/gm, '').replace(/\{\/\*[\s\S]*?\*\/\}/g, '');
+  type Shell = { shell: { newJob: Record<string, string>; photos: Record<string, string>; jobs: Record<string, string> }; login: Record<string, unknown> };
+  const H = he as unknown as Shell, E = en as unknown as Shell;
+
+  it('no local test login on any screen: no text key, the login screen never names it', () => {
+    expect(H.login.fake).toBeUndefined();
+    expect(E.login.fake).toBeUndefined();
+    expect(JSON.stringify([he, en])).not.toMatch(/כניסת בדיקה|test login|local login/i);
+    expect(code('Login.tsx')).not.toMatch(/fake|Fake|FAKE/);
+  });
+
+  it('job name: no "optional"; an empty name shows the internal job id', () => {
+    expect(H.shell.newJob.name).toBe('שם העבודה');
+    expect(E.shell.newJob.name).toBe('Job name');
+    for (const m of [H, E]) {
+      expect(m.shell.newJob.name).not.toMatch(/לא חובה|optional/i);
+      expect(m.shell.jobs.untitled).not.toMatch(/\{\{/);
+    }
+    expect(code('Jobs.tsx')).toMatch(/<JobName p=\{p\} \/>/);
+    expect(code('Jobs.tsx')).toMatch(/<bdi dir="ltr" className="num">\{l\.id\}<\/bdi>/);
+  });
+
+  it('the new-job screen asks no photo-use question; the job is created without it', () => {
+    const j = code('Jobs.tsx');
+    const newJob = j.slice(j.indexOf('export function NewJob'));
+    expect(newJob).not.toMatch(/checkbox|training|consent/i);
+    expect(newJob).toMatch(/createProject\(title\)/);
+    expect(H.shell.newJob.training).toBeUndefined();
+    expect(E.shell.newJob.training).toBeUndefined();
+  });
+
+  it('the photo screen carries the photo-use tick: the owner\'s wording, the job\'s stored value, unticked by default', () => {
+    expect(H.shell.photos.consent).toBe('אנחנו עשויים להשתמש בתמונות לצורך בקרת איכות פנימית בלבד');
+    expect(E.shell.photos.consent).toBe('We may use the photos for internal quality control only');
+    const ph = code('Photos.tsx');
+    expect(ph).toMatch(/checked=\{p\?\.training_consent \?\? false\}/);
+    expect(ph).toMatch(/setTrainingConsent\(e\.target\.checked\)/);
+    expect(ph).not.toMatch(/deviceKv|homeownerConsent|!consent/);           // no device-only copy; uploads not gated by it
+  });
+});

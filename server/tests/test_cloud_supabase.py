@@ -46,6 +46,10 @@ class SupabaseRenderAndElevation(base.TestRenderAndElevation):
     SUPABASE = True
 
 
+class SupabaseTrainingConsent(base.TestTrainingConsent):
+    SUPABASE = True
+
+
 class SupabaseCrossUser(base.TestCrossUser):
     SUPABASE = True
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Job } from './cloud';
 import {
-  MIN_LONG_SIDE, PHOTO_MAX, PHOTO_MIN, isLoginReason, parseRoute, photoCount, photoStage, pollJob, reasonText, routeHash,
+  jobLabel, MIN_LONG_SIDE, PHOTO_MAX, PHOTO_MIN, isLoginReason, parseRoute, photoCount, photoStage, pollJob, reasonText, routeHash,
   stepOf, workSize, type Route,
 } from './shell';
 
@@ -95,5 +95,14 @@ describe('pollJob', () => {
     const end = await pollJob(async () => { n++; return job('running'); }, 'j1', async () => {}, { maxPolls: 3 });
     expect(end.status).toBe('running');
     expect(n).toBe(4);
+  });
+});
+
+describe('job label (D-156)', () => {
+  const id = '3f2a9c1b-0000-4000-8000-000000000001';
+  it('the name when there is one, else the internal job id (short)', () => {
+    expect(jobLabel({ title: 'Kitchen', project_id: id })).toEqual({ name: 'Kitchen' });
+    expect(jobLabel({ title: '  ', project_id: id })).toEqual({ id: '3F2A9C1B' });
+    expect(jobLabel({ title: '', project_id: id })).toEqual({ id: '3F2A9C1B' });
   });
 });

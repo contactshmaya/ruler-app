@@ -18,6 +18,7 @@ class Storage(Protocol):
     def put(self, bucket: str, owner: str, path: str, data: bytes) -> None: ...
     def get(self, bucket: str, owner: str, path: str) -> bytes | None: ...
     def delete_owner(self, owner: str) -> int: ...
+    def delete_prefix(self, bucket: str, owner: str, prefix: str) -> int: ...
 
 
 def _check(bucket: str, owner: str, path: str) -> list[str]:
@@ -50,6 +51,20 @@ class LocalDiskStorage:
     def get(self, bucket, owner, path) -> bytes | None:
         p = self._p(bucket, owner, path)
         return p.read_bytes() if p.is_file() else None
+
+    def delete_prefix(self, bucket, owner, prefix) -> int:
+        """Delete every object under `<bucket>/<owner>/<prefix>/` (e.g. one job's training copies). Returns the count."""
+        d = self._p(bucket, owner, prefix)
+        if not d.is_dir():
+            return 0
+        n = 0
+        for f in sorted(d.rglob("*"), reverse=True):
+            if f.is_file():
+                f.unlink(); n += 1
+            else:
+                f.rmdir()
+        d.rmdir()
+        return n
 
     def delete_owner(self, owner: str) -> int:
         uuid.UUID(owner)

@@ -31,7 +31,7 @@ export class EngineError extends Error {
 /** Elevation without measurements (D-91): relative boxes per wall, never mm (server/openapi/v1.json ElevationOut). */
 export interface Elevation { photo_id: string; map_version: number; measurements: false; to_scale: boolean; walls: ElevationWallIn[] }
 
-export interface UploadOptions { requestId: string; homeownerConsent: boolean; allowSmall: boolean }
+export interface UploadOptions { requestId: string; allowSmall: boolean }
 
 export interface CloudClient {
   health(): Promise<Health>;
@@ -39,6 +39,8 @@ export interface CloudClient {
   projects(): Promise<Project[]>;
   project(id: string): Promise<Project>;
   createProject(title: string, trainingConsent: boolean): Promise<Project>;
+  /** D-156: the job's photo-use tick (internal quality control, opt-in). false deletes the job's training copies. */
+  setTrainingConsent(projectId: string, consent: boolean): Promise<Project>;
   uploadPhoto(projectId: string, bytes: Uint8Array, contentType: string, o: UploadOptions): Promise<Photo>;
   /** The latest map, or null when the photo has none yet. */
   getMap(photoId: string): Promise<MapVersion | null>;
@@ -100,8 +102,9 @@ export function createCloudClient(o: CloudClientOptions): CloudClient {
     projects: () => call('/projects'),
     project: (id) => call(`/projects/${enc(id)}`),
     createProject: (title, trainingConsent) => call('/projects', json('POST', { title, training_consent: trainingConsent })),
+    setTrainingConsent: (projectId, consent) => call(`/projects/${enc(projectId)}`, json('PATCH', { training_consent: consent })),
     uploadPhoto: (projectId, bytes, contentType, u) => call(
-      `/projects/${enc(projectId)}/photos?request_id=${enc(u.requestId)}&homeowner_consent=${u.homeownerConsent}&allow_small=${u.allowSmall}`,
+      `/projects/${enc(projectId)}/photos?request_id=${enc(u.requestId)}&allow_small=${u.allowSmall}`,
       { method: 'POST', body: bytes, headers: { 'Content-Type': contentType } }),
     async getMap(photoId) {
       try {

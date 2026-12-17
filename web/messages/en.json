@@ -343,15 +343,14 @@
       "title": "My jobs",
       "new": "New job",
       "empty": "No jobs yet.",
-      "untitled": "Job {{date}}",
+      "untitled": "Job",
       "photos": "Photos: {{n}}",
       "ready": "Ready to map",
       "needPhotos": "{{n}} more photos"
     },
     "newJob": {
       "title": "New job",
-      "name": "Job name (optional)",
-      "training": "The photos may also be used to improve the app",
+      "name": "Job name",
       "create": "Start the job"
     },
     "photos": {
@@ -359,7 +358,7 @@
       "heading": "Photos",
       "count": "{{n}} / {{min}}–{{max}}",
       "next": "Map the photos",
-      "consent": "The homeowner agreed to these photos",
+      "consent": "We may use the photos for internal quality control only",
       "add": "Add a photo",
       "useAnyway": "Use it anyway",
       "skip": "Skip this photo"
@@ -432,6 +431,7 @@
       "end": "Exit measuring mode"
     },
     "est": "Estimate",
+    "estSimple": "Before measuring",
     "estPhotos": "≈ estimate from the photos",
     "mm": "mm",
     "unit": {
