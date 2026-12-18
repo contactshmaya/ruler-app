@@ -65,9 +65,13 @@ export function useJobQuote(job: string) {
   };
 }
 
-/** T-019 r7/r8: a job save the device did not keep: one short amber line with the reason and its one action
- * (CLAUDE.md §6), as wide as the cards, never printed. "Try again" saves the quote as it is on screen (the same save
- * path). Nothing while the saves go through. */
+/** T-019 r9: the banner's "Try again": saves the quote as it is on screen, through the screens' own update (the same
+ * save path; a failure shows on the banner again). */
+export const retryJobSave = (update: (f: (q: JobQuote) => JobQuote) => Promise<unknown>) => () => void update((q) => q);
+
+/** T-019 r7/r8/r9: a job save the device did not keep: one short amber line with the reason and its one action
+ * (CLAUDE.md §6), as wide as the cards, never printed. "Try again" only where it can help (not in a window that
+ * cannot save at all). Nothing while the saves go through. */
 export function JobSaveBanner({ save, onRetry }: { save: { state: SaveState; reason: SaveFailReason | null }; onRetry?: () => void }) {
   const { t } = useTranslation();
   if (save.state !== 'failed') return null;
@@ -76,7 +80,7 @@ export function JobSaveBanner({ save, onRetry }: { save: { state: SaveState; rea
     <div className="no-print job-save-err">
       <div className="banner banner-warn" role="alert" data-save="failed" data-reason={reason}><AlertTriangle size={20} />
         <div className="banner-text">{t(`quote.jobSave.${reason}`)}</div>
-        {onRetry && <button type="button" className="btn btn-outline" onClick={onRetry}>{t('quote.jobSave.retry')}</button>}
+        {onRetry && reason !== 'STORAGE_BLOCKED' && <button type="button" className="btn btn-outline" onClick={onRetry}>{t('quote.jobSave.retry')}</button>}
       </div>
     </div>
   );
@@ -238,7 +242,7 @@ export function TaxRateField({ value, onChange, label, field }:
     if (!(r.ok && r.ratePct === value)) { setText(shown(value)); setErr(null); }
   }, [value]);   // follow outside changes, keep what is being typed
   return (
-    <span className="vstack tax-rate" style={{ gap: 2 }}>
+    <span className="vstack tax-rate">
       <span className="unit-input">
         {/* T-019 r8: numbers read left to right in Hebrew too ("-3", not "3-") */}
         <input aria-label={label} inputMode="decimal" dir="ltr" value={text} style={{ width: 56 }} aria-invalid={err ? true : undefined}

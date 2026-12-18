@@ -6,7 +6,7 @@ import { Settings as Gear } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import { openingCounts, quoteChrome, quoteCountry, type QuoteStep } from '../../core/quoteFlow';
 import { ReasonBanner, Stepper, TopBar } from '../shell/parts';
-import { JobSaveBanner, QuoteFlow, quoteWord, useJobQuote } from './common';
+import { JobSaveBanner, QuoteFlow, quoteWord, retryJobSave, useJobQuote } from './common';
 import Elevation from './Elevation';
 import Estimate from './Estimate';
 import Gate from './Gate';
@@ -69,7 +69,7 @@ export default function QuoteRoute({ job, step: asked }: { job: string; step: Qu
         badge={{ openings: openingCounts(jq.maps).toCheck }} />}
       {!customer && !jq.error && jq.codesError && (
         <div className="wrap codes-err"><ReasonBanner r={{ reason: jq.codesError }}><span>{t('quote.codesLocal')}</span></ReasonBanner></div>)}
-      {!jq.error && <JobSaveBanner save={jq.jobSave} onRetry={() => void jq.update((x) => x)} />}
+      {!jq.error && <JobSaveBanner save={jq.jobSave} onRetry={retryJobSave(jq.update)} />}
       {body}
     </div>
   );

@@ -235,7 +235,7 @@ export const fixTaxRate = <T extends { ratePct: unknown }>(tax: T): T & { ratePc
   (taxRateOk(tax.ratePct) ? tax as T & { ratePct: number | null } : { ...tax, ratePct: null });
 
 /** T-019 r7: why a save on the device failed (the storage adapter throws these codes; anything else is SAVE_FAILED).
- * Each has its own text in web/messages (quote.jobSave.reason). */
+ * Each has its own text in web/messages (quote.jobSave.STORAGE_FULL / STORAGE_BLOCKED / SAVE_FAILED). */
 export type SaveFailReason = 'STORAGE_FULL' | 'STORAGE_BLOCKED' | 'SAVE_FAILED';
 export const saveFailReason = (e: unknown): SaveFailReason => {
   const m = e instanceof Error ? e.message : '';

@@ -220,6 +220,7 @@ describe('a failed job save is shown with its reason (T-019 r7)', () => {
       expect(html('failed', 'STORAGE_BLOCKED')).toContain(m.quote.jobSave.STORAGE_BLOCKED.replace(/'/g, '&#x27;'));
       expect(html('failed', null)).toContain(m.quote.jobSave.SAVE_FAILED);
       expect(html('failed', 'STORAGE_FULL', () => {})).toContain(`>${m.quote.jobSave.retry}</button>`);
+      expect(html('failed', 'STORAGE_BLOCKED', () => {})).not.toContain('<button');   // r9: retrying can't help there
       // short: one sentence of reason + one action, no other sites' data
       for (const k of ['STORAGE_FULL', 'STORAGE_BLOCKED', 'SAVE_FAILED'] as const) {
         expect(m.quote.jobSave[k].length).toBeLessThan(140);
@@ -227,5 +228,8 @@ describe('a failed job save is shown with its reason (T-019 r7)', () => {
       }
       expect(html('saved', null)).toBe('');
     }
+    // T-019 r9 (owner-eye): the private-window text exactly as decided
+    expect(en.quote.jobSave.STORAGE_BLOCKED).toBe("Not saved on this device – this window can't save (private window?). Changes are lost when you close it. Open the app in a normal window.");
+    expect(he.quote.jobSave.STORAGE_BLOCKED).toBe('לא נשמר במכשיר – החלון הזה לא שומר (גלישה פרטית?). השינויים יימחקו כשתסגרו אותו. פתחו את האפליקציה בחלון רגיל.');
   });
 });
