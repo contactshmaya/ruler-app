@@ -7,7 +7,7 @@ import { migrateMap } from './classes';
 import { parseMap, type MapSpec } from './schema';
 import { photoOrder } from './shell';
 import {
-  emptySettings, LEGACY_COUNTRY, openedQuote, settingsForCountry, type DefaultTexts, type JobQuote, type PhotoMap,
+  emptySettings, LEGACY_COUNTRY, openedQuote, settingsForCountry, taxRateOk, type DefaultTexts, type JobQuote, type PhotoMap,
   type PinCheck, type QuoteSettings,
 } from './quoteFlow';
 import type { Country } from './locale';
@@ -81,6 +81,7 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
     },
 
     async saveSettings(s) {
+      if (!taxRateOk(s.tax.ratePct)) return;   // T-019 r3: a negative rate is never saved (the field shows why)
       set({ settings: s });
       await d.backend.saveSettings(s);
     },
@@ -122,6 +123,7 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
       const { job, quote } = get();
       if (!job || !quote) return;
       const next = f(quote);
+      if (next.simple?.tax && !taxRateOk(next.simple.tax.ratePct)) return;   // T-019 r3: a negative rate is never saved
       set({ quote: next });
       await d.backend.saveJob(job, next);
     },

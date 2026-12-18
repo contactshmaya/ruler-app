@@ -196,10 +196,26 @@ export interface TaxDisplay {
 
 export function taxDisplay(tax: Pick<TaxRule, 'mode' | 'ratePct'>, country: Country): TaxDisplay {
   const on = tax.mode !== 'none';
-  const zero = !(tax.ratePct > 0);
+  // T-019 r3 (Vera): only a real 0 counts as "no rate"; a negative rate is invalid (never saved, see taxRateOf) and is
+  // not quietly hidden here
+  const zero = tax.ratePct === 0;
   const sales = localeFor(country).tax.kind === 'sales';
   return { customerRow: on && !(HIDE_ZERO_TAX_FOR_CUSTOMER && zero), carpenterRow: on, subtotal: sales, setRateNote: sales && on && zero };
 }
+/** T-019 r3: what the carpenter typed in a tax-rate field. A blank field is 0 (the customer sees no tax row and the
+ * carpenter gets the set-rate note); a negative or unreadable rate is invalid: it is not saved and the field says why. */
+export type TaxRateInput = { ok: true; ratePct: number } | { ok: false; error: 'TAX_RATE_NEGATIVE' | 'TAX_RATE_INVALID' };
+export function taxRateOf(text: string): TaxRateInput {
+  const v = text.trim().replace(/,/g, '');
+  if (v === '') return { ok: true, ratePct: 0 };
+  const n = Number(v);
+  if (!Number.isFinite(n)) return { ok: false, error: 'TAX_RATE_INVALID' };
+  if (n < 0) return { ok: false, error: 'TAX_RATE_NEGATIVE' };
+  return { ok: true, ratePct: n };
+}
+/** A tax rate that may be saved: a finite number, 0 or more. */
+export const taxRateOk = (ratePct: number): boolean => Number.isFinite(ratePct) && ratePct >= 0;
+
 export const kindOf = (s: QuoteSettings, q: JobQuote): QuoteKind => q.kind ?? s.defaultKind;
 export const exclusionsOf = (s: QuoteSettings, q: JobQuote): string[] => q.exclusions ?? s.exclusions;
 

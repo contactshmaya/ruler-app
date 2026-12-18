@@ -585,6 +585,7 @@
       "taxName": "שם המס ושיעורו",
       "taxLabel": "שם המס",
       "taxRate": "שיעור המס",
+      "taxRateErr": { "TAX_RATE_NEGATIVE": "השיעור לא יכול להיות שלילי.", "TAX_RATE_INVALID": "יש להקליד מספר." },
       "taxMode": "איך המס מופיע",
       "taxAdd": "נוסף על המחיר",
       "taxIncluded": "כלול במחיר",

@@ -12,7 +12,7 @@ import { FRONTS_PER_DAY, MAX_PAYMENTS, MIN_PAYMENTS, paymentsTotal, type GateMod
 import { COUNTRIES, localeFor, type Country } from '../../core/locale';
 import { shellStore } from '../shell/deps';
 import { ReasonBanner, TopBar } from '../shell/parts';
-import { CurText, defaultTexts, NumField, Seg, useCountry, useFmt, useLocalSettings, usePhone } from './common';
+import { CurText, defaultTexts, NumField, Seg, useCountry, useFmt, useLocalSettings, usePhone, TaxRateField } from './common';
 import { quoteBackend, quoteStore } from './deps';
 import Gate from './Gate';
 import { lockPrice, unlockPrice, usePriceLock } from './lock';
@@ -175,7 +175,7 @@ function SettingsBody() {
           <div className="list-card">
             <Frow label={t('quote.settings.taxName')}>
               <input className="input narrow" aria-label={t('quote.settings.taxLabel')} value={s.tax.label} onChange={(e) => save({ tax: { ...s.tax, label: e.target.value } })} />
-              <NumField label={t('quote.settings.taxRate')} unit="%" width={56} value={s.tax.ratePct} onChange={(v) => save({ tax: { ...s.tax, ratePct: v ?? 0 } })} />
+              <TaxRateField label={t('quote.settings.taxRate')} value={s.tax.ratePct} onChange={(v) => save({ tax: { ...s.tax, ratePct: v } })} />
             </Frow>
             <Frow label={t('quote.settings.taxMode')}>
               <Seg<TaxMode> label={t('quote.settings.taxMode')} value={s.tax.mode} onChange={(m) => save({ tax: { ...s.tax, mode: m } })}

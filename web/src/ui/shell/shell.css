@@ -141,3 +141,6 @@
   .shell .topbar.one-row .spacer { display: none; }
   .shell .topbar.one-row .btn { flex: none; padding-inline: var(--s-3); }
 }
+/* T-019 r3: a field's own message under the box (a negative tax rate) */
+.shell .field-err { font-size: var(--fs-cap); color: var(--c-danger); }
+.shell .tax-rate .unit-input:has(input[aria-invalid]) { border-color: var(--c-danger); }

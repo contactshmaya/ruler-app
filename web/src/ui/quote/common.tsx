@@ -9,7 +9,7 @@ import { Coins, DoorOpen, LayoutTemplate, PenLine, Ruler } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import {
   flowSteps, jobFronts, kindOf, localizeJobQuote, localizeSettings, type Currency, type DefaultTexts, type FrontLabel, type QuoteKind, type QuoteStep,
-  type TaxDisplay,
+  type TaxDisplay, taxRateOf, type TaxRateInput,
   CODE_ROWS,
 } from '../../core/quoteFlow';
 import { ROW_TYPES, type RowGuess, type RowType } from '../../core/openings';
@@ -188,6 +188,34 @@ export function NumField({ value, onChange, unit, label, width = 88, step }:
           onChange(v.trim() === '' || !Number.isFinite(n) ? null : n);
         }} />
       {unit && <span className="u"><CurText text={unit} /></span>}
+    </span>
+  );
+}
+
+/** T-019 r3: the tax-rate box. A blank box is 0; a negative or unreadable rate is not passed on (never saved) and the
+ * field says why under the box. */
+export function TaxRateField({ value, onChange, label }: { value: number; onChange: (ratePct: number) => void; label: string }) {
+  const { t } = useTranslation();
+  const [text, setText] = useState(String(value));
+  const [err, setErr] = useState<Extract<TaxRateInput, { ok: false }>['error'] | null>(null);
+  useEffect(() => {
+    const r = taxRateOf(text);
+    if (!(r.ok && r.ratePct === value)) { setText(String(value)); setErr(null); }
+  }, [value]);   // follow outside changes, keep what is being typed
+  return (
+    <span className="vstack tax-rate" style={{ gap: 2 }}>
+      <span className="unit-input">
+        <input aria-label={label} inputMode="decimal" value={text} style={{ width: 56 }} aria-invalid={err ? true : undefined}
+          onChange={(e) => {
+            const v = e.target.value.replace(/[^\d.,-]/g, '');
+            setText(v);
+            const r = taxRateOf(v);
+            setErr(r.ok ? null : r.error);
+            if (r.ok) onChange(r.ratePct);
+          }} />
+        <span className="u">%</span>
+      </span>
+      {err && <span className="field-err" role="alert" data-error={err}>{t(`quote.settings.taxRateErr.${err}`)}</span>}
     </span>
   );
 }

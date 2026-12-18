@@ -112,7 +112,7 @@ export default function Estimate({ job, title, s, q, kind, fronts, firstPhoto, u
                   <figcaption>{t('quote.estimate.previewPic')} <span className="chip chip-est sm">{t('quote.estimate.notExact')}</span></figcaption></figure>
               </section>
             )}
-            <button type="button" className="card elev-link" onClick={() => go({ name: 'quote', job, step: 'elevation' })}>
+            <button type="button" className="card elev-link no-print" onClick={() => go({ name: 'quote', job, step: 'elevation' })}>
               <LayoutTemplate size={40} /><b>{t('quote.estimate.elevation')}</b>
             </button>
 
@@ -132,7 +132,7 @@ export default function Estimate({ job, title, s, q, kind, fronts, firstPhoto, u
                     <Eraser size={18} />{t('quote.estimate.clear')}</button></div>
                   <label className="check"><input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
                     <span>{kind === 'simple' ? t('quote.estimate.agreeSimple') : t('quote.estimate.agree')}</span></label>
-                  <button type="button" className="btn btn-primary btn-lg btn-block" disabled={!view || !canSign(name, strokes, agreed)} onClick={sign}>
+                  <button type="button" className="btn btn-primary btn-lg btn-block no-print" disabled={!view || !canSign(name, strokes, agreed)} onClick={sign}>
                     <PenLine size={20} />{t('quote.estimate.signBtn')}</button>
                 </>
               )}

@@ -8,7 +8,7 @@ import { formatDateTime, formatDay } from './dates';
 import { COUNTRIES, countryOfLang, DEFAULT_COUNTRY, guessCountry, isCountry, localeFor, type Country } from './locale';
 import {
   emptySettings, HIDE_ZERO_TAX_FOR_CUSTOMER, LEGACY_CURRENCY, localizeSettings, openedQuote, quoteCountry, quoteCurrency,
-  settingsForCountry, simpleQuote, taxDisplay,
+  settingsForCountry, simpleQuote, taxDisplay, taxRateOf, taxRateOk,
   type DefaultTexts, type JobQuote, type QuoteSettings,
 } from './quoteFlow';
 import { createQuoteStore, type QuoteBackend } from './quoteStore';
@@ -232,5 +232,41 @@ describe('shell store: the account country', () => {
     await b.store.getState().loadLimits();
     expect(await b.store.getState().setCountry('IL')).toBe('ENGINE_DOWN');
     expect(b.store.getState().country).toBe('US');
+  });
+});
+
+describe('tax rate input (T-019 r3, Vera 4): negative is invalid and never saved; blank is 0', () => {
+  it('reads the field: blank = 0, a number = that rate, negative or unreadable = the reason', () => {
+    expect(taxRateOf('')).toEqual({ ok: true, ratePct: 0 });
+    expect(taxRateOf('  ')).toEqual({ ok: true, ratePct: 0 });
+    expect(taxRateOf('7.25')).toEqual({ ok: true, ratePct: 7.25 });
+    expect(taxRateOf('0')).toEqual({ ok: true, ratePct: 0 });
+    expect(taxRateOf('-1')).toEqual({ ok: false, error: 'TAX_RATE_NEGATIVE' });
+    expect(taxRateOf('-0.5')).toEqual({ ok: false, error: 'TAX_RATE_NEGATIVE' });
+    expect(taxRateOf('7-')).toEqual({ ok: false, error: 'TAX_RATE_INVALID' });
+    expect([0, 7.25].map(taxRateOk)).toEqual([true, true]);
+    expect([-1, Number.NaN, Infinity].map(taxRateOk)).toEqual([false, false, false]);
+  });
+
+  it('a blank rate (0) is hidden from the customer with the carpenter\'s note; a negative one is not quietly hidden', () => {
+    const blank = taxRateOf('');
+    expect(blank.ok && taxDisplay({ mode: 'add', ratePct: blank.ratePct }, 'US')).toEqual({ customerRow: false, carpenterRow: true, subtotal: true, setRateNote: true });
+    expect(taxDisplay({ mode: 'add', ratePct: -1 }, 'US').customerRow).toBe(true);
+    expect(taxDisplay({ mode: 'add', ratePct: -1 }, 'US').setRateNote).toBe(false);
+  });
+
+  it('the store never saves a negative rate: settings and the job\'s own (simple) tax stay as they were', async () => {
+    const { store, data } = quoteSetup();
+    await store.getState().openJob('j', EN);
+    const s0 = structuredClone(store.getState().settings!);
+    await store.getState().saveSettings({ ...s0, tax: { ...s0.tax, ratePct: -5 } });
+    expect(store.getState().settings!.tax.ratePct).toBe(s0.tax.ratePct);
+    expect((data.get('s') as QuoteSettings).tax.ratePct).toBe(s0.tax.ratePct);
+    await store.getState().saveSettings({ ...s0, tax: { ...s0.tax, ratePct: 0 } });
+    expect((data.get('s') as QuoteSettings).tax.ratePct).toBe(0);
+    await store.getState().update((q) => ({ ...q, simple: { ...q.simple, tax: { label: 'VAT', ratePct: 17, mode: 'add' } } }));
+    await store.getState().update((q) => ({ ...q, simple: { ...q.simple, tax: { label: 'VAT', ratePct: -2, mode: 'add' } } }));
+    expect(store.getState().quote!.simple.tax!.ratePct).toBe(17);
+    expect((data.get('j') as JobQuote).simple.tax!.ratePct).toBe(17);
   });
 });

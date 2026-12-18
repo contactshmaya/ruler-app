@@ -1,5 +1,7 @@
 // T-018 screens (source checks, as shell.test.ts / quote.test.ts do): the first-sign-in country pick, the settings row,
 // money screens in the quote's own currency, dates by country, and no money on the country screen or in measurer mode.
+// @ts-expect-error -- no Node types in this web project; vitest runs in Node (CSS imports are empty there)
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import he from '../messages/he.json';
 import en from '../messages/en.json';
@@ -82,6 +84,41 @@ describe('account country (T-018)', () => {
       expect(Object.keys(m.shell.country.names)).toEqual(['US', 'IL']);
       expect(m.shell.country.title.length).toBeGreaterThan(0);
       expect(m.quote.defaults.salesTax.length).toBeGreaterThan(0);
+    }
+  });
+});
+
+const css = (f: string): string => readFileSync(new URL(f, import.meta.url), 'utf8');
+
+describe('printed quote and the tax-rate field (T-019 r3)', () => {
+  it('print hides the app chrome whatever order the sheets load in, keeps cards whole and prints the signature box', () => {
+    const q = css('./ui/quote/quote.css');
+    const print = q.slice(q.indexOf('@media print'));
+    for (const c of ['.topbar', '.actionbar', '.stepper', '.qflow', '.scrim', '.toast', '.no-print'])
+      expect(print).toContain(`html body .shell ${c}`);
+    expect(print).toMatch(/html body \.shell \.card,[^{]*\{ break-inside: avoid; page-break-inside: avoid; \}/);
+    expect(print).toMatch(/html body \.shell \.sigpad \.hint \{ display: none; \}/);
+    const est = src('./ui/quote/Estimate.tsx');
+    expect(est).toMatch(/className="card elev-link no-print"/);                   // the screen-only link
+    expect(est).toMatch(/btn-block no-print"[^>]*onClick=\{sign\}/);             // the sign button; the pad itself prints
+    expect(est).toMatch(/<SignaturePad /);
+    // the language button and Feedback live only in the top bar, which print hides
+    const parts = src('./ui/shell/parts.tsx');
+    expect(parts).toMatch(/<header className=\{`topbar /);
+  });
+
+  it('both tax-rate boxes go through the checked field; its messages exist in both languages', () => {
+    for (const f of ['./ui/quote/Settings.tsx', './ui/quote/Simple.tsx']) {
+      expect(src(f)).toMatch(/<TaxRateField /);
+      expect(src(f)).not.toMatch(/<NumField label=\{t\('quote\.(settings|simple)\.taxRate'/);
+    }
+    const common = src('./ui/quote/common.tsx');
+    expect(common).toMatch(/const r = taxRateOf\(v\);/);
+    expect(common).toMatch(/if \(r\.ok\) onChange\(r\.ratePct\);/);           // a negative rate is never passed on
+    expect(common).toMatch(/role="alert" data-error=\{err\}/);
+    for (const m of [en, he]) {
+      expect(m.quote.settings.taxRateErr.TAX_RATE_NEGATIVE).toBeTruthy();
+      expect(m.quote.settings.taxRateErr.TAX_RATE_INVALID).toBeTruthy();
     }
   });
 });
