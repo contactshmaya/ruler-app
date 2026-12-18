@@ -3,16 +3,19 @@
 // pink (§11.3-1; the editor keeps its own colours). The legend shows exactly these fills. No explanation text (D-131).
 // The engine's appliance-space guesses (holes) are not drawn: on the synthetic kitchen the gap under the wall row came
 // back as an oven; the 1-tap appliance picker (D-90) will mark them.
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowLeft, FileText } from 'lucide-react';
 import { downloadPost } from '../../adapters/download';
 import { go } from '../../adapters/nav';
 import { EngineError, type Elevation as Elev } from '../../core/cloud';
+import { rowGuess, type RowType } from '../../core/openings';
 import { elevationDrawing, type Fill, type PhotoMap, type QuoteKind } from '../../core/quoteFlow';
+import { whenSaved } from '../../core/store';
 import { client } from '../shell/deps';
 import { ReasonBanner } from '../shell/parts';
-import { ActionBar, CodesKey, labelText, quoteWord } from './common';
+import { ActionBar, CodesKey, labelText, quoteWord, RowGuessBar } from './common';
+import { quoteEditors, quoteStore } from './deps';
 
 const FILLS: Fill[] = ['door', 'drawer', 'plinth', 'panel', 'glass', 'other'];
 
@@ -31,6 +34,21 @@ export default function Elevation({ job, maps, kind = 'calculated', measurer = f
       .catch((e) => setData((d) => ({ ...d, [pm.photo]: { reason: e instanceof EngineError ? e.reason : 'SERVER_ERROR' } })));
   }, [pm, data]);
   const el = pm ? data[pm.photo] : undefined;
+  const guess = useMemo(() => (pm ? rowGuess(pm.map) : null), [pm]);
+  const [rowErr, setRowErr] = useState<string | null>(null);
+
+  // T-009d r2 (Vera): the photo's shared editor store, refreshed from the engine first – never an old copy of the map
+  async function setRow(r: RowType) {
+    if (!pm) return;
+    const photo = pm.photo;
+    setRowErr(null);
+    const st = await quoteEditors.open(photo);
+    if (!st.getState().map) { setRowErr(st.getState().message?.code === 'error.engineDown' ? 'ENGINE_DOWN' : 'SERVER_ERROR'); return; }
+    st.getState().setRowType(r);
+    quoteStore.getState().setMap(photo, st.getState().map!);     // the other tabs and the codes here follow at once
+    if (!(await whenSaved(st))) { setRowErr('SERVER_ERROR'); return; }
+    setData((d) => { const x = { ...d }; delete x[photo]; return x; });   // the engine's drawing again, with the new codes
+  }
 
   async function pdf() {
     if (!pm) return;
@@ -53,6 +71,8 @@ export default function Elevation({ job, maps, kind = 'calculated', measurer = f
           </div>
         )}
         {pdfErr && <ReasonBanner r={{ reason: pdfErr }} />}
+        {rowErr && <ReasonBanner r={{ reason: rowErr }} />}
+        <RowGuessBar guess={guess} onSet={(r) => void setRow(r)} />
         {!pm ? null : !el ? <span className="spin" /> : 'reason' in el ? <ReasonBanner r={el} /> : (
           el.walls.map((w, wi) => {
             const d = elevationDrawing(w, pm.map);

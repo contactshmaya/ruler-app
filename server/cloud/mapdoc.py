@@ -7,6 +7,7 @@ every side names an existing line, front ids are unique, size limits, and the op
 checks as web/src/core/schema.ts).
 """
 import json
+import logging
 import math
 import os
 from pathlib import Path
@@ -16,6 +17,9 @@ SCHEMA = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
 MAX_FRONTS = 2000
 MAX_LINES = 8000
 MAX_BYTES = 2_000_000
+
+log = logging.getLogger("ruler.engine.mapdoc")
+ROW_OVERRIDES = ("W", "B")
 
 _TYPES = {"object": dict, "array": list, "string": str, "boolean": bool}
 
@@ -124,11 +128,22 @@ def check_openings(doc: dict) -> None:
             raise MapInvalid(f"front '{fid}': one cup position per hinge")
 
 
+def drop_bad_row_override(doc) -> bool:
+    """T-009d r2 (Vera): a row_override that is not W / B is dropped with a warning (logged, no map content), in place;
+    the map is kept and the row shows its guess again. Same as web/src/core/schema.ts parseMap. → True when dropped."""
+    if isinstance(doc, dict) and "row_override" in doc and doc["row_override"] not in ROW_OVERRIDES:
+        del doc["row_override"]
+        log.warning("map row_override dropped: not W or B")
+        return True
+    return False
+
+
 def validate_map(doc) -> dict:
     """→ the map, migrated to the current fields (D-96, `migrate_map`); unknown keys kept, as the schema allows.
     Raises MapInvalid with a short reason."""
     if len(json.dumps(doc)) > MAX_BYTES:
         raise MapInvalid("map too large")
+    drop_bad_row_override(doc)
     _check(doc, SCHEMA, "map")
     if len(doc["fronts"]) > MAX_FRONTS or len(doc["lines"]) > MAX_LINES:
         raise MapInvalid("too many fronts or lines")

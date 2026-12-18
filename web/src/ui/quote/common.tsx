@@ -11,8 +11,10 @@ import {
   flowSteps, jobFronts, kindOf, localizeJobQuote, localizeSettings, type Currency, type DefaultTexts, type FrontLabel, type QuoteKind, type QuoteStep,
   CODE_ROWS,
 } from '../../core/quoteFlow';
+import { ROW_TYPES, type RowGuess, type RowType } from '../../core/openings';
 import { quoteStore } from './deps';
 import { formatDateTime, formatDay, localeOf } from '../../core/dates';
+import { formatMm } from '../../core/numbers';
 
 export function defaultTexts(t: TFunction): DefaultTexts {
   return {
@@ -86,7 +88,7 @@ export function useFmt() {
       money: (v: number, c?: Currency) => `${c ? sign(c) : ''}${n2.format(v)}`.replace(/^(.)-/, '-$1'),
       whole: (v: number, c?: Currency) => `${c ? sign(c) : ''}${n0.format(v)}`,
       area: (v: number) => n1.format(v),
-      mm: (v: number) => n0.format(Math.round(v)),
+      mm: (v: number) => formatMm(v, lang),   // the shared size formatter (core/numbers.ts)
       pct: (v: number) => `${v > 0 ? '+' : ''}${n1.format(Math.round(v * 10) / 10)}%`,
       sign,
       // one date format for every screen and the PDF (core/dates.ts, F16): en-US 12/16/2026, 4:22 PM; he-IL 16.12.2026, 16:22
@@ -114,6 +116,24 @@ export function CodesKey({ codes }: { codes: Iterable<string> }) {
 }
 
 export const labelText = (_t: TFunction, l: FrontLabel | null | undefined, fallback = '') => (l ? l.code : fallback);
+
+/** T-009d: the row the app guessed with no floor cue (core rowGuess): a soft note while nobody set it (warns only,
+ * never blocks) and W / B in one tap (core setRowType through the editor store). Nothing when no row was guessed. */
+export function RowGuessBar({ guess, onSet }: { guess: RowGuess | null; onSet: (t: RowType) => void }) {
+  const { t } = useTranslation();
+  if (!guess) return null;
+  return (
+    <div className="row-guess hstack">
+      {!guess.set && <span className="chip chip-warn" role="status">{t('quote.rowGuess.note')}</span>}
+      <div role="radiogroup" aria-label={t('quote.rowGuess.switch')} className="seg">
+        {ROW_TYPES.map((r) => (
+          <button key={r} type="button" role="radio" aria-checked={guess.type === r} className={guess.type === r ? 'on' : ''}
+            onClick={() => onSet(r)}><b dir="ltr">{r}</b>&nbsp;{t(`quote.codeName.${r}`)}</button>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 /** Number input with a unit box; empty = null. Accepts "1,000" and "12.5". */
 /** Text with the currency sign drawn readable: at small sizes the UI font's shekel sign is a tiny glyph (owner's eye 12-17). */

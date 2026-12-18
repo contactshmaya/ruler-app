@@ -356,6 +356,13 @@ describe('default texts follow the screen language; typed text stays (owner-eye 
     expect(en.payments.map((m) => m.pct)).toEqual(he.payments.map((m) => m.pct));      // numbers untouched
     expect(localizeSettings(en, all, HE)).toEqual(he);
   });
+  it('T-009d r3: the old Hebrew default «משטח עבודה» reads as today\'s countertop word in each language', () => {
+    const HE2 = { ...HE, exclusions: ['שיש', 'אינסטלציה', 'גופי ארונות'] };
+    const old = { ...emptySettings(HE), exclusions: ['משטח עבודה', 'שלי'] };
+    expect(localizeSettings(old, [EN, HE2], HE2).exclusions).toEqual(['שיש', 'שלי']);
+    expect(localizeSettings(old, [EN, HE2], EN).exclusions).toEqual(['Countertop', 'שלי']);
+    expect(localizeJobQuote({ ...emptyJobQuote(), exclusions: ['משטח עבודה'] }, [EN, HE2], HE2).exclusions).toEqual(['שיש']);
+  });
   it('text the carpenter typed is kept exactly as typed, in any language', () => {
     const s = { ...emptySettings(HE), tax: { label: 'VAT IL', ratePct: 17, mode: 'add' as const },
       payments: [{ label: 'מקדמה בחתימה', pct: 50 }, { label: 'שלב שלי', pct: 50 }], exclusions: ['משטח עבודה', 'My own item'] };

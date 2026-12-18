@@ -48,7 +48,8 @@ export interface QuoteActions {
   update(f: (q: JobQuote) => JobQuote): Promise<void>;
   /** Logout: forget every job quote of this login, on the device and in memory. */
   forget(): Promise<void>;
-  /** D-159: a photo's map changed on the Openings tab (saved by its editor store): the other tabs see it at once. */
+  /** D-159: a photo's map changed on the Openings or Drawing tab (saved by its editor store): the other tabs see it at
+   * once. A changed row_override (T-009d) drops that photo's engine codes, so the codes shown follow it. */
   setMap(photo: string, map: MapSpec): void;
 }
 
@@ -114,7 +115,15 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
     },
 
     setMap(photo, map) {
-      set({ maps: get().maps.map((m) => (m.photo === photo ? { ...m, map } : m)) });
+      set({
+        maps: get().maps.map((m) => {
+          if (m.photo !== photo) return m;
+          // T-009d: a new row type makes the engine's codes from the last load out of date – the codes are worked out
+          // here (rowCodes follows row_override) until the next load brings the engine's, which follow it too
+          if (m.codes && m.map.row_override !== map.row_override) { const out = { ...m, map }; delete out.codes; return out; }
+          return { ...m, map };
+        }),
+      });
     },
 
     async forget() {

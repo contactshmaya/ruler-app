@@ -64,6 +64,7 @@
       }
     },
     "handle_default": { "$ref": "#/$defs/handle" },
+    "row_override": { "type": "string", "enum": ["W", "B"], "description": "T-009d: on a map without row groups, the type a person set for the row the app guessed with no floor cue (one row, no drawer, no plinth under it, no tall unit level with it): W = wall row, B = base row. Changes only that guessed row, never a row with a cue. Missing = the guess (W), shown with a soft note" },
     "fixed_lines": { "type": "array", "items": { "type": "string" } },
     "no_plinth": { "type": "boolean", "description": "the carpenter says this kitchen has no plinth to map (rule I11)" },
     "quote_moved_out": { "type": "array", "items": { "type": "string" }, "description": "D-119: ids of appliance / other parts (frame, recess) that had quote true in an older map; the migration removed the mark (they are never quoted) and lists them here so the carpenter adds that work as extra lines (D-89). Kept as data; not shown in the editor (D-139)" },

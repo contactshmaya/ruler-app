@@ -302,6 +302,40 @@ class TestLayout(unittest.TestCase):
         self.assertGreaterEqual(foot[0][1][1], 18 - 2.1, what)       # L3: baseline ≥ 18 pt from the paper edge
         return foot[0]
 
+    def test_height_chain_numbers_clear_of_countertop(self):
+        """T-009d r3 (owner's eye r2 #7, #8): the mm version writes the height on the height chain – the height the
+        fronts show (633, never the 5 mm 635) – and the chain stands left of the drawing, clear of the "Countertop" /
+        toe-kick labels on the right; the customer copy keeps it empty. Every text stays in its zone (L5)."""
+        Hl = lambda y: [[0, y], [1800, y]]                                # noqa: E731
+        Vl = lambda x: [[x, 0], [x, 1200]]                                # noqa: E731
+        m = {"lines": {"T": Hl(520), "B": Hl(900), "X0": Vl(360), "X1": Vl(720), "X2": Vl(1080), "X3": Vl(1440)},
+             "fronts": [{"id": f"F{i}", "type": "front", "kind": "door", "sides": ["T", f"X{i + 1}", "B", f"X{i}"]}
+                        for i in range(3)], "row_override": "B"}
+        A = analyse_map(m, 1800, 1200)
+        for lang in ("en", "he"):
+            for scale in ({"front_id": "F1", "width_mm": 600}, None):
+                texts, lay = self.render(lang, A=A, fronts=m["fronts"], scale=scale)
+                what = (lang, bool(scale))
+                self.check(lay, what)
+                self.assertEqual(len(lay["chains"]), 1, what)
+                x, y0, y1 = lay["chains"][0]
+                fronts = [b for b in lay["boxes"] if b[2] in ("B1", "B2", "B3")]
+                self.assertLess(x, min(b[1][0] for b in fronts), what)           # left of every front
+                ct = [b for b in lay["boxes"] if b[2] == visual(TXT[lang]["ct"]) or b[2] == TXT[lang]["ct"]]
+                self.assertEqual(len(ct), 1, what)
+                self.assertGreater(ct[0][1][0], x, what)                        # the label never meets the chain
+                up = [b for b in lay["boxes"] if b[1][2] <= x + 0.01 and y0 - 1 <= b[1][1] and b[1][3] <= y1 + 1]
+                if scale:
+                    self.assertEqual([b[2] for b in up], ["633"], what)          # the fronts' height, not 635
+                    self.assertNotIn("635", texts, what)
+                    for o in lay["boxes"]:                                      # the number meets no other text
+                        if o is up[0]:
+                            continue
+                        a, b = up[0][1], o[1]
+                        self.assertFalse(min(a[2], b[2]) > max(a[0], b[0]) and min(a[3], b[3]) > max(a[1], b[1]), (what, o))
+                else:
+                    self.assertEqual(up, [], what)                              # customer copy: empty chain (D-91)
+
     def test_zones_and_footer_en_he(self):
         for lang in ("en", "he"):
             for scale in (None, {"front_id": "F1", "width_mm": 600}):
@@ -757,12 +791,19 @@ class TestSharedRules(unittest.TestCase):
 
     def test_codes(self):
         """F17 / F19 / F20: the engine's front codes against the shared cases (core/quoteFlow.ts frontCodes runs them too)."""
-        from cloud.elevation import classify, infer_groups, number
+        from cloud.elevation import classify, infer_groups, infer_rows, number
         for c in self.C["codes"]:
             fmeta = {k: dict(v) for k, v in c["fronts"].items()}
             walls = [{"boxes": {k: list(b) for k, b in w["boxes"].items()}, "drawn": True} for w in c["walls"]]
             if c["infer"]:
-                fmeta = infer_groups({k: b for w in walls for k, b in w["boxes"].items()}, fmeta)
+                allb = {k: b for w in walls for k, b in w["boxes"].items()}
+                # T-009d: the row read with no floor cue is marked guessed (all its fronts), the same in TS
+                _, guessed = infer_rows(allb, fmeta, c.get("row_override"))
+                self.assertIsInstance(c["guessed"], bool, c["$comment"])
+                self.assertEqual(bool(guessed), c["guessed"], c["$comment"])
+                if c["guessed"]:
+                    self.assertEqual(guessed, {k for k, f in fmeta.items() if f.get("kind") != "plinth"}, c["$comment"])
+                fmeta = infer_groups(allb, fmeta, c.get("row_override"))
             for w in walls:
                 classify(w, fmeta)
             number(walls, fmeta)
@@ -787,6 +828,44 @@ class TestSharedRules(unittest.TestCase):
         self.assertIn(visual(TXT["he"]["codes_note"]), he, "O3 / F22: one short legend line, never split, no letters in it")
         self.assertFalse(re.search("[A-Z]", TXT["he"]["codes_note"]))  # the code rows above it pair each letter with its word
         self.assertEqual(TXT["en"]["codes_note"], "")                    # one swap: English has no such line
+
+    def test_pdf_follows_row_override(self):
+        """T-009d (CTO): one plain row with no floor cue is guessed W; the map's row_override B makes the drawing,
+        the PDF codes and its legend base. The schema takes W / B only."""
+        from cloud.elevation import analyse_map, infer_rows
+        from cloud.mapdoc import MapInvalid, validate_map
+        H = lambda y: [[0, y], [1800, y]]                                 # noqa: E731
+        V = lambda x: [[x, 0], [x, 1200]]                                 # noqa: E731
+        m = {"lines": {"T": H(500), "B": H(1000), "X0": V(300), "X1": V(700), "X2": V(1100), "X3": V(1500)},
+             "fronts": [{"id": f"F{i}", "type": "front", "kind": "door", "sides": ["T", f"X{i + 1}", "B", f"X{i}"]}
+                        for i in range(3)]}
+        boxes = {f"F{i}": [300 + 400 * i, 500, 700 + 400 * i, 1000] for i in range(3)}
+        self.assertEqual(infer_rows(boxes, {k: {"kind": "door"} for k in boxes})[1], set(boxes))   # guessed
+        names = dict(TXT["en"]["codes"])
+        for over, code, word, other in ((None, "W", names["W"], names["B"]), ("B", "B", names["B"], names["W"]),
+                                        ("W", "W", names["W"], names["B"])):
+            d = copy.deepcopy(m)
+            if over:
+                d["row_override"] = over
+                validate_map(copy.deepcopy(d))
+            labels = sorted(v for w in analyse_map(d, 1800, 1200)["walls"] for v in w["label"].values())
+            self.assertEqual(labels, [f"{code}1", f"{code}2", f"{code}3"], over)
+            _, texts = build_pdf(d, 1800, 1200, "en", title="t", date_text="1")
+            self.assertIn(word, texts, over)                              # the legend follows the override
+            self.assertNotIn(other, texts, over)
+            self.assertIn(f"{code}1", texts, over)                        # and the codes on the drawing
+        # r2 (Vera): a bad value is dropped with a warning and the map is kept (the row shows its guess again)
+        for bad in ("T", "b", 1, None):
+            d = {**copy.deepcopy(m), "row_override": bad}
+            with self.assertLogs("ruler.engine.mapdoc", level="WARNING"):
+                out = validate_map(d)
+            self.assertNotIn("row_override", out)
+            self.assertEqual(out["fronts"], m["fronts"])
+            labels = sorted(v for w in analyse_map({**copy.deepcopy(m), "row_override": bad}, 1800, 1200)["walls"]
+                            for v in w["label"].values())
+            self.assertEqual(labels, ["W1", "W2", "W3"])                  # the engine ignores it when drawing too
+        with self.assertRaises(MapInvalid):                               # the rest of the map is still checked
+            validate_map({**copy.deepcopy(m), "row_override": "T", "fronts": "x"})
 
     def test_backsplash_is_never_an_oven(self):
         """Owner's eye T-009c: the synthetic kitchen's gap between the wall row and the worktop is the backsplash. Even

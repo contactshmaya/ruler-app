@@ -54,6 +54,18 @@ describe('quote store', () => {
     expect(few.store.getState().codesError).toBeNull();
   });
 
+  it('T-009d: a new row type drops that photo\'s engine codes (worked out here until the next load); other edits keep them', async () => {
+    const { store } = setup();
+    await store.getState().openJob('j1', TEXTS);
+    const p1 = store.getState().maps.find((m) => m.photo === 'p1')!;
+    store.getState().setMap('p1', { ...p1.map, no_plinth: true });
+    expect(store.getState().maps.find((m) => m.photo === 'p1')!.codes).toEqual({ F1: 'W1' });
+    store.getState().setMap('p1', { ...p1.map, row_override: 'B' });
+    expect(store.getState().maps.find((m) => m.photo === 'p1')!.codes).toBeUndefined();
+    expect(store.getState().maps.find((m) => m.photo === 'p1')!.map.row_override).toBe('B');
+    expect(store.getState().maps.find((m) => m.photo === 'p2')!.codes).toEqual({ F1: 'W1' });
+  });
+
   it('logout forgets the job quotes (device and memory); the settings stay', async () => {
     const { store, data } = setup();
     await store.getState().openJob('j1', TEXTS);

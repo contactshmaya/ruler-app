@@ -1,4 +1,6 @@
 // D-131 / §11.3 guards on the quote screens' sources and texts (no DOM test runner in this repo).
+// @ts-expect-error -- no Node types in this web project; vitest runs in Node (CSS imports are empty there)
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import he from '../messages/he.json';
 import en from '../messages/en.json';
@@ -373,5 +375,18 @@ describe('owner-eye 12-17 fixes (T-013f r2)', () => {
     const e = code('Estimate.tsx');
     expect(e).toMatch(/t\('quote\.estimate\.for', \{ name: `\\u2068\$\{title\}\\u2069` \}\)/);
     expect(e).toMatch(/<bdi style=\{i === xs\.length - 1 \? \{ whiteSpace: 'nowrap' \} : undefined\}>\{x\}<\/bdi>/);
+  });
+  it('T-009d r2 (owner\'s eye FIX 2): the Openings sizes go through the shared formatter, width first in the page\'s direction', () => {
+    const p = code('OpeningsPanel.tsx');
+    expect(p).toMatch(/<span dir=\{i18n\.dir\(\)\} className="op-wh">\{sizeText\(size\.w, size\.h, i18n\.language, !size\.measured\)\} \{mm\}<\/span>/);
+    expect(p).not.toMatch(/<bdi dir="ltr">/);                  // an LTR box read the height first in Hebrew
+    expect(code('Openings.tsx')).toMatch(/sizeText\(z\.w, z\.h, lang, !z\.measured\)/);
+    expect(code('Openings.tsx')).not.toMatch(/\$\{z\.w\} × \$\{z\.h\}/);
+  });
+  it('T-009d r3 (Vera): the measuring sheet\'s size reads width first in Hebrew too (same formatter, page direction)', () => {
+    const m = code('Measure.tsx');
+    expect(m).toMatch(/<span className="estv wh" dir=\{i18n\.dir\(\)\}>\{sizeText\(x\.snapWidthMm, x\.snapHeightMm, i18n\.language, true\)\}<\/span>/);
+    expect(m).not.toMatch(/dir="ltr">≈/);
+    expect(readFileSync(new URL('./ui/quote/quote.css', import.meta.url), 'utf8')).toMatch(/\.shell \.estv\.wh \{ direction: inherit; \}/);
   });
 });

@@ -16,7 +16,7 @@ import { parseMap, type Line, type MapSpec, type Pt } from './schema';
 import { migrateMap, setQuoteClass, type QuoteClass } from './classes';
 import {
   applyGuesses, confirmOpening, handleForAll, hasOpenings, needsOpening, nextToConfirm, sameForSimilar, setCup, setHandle,
-  setHinges, setOpening, stampSetBy, toConfirm, type Handle, type Opening, type SetBy, type SizeMm,
+  setHinges, setOpening, setRowType, stampSetBy, toConfirm, type Handle, type Opening, type RowType, type SetBy, type SizeMm,
 } from './openings';
 import { isPainted } from './ops';
 
@@ -153,6 +153,9 @@ export interface EditorActions {
   sameForSimilar(mmPerPx: number | null): void;
   /** Mark the selected front as confirmed and go to the next one to check (reading order). */
   confirmNext(): void;
+  /** T-009d: W / B for the row the app guessed with no floor cue (map `row_override`), one undo step, saved at once.
+   * Not an opening: open to the carpenter and the measurer (a code, no money, D-146) on the Openings and Drawing tabs. */
+  setRowType(type: RowType): void;
 }
 
 export type EditorStore = ReturnType<typeof createEditorStore>;
@@ -787,6 +790,13 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
         set({ selectedFront: nextToConfirm(now, selectedFront) ?? selectedFront, inspect: null });
       },
 
+      setRowType(type) {
+        const { map } = get();
+        if (!map) return;
+        const next = setRowType(map, type);
+        if (next !== map) commit(next, 'row', { detail: { row_override: type, from: map.row_override ?? null } });
+      },
+
       undo() {
         const { past, future, map } = get();
         if (!past.length || !map) return;
@@ -811,3 +821,13 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
 }
 
 const round2 = (x: number): number => Math.round(x * 100) / 100;
+
+/** Resolves once the store's edits reached the server (true) or the save failed (false; the edits wait in the outbox
+ * and are retried). T-009d: the Drawing tab asks the engine for its codes again only after the row type is saved. */
+export function whenSaved(st: EditorStore): Promise<boolean> {
+  const done = (s: EditorState) => s.saveState !== 'saving';
+  if (done(st.getState())) return Promise.resolve(st.getState().saveState === 'saved');
+  return new Promise((res) => {
+    const un = st.subscribe((s) => { if (done(s)) { un(); res(s.saveState === 'saved'); } });
+  });
+}

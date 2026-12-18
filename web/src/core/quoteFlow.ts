@@ -12,7 +12,7 @@ import {
   type QuotedFront, type QuoteResult, type TaxRule,
 } from './pricing';
 import { snapSizes } from './sizes';
-import { handlesNotSet, inferUpper, toConfirm } from './openings';
+import { handlesNotSet, inferRows, rowOverride, toConfirm, type RowType } from './openings';
 
 // ---------------------------------------------------------------- settings
 
@@ -64,13 +64,18 @@ function swapDefault(text: string, all: DefaultTexts[], cur: DefaultTexts, pick:
 const taxOf = (d: DefaultTexts) => [d.taxLabel];
 const payOf = (d: DefaultTexts) => d.payments;
 const exOf = (d: DefaultTexts) => d.exclusions;
+/** Earlier default texts that are still the app's default (T-009d r3: «שיש» everywhere for the countertop, it was
+ * «משטח עבודה»): kept settings and job quotes with the old default show the current one, like any default. */
+const LEGACY_EXCLUSIONS: Record<string, number> = { 'משטח עבודה': 0 };
+const swapEx = (x: string, all: DefaultTexts[], cur: DefaultTexts): string =>
+  LEGACY_EXCLUSIONS[x] !== undefined && cur.exclusions[LEGACY_EXCLUSIONS[x]!] !== undefined ? cur.exclusions[LEGACY_EXCLUSIONS[x]!]! : swapDefault(x, all, cur, exOf);
 
 export function localizeSettings(s: QuoteSettings, all: DefaultTexts[], cur: DefaultTexts): QuoteSettings {
   return {
     ...s,
     tax: { ...s.tax, label: swapDefault(s.tax.label, all, cur, taxOf) },
     payments: s.payments.map((m) => ({ ...m, label: swapDefault(m.label, all, cur, payOf) })),
-    exclusions: s.exclusions.map((x) => swapDefault(x, all, cur, exOf)),
+    exclusions: s.exclusions.map((x) => swapEx(x, all, cur)),
   };
 }
 
@@ -79,7 +84,7 @@ export function localizeSettings(s: QuoteSettings, all: DefaultTexts[], cur: Def
 export function localizeJobQuote(q: JobQuote, all: DefaultTexts[], cur: DefaultTexts): JobQuote {
   return {
     ...q,
-    exclusions: q.exclusions?.map((x) => swapDefault(x, all, cur, exOf)),
+    exclusions: q.exclusions?.map((x) => swapEx(x, all, cur)),
     simple: q.simple.tax ? { ...q.simple, tax: { ...q.simple.tax, label: swapDefault(q.simple.tax.label, all, cur, taxOf) } } : q.simple,
   };
 }
@@ -220,7 +225,7 @@ export function rowCodes(map: MapSpec): Map<string, string> {
     box[f.id] = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
   }
   const meta = Object.fromEntries(map.fronts.map((f) => [f.id, f] as const));
-  return frontCodes([{ boxes: box }], meta, !map.fronts.some((f) => f.group !== undefined));
+  return frontCodes([{ boxes: box }], meta, !map.fronts.some((f) => f.group !== undefined), rowOverride(map));
 }
 
 type CodeBox = [number, number, number, number];
@@ -228,11 +233,13 @@ type CodeMeta = { kind?: string; type?: string; group?: string };
 
 /** The engine's classify + number (cloud/elevation.py) on boxes [x0, y0, x1, y1], y down, one entry per wall; the
  * numbers run on across walls as the engine's do. `infer`: the map has no row groups, so they are inferred first
- * (F19). Shared cases: schema/rules.cases.json "codes" (Vera T-009c, so the two cannot drift). */
-export function frontCodes(walls: { boxes: Record<string, CodeBox> }[], fronts: Record<string, CodeMeta>, infer: boolean): Map<string, string> {
+ * (F19); `override` = the map's row_override for a row guessed with no floor cue (T-009d). Shared cases:
+ * schema/rules.cases.json "codes" (Vera T-009c, so the two cannot drift). */
+export function frontCodes(walls: { boxes: Record<string, CodeBox> }[], fronts: Record<string, CodeMeta>, infer: boolean,
+  override?: RowType): Map<string, string> {
   let meta = fronts;
   if (infer) {
-    const up = inferUpper(walls.flatMap((w) => Object.entries(w.boxes)), (k) => fronts[k]?.kind);
+    const up = inferRows(walls.flatMap((w) => Object.entries(w.boxes)), (k) => fronts[k]?.kind, override).up;
     meta = Object.fromEntries(Object.entries(fronts).map(([k, f]) => [k, { ...f, group: up.has(k) ? 'U' : 'B' }]));
   }
   const n: Record<string, number> = {};

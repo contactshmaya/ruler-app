@@ -6,21 +6,19 @@ import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from 'zustand';
 import { Check, PenLine } from 'lucide-react';
-import { saveFeedback } from '../../adapters/feedback';
 import { go } from '../../adapters/nav';
-import { createCloudEditorApi } from '../../core/cloudEditor';
 import { quads } from '../../core/geom';
 import { frontKind } from '../../core/ops';
-import { handlesNotSet, isSet, needsOpening, openingSymbols, toConfirm, type Sym } from '../../core/openings';
+import { handlesNotSet, isSet, needsOpening, openingSymbols, rowGuess, toConfirm, type Sym } from '../../core/openings';
 import {
   frontLabels, isMeasured, measureKey, mmPerPx, openingCounts, photoSizes, type JobQuote, type PhotoMap, type QuoteKind,
 } from '../../core/quoteFlow';
 import type { Front, MapSpec, Pt } from '../../core/schema';
-import { createEditorStore, type EditorStore } from '../../core/store';
-import { client } from '../shell/deps';
+import type { EditorStore } from '../../core/store';
+import { sizeText } from '../../core/numbers';
 import { ReasonBanner } from '../shell/parts';
-import { ActionBar, CodesKey, labelText, OpeningsWarn, quoteWord } from './common';
-import { quoteStore } from './deps';
+import { ActionBar, CodesKey, labelText, OpeningsWarn, quoteWord, RowGuessBar } from './common';
+import { quoteEditors, quoteStore } from './deps';
 import OpeningsPanel, { type ShownSize } from './OpeningsPanel';
 
 export default function Openings({ job, q, maps, kind, measurer, update }:
@@ -64,35 +62,31 @@ export default function Openings({ job, q, maps, kind, measurer, update }:
   );
 }
 
-/** One photo's fronts: its own editor store (load, guess, edits, save), the drawing and the inspector. */
+/** One photo's fronts: the photo's shared editor store (T-009d r2: the Drawing tab's W / B writes the same one; it is
+ * refreshed from the engine when the tab opens), the drawing and the inspector. */
 function PhotoOpenings({ pm, q, measurer }: { pm: PhotoMap; q: JobQuote; measurer: boolean }) {
-  const { t } = useTranslation();
-  const store = useMemo<EditorStore>(() => {
-    let st: EditorStore | null = null;           // the engine's gate follows the core one: signed = openings mode is on
-    const api = createCloudEditorApi({ client, photoUrl: () => '', feedback: saveFeedback, openingsSigned: () => !!st?.getState().openingsBy });
-    api.photos.push(pm.photo);
-    st = createEditorStore(api);
-    return st;
-    // one store per photo
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pm.photo]);
-  const s = useStore(store);
-  const [ready, setReady] = useState(false);
-  const [ask, setAsk] = useState<number | null>(null);
+  const [store, setStore] = useState<EditorStore | null>(null);
   const by = measurer ? 'measurer' : 'carpenter';
-
   useEffect(() => {
     let alive = true;
-    void (async () => {
-      await store.getState().loadKitchens();
-      await store.getState().open(pm.photo, 'agent');
+    setStore(null);
+    void quoteEditors.open(pm.photo).then((st) => {
       if (!alive) return;
-      store.getState().startOpenings(by, !!q.signed);   // the guess runs here the first time (one undo step); core refuses before signing
-      setReady(true);
-    })();
+      st.getState().startOpenings(by, !!q.signed);   // the guess runs here the first time (one undo step); core refuses before signing
+      setStore(st);
+    });
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [store]);
+  }, [pm.photo]);
+  if (!store) return <span className="spin" />;
+  return <OpeningsBody store={store} pm={pm} q={q} by={by} />;
+}
+
+function OpeningsBody({ store, pm, q, by }: { store: EditorStore; pm: PhotoMap; q: JobQuote; by: 'measurer' | 'carpenter' }) {
+  const { t } = useTranslation();
+  const s = useStore(store);
+  const ready = true;
+  const [ask, setAsk] = useState<number | null>(null);
   // measurer mode on / off while open: later edits record the right person (never opens the gate: only startOpenings does)
   useEffect(() => { if (ready && store.getState().openingsBy) store.setState({ openingsBy: by }); }, [by, ready, store]);
   // the other tabs (badge, measuring sheet, drawing) see each change at once
@@ -132,6 +126,8 @@ function PhotoOpenings({ pm, q, measurer }: { pm: PhotoMap; q: JobQuote; measure
           <span className={`chip ${left ? 'chip-warn' : 'chip-ok'}`}>{left ? t('openings.toCheck', { n: left }) : t('openings.allChecked')}</span>
           {noHandle > 0 && <span className="chip chip-unset">{t('openings.handlesNotSet', { n: noHandle })}</span>}
         </div>
+        {/* T-009d: the row guessed with no floor cue – a soft note and W / B in one tap (carpenter or measurer) */}
+        <RowGuessBar guess={rowGuess(map)} onSet={(r) => s.setRowType(r)} />
         <FrontsDrawing map={map} selected={s.selectedFront} label={label} sizeOf={sizeOf} onPick={(id) => s.selectFront(id)}
           fixedWord={t('openings.opening.fixed')} pushWord={t('openings.pushMark')} />
         <CodesKey codes={[...labels.values()].map((l) => l.code)} />
@@ -165,6 +161,7 @@ const FILL: Record<string, string> = { door: '#D6E4F2', drawer: '#FFFFFF', panel
 function FrontsDrawing({ map, selected, label, sizeOf, onPick, fixedWord, pushWord }:
   { map: MapSpec; selected: string | null; label: (id: string) => string; sizeOf: (f: Front) => ShownSize;
     onPick: (id: string) => void; fixedWord: string; pushWord: string }) {
+  const lang = useTranslation().i18n.language;
   const qs = quads(map);
   const shown = map.fronts.filter((f) => qs.has(f.id) && frontKind(f) !== 'appliance' && frontKind(f) !== 'opening');
   const pts = shown.flatMap((f) => qs.get(f.id)!);
@@ -189,7 +186,8 @@ function FrontsDrawing({ map, selected, label, sizeOf, onPick, fixedWord, pushWo
         const w = Math.max(...q.map((p) => p[0])) - Math.min(...q.map((p) => p[0]));
         const guess = needsOpening(f) && !isSet(f);
         const z = sizeOf(f);
-        const size = z.w !== null && z.h !== null ? `${z.measured ? '' : '≈ '}${z.w} × ${z.h}` : '';
+        // shared formatter: whole mm, width first (T-009d r2: never 633.3333333333334)
+        const size = z.w !== null && z.h !== null ? sizeText(z.w, z.h, lang, !z.measured).replace(/[\u2066-\u2069]/g, '') : '';
         const fs = Math.min(3.2 * u, w / 6);
         const text = `${guess ? '? ' : ''}${label(f.id)}`;
         const bw = Math.min(w * 0.92, fs * (text.length * 0.62 + 1.2));
