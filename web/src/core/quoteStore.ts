@@ -46,7 +46,7 @@ export interface QuoteState {
   invalidFields: string[];
   /** T-019 r7: how the open job's last save went and, when it failed, why (core saveFailReason); the job screens show
    * it (CLAUDE.md §6: the exact reason, what still works). Reset when another job opens. */
-  jobSave: { state: SaveState; reason: SaveFailReason | null };
+  jobSave: { job: string | null; state: SaveState; reason: SaveFailReason | null };
 }
 
 export interface QuoteActions {
@@ -90,14 +90,17 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
     return w(write);
   };
   let jobSeq = 0;
-  async function savingJob(run: () => Promise<void>) {
+  // T-019 r8 (Vera a): the state belongs to the job it was saved for; an answer that comes after another job opened
+  // (or after a newer save) changes nothing
+  async function savingJob(job: string, run: () => Promise<void>) {
     const n = ++jobSeq;
-    set({ jobSave: { state: 'saving', reason: null } });
+    const mine = () => n === jobSeq && get().job === job;
+    set({ jobSave: { job, state: 'saving', reason: null } });
     try {
       await run();
-      if (n === jobSeq) set({ jobSave: { state: 'saved', reason: null } });
+      if (mine()) set({ jobSave: { job, state: 'saved', reason: null } });
     } catch (e) {
-      if (n === jobSeq) set({ jobSave: { state: 'failed', reason: saveFailReason(e) } });
+      if (mine()) set({ jobSave: { job, state: 'failed', reason: saveFailReason(e) } });
       throw e;
     }
   }
@@ -114,7 +117,7 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
   }
   return {
     settings: null, job: null, title: '', quote: null, photos: [], maps: [], loading: false, error: null, codesError: null,
-    saveState: 'idle', invalidFields: [], jobSave: { state: 'idle', reason: null },
+    saveState: 'idle', invalidFields: [], jobSave: { job: null, state: 'idle', reason: null },
 
     async loadSettings(t) {
       // always from the backend: another login on this device must never see the previous carpenter's prices
@@ -145,7 +148,7 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
     },
 
     async openJob(job, t) {
-      if (get().job !== job) set({ job, title: '', quote: null, photos: [], maps: [], jobSave: { state: 'idle', reason: null } });
+      if (get().job !== job) set({ job, title: '', quote: null, photos: [], maps: [], jobSave: { job: null, state: 'idle', reason: null } });
       set({ loading: true, error: null, codesError: null });
       try {
         await get().loadSettings(t);
@@ -191,7 +194,7 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
       }
       if (bad || changed) get().setFieldInvalid(TAX_FIELD.job, bad);
       set({ quote: next });
-      await saving(() => savingJob(() => writeLatest(`job:${job}`, () => d.backend.saveJob(job, next))));
+      await saving(() => savingJob(job, () => writeLatest(`job:${job}`, () => d.backend.saveJob(job, next))));
     },
 
     setFieldInvalid(field, invalid) {
@@ -214,7 +217,7 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
 
     async forget() {
       set({ settings: null, job: null, title: '', quote: null, photos: [], maps: [], error: null, saveState: 'idle', invalidFields: [],
-        jobSave: { state: 'idle', reason: null } });
+        jobSave: { job: null, state: 'idle', reason: null } });
       await d.backend.forgetJobs();
     },
   };

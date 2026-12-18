@@ -25,12 +25,13 @@ const client = {
 /** A backend whose writes land only when the test resolves them (in any order); `fail` makes the next writes throw. */
 function slowSetup() {
   const data = new Map<string, unknown>();
-  const pending: { key: string; value: unknown; done: () => void }[] = [];
+  const pending: { key: string; value: unknown; done: () => void; fail: (code: string) => void }[] = [];
   const io = { slow: false, fail: '' };
   const write = (key: string, value: unknown) => {
     if (io.fail) return Promise.reject(new Error(io.fail));
     if (!io.slow) { data.set(key, value); return Promise.resolve(); }
-    return new Promise<void>((res) => pending.push({ key, value, done: () => { data.set(key, value); res(); } }));
+    return new Promise<void>((res, rej) => pending.push({ key, value, done: () => { data.set(key, value); res(); },
+      fail: (code) => rej(new Error(code)) }));
   };
   const backend: QuoteBackend = {
     loadSettings: async () => (data.get('s') as QuoteSettings) ?? null,
@@ -100,7 +101,7 @@ describe('two quick saves answered in reverse order: the last edit wins (T-019 r
     await resolveReversed(pending);
     await Promise.all(runs);
     expect((data.get('j') as JobQuote).simple.lines).toEqual([{ label: 'edit 3', amount: 3 }]);
-    expect(store.getState().jobSave).toEqual({ state: 'saved', reason: null });
+    expect(store.getState().jobSave).toMatchObject({ state: 'saved', reason: null });
   });
 });
 
@@ -115,21 +116,21 @@ describe('a failed job save is shown with its reason (T-019 r7)', () => {
   it('store: failed with the reason; the next good save clears it; another job starts clean', async () => {
     const { store, data, io } = slowSetup();
     await store.getState().openJob('j', EN);
-    expect(store.getState().jobSave).toEqual({ state: 'idle', reason: null });
+    expect(store.getState().jobSave).toMatchObject({ state: 'idle', reason: null });
     io.fail = 'STORAGE_FULL';
     await expect(store.getState().update((q) => ({ ...q, simple: { lines: [{ label: 'a', amount: 1 }] } }))).rejects.toThrow('STORAGE_FULL');
-    expect(store.getState().jobSave).toEqual({ state: 'failed', reason: 'STORAGE_FULL' });
+    expect(store.getState().jobSave).toEqual({ job: 'j', state: 'failed', reason: 'STORAGE_FULL' });
     expect(store.getState().quote!.simple.lines).toEqual([{ label: 'a', amount: 1 }]);   // the edit stays on screen
     io.fail = '';
     await store.getState().update((q) => ({ ...q, simple: { lines: [{ label: 'b', amount: 2 }] } }));
-    expect(store.getState().jobSave).toEqual({ state: 'saved', reason: null });
+    expect(store.getState().jobSave).toMatchObject({ state: 'saved', reason: null });
     expect((data.get('j') as JobQuote).simple.lines).toEqual([{ label: 'b', amount: 2 }]);
     io.fail = 'STORAGE_BLOCKED';
     await expect(store.getState().update((q) => q)).rejects.toThrow();
     expect(store.getState().jobSave.reason).toBe('STORAGE_BLOCKED');
     io.fail = '';
     await store.getState().openJob('k', EN);
-    expect(store.getState().jobSave).toEqual({ state: 'idle', reason: null });
+    expect(store.getState().jobSave).toMatchObject({ state: 'idle', reason: null });
   });
 
   it('the device adapter turns a full or blocked storage into those codes (never silent for quotes)', async () => {
@@ -142,25 +143,88 @@ describe('a failed job save is shown with its reason (T-019 r7)', () => {
     expect(() => deviceKvSave('k', 'v')).toThrow('STORAGE_BLOCKED');
   });
 
-  it('the banner (rendered): exact reason, what still works, in both languages; nothing while saves go through', async () => {
+  it('T-019 r8 (Vera a): a late failure from the previous job never shows on the job opened since', async () => {
+    const { store, pending, io } = slowSetup();
+    await store.getState().openJob('j', EN);
+    io.slow = true;
+    const late = store.getState().update((q) => ({ ...q, simple: { lines: [{ label: 'old job edit', amount: 1 }] } }));
+    await tick();
+    io.slow = false;
+    await store.getState().openJob('k', EN);
+    expect(store.getState().jobSave).toEqual({ job: null, state: 'idle', reason: null });
+    pending.pop()!.fail('STORAGE_FULL');                  // job j's save answers late, with a failure
+    await expect(late).rejects.toThrow('STORAGE_FULL');
+    expect(store.getState().job).toBe('k');
+    expect(store.getState().jobSave).toEqual({ job: null, state: 'idle', reason: null });   // k shows nothing
+    await store.getState().update((q) => ({ ...q, simple: { lines: [{ label: 'k edit', amount: 2 }] } }));
+    expect(store.getState().jobSave).toEqual({ job: 'k', state: 'saved', reason: null });
+  });
+
+  it('T-019 r8 (Vera b): a write failing in the middle of the queue: the queue goes on, the newest edit is written, the state is right, then clears', async () => {
+    const { store, data, pending, io } = slowSetup();
+    await store.getState().openJob('j', EN);
+    io.slow = true;
+    const edit = (n: number) => store.getState().update((q) => ({ ...q, simple: { lines: [{ label: `edit ${n}`, amount: n }] } }));
+    const e1 = edit(1);
+    await tick();                                          // 1 is being written
+    const e2 = edit(2);
+    await tick();
+    pending.shift()!.done();                               // 1 lands
+    await e1; await tick();
+    const e3 = edit(3);                                    // 3 asked for while 2 is being written
+    await tick();
+    expect(pending.map((p) => (p.value as JobQuote).simple.lines[0]!.label)).toEqual(['edit 2']);
+    pending.shift()!.fail('STORAGE_FULL');                 // 2 fails in the middle of the queue
+    await expect(e2).rejects.toThrow('STORAGE_FULL');
+    expect(store.getState().jobSave.state).toBe('saving'); // a newer edit is on its way: not "failed" yet
+    await tick();
+    expect(pending.map((p) => (p.value as JobQuote).simple.lines[0]!.label)).toEqual(['edit 3']);   // the queue went on
+    pending.shift()!.done();
+    await e3;
+    expect((data.get('j') as JobQuote).simple.lines).toEqual([{ label: 'edit 3', amount: 3 }]);
+    expect(store.getState().jobSave).toEqual({ job: 'j', state: 'saved', reason: null });
+    expect(store.getState().saveState).toBe('saved');
+    // the newest edit fails: the banner and the chip show it; the next good save clears both
+    const e4 = edit(4);
+    await tick();
+    pending.shift()!.fail('STORAGE_BLOCKED');
+    await expect(e4).rejects.toThrow('STORAGE_BLOCKED');
+    expect(store.getState().jobSave).toEqual({ job: 'j', state: 'failed', reason: 'STORAGE_BLOCKED' });
+    expect(store.getState().saveState).toBe('failed');
+    io.slow = false;
+    await edit(5);
+    expect(store.getState().jobSave).toEqual({ job: 'j', state: 'saved', reason: null });
+    expect(store.getState().saveState).toBe('saved');
+    expect((data.get('j') as JobQuote).simple.lines).toEqual([{ label: 'edit 5', amount: 5 }]);
+  });
+
+  it('the banner (rendered): short, amber, one action, in both languages; nothing while saves go through', async () => {
     const mem = new Map<string, string>();
     Object.assign(globalThis, { localStorage: {
       getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, v),
       removeItem: (k: string) => void mem.delete(k), clear: () => mem.clear(), key: () => null, length: 0 } });
     const { default: i18next } = await import('./ui/i18n');
     const { JobSaveBanner } = await import('./ui/quote/common');
-    const html = (state: 'failed' | 'saved', reason: 'STORAGE_FULL' | 'STORAGE_BLOCKED' | 'SAVE_FAILED' | null) =>
-      renderToStaticMarkup(createElement(JobSaveBanner, { save: { state, reason } }));
+    const html = (state: 'failed' | 'saved', reason: 'STORAGE_FULL' | 'STORAGE_BLOCKED' | 'SAVE_FAILED' | null, onRetry?: () => void) =>
+      renderToStaticMarkup(createElement(JobSaveBanner, { save: { state, reason }, onRetry }));
     for (const [lang, m] of [['en', en], ['he', he]] as const) {
       await i18next.changeLanguage(lang);
       const full = html('failed', 'STORAGE_FULL');
       expect(full).toContain('role="alert"');
       expect(full).toContain('no-print');
       expect(full).toContain('data-reason="STORAGE_FULL"');
-      for (const part of [m.quote.jobSave.title, m.quote.jobSave.reason.STORAGE_FULL, m.quote.jobSave.still])
-        expect(full).toContain(part.replace(/'/g, '&#x27;'));
-      expect(html('failed', 'STORAGE_BLOCKED')).toContain(m.quote.jobSave.reason.STORAGE_BLOCKED);
-      expect(html('failed', null)).toContain(m.quote.jobSave.reason.SAVE_FAILED);
+      expect(full).toContain('banner-warn');                  // amber, not red (owner-eye r7, CTO)
+      expect(full).not.toContain('banner-err');
+      expect(full).toContain(m.quote.jobSave.STORAGE_FULL.replace(/'/g, '&#x27;'));
+      expect(full).not.toContain('<button');                  // no retry without a save path
+      expect(html('failed', 'STORAGE_BLOCKED')).toContain(m.quote.jobSave.STORAGE_BLOCKED.replace(/'/g, '&#x27;'));
+      expect(html('failed', null)).toContain(m.quote.jobSave.SAVE_FAILED);
+      expect(html('failed', 'STORAGE_FULL', () => {})).toContain(`>${m.quote.jobSave.retry}</button>`);
+      // short: one sentence of reason + one action, no other sites' data
+      for (const k of ['STORAGE_FULL', 'STORAGE_BLOCKED', 'SAVE_FAILED'] as const) {
+        expect(m.quote.jobSave[k].length).toBeLessThan(140);
+        expect(m.quote.jobSave[k]).not.toMatch(/other sites|אתרים אחרים/);
+      }
       expect(html('saved', null)).toBe('');
     }
   });

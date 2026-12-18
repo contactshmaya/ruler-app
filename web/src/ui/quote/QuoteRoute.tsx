@@ -69,7 +69,7 @@ export default function QuoteRoute({ job, step: asked }: { job: string; step: Qu
         badge={{ openings: openingCounts(jq.maps).toCheck }} />}
       {!customer && !jq.error && jq.codesError && (
         <div className="wrap codes-err"><ReasonBanner r={{ reason: jq.codesError }}><span>{t('quote.codesLocal')}</span></ReasonBanner></div>)}
-      {!jq.error && <JobSaveBanner save={jq.jobSave} />}
+      {!jq.error && <JobSaveBanner save={jq.jobSave} onRetry={() => void jq.update((x) => x)} />}
       {body}
     </div>
   );

@@ -270,6 +270,9 @@
 .shell .codes-key li { display: inline-flex; gap: var(--s-2); align-items: center; white-space: nowrap; }
 .shell .codes-key b { min-width: 1.6em; text-align: center; background: var(--c-surface-3); border-radius: 4px; color: var(--c-text); }
 .shell .codes-err { padding-block-start: var(--s-3); }
+/* T-019 r8: the job-save banner lines up with the cards below it (the content's padding, the quote grid's width) */
+.shell .job-save-err { padding: var(--s-3) var(--s-4) 0; max-width: calc(1240px + 2 * var(--s-4)); width: 100%; margin-inline: auto; box-sizing: border-box; }
+.shell .job-save-err .banner { align-items: center; }
 /* T-009d: the row guessed with no floor cue – soft note + W / B (44 pt taps, wraps on a phone) */
 .shell .row-guess { flex-wrap: wrap; gap: var(--s-2) var(--s-3); align-items: center; margin-block: var(--s-2); }
 .shell .row-guess .seg button { min-height: 44px; min-width: 88px; }

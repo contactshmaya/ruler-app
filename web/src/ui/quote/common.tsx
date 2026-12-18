@@ -60,20 +60,24 @@ export function useJobQuote(job: string) {
     kind: (settings && q ? kindOf(settings, q) : 'calculated') as QuoteKind,
     // T-019 r7: a failed save is shown by JobSaveBanner (store jobSave, with its reason), so it is not thrown on here
     update: (f: (q: JobQuote) => JobQuote) => st.update(f).catch(() => undefined),
-    jobSave: mine ? st.jobSave : { state: 'idle' as const, reason: null },
+    // T-019 r8 (Vera a): only this job's own save state; a late answer for another job never shows here
+    jobSave: mine && st.jobSave.job === job ? st.jobSave : { job, state: 'idle' as const, reason: null },
   };
 }
 
-/** T-019 r7: a job save the device did not keep: the exact reason, what still works and how to retry (CLAUDE.md §6).
- * Never printed (the customer's paper). Nothing while the saves go through. */
-export function JobSaveBanner({ save }: { save: { state: SaveState; reason: SaveFailReason | null } }) {
+/** T-019 r7/r8: a job save the device did not keep: one short amber line with the reason and its one action
+ * (CLAUDE.md §6), as wide as the cards, never printed. "Try again" saves the quote as it is on screen (the same save
+ * path). Nothing while the saves go through. */
+export function JobSaveBanner({ save, onRetry }: { save: { state: SaveState; reason: SaveFailReason | null }; onRetry?: () => void }) {
   const { t } = useTranslation();
   if (save.state !== 'failed') return null;
   const reason = save.reason ?? 'SAVE_FAILED';
   return (
-    <div className="wrap no-print job-save-err">
-      <div className="banner banner-err" role="alert" data-save="failed" data-reason={reason}><AlertTriangle size={20} />
-        <div className="banner-text"><b>{t('quote.jobSave.title')}</b> {t(`quote.jobSave.reason.${reason}`)} {t('quote.jobSave.still')}</div></div>
+    <div className="no-print job-save-err">
+      <div className="banner banner-warn" role="alert" data-save="failed" data-reason={reason}><AlertTriangle size={20} />
+        <div className="banner-text">{t(`quote.jobSave.${reason}`)}</div>
+        {onRetry && <button type="button" className="btn btn-outline" onClick={onRetry}>{t('quote.jobSave.retry')}</button>}
+      </div>
     </div>
   );
 }
@@ -236,7 +240,8 @@ export function TaxRateField({ value, onChange, label, field }:
   return (
     <span className="vstack tax-rate" style={{ gap: 2 }}>
       <span className="unit-input">
-        <input aria-label={label} inputMode="decimal" value={text} style={{ width: 56 }} aria-invalid={err ? true : undefined}
+        {/* T-019 r8: numbers read left to right in Hebrew too ("-3", not "3-") */}
+        <input aria-label={label} inputMode="decimal" dir="ltr" value={text} style={{ width: 56 }} aria-invalid={err ? true : undefined}
           onChange={(e) => {
             const v = e.target.value.replace(/[^\d.,-]/g, '');
             setText(v);
