@@ -7,7 +7,8 @@ import { EngineError, type CloudClient, type Me, type Photo, type Project } from
 import { formatDateTime, formatDay } from './dates';
 import { COUNTRIES, countryOfLang, DEFAULT_COUNTRY, guessCountry, isCountry, localeFor, type Country } from './locale';
 import {
-  emptySettings, LEGACY_CURRENCY, localizeSettings, openedQuote, quoteCurrency, settingsForCountry, simpleQuote,
+  emptySettings, HIDE_ZERO_TAX_FOR_CUSTOMER, LEGACY_CURRENCY, localizeSettings, openedQuote, quoteCountry, quoteCurrency,
+  settingsForCountry, simpleQuote, taxDisplay,
   type DefaultTexts, type JobQuote, type QuoteSettings,
 } from './quoteFlow';
 import { createQuoteStore, type QuoteBackend } from './quoteStore';
@@ -38,7 +39,7 @@ describe('locale from the country (shared cases)', () => {
       expect(formatDay(d, c.country, 'UTC'), JSON.stringify(c)).toBe(c.day);
     }
     // a US account in Hebrew: US day and time; an Israeli one in English: Israeli
-    expect(formatDateTime('2026-12-18T16:22:00Z', 'US', 'UTC')).toBe('12/18/2026, 4:22 PM');
+    expect(formatDateTime('2026-12-18T16:22:00Z', 'US', 'UTC')).toBe('12/18/2026, 4:22\u00a0PM');
     expect(formatDateTime('2026-12-18T16:22:00Z', 'IL', 'UTC')).toBe('18.12.2026, 16:22');
   });
 
@@ -79,12 +80,28 @@ describe('quote settings per country', () => {
   });
 
   it('a job quote keeps the currency it was made in', () => {
-    expect(quoteCurrency(openedQuote(null, 'USD'))).toBe('USD');                    // new: the account's now
+    expect(quoteCurrency(openedQuote(null, 'US'))).toBe('USD');                     // new: the account's now
+    expect(quoteCountry(openedQuote(null, 'US'))).toBe('US');
     const old: JobQuote = { scales: {}, calc: {}, simple: { lines: [{ label: 'x', amount: 1000 }] }, measures: {} };
-    expect(quoteCurrency(openedQuote(old, 'USD'))).toBe(LEGACY_CURRENCY);           // made before T-018: ILS
-    expect(openedQuote(old, 'USD').simple).toEqual(old.simple);
-    expect(quoteCurrency(openedQuote({ ...old, currency: 'USD' }, 'ILS'))).toBe('USD');
+    expect(quoteCurrency(openedQuote(old, 'US'))).toBe(LEGACY_CURRENCY);            // made before T-018: ILS
+    expect(quoteCountry(openedQuote(old, 'US'))).toBe('IL');                        // and Israeli dates, as today
+    expect(openedQuote(old, 'US').simple).toEqual(old.simple);
+    expect(quoteCurrency(openedQuote({ ...old, currency: 'USD' }, 'IL'))).toBe('USD');
+    expect(quoteCountry(openedQuote({ ...old, currency: 'USD' }, 'IL'))).toBe('US');  // T-018 stamp: the country follows
+    expect(quoteCountry(openedQuote({ ...old, currency: 'USD', country: 'US' }, 'IL'))).toBe('US');
     expect(quoteCurrency({ ...old })).toBe('ILS');
+    expect(quoteCountry({ ...old })).toBe('IL');
+  });
+});
+
+describe('tax display (T-019, tentative: one place in core)', () => {
+  it('the customer never sees a 0 % tax row; the carpenter does, with a soft note for a US rate of 0', () => {
+    expect(HIDE_ZERO_TAX_FOR_CUSTOMER).toBe(true);
+    expect(taxDisplay({ mode: 'add', ratePct: 0 }, 'US')).toEqual({ customerRow: false, carpenterRow: true, subtotal: true, setRateNote: true });
+    expect(taxDisplay({ mode: 'add', ratePct: 7.25 }, 'US')).toEqual({ customerRow: true, carpenterRow: true, subtotal: true, setRateNote: false });
+    expect(taxDisplay({ mode: 'none', ratePct: 0 }, 'US')).toEqual({ customerRow: false, carpenterRow: false, subtotal: true, setRateNote: false });
+    expect(taxDisplay({ mode: 'add', ratePct: 18 }, 'IL')).toEqual({ customerRow: true, carpenterRow: true, subtotal: false, setRateNote: false });
+    expect(taxDisplay({ mode: 'included', ratePct: 0 }, 'IL')).toEqual({ customerRow: false, carpenterRow: true, subtotal: false, setRateNote: false });
   });
 });
 
@@ -132,6 +149,9 @@ describe('quote store: the account country and existing quotes', () => {
     expect(store.getState().settings!.currency).toBe('USD');                        // settings: new quotes in dollars
     expect(store.getState().settings!.tax).toEqual(emptySettings(EN, 'IL').tax);    // the carpenter's tax kept
 
+    expect(quoteCountry(q)).toBe('IL');                                             // and its Israeli dates
+    expect(formatDay(new Date('2026-06-05T12:00:00Z'), quoteCountry(q), 'UTC')).toBe('5.6.2026');
+
     await store.getState().openJob('new', EN);
     expect(store.getState().quote!.currency).toBe('USD');                           // a new quote: dollars
     await store.getState().update((x) => x);
@@ -139,6 +159,9 @@ describe('quote store: the account country and existing quotes', () => {
     account.country = 'IL';
     await store.getState().openJob('new', EN);
     expect(store.getState().quote!.currency).toBe('USD');                           // and kept after another change
+    // T-019: an old dollar quote keeps US dates after the account moves to Israel (owner-eye 11)
+    expect(quoteCountry(store.getState().quote!)).toBe('US');
+    expect(formatDay(new Date('2026-06-05T12:00:00Z'), quoteCountry(store.getState().quote!), 'UTC')).toBe('6/5/2026');
   });
 
   it('a quote saved before T-018 (no currency) opens in ILS, also on a US account', async () => {
@@ -147,6 +170,7 @@ describe('quote store: the account country and existing quotes', () => {
     data.set('legacy', { scales: {}, calc: {}, simple: { lines: [{ label: 'x', amount: 5 }] }, measures: {} });
     await store.getState().openJob('legacy', EN);
     expect(store.getState().quote!.currency).toBe('ILS');
+    expect(quoteCountry(store.getState().quote!)).toBe('IL');                      // unmarked: Israeli dates, as today
     expect(store.getState().quote!.simple.lines).toEqual([{ label: 'x', amount: 5 }]);
   });
 

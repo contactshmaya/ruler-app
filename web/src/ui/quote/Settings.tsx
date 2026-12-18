@@ -77,7 +77,7 @@ function SettingsBody() {
               <div className="vstack" style={{ gap: 6 }}>
                 <Seg<Country> label={t('quote.settings.country')} value={country} onChange={(c) => void changeCountry(c)}
                   options={COUNTRIES.map((c) => ({ id: c, label: t(`shell.country.names.${c}`) }))} />
-                <span className="muted" style={{ fontSize: 'var(--fs-label)' }}><CurText text={t('quote.settings.countryNote', { cur: `${cur} ${s.currency}` })} /></span>
+                <span className="muted" style={{ fontSize: 'var(--fs-label)' }}><CurText text={t('quote.settings.countryNote', { cur: `${t(`quote.settings.currencyName.${s.currency}`)} (${cur})` })} /></span>
               </div>
             </Frow>
             {countryErr && <ReasonBanner r={{ reason: countryErr }} />}

@@ -48,7 +48,6 @@ export default function CountryPick() {
       <div className="content">
         <div className="card vstack login country-pick">
           <h2>{t('shell.country.title')}</h2>
-          <p className="muted">{t('shell.country.sub')}</p>
           <CountryChoice value={c} onChange={setC} disabled={busy} />
           {err && <ReasonBanner r={{ reason: err, resetsAt: null }} />}
           <button type="button" className="btn btn-primary btn-lg" disabled={busy} onClick={() => void confirm()}>

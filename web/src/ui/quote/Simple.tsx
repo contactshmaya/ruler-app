@@ -7,9 +7,9 @@ import { ArrowLeft, Plus, SlidersHorizontal, PenLine, Trash2 } from 'lucide-reac
 import { go } from '../../adapters/nav';
 import type { TaxMode } from '../../core/pricing';
 import {
-  exclusionsOf, mapCounts, quoteCurrency, quotedArea, simpleQuote, type JobFront, type JobQuote, type PhotoMap, type QuoteSettings,
+  exclusionsOf, mapCounts, quoteCountry, quoteCurrency, quotedArea, simpleQuote, taxDisplay, type JobFront, type JobQuote, type PhotoMap, type QuoteSettings,
 } from '../../core/quoteFlow';
-import { ActionBar, ErrorList, NumField, Seg, useFmt } from './common';
+import { ActionBar, beforeTaxText, ErrorList, NumField, Seg, SetTaxRateNote, useFmt } from './common';
 import Gate from './Gate';
 import { unlockPrice } from './lock';
 import { Row } from './Price';
@@ -18,7 +18,8 @@ export default function Simple({ job, s, q, fronts, maps, firstPhoto, update }:
   { job: string; s: QuoteSettings; q: JobQuote; fronts: JobFront[]; maps: PhotoMap[]; firstPhoto: string | null;
     update: (f: (q: JobQuote) => JobQuote) => Promise<void> }) {
   const { t } = useTranslation();
-  const f = useFmt();
+  const qc = quoteCountry(q);   // T-019: the quote's own locale
+  const f = useFmt(qc);
   const cur = quoteCurrency(q);   // T-018: the currency the quote was made in, not the account's current one
   const [gate, setGate] = useState(false);
   const sq = q.simple;
@@ -100,10 +101,11 @@ export default function Simple({ job, s, q, fronts, maps, firstPhoto, update }:
                 <table className="ledger"><tbody>
                   <Row k={t('quote.simple.linesRow', { n: r.view.lines.filter((l) => l.kind === 'extra').length })} v={f.money(r.view.linesTotal)} />
                   <Row k={t('quote.price.discount')} v={r.view.discount ? f.money(-r.view.discount) : '—'} />
-                  <Row cls="sub" k={t('quote.price.l.beforeTax', { tax: tax.label })} v={f.money(r.view.beforeTax)} />
+                  <Row cls="sub" k={beforeTaxText(t, taxDisplay(tax, qc), tax.label)} v={f.money(r.view.beforeTax)} />
                   {tax.mode !== 'none' && <Row k={tax.mode === 'included' ? t('quote.price.l.taxIncl', { tax: tax.label, pct: tax.ratePct }) : t('quote.price.l.tax', { tax: tax.label, pct: tax.ratePct })} v={f.money(r.view.tax.amount)} />}
                   <Row cls="total-row" k={t('quote.simple.total')} v={f.money(r.view.total, cur)} />
                 </tbody></table>
+                <SetTaxRateNote d={taxDisplay(tax, qc)} />
                 <table className="ledger"><tbody>
                   {r.view.payments.map((p, i) => <Row key={i} k={`${p.label} · ${p.pct}%`} v={f.money(p.amount)} />)}
                 </tbody></table>

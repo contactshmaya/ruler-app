@@ -21,6 +21,8 @@ describe('account country (T-018)', () => {
     expect(pick).toMatch(/useState<Country>\(\(\) => guessCountry\(deviceLocales\(\)\)\)/);
     expect(pick).toMatch(/onClick=\{\(\) => void confirm\(\)\}/);
     expect(pick).toMatch(/setCountry\(c\)/);
+    expect(pick).not.toMatch(/shell\.country\.sub/);                          // T-019 owner-eye 1: question + choices only
+    for (const m of [he, en]) expect('sub' in m.shell.country).toBe(false);
     for (const bad of ['currency', 'sign(', 'money', 'USD', 'ILS']) expect(pick.includes(bad), bad).toBe(false);
   });
 
@@ -29,6 +31,10 @@ describe('account country (T-018)', () => {
     expect(s).toMatch(/shellStore\.getState\(\)\.setCountry\(c\)/);
     expect(s).toMatch(/save\(\{ currency: localeFor\(c\)\.currency \}\)/);
     expect(s).toMatch(/t\('quote\.settings\.countryNote'/);
+    // T-019 owner-eye 3: the currency's name in the screen's language, no Latin code inside Hebrew
+    expect(s).toMatch(/quote\.settings\.currencyName\.\$\{s\.currency\}/);
+    expect(he.quote.settings.currencyName).toEqual({ USD: 'דולרים', ILS: 'שקלים' });
+    expect(he.quote.settings.countryNote.replace('{{cur}}', '')).not.toMatch(/[A-Za-z]/);
   });
 
   it('money screens show the quote\'s own currency, never the account\'s current one', () => {
@@ -40,10 +46,29 @@ describe('account country (T-018)', () => {
 
   it('dates follow the account country on every screen and in the PDF request', () => {
     const c = src('./ui/quote/common.tsx');
-    expect(c).toMatch(/date: \(iso: string\) => formatDateTime\(iso, country\)/);
+    expect(c).toMatch(/date: \(iso: string\) => `\\u2066\$\{formatDateTime\(iso, country\)\}\\u2069`/);   // T-019: LTR isolate in RTL
     expect(c).toMatch(/day: \(d: Date\) => formatDay\(d, country\)/);
     expect(src('./ui/shell/Jobs.tsx')).toMatch(/formatDay\(new Date\(iso\), country\)/);
-    expect(src('./ui/quote/Elevation.tsx')).toMatch(/client\.elevationPdf\(pm\.photo, lang, shellStore\.getState\(\)\.country\)/);
+    expect(src('./ui/quote/Elevation.tsx')).toMatch(/client\.elevationPdf\(pm\.photo, lang, country \?\? shellStore\.getState\(\)\.country\)/);
+    expect(src('./ui/quote/QuoteRoute.tsx')).toMatch(/<Elevation [^>]*country=\{quoteCountry\(jq\.q\)\}/);
+  });
+
+  it('T-019 tax display: core decides; the customer estimate hides a 0 % row, carpenter screens show the note', () => {
+    const est = src('./ui/quote/Estimate.tsx');
+    expect(est).toMatch(/\{taxDisplay\(view\.tax, qc\)\.customerRow && <Row/);
+    expect(est).toMatch(/beforeTaxText\(t, taxDisplay\(view\.tax, qc\), tax\)/);
+    expect(est).not.toMatch(/SetTaxRateNote/);                                  // never on the customer's page
+    expect(est).toMatch(/@page \{ size: \$\{localeFor\(qc\)\.paper === 'letter' \? 'letter' : 'A4'\}; \}/);
+    for (const f of ['./ui/quote/Price.tsx', './ui/quote/Simple.tsx']) {
+      expect(src(f), f).toMatch(/<SetTaxRateNote d=\{/);
+      expect(src(f), f).toMatch(/beforeTaxText\(t, /);
+      expect(src(f), f).toMatch(/useFmt\(qc\)/);
+    }
+    expect(src('./ui/quote/Measure.tsx')).toMatch(/useFmt\(quoteCountry\(q\)\)/);
+    for (const m of [he, en] as { quote: { price: { subtotal: string; setTaxRate: string; l: { subtotal: string } } } }[]) {
+      expect(m.quote.price.l.subtotal.length * m.quote.price.subtotal.length * m.quote.price.setTaxRate.length).toBeGreaterThan(0);
+    }
+    expect(en.quote.price.l.subtotal).toBe('Subtotal');
   });
 
   it('measurer screens still show no currency', () => {

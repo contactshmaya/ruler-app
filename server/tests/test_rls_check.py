@@ -125,13 +125,25 @@ class TestCountryMigrationText(unittest.TestCase):
         cls.norm = " ".join(cls.sql.split()).lower()
 
     def test_column_and_check(self):
-        self.assertIn("alter table public.profiles add column country text;", self.norm)
-        self.assertIn("check (country in ('us', 'il'))", self.norm)
+        self.assertIn("alter table public.profiles add column if not exists country text;", self.norm)
+        self.assertIn("alter table public.profiles add constraint profiles_country_known check (country in ('us', 'il'));",
+                      self.norm)
         self.assertNotIn("not null", self.norm)                     # null = not chosen yet
 
     def test_update_own_row_only(self):
         self.assertIn("create policy profiles_update_own_country on public.profiles for update to authenticated "
                       "using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));", self.norm)
+
+    def test_safe_to_run_twice(self):                                 # T-019 (Vera): every step guarded or idempotent
+        n = self.norm
+        self.assertIn("add column if not exists country", n)
+        self.assertIn("if not exists (select 1 from pg_constraint where conname = 'profiles_country_known' "
+                      "and conrelid = 'public.profiles'::regclass) then alter table public.profiles add constraint "
+                      "profiles_country_known", n)
+        self.assertIn("if not exists (select 1 from pg_policies where schemaname = 'public' and tablename = 'profiles' "
+                      "and policyname = 'profiles_update_own_country') then create policy profiles_update_own_country", n)
+        self.assertEqual(n.count("add constraint"), 1)
+        self.assertEqual(n.count("create policy"), 1)
 
     def test_only_the_country_column_and_nothing_else(self):
         self.assertIn("grant update (country) on public.profiles to authenticated;", self.norm)

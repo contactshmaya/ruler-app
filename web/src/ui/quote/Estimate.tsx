@@ -11,12 +11,13 @@ import { go } from '../../adapters/nav';
 import type { Pt } from '../../core/schema';
 import type { CustomerView } from '../../core/pricing';
 import {
-  calcQuote, canSign, exclusionsOf, quoteCurrency, quotedArea, signSnapshot, simpleQuote, strokesPath,
+  calcQuote, canSign, exclusionsOf, quoteCountry, quoteCurrency, quotedArea, signSnapshot, simpleQuote, strokesPath, taxDisplay,
   type JobFront, type JobQuote, type QuoteKind, type QuoteSettings,
 } from '../../core/quoteFlow';
 import { client, shellStore } from '../shell/deps';
 import { useEngineImage } from '../shell/parts';
-import { ActionBar, quoteWord, useFmt } from './common';
+import { ActionBar, beforeTaxText, quoteWord, useFmt } from './common';
+import { localeFor } from '../../core/locale';
 import { Row } from './Price';
 import { Exclusions } from './Simple';
 
@@ -24,7 +25,8 @@ export default function Estimate({ job, title, s, q, kind, fronts, firstPhoto, u
   { job: string; title: string; s: QuoteSettings; q: JobQuote; kind: QuoteKind; fronts: JobFront[]; firstPhoto: string | null;
     update: (f: (q: JobQuote) => JobQuote) => Promise<void> }) {
   const { t } = useTranslation();
-  const f = useFmt();
+  const qc = quoteCountry(q);   // T-019: the quote's own locale – its dates and its printed paper
+  const f = useFmt(qc);
   const cur = quoteCurrency(q);   // T-018: the currency the quote was made in, not the account's current one
   const calc = useMemo(() => (kind === 'calculated' ? calcQuote(s, fronts, q) : null), [kind, s, fronts, q]);
   const simple = useMemo(() => (kind === 'simple' ? simpleQuote(s, q.simple) : null), [kind, s, q.simple]);
@@ -52,6 +54,8 @@ export default function Estimate({ job, title, s, q, kind, fronts, firstPhoto, u
   const back = () => go({ name: 'quote', job, step: 'price' });
   return (
     <>
+      {/* the printed estimate (its PDF) on the quote's own paper: Letter for a US quote, A4 for an Israeli one (T-019) */}
+      <style>{`@page { size: ${localeFor(qc).paper === 'letter' ? 'letter' : 'A4'}; }`}</style>
       <div className="content">
         <div className="qgrid doc">
           <div className="vstack" style={{ gap: 'var(--s-4)' }}>
@@ -78,8 +82,9 @@ export default function Estimate({ job, title, s, q, kind, fronts, firstPhoto, u
                           why={t('quote.estimate.packageWhy', { n: fronts.filter((x) => x.cls === 'quoted').length, material: material?.name ?? '' })} />)
                       : l.kind === 'extra' ? <Row key={i} k={l.label} v={f.money(l.amount)} />
                       : <Row key={i} k={kind === 'calculated' && q.calc.discount?.kind === 'percent' ? t('quote.estimate.discountPct', { pct: q.calc.discount.value }) : t('quote.estimate.discount')} v={f.money(l.amount)} />)}
-                    <Row cls="sub" k={t('quote.price.l.beforeTax', { tax })} v={f.money(view.beforeTax)} />
-                    {view.tax.mode !== 'none' && <Row k={view.tax.mode === 'included' ? t('quote.price.l.taxIncl', { tax, pct: view.tax.ratePct }) : t('quote.price.l.tax', { tax, pct: view.tax.ratePct })} v={f.money(view.tax.amount)} />}
+                    <Row cls="sub" k={beforeTaxText(t, taxDisplay(view.tax, qc), tax)} v={f.money(view.beforeTax)} />
+                    {/* the customer never sees a 0 % tax row (core taxDisplay, T-019 tentative) */}
+                    {taxDisplay(view.tax, qc).customerRow && <Row k={view.tax.mode === 'included' ? t('quote.price.l.taxIncl', { tax, pct: view.tax.ratePct }) : t('quote.price.l.tax', { tax, pct: view.tax.ratePct })} v={f.money(view.tax.amount)} />}
                     <Row cls="total-row" k={t(quoteWord('quote.estimate.total', kind))} v={f.money(view.total, cur)} />
                   </tbody></table>
                   <h3>{t('quote.estimate.payments')}</h3>

@@ -9,6 +9,7 @@ import { Coins, DoorOpen, LayoutTemplate, PenLine, Ruler } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import {
   flowSteps, jobFronts, kindOf, localizeJobQuote, localizeSettings, type Currency, type DefaultTexts, type FrontLabel, type QuoteKind, type QuoteStep,
+  type TaxDisplay,
   CODE_ROWS,
 } from '../../core/quoteFlow';
 import { ROW_TYPES, type RowGuess, type RowType } from '../../core/openings';
@@ -83,10 +84,13 @@ export function usePhone(): boolean {
 }
 
 
-export function useFmt() {
+/** `quoteCountry`: dates in a job quote's own locale (T-019: an old dollar quote keeps US dates after the account's
+ * country changes); without it, the account's country. */
+export function useFmt(quoteCountry?: Country) {
   const { i18n } = useTranslation();
   const lang = i18n.language;
-  const country = useCountry();
+  const account = useCountry();
+  const country = quoteCountry ?? account;
   return useMemo(() => {
     const n2 = new Intl.NumberFormat(locale(lang), { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const n0 = new Intl.NumberFormat(locale(lang), { maximumFractionDigits: 0 });
@@ -103,10 +107,22 @@ export function useFmt() {
       sign,
       // one date format for every screen and the PDF (core/dates.ts, F16), by the ACCOUNT'S COUNTRY (T-018), not the
       // app language: US 12/16/2026, 4:22 PM; IL 16.12.2026, 16:22
-      date: (iso: string) => formatDateTime(iso, country),
+      // isolated left-to-right (LRI … PDI, written as escapes): a US time ("4:22 PM") in a Hebrew line keeps its order
+      date: (iso: string) => `\u2066${formatDateTime(iso, country)}\u2069`,
       day: (d: Date) => formatDay(d, country),
     };
   }, [lang, country]);
+}
+
+/** The row before the tax: "Subtotal" in a sales-tax country (US), else "Before <tax>" (core taxDisplay, T-019). */
+export const beforeTaxText = (t: TFunction, d: TaxDisplay, tax: string) =>
+  (d.subtotal ? t('quote.price.l.subtotal') : t('quote.price.l.beforeTax', { tax }));
+
+/** T-019 (tentative): the carpenter's soft note while a US sales tax rate is 0. Warns only, never blocks. */
+export function SetTaxRateNote({ d }: { d: TaxDisplay }) {
+  const { t } = useTranslation();
+  if (!d.setRateNote) return null;
+  return <span className="chip chip-warn" role="status" data-note="set-tax-rate">{t('quote.price.setTaxRate')}</span>;
 }
 
 /** A front's name on every screen: the PDF's code (W1, B1 …; F17), Latin in both languages. */

@@ -22,5 +22,7 @@ export function formatDay(d: Date, who: Country | string, timeZone?: string): st
 /** Day and time (signed at, measured at): 12/18/2026, 4:22 PM · 18.12.2026, 16:22. The time never breaks before PM. */
 export function formatDateTime(iso: string, who: Country | string, timeZone?: string): string {
   return new Date(iso).toLocaleString(dateTag(who), { ...DAY, hour: 'numeric', minute: '2-digit', ...(timeZone ? { timeZone } : {}) })
-    .replace(/[  ](?=[AaPp]\.?[Mm])/g, ' ');
+    // Intl puts a space or a narrow no-break space (U+202F) before AM / PM; both become one no-break space (U+00A0),
+    // written as escapes so no invisible character sits in the source
+    .replace(/[ \u202f](?=[AaPp]\.?[Mm])/g, '\u00a0');
 }

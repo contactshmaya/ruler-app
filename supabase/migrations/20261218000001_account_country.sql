@@ -13,14 +13,28 @@
 --   alter table public.profiles drop constraint profiles_country_known;
 --   alter table public.profiles add constraint profiles_country_known check (country in ('US', 'IL', 'XX'));
 
+-- Safe to run twice (T-019, Vera): every step checks first or is idempotent.
+
 -- ---------------------------------------------------------------- column
-alter table public.profiles add column country text;
-alter table public.profiles add constraint profiles_country_known check (country in ('US', 'IL'));
+alter table public.profiles add column if not exists country text;
+do $$
+begin
+  if not exists (select 1 from pg_constraint
+                 where conname = 'profiles_country_known' and conrelid = 'public.profiles'::regclass) then
+    alter table public.profiles add constraint profiles_country_known check (country in ('US', 'IL'));
+  end if;
+end $$;
 
 -- ---------------------------------------------------------------- row-level security: the owner sets its own country
-create policy profiles_update_own_country on public.profiles for update to authenticated
-  using (user_id = (select auth.uid()))
-  with check (user_id = (select auth.uid()));
+do $$
+begin
+  if not exists (select 1 from pg_policies
+                 where schemaname = 'public' and tablename = 'profiles' and policyname = 'profiles_update_own_country') then
+    create policy profiles_update_own_country on public.profiles for update to authenticated
+      using (user_id = (select auth.uid()))
+      with check (user_id = (select auth.uid()));
+  end if;
+end $$;
 
--- only this column: the table-wide revoke of 20261214000001 stays for every other column
+-- only this column: the table-wide revoke of 20261214000001 stays for every other column (a grant is idempotent)
 grant update (country) on public.profiles to authenticated;

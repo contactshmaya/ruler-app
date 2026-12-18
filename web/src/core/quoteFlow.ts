@@ -13,7 +13,7 @@ import {
 } from './pricing';
 import { snapSizes } from './sizes';
 import { handlesNotSet, inferRows, rowOverride, toConfirm, type RowType } from './openings';
-import { localeFor, type Country, type Currency } from './locale';
+import { COUNTRIES, localeFor, type Country, type Currency } from './locale';
 
 export type { Currency } from './locale';
 
@@ -153,16 +153,52 @@ export interface JobQuote {
   /** T-018: the currency the quote was made in, stamped when it is first made (the account country's then). Changing
    * the country later never changes it: only new quotes get the new currency. Missing = made before T-018 = ILS. */
   currency?: Currency;
+  /** T-019: the country (locale) the quote was made in, stamped with the currency: its dates and its PDF paper keep it
+   * after the account's country changes, as the currency does. Missing = before T-019: from the stamped currency, and
+   * an unmarked quote (before T-018) is Israeli. */
+  country?: Country;
 }
 
 export const emptyJobQuote = (): JobQuote => ({ scales: {}, calc: {}, simple: { lines: [] }, measures: {} });
+/** The country a job quote was made in: its own stamp, else the country of its stamped currency, else IL (unmarked). */
+export function quoteCountry(q: JobQuote): Country {
+  if (q.country && COUNTRIES.includes(q.country)) return q.country;
+  return COUNTRIES.find((c) => q.currency && localeFor(c).currency === q.currency) ?? LEGACY_COUNTRY;
+}
 /** The currency a job quote's money is shown in. */
-export const quoteCurrency = (q: JobQuote): Currency => q.currency ?? LEGACY_CURRENCY;
-/** The job quote as it opens: a new one (nothing saved) gets the account's currency now; a saved one keeps its own
- * (an older one without a stamp was made in ILS, the only currency before T-018). The amounts are never touched. */
-export function openedQuote(saved: JobQuote | null, accountCurrency: Currency): JobQuote {
-  if (!saved) return { ...emptyJobQuote(), currency: accountCurrency };
-  return { ...emptyJobQuote(), ...saved, currency: saved.currency ?? LEGACY_CURRENCY };
+export const quoteCurrency = (q: JobQuote): Currency => q.currency ?? localeFor(quoteCountry(q)).currency;
+/** The job quote as it opens: a new one (nothing saved) gets the account's country and currency now; a saved one keeps
+ * its own (an older one without a stamp was made in Israel, ILS, the only locale before T-018). Amounts never change. */
+export function openedQuote(saved: JobQuote | null, accountCountry: Country): JobQuote {
+  if (!saved) return { ...emptyJobQuote(), country: accountCountry, currency: localeFor(accountCountry).currency };
+  const country = quoteCountry(saved);
+  return { ...emptyJobQuote(), ...saved, country, currency: saved.currency ?? localeFor(country).currency };
+}
+
+// ---------------------------------------------------------------- how the tax shows (T-019, TENTATIVE: the CTO may
+// change it; this is the one place)
+
+/** Hide the tax row from the CUSTOMER (estimate and its PDF) while the rate is 0: a "Sales tax 0 %" row reads as a
+ * forgotten tax. Subtotal then equals the total. */
+export const HIDE_ZERO_TAX_FOR_CUSTOMER = true;
+
+export interface TaxDisplay {
+  /** The customer sees the tax row. */
+  customerRow: boolean;
+  /** The carpenter sees the tax row (always, unless the tax is off). */
+  carpenterRow: boolean;
+  /** The row before the tax is called "Subtotal" (sales-tax countries, US) instead of "Before <tax>". */
+  subtotal: boolean;
+  /** The carpenter's own screens show a soft "Set your sales tax rate" note: a sales-tax country with the rate at 0.
+   * It warns only and never blocks. */
+  setRateNote: boolean;
+}
+
+export function taxDisplay(tax: Pick<TaxRule, 'mode' | 'ratePct'>, country: Country): TaxDisplay {
+  const on = tax.mode !== 'none';
+  const zero = !(tax.ratePct > 0);
+  const sales = localeFor(country).tax.kind === 'sales';
+  return { customerRow: on && !(HIDE_ZERO_TAX_FOR_CUSTOMER && zero), carpenterRow: on, subtotal: sales, setRateNote: sales && on && zero };
 }
 export const kindOf = (s: QuoteSettings, q: JobQuote): QuoteKind => q.kind ?? s.defaultKind;
 export const exclusionsOf = (s: QuoteSettings, q: JobQuote): string[] => q.exclusions ?? s.exclusions;

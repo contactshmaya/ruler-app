@@ -9,6 +9,7 @@ import { sizeText } from '../../core/numbers';
 import {
   copyToIdentical, identicalGroups, isMeasured, kindOf, openingCounts, sheetFronts, variance, type JobFront, type JobQuote, type Measure as M,
   type PhotoMap, type QuoteSettings,
+  quoteCountry,
 } from '../../core/quoteFlow';
 import { ActionBar, labelText, NumField, OpeningsWarn, quoteWord, useFmt } from './common';
 
@@ -16,7 +17,7 @@ export default function Measure({ job, s, q, fronts, maps, update, measurer = fa
   { job: string; s: QuoteSettings; q: JobQuote; fronts: JobFront[]; maps: PhotoMap[]; update: (f: (q: JobQuote) => JobQuote) => Promise<void>;
     measurer?: boolean }) {
   const { t, i18n } = useTranslation();
-  const f = useFmt();
+  const f = useFmt(quoteCountry(q));   // T-019: signed / measured dates in the quote's own locale
   const [toast, setToast] = useState<{ text: string; before: Record<string, M> } | null>(null);
   useEffect(() => { if (!toast) return; const id = setTimeout(() => setToast(null), 6000); return () => clearTimeout(id); }, [toast]);
   const list = sheetFronts(fronts);

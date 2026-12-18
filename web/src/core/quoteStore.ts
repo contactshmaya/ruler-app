@@ -89,7 +89,7 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
       if (get().job !== job) set({ job, title: '', quote: null, photos: [], maps: [] });
       set({ loading: true, error: null, codesError: null });
       try {
-        const settings = await get().loadSettings(t);
+        await get().loadSettings(t);
         const [p, q] = await Promise.all([d.client.project(job), d.backend.loadJob(job)]);
         const photos = photoOrder(p.photos);
         // all photos at once; a missing map is skipped, a failed map load fails the job (as before)
@@ -111,8 +111,8 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
           return { photo: ph.photo_id, map: migrateMap(parsed.map).map, w: ph.width, h: ph.height, ...(codes ? { codes } : {}) };
         }));
         const maps = got.filter((m): m is PhotoMap => m !== null);
-        // T-018: a new quote gets the account's currency now; a saved one keeps the currency it was made in
-        set({ title: p.title, quote: openedQuote(q, settings.currency), photos, maps, loading: false, codesError });
+        // T-018 / T-019: a new quote gets the account's country and currency now; a saved one keeps the ones it was made in
+        set({ title: p.title, quote: openedQuote(q, country()), photos, maps, loading: false, codesError });
       } catch (e) {
         set({ loading: false, error: e instanceof EngineError ? e.reason : 'SERVER_ERROR' });
       }

@@ -389,7 +389,6 @@
   "shell": {
     "country": {
       "title": "Where do you work?",
-      "sub": "Your country sets the dates, the currency of new quotes and the PDF paper size. The app language is separate: you can switch it any time.",
       "label": "Country",
       "names": { "US": "United States", "IL": "Israel" },
       "example": "Dates: {{d}} · Paper: {{paper}}",
@@ -539,6 +538,7 @@
     "settings": {
       "country": "Country",
       "countryNote": "New quotes in {{cur}}. Quotes already made keep their own currency.",
+      "currencyName": { "USD": "USD", "ILS": "ILS" },
       "open": "Pricing",
       "title": "Pricing and quotes",
       "sub": "Your defaults",
@@ -715,6 +715,7 @@
         "discountPct": "Discount {{pct}}% on the package",
         "extras": "Extras ({{n}})",
         "beforeTax": "Before {{tax}}",
+        "subtotal": "Subtotal",
         "tax": "{{tax}} {{pct}}%",
         "taxIncl": "{{tax}} {{pct}}% (included)",
         "total": "Customer total"
@@ -728,6 +729,8 @@
       "oneTitle": "One price for the whole job",
       "yourPrice": "Your price",
       "beforeTax": "Before {{tax}}",
+      "subtotal": "Subtotal",
+      "setTaxRate": "Set your sales tax rate",
       "checkTitle": "Check",
       "baseBuffer": "Cost + buffer",
       "extrasAsIs": "Extras",
