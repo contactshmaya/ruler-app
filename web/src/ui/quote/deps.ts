@@ -5,12 +5,16 @@ import { createCloudEditorApi } from '../../core/cloudEditor';
 import { createEditorRegistry } from '../../core/editorRegistry';
 import { createQuoteStore } from '../../core/quoteStore';
 import { createEditorStore, type EditorStore } from '../../core/store';
-import { auth, client } from '../shell/deps';
+import i18next from 'i18next';
+import { countryOfLang } from '../../core/locale';
+import { auth, client, shellStore } from '../shell/deps';
 import { lockPrice } from './lock';
 import { clearMeasurerAtLogin, isMeasuring } from './measurer';
 
 export const quoteBackend = createDeviceQuoteBackend(async () => (await auth.session())?.userId ?? null);
-export const quoteStore = createQuoteStore({ client, backend: quoteBackend });
+// T-018: new settings and new quotes follow the account's country (the app language's home country if it can't be read)
+export const quoteStore = createQuoteStore({ client, backend: quoteBackend,
+  country: () => shellStore.getState().country ?? countryOfLang(i18next.language) });
 
 /** T-009d r2: one editor store per photo for the Openings tab and the Drawing tab's W / B (core/editorRegistry.ts).
  * The engine's openings gate follows the core one: signed = the Openings tab opened this store's openings mode. */

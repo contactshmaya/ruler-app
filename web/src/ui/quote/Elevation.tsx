@@ -12,7 +12,7 @@ import { EngineError, type Elevation as Elev } from '../../core/cloud';
 import { rowGuess, type RowType } from '../../core/openings';
 import { elevationDrawing, type Fill, type PhotoMap, type QuoteKind } from '../../core/quoteFlow';
 import { whenSaved } from '../../core/store';
-import { client } from '../shell/deps';
+import { client, shellStore } from '../shell/deps';
 import { ReasonBanner } from '../shell/parts';
 import { ActionBar, CodesKey, labelText, quoteWord, RowGuessBar } from './common';
 import { quoteEditors, quoteStore } from './deps';
@@ -54,7 +54,8 @@ export default function Elevation({ job, maps, kind = 'calculated', measurer = f
     if (!pm) return;
     setPdfErr(null);
     const lang = i18n.language === 'en' ? 'en' : 'he';
-    const { path, body } = client.elevationPdf(pm.photo, lang);
+    // T-018: the PDF's date and paper follow the account's country (the engine falls back to the stored one)
+    const { path, body } = client.elevationPdf(pm.photo, lang, shellStore.getState().country);
     try { await downloadPost(path, await client.authHeaders(), body, `drawing-${n}.pdf`); }
     catch (e) { setPdfErr(e instanceof Error ? e.message : 'SERVER_ERROR'); }
   }

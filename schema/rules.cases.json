@@ -105,6 +105,37 @@
     { "iso": "2026-12-18", "en": "12/18/2026", "he": "18.12.2026" },
     { "iso": "2026-01-05", "en": "1/5/2026", "he": "5.1.2026" }
   ],
+  "locale": {
+    "$comment": "T-018: the account country's locale (schema/locales.json). derive, dates and lang_fallback run in both suites (web/src/core/locale.test.ts, server/tests/test_locale.py); guess (the browser's languages → the first-sign-in default) is the app's only. Dates follow the country, never the app language: a US account in Hebrew still gets 12/18/2026.",
+    "derive": [
+      { "country": "US", "currency": "USD", "paper": "letter", "units": "mm", "tax_kind": "sales", "tax_rate_pct": 0 },
+      { "country": "IL", "currency": "ILS", "paper": "a4", "units": "mm", "tax_kind": "vat", "tax_rate_pct": 18 }
+    ],
+    "dates": [
+      { "country": "US", "lang": "en", "iso": "2026-12-18", "day": "12/18/2026" },
+      { "country": "US", "lang": "he", "iso": "2026-12-18", "day": "12/18/2026" },
+      { "country": "US", "lang": "he", "iso": "2026-01-05", "day": "1/5/2026" },
+      { "country": "IL", "lang": "he", "iso": "2026-12-18", "day": "18.12.2026" },
+      { "country": "IL", "lang": "en", "iso": "2026-12-18", "day": "18.12.2026" },
+      { "country": "IL", "lang": "en", "iso": "2026-01-05", "day": "5.1.2026" }
+    ],
+    "lang_fallback": [
+      { "lang": "en", "country": "US" },
+      { "lang": "he", "country": "IL" },
+      { "lang": "fr", "country": "US" }
+    ],
+    "guess": [
+      { "browser": ["en-US", "en"], "country": "US" },
+      { "browser": ["he-IL", "he", "en-US"], "country": "IL" },
+      { "browser": ["he"], "country": "IL" },
+      { "browser": ["iw-IL"], "country": "IL" },
+      { "browser": ["en-IL", "en"], "country": "IL" },
+      { "browser": ["en-GB"], "country": "US" },
+      { "browser": ["fr-FR", "he-IL"], "country": "IL" },
+      { "browser": ["fr-FR"], "country": "US" },
+      { "browser": [], "country": "US" }
+    ]
+  },
   "cups": [
     { "front": { "opening": "hinge_left" }, "w": 600, "h": 800, "cups": [["top", 100], ["bottom", 100]] },
     { "front": { "opening": "hinge_left" }, "w": 600, "h": 1000, "cups": [["top", 100], ["bottom", 500], ["bottom", 100]], "$comment": "Vera: 1000 mm door, hinges unset → 3 cups by height" },

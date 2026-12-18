@@ -7,7 +7,7 @@ import { ArrowLeft, Plus, SlidersHorizontal, PenLine, Trash2 } from 'lucide-reac
 import { go } from '../../adapters/nav';
 import type { TaxMode } from '../../core/pricing';
 import {
-  exclusionsOf, mapCounts, quotedArea, simpleQuote, type JobFront, type JobQuote, type PhotoMap, type QuoteSettings,
+  exclusionsOf, mapCounts, quoteCurrency, quotedArea, simpleQuote, type JobFront, type JobQuote, type PhotoMap, type QuoteSettings,
 } from '../../core/quoteFlow';
 import { ActionBar, ErrorList, NumField, Seg, useFmt } from './common';
 import Gate from './Gate';
@@ -19,7 +19,7 @@ export default function Simple({ job, s, q, fronts, maps, firstPhoto, update }:
     update: (f: (q: JobQuote) => JobQuote) => Promise<void> }) {
   const { t } = useTranslation();
   const f = useFmt();
-  const cur = s.currency;
+  const cur = quoteCurrency(q);   // T-018: the currency the quote was made in, not the account's current one
   const [gate, setGate] = useState(false);
   const sq = q.simple;
   const tax = sq.tax ?? s.tax;

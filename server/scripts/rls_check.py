@@ -11,6 +11,8 @@ What it does (T-006, rewritten after the qa-auditor FAIL of 2026-12-14, findings
   3. Both directions (A against B, B against A) and anon (not logged in):
      - reads of the other user's rows come back empty;
      - inserts with complete, valid rows (own and the other's), updates and deletes → 401/403 only;
+     - T-018 (migration 20261218000001): the one browser write – a user sets its OWN profile's `country` (and nothing
+       else); the other user's country can't be changed (refused or 0 rows, checked with the secret key), nor by anon;
      - every engine_* function, called with correctly typed arguments → 401/403 only (404 = wrong signature =
        the check itself is broken → failure);
      - schema `billing` is unreachable;
@@ -221,6 +223,25 @@ class RlsCheck:
             r = c.get(f"/rest/v1/{t}", params={"select": "*"}, headers={"Accept-Profile": "billing"})
             self.expect(r.status_code >= 400, f"{who} reached billing.{t} (HTTP {r.status_code})")
 
+    def check_country(self, who: str, c: httpx.Client, me: User | None, other: User):
+        """T-018: the owner sets its own profile's country (positive: the update policy and column grant exist);
+        nobody sets another user's. Own = IL, attempts on the other's = US, so the secret-key read tells them apart."""
+        if me is not None:
+            r = c.patch("/rest/v1/profiles", params={"user_id": f"eq.{me.id}"}, json={"country": "IL"},
+                        headers={"Prefer": "return=representation"})
+            rows = self._rows(r) or []
+            self.expect(r.status_code == 200 and len(rows) == 1 and rows[0].get("country") == "IL",
+                        f"{who} can't set its own country (HTTP {r.status_code}, {len(rows)} rows) – migration "
+                        f"20261218000001 applied?")
+        r = c.patch("/rest/v1/profiles", params={"user_id": f"eq.{other.id}"}, json={"country": "US"},
+                    headers={"Prefer": "return=representation"})
+        rows = self._rows(r)
+        self.expect(r.status_code in DENIED or (r.status_code == 200 and rows == []),
+                    f"{who} set {other.name}'s country (HTTP {r.status_code}, {len(rows or [])} rows)")
+        r = self.admin.get("/rest/v1/profiles", params={"select": "country", "user_id": f"eq.{other.id}"})
+        now = (self._rows(r) or [{}])[0].get("country") if r.status_code == 200 else None
+        self.expect(r.status_code == 200 and now != "US", f"{other.name}'s country changed after {who}'s attempt")
+
     def check_functions(self, who: str, c: httpx.Client, victim: User):
         """Correctly typed arguments, so PostgREST finds the function and the GRANT decides (finding 1). Harmless if
         one ever ran: $0 reservation, settle of an unknown id, expire nothing, save_map with a stale base version."""
@@ -286,9 +307,11 @@ class RlsCheck:
             self.prove_tokens()
             for me, other in ((self.b, self.a), (self.a, self.b)):          # both directions
                 self.check_tables(me.name, me.http, me, other)
+                self.check_country(me.name, me.http, me, other)
                 self.check_functions(me.name, me.http, other)
                 self.check_storage(me.name, me.http, me, other)
             self.check_tables("anon", self.nobody, None, self.a)
+            self.check_country("anon", self.nobody, None, self.a)
             self.check_functions("anon", self.nobody, self.a)
             self.check_storage("anon", self.nobody, None, self.a)
             code = 1 if self.fails else 0

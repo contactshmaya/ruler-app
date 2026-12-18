@@ -13,41 +13,59 @@ import {
 } from './pricing';
 import { snapSizes } from './sizes';
 import { handlesNotSet, inferRows, rowOverride, toConfirm, type RowType } from './openings';
+import { localeFor, type Country, type Currency } from './locale';
+
+export type { Currency } from './locale';
 
 // ---------------------------------------------------------------- settings
 
 export type QuoteKind = 'simple' | 'calculated';
 /** How the protected price screen opens (undecided: code or a plain confirm; code is the default). */
 export type GateMode = 'pin' | 'confirm';
-export type Currency = 'ILS' | 'USD';
 
 export interface QuoteSettings extends PricingSettings {
   defaultKind: QuoteKind;        // §11.3-3: the default is set here; each job can switch on the protected screen
   business: string;              // shown at the top of the customer estimate
-  currency: Currency;
+  currency: Currency;            // T-018: the account country's (core/locale.ts); stamped on each NEW job quote
   exclusions: string[];          // "not included", ticked by default on each new job
   gate: GateMode;
 }
 
-/** Texts the defaults need, in the carpenter's language (the UI passes them from web/messages). */
-export interface DefaultTexts { taxLabel: string; payments: [string, string, string]; exclusions: string[] }
+/** Texts the defaults need, in the carpenter's language (the UI passes them from web/messages). `taxLabel` = VAT;
+ * `salesTaxLabel` = the US sales tax (T-018; when missing, the VAT label is used). */
+export interface DefaultTexts { taxLabel: string; salesTaxLabel?: string; payments: [string, string, string]; exclusions: string[] }
+
+/** Before T-018 every account was Israeli: settings were ILS and job quotes stored no currency (always ILS). */
+export const LEGACY_COUNTRY: Country = 'IL';
+export const LEGACY_CURRENCY: Currency = 'ILS';
 
 /**
  * A new carpenter's settings: no money at all (every price is the carpenter's), the decided defaults (allowance 5 %,
  * rounding to 10, area method, safety buffer 10 % D-150) and editable starting points for tax and the payment split.
+ * T-018: the account's country sets the currency and the starting tax (IL: VAT 18 %; US: sales tax, rate 0 for the
+ * carpenter to set). Without a country: the pre-T-018 Israeli defaults.
  */
-export function emptySettings(t: DefaultTexts): QuoteSettings {
+export function emptySettings(t: DefaultTexts, country: Country = LEGACY_COUNTRY): QuoteSettings {
+  const loc = localeFor(country);
+  const taxLabel = loc.tax.kind === 'sales' ? t.salesTaxLabel ?? t.taxLabel : t.taxLabel;
   return {
     method: DECIDED_DEFAULTS.method, areaUnit: 'm2', materials: [], activeMaterial: '', perFrontFee: null,
     delivery: { mode: 'flat', amount: 0 }, install: { mode: 'daily', dayRate: 0, frontsPerDay: FRONTS_PER_DAY },
     hardware: { hingesPerDoor: null, handlePerFront: null },
     bufferPct: DECIDED_DEFAULTS.bufferPct, profitPct: 0, minProfit: 0,
-    tax: { label: t.taxLabel, ratePct: 18, mode: 'add' },
+    tax: { label: taxLabel, ratePct: loc.tax.ratePct, mode: 'add' },
     payments: [{ label: t.payments[0], pct: 30 }, { label: t.payments[1], pct: 40 }, { label: t.payments[2], pct: 30 }],
     allowancePct: DECIDED_DEFAULTS.allowancePct, roundTo: DECIDED_DEFAULTS.roundTo,
-    defaultKind: 'calculated', business: '', currency: 'ILS', exclusions: [...t.exclusions], gate: 'pin',
+    defaultKind: 'calculated', business: '', currency: loc.currency, exclusions: [...t.exclusions], gate: 'pin',
   };
 }
+
+/** The settings as the account's country has them now: the currency of NEW quotes follows the country (T-018). The
+ * carpenter's numbers are never changed; job quotes keep the currency they were made in (`quoteCurrency`). */
+export const settingsForCountry = (s: QuoteSettings, country: Country): QuoteSettings => {
+  const c = localeFor(country).currency;
+  return s.currency === c ? s : { ...s, currency: c };
+};
 /**
  * Owner-eye 12-17 (D-157, English first): the default texts were kept as text in the language the settings were first
  * made in, so an English screen showed «מע״מ» and Hebrew payment stages. Any text that is still one of the app's
@@ -61,7 +79,9 @@ function swapDefault(text: string, all: DefaultTexts[], cur: DefaultTexts, pick:
   }
   return text;
 }
-const taxOf = (d: DefaultTexts) => [d.taxLabel];
+// VAT and sales tax keep their place in the list, so a default label is only ever swapped for the same tax in another
+// language (never VAT for sales tax: the rate the carpenter set stays with its own label)
+const taxOf = (d: DefaultTexts) => (d.salesTaxLabel === undefined ? [d.taxLabel] : [d.taxLabel, d.salesTaxLabel]);
 const payOf = (d: DefaultTexts) => d.payments;
 const exOf = (d: DefaultTexts) => d.exclusions;
 /** Earlier default texts that are still the app's default (T-009d r3: «שיש» everywhere for the countertop, it was
@@ -130,9 +150,20 @@ export interface JobQuote {
   measures: Record<string, Measure>;            // `${photo}/${front}` → measured mm
   siteNote?: string;
   measuredAt?: string | null;
+  /** T-018: the currency the quote was made in, stamped when it is first made (the account country's then). Changing
+   * the country later never changes it: only new quotes get the new currency. Missing = made before T-018 = ILS. */
+  currency?: Currency;
 }
 
 export const emptyJobQuote = (): JobQuote => ({ scales: {}, calc: {}, simple: { lines: [] }, measures: {} });
+/** The currency a job quote's money is shown in. */
+export const quoteCurrency = (q: JobQuote): Currency => q.currency ?? LEGACY_CURRENCY;
+/** The job quote as it opens: a new one (nothing saved) gets the account's currency now; a saved one keeps its own
+ * (an older one without a stamp was made in ILS, the only currency before T-018). The amounts are never touched. */
+export function openedQuote(saved: JobQuote | null, accountCurrency: Currency): JobQuote {
+  if (!saved) return { ...emptyJobQuote(), currency: accountCurrency };
+  return { ...emptyJobQuote(), ...saved, currency: saved.currency ?? LEGACY_CURRENCY };
+}
 export const kindOf = (s: QuoteSettings, q: JobQuote): QuoteKind => q.kind ?? s.defaultKind;
 export const exclusionsOf = (s: QuoteSettings, q: JobQuote): string[] => q.exclusions ?? s.exclusions;
 

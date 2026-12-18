@@ -7,7 +7,7 @@ import { AlertTriangle, ChevronLeft, CircleCheck, Plus, RotateCcw, Ruler, Trash2
 import { go } from '../../adapters/nav';
 import type { ExtraLine, PricingSettings } from '../../core/pricing';
 import {
-  calcQuote, frontLabels, oneNumberCheck, suggestedDays, tileCheck, type JobFront, type JobQuote, type PhotoMap, type QuoteSettings,
+  calcQuote, frontLabels, oneNumberCheck, quoteCurrency, suggestedDays, tileCheck, type JobFront, type JobQuote, type PhotoMap, type QuoteSettings,
 } from '../../core/quoteFlow';
 import { ActionBar, ErrorList, labelText, NumField, Seg, useFmt } from './common';
 import { lockPrice } from './lock';
@@ -18,7 +18,7 @@ export default function Price({ job, s, q, fronts, maps, update }:
   { job: string; s: QuoteSettings; q: JobQuote; fronts: JobFront[]; maps: PhotoMap[]; update: (f: (q: JobQuote) => JobQuote) => Promise<void> }) {
   const { t } = useTranslation();
   const f = useFmt();
-  const cur = s.currency;
+  const cur = quoteCurrency(q);   // T-018: the currency the quote was made in, not the account's current one
   const mode: Mode = q.calc.mode === 'oneNumber' ? 'oneNumber' : 'detailed';
   const ps: PricingSettings = { ...s, ...(q.calc.override ?? {}) };
   const detailed = useMemo(() => calcQuote(s, fronts, { ...q, calc: { ...q.calc, mode: 'detailed' } }), [s, fronts, q]);

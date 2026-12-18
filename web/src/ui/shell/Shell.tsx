@@ -9,6 +9,7 @@ import { auth, shellStore } from './deps';
 import EditorRoute from './EditorRoute';
 import { Jobs, NewJob } from './Jobs';
 import Login from './Login';
+import CountryPick from './CountryPick';
 import Photos from './Photos';
 import Preview from './Preview';
 import Processing from './Processing';
@@ -24,6 +25,8 @@ export default function Shell() {
   const [session, setSession] = useState<Session | null | undefined>(undefined);
   const [route, setRoute] = useState<Route>(currentRoute);
   const refusal = useStore(shellStore, (x) => x.refusal);
+  const account = useStore(shellStore, (x) => x.account);
+  const country = useStore(shellStore, (x) => x.country);
   const [justIn, setJustIn] = useState(false);   // the email login just finished in this visit: first-login setup
 
   const measuring = useMeasurerLock();
@@ -43,7 +46,7 @@ export default function Shell() {
   // D-149: the daily quota is read ($0) at login and on every screen change; the notice shows once when few are left
   useEffect(() => {
     if (session) void shellStore.getState().loadLimits();
-    else shellStore.setState({ limits: null, userId: null, limitWarn: null });   // logged out: nothing of that login stays
+    else shellStore.setState({ limits: null, userId: null, limitWarn: null, country: null, account: 'idle' });   // logged out: nothing of that login stays
   }, [session, route]);
 
   if (route.name === 'editor' && session) return <EditorRoute key={route.photo} job={route.job} photo={route.photo} />;
@@ -51,6 +54,10 @@ export default function Shell() {
     <div className="shell">
       {session === undefined ? <div className="content muted">{t('shell.loading')}</div>
         : !session ? <Login onDone={(s) => { clearMeasurerAtLogin(); setSession(s); setJustIn(true); }} />
+        // T-018: the account is read first (its country sets dates and the currency of new quotes); an account without
+        // a country chooses it once. If the account can't be read the app still works (the language's home country).
+        : account === 'idle' ? <div className="content muted">{t('shell.loading')}</div>
+        : account === 'ready' && !country ? <CountryPick />
         : justIn ? <CodeSetup onDone={() => setJustIn(false)} />
         : route.name === 'jobs' ? <Jobs onSignOut={() => setSession(null)} />
         : route.name === 'newJob' ? <NewJob />

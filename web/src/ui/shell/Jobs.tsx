@@ -4,20 +4,23 @@ import { useTranslation } from 'react-i18next';
 import { useStore } from 'zustand';
 import { ChevronRight, Coins, LogOut, Plus } from 'lucide-react';
 import { go } from '../../adapters/nav';
+import { formatDay } from '../../core/dates';
+import type { Country } from '../../core/locale';
 import { jobLabel, photoCount } from '../../core/shell';
+import { useCountry } from '../quote/common';
 import { signOutAndForget } from '../quote/deps';
 import EndMeasuring from '../quote/EndMeasuring';
 import { useMeasurerLock } from '../quote/measurer';
 import { shellStore } from './deps';
 import { ReasonBanner, TopBar } from './parts';
 
-// Hebrew: 16.12.2026; English: US style MM/DD/YYYY (D-125, US pilot)
-const date = (iso: string, lang: string) => (lang === 'he'
-  ? new Date(iso).toLocaleDateString('he-IL')
-  : new Date(iso).toLocaleDateString('en-US', { year: 'numeric', month: '2-digit', day: '2-digit' }));
+// T-018: the job date in the account country's format, the one every screen and the PDF use (core/dates.ts):
+// US 12/16/2026, IL 16.12.2026 – whatever the app language
+const date = (iso: string, country: Country) => formatDay(new Date(iso), country);
 
 export function Jobs({ onSignOut }: { onSignOut: () => void }) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
+  const country = useCountry();
   const s = useStore(shellStore);
   const measuring = useMeasurerLock();
   useEffect(() => { void shellStore.getState().loadProjects(); }, []);
@@ -47,7 +50,7 @@ export function Jobs({ onSignOut }: { onSignOut: () => void }) {
                   onClick={() => go(c?.enough ? { name: 'processing', job: p.project_id } : { name: 'photos', job: p.project_id })}>
                   <span className="vstack" style={{ gap: 2, minWidth: 0 }}>
                     <span className="t"><JobName p={p} /></span>
-                    <span className="s">{c && <>{t('shell.jobs.photos', { n: c.n })} · </>}{date(p.created_at, i18n.language)}</span>
+                    <span className="s">{c && <>{t('shell.jobs.photos', { n: c.n })} · </>}{date(p.created_at, country)}</span>
                   </span>
                   <span className="spacer" />
                   {c && <span className={`chip ${c.enough ? 'chip-info' : 'chip-warn'}`}>

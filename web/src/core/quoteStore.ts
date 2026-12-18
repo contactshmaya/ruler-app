@@ -7,8 +7,10 @@ import { migrateMap } from './classes';
 import { parseMap, type MapSpec } from './schema';
 import { photoOrder } from './shell';
 import {
-  emptyJobQuote, emptySettings, type DefaultTexts, type JobQuote, type PhotoMap, type PinCheck, type QuoteSettings,
+  emptySettings, LEGACY_COUNTRY, openedQuote, settingsForCountry, type DefaultTexts, type JobQuote, type PhotoMap,
+  type PinCheck, type QuoteSettings,
 } from './quoteFlow';
+import type { Country } from './locale';
 
 export interface QuoteBackend {
   loadSettings(): Promise<QuoteSettings | null>;
@@ -55,17 +57,26 @@ export interface QuoteActions {
 
 export type QuoteStore = ReturnType<typeof createQuoteStore>;
 
-/** Settings saved by an older build get the fields added since (no field is ever dropped). */
-export const withDefaults = (s: Partial<QuoteSettings>, t: DefaultTexts): QuoteSettings => ({ ...emptySettings(t), ...s });
+/** Settings saved by an older build get the fields added since (no field is ever dropped). New settings start from the
+ * account country's defaults (T-018). */
+export const withDefaults = (s: Partial<QuoteSettings>, t: DefaultTexts, country?: Country): QuoteSettings =>
+  ({ ...emptySettings(t, country), ...s });
 
-export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend }) {
+/** `country`: the account's country (the shell's GET /me); none = the pre-T-018 Israeli defaults. */
+export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend; country?: () => Country | null }) {
+  const country = () => d.country?.() ?? LEGACY_COUNTRY;
   return createStore<QuoteState & QuoteActions>()((set, get) => ({
     settings: null, job: null, title: '', quote: null, photos: [], maps: [], loading: false, error: null, codesError: null,
 
     async loadSettings(t) {
       // always from the backend: another login on this device must never see the previous carpenter's prices
-      const s = withDefaults((await d.backend.loadSettings()) ?? {}, t);
+      // the currency of new quotes follows the account's country (shown, not saved: the carpenter's numbers stay)
+      const saved = await d.backend.loadSettings();
+      const s = settingsForCountry(withDefaults(saved ?? {}, t, country()), country());
       set({ settings: s });
+      // T-018: the first defaults are kept at once, so a later country change can't swap the tax under quotes already
+      // priced with them (only the currency of new quotes follows the country)
+      if (!saved) await d.backend.saveSettings(s);
       return s;
     },
 
@@ -78,7 +89,7 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
       if (get().job !== job) set({ job, title: '', quote: null, photos: [], maps: [] });
       set({ loading: true, error: null, codesError: null });
       try {
-        await get().loadSettings(t);
+        const settings = await get().loadSettings(t);
         const [p, q] = await Promise.all([d.client.project(job), d.backend.loadJob(job)]);
         const photos = photoOrder(p.photos);
         // all photos at once; a missing map is skipped, a failed map load fails the job (as before)
@@ -100,7 +111,8 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
           return { photo: ph.photo_id, map: migrateMap(parsed.map).map, w: ph.width, h: ph.height, ...(codes ? { codes } : {}) };
         }));
         const maps = got.filter((m): m is PhotoMap => m !== null);
-        set({ title: p.title, quote: { ...emptyJobQuote(), ...(q ?? {}) }, photos, maps, loading: false, codesError });
+        // T-018: a new quote gets the account's currency now; a saved one keeps the currency it was made in
+        set({ title: p.title, quote: openedQuote(q, settings.currency), photos, maps, loading: false, codesError });
       } catch (e) {
         set({ loading: false, error: e instanceof EngineError ? e.reason : 'SERVER_ERROR' });
       }

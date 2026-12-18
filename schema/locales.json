@@ -1,0 +1,14 @@
+{
+  "$comment": "Account countries (T-018, D-157: US first, Israel second). One entry per country; the app (web/src/core/locale.ts) and the engine (server/cloud/locale.py) both read this file, and both run the shared cases in schema/rules.cases.json \"locale\". To add a country: add it here, add its name to web/messages/{he,en}.json (shell.country.names), add a case, and widen the profiles_country_known check in a new migration. `date`: the Intl tag the app formats dates with; `date_order` + `date_sep`: the same format for the engine (no leading zeros, as Intl's numeric day / month). `units`: always mm for now; the place for a later inch option. `tax`: the default for NEW quote settings only (vat = the VAT label, sales = the sales-tax label; the carpenter sets the rate). `languages`: app languages whose home is this country (a language alone, with no stored country, maps to it).",
+  "default": "US",
+  "countries": {
+    "US": {
+      "currency": "USD", "date": "en-US", "date_order": "MDY", "date_sep": "/", "paper": "letter", "units": "mm",
+      "tax": { "kind": "sales", "rate_pct": 0 }, "languages": ["en"]
+    },
+    "IL": {
+      "currency": "ILS", "date": "he-IL", "date_order": "DMY", "date_sep": ".", "paper": "a4", "units": "mm",
+      "tax": { "kind": "vat", "rate_pct": 18 }, "languages": ["he"]
+    }
+  }
+}

@@ -13,12 +13,15 @@ import {
 } from '../../core/quoteFlow';
 import { ROW_TYPES, type RowGuess, type RowType } from '../../core/openings';
 import { quoteStore } from './deps';
+import { shellStore } from '../shell/deps';
 import { formatDateTime, formatDay, localeOf } from '../../core/dates';
+import { countryOfLang, type Country } from '../../core/locale';
 import { formatMm } from '../../core/numbers';
 
 export function defaultTexts(t: TFunction): DefaultTexts {
   return {
     taxLabel: t('quote.defaults.taxLabel'),
+    salesTaxLabel: t('quote.defaults.salesTax'),
     payments: [t('quote.defaults.pay1'), t('quote.defaults.pay2'), t('quote.defaults.pay3')],
     exclusions: [t('quote.defaults.ex1'), t('quote.defaults.ex2'), t('quote.defaults.ex3')],
   };
@@ -57,7 +60,13 @@ export function useJobQuote(job: string) {
   };
 }
 
-const locale = localeOf;   // core/dates.ts: en → en-US, he → he-IL
+const locale = localeOf;   // core/dates.ts: numbers by app language, en → en-US, he → he-IL
+
+/** T-018: the account's country (GET /me). Not read (engine unreachable): the app language's home country. */
+export function useCountry(): Country {
+  const { i18n } = useTranslation();
+  return useStore(shellStore, (x) => x.country) ?? countryOfLang(i18n.language);
+}
 
 /** Money with 2 decimals; `sym` adds the currency sign (totals). Figures are estimates: screens label them so. */
 const PHONE = '(max-width: 599px)';
@@ -77,6 +86,7 @@ export function usePhone(): boolean {
 export function useFmt() {
   const { i18n } = useTranslation();
   const lang = i18n.language;
+  const country = useCountry();
   return useMemo(() => {
     const n2 = new Intl.NumberFormat(locale(lang), { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const n0 = new Intl.NumberFormat(locale(lang), { maximumFractionDigits: 0 });
@@ -91,11 +101,12 @@ export function useFmt() {
       mm: (v: number) => formatMm(v, lang),   // the shared size formatter (core/numbers.ts)
       pct: (v: number) => `${v > 0 ? '+' : ''}${n1.format(Math.round(v * 10) / 10)}%`,
       sign,
-      // one date format for every screen and the PDF (core/dates.ts, F16): en-US 12/16/2026, 4:22 PM; he-IL 16.12.2026, 16:22
-      date: (iso: string) => formatDateTime(iso, lang),
-      day: (d: Date) => formatDay(d, lang),
+      // one date format for every screen and the PDF (core/dates.ts, F16), by the ACCOUNT'S COUNTRY (T-018), not the
+      // app language: US 12/16/2026, 4:22 PM; IL 16.12.2026, 16:22
+      date: (iso: string) => formatDateTime(iso, country),
+      day: (d: Date) => formatDay(d, country),
     };
-  }, [lang]);
+  }, [lang, country]);
 }
 
 /** A front's name on every screen: the PDF's code (W1, B1 …; F17), Latin in both languages. */

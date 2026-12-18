@@ -11,7 +11,7 @@ import { go } from '../../adapters/nav';
 import type { Pt } from '../../core/schema';
 import type { CustomerView } from '../../core/pricing';
 import {
-  calcQuote, canSign, exclusionsOf, quotedArea, signSnapshot, simpleQuote, strokesPath,
+  calcQuote, canSign, exclusionsOf, quoteCurrency, quotedArea, signSnapshot, simpleQuote, strokesPath,
   type JobFront, type JobQuote, type QuoteKind, type QuoteSettings,
 } from '../../core/quoteFlow';
 import { client, shellStore } from '../shell/deps';
@@ -25,7 +25,7 @@ export default function Estimate({ job, title, s, q, kind, fronts, firstPhoto, u
     update: (f: (q: JobQuote) => JobQuote) => Promise<void> }) {
   const { t } = useTranslation();
   const f = useFmt();
-  const cur = s.currency;
+  const cur = quoteCurrency(q);   // T-018: the currency the quote was made in, not the account's current one
   const calc = useMemo(() => (kind === 'calculated' ? calcQuote(s, fronts, q) : null), [kind, s, fronts, q]);
   const simple = useMemo(() => (kind === 'simple' ? simpleQuote(s, q.simple) : null), [kind, s, q.simple]);
   const view: CustomerView | null = calc ? (calc.ok ? calc.customer : null) : simple?.ok ? simple.view : null;

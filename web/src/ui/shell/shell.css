@@ -90,6 +90,11 @@
 .shell .li { display: flex; align-items: center; gap: var(--s-3); min-height: 72px; padding: var(--s-2) var(--s-3); border-radius: var(--r-md);
   background: var(--c-surface); border: 1px solid var(--c-border); text-align: start; font: inherit; color: inherit; cursor: pointer; width: 100%; }
 .shell .li .t { font-weight: 600; } .shell .li .s { color: var(--c-text-2); font-size: var(--fs-label); }
+/* T-018: the country choice (first sign-in and settings): the chosen one outlined, its check in the primary colour */
+.shell .country-list .li { min-height: 64px; }
+.shell .country-list .li.on { border: 2px solid var(--c-primary); color: inherit; }
+.shell .country-list .li.on svg { color: var(--c-primary); }
+.shell .country-pick p { margin: 0; }
 
 .shell .photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: var(--s-3); }
 .shell .ph { position: relative; aspect-ratio: 3 / 2; border-radius: var(--r-sm); overflow: hidden; background: var(--c-surface-3); border: 1px solid var(--c-border); }

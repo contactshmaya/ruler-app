@@ -1,12 +1,14 @@
 """A fake Supabase seen from the BROWSER side, for testing scripts/rls_check.py ($0, no network).
 
 It plays the policies of supabase/migrations/ as intended (the real proof is the run on the dev project):
-anon / authenticated may only SELECT their own rows; no table writes; engine_* and schema billing closed; storage
+anon / authenticated may only SELECT their own rows; no table writes except T-018's one: a logged-in user may UPDATE
+the `country` column of its own profile (migration 20261218000001); engine_* and schema billing closed; storage
 `photos` / `renders` readable (download, sign, list) only in the caller's own `<uid>/` folder, no writes, `training`
 closed. The secret key acts as the engine (bypasses all of it) and may use the auth admin API.
 
 `leaks` switches single holes on, so a test can prove the check catches each one, e.g. {"read:projects", "insert",
-"insert_400", "rpc", "rpc_404", "sign", "list", "download", "upload", "delete", "bad_token:B", "admin_delete_fails"}.
+"insert_400", "rpc", "rpc_404", "sign", "list", "download", "upload", "delete", "bad_token:B", "admin_delete_fails",
+"country:other" (any user's country), "country:none" (no update policy: own country refused too)}.
 """
 import json
 import re
@@ -141,6 +143,13 @@ class FakeSupabaseRls:
             if role == "authenticated" and f"read:{table}" not in self.leaks:
                 out = [r for r in out if r["user_id"] == uid]
             return self._j(200, out)
+        if (m == "PATCH" and role == "authenticated" and table == "profiles" and set(body or {}) == {"country"}
+                and "country:none" not in self.leaks):
+            # T-018 policy profiles_update_own_country + column grant: own row only (RLS filters, 0 rows otherwise)
+            hit = [r for r in rows if self._match(r, q) and (r["user_id"] == uid or "country:other" in self.leaks)]
+            for r in hit:
+                r["country"] = body["country"]
+            return self._j(200, [dict(r) for r in hit])
         if role != "service":
             if m == "POST" and "insert_400" in self.leaks:
                 return self._j(400, {"code": "23502", "message": "null value"})

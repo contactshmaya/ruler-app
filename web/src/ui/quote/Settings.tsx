@@ -9,8 +9,10 @@ import { Check, Plus, X } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import { MAX_MATERIALS, type PricingSettings, type TaxMode } from '../../core/pricing';
 import { FRONTS_PER_DAY, MAX_PAYMENTS, MIN_PAYMENTS, paymentsTotal, type GateMode, type QuoteKind, type QuoteSettings } from '../../core/quoteFlow';
-import { TopBar } from '../shell/parts';
-import { CurText, defaultTexts, NumField, Seg, useFmt, useLocalSettings, usePhone } from './common';
+import { COUNTRIES, localeFor, type Country } from '../../core/locale';
+import { shellStore } from '../shell/deps';
+import { ReasonBanner, TopBar } from '../shell/parts';
+import { CurText, defaultTexts, NumField, Seg, useCountry, useFmt, useLocalSettings, usePhone } from './common';
 import { quoteBackend, quoteStore } from './deps';
 import Gate from './Gate';
 import { lockPrice, unlockPrice, usePriceLock } from './lock';
@@ -35,6 +37,8 @@ function SettingsBody() {
   const [more, setMore] = useState(false);
   const [newPin, setNewPin] = useState(false);
   const [gateTo, setGateTo] = useState<GateMode | null>(null);   // a gate change waiting for the current code
+  const country = useCountry();
+  const [countryErr, setCountryErr] = useState<string | null>(null);
   useEffect(() => { void quoteStore.getState().loadSettings(defaultTexts(t)); }, []);   // the texts only seed new settings
   if (!s) return <div className="content muted">{t('shell.loading')}</div>;
   const save = (p: Partial<QuoteSettings>) => void quoteStore.getState().saveSettings({ ...s, ...p });
@@ -51,6 +55,15 @@ function SettingsBody() {
     save({ materials: keep, activeMaterial: active });
   }
   const total = paymentsTotal(s.payments);
+  // T-018: the account's country. Only NEW quotes take its currency; quotes already made keep theirs, and no number
+  // the carpenter typed changes (the rates are kept as they are, only their currency label follows).
+  async function changeCountry(c: Country) {
+    if (c === country) return;
+    setCountryErr(null);
+    const reason = await shellStore.getState().setCountry(c);
+    if (reason) { setCountryErr(reason); return; }
+    save({ currency: localeFor(c).currency });
+  }
 
   return (
     <div className="quote-screen">
@@ -60,6 +73,14 @@ function SettingsBody() {
       <div className="content">
         <div className="set">
           <div className="list-card">
+            <Frow label={t('quote.settings.country')}>
+              <div className="vstack" style={{ gap: 6 }}>
+                <Seg<Country> label={t('quote.settings.country')} value={country} onChange={(c) => void changeCountry(c)}
+                  options={COUNTRIES.map((c) => ({ id: c, label: t(`shell.country.names.${c}`) }))} />
+                <span className="muted" style={{ fontSize: 'var(--fs-label)' }}><CurText text={t('quote.settings.countryNote', { cur: `${cur} ${s.currency}` })} /></span>
+              </div>
+            </Frow>
+            {countryErr && <ReasonBanner r={{ reason: countryErr }} />}
             <Frow label={t('quote.settings.type')}>
               <Seg<QuoteKind> label={t('quote.settings.type')} value={s.defaultKind} onChange={(k) => save({ defaultKind: k })}
                 options={[{ id: 'simple', label: t('quote.settings.simple') }, { id: 'calculated', label: t('quote.settings.calculated') }]} />

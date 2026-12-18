@@ -3,6 +3,7 @@
 // retry is the same job and is charged once (app-CLAUDE §5). Status polling is a $0 read and never starts new work.
 import { createStore } from 'zustand/vanilla';
 import { EngineError, type CloudClient, type Health, type Job, type Limits, type Project } from './cloud';
+import { isCountry, type Country } from './locale';
 import { jobOpen, limitAckKey, limitDay, limitWarning, overLimitAckKey, photoCount, photoOrder, pollJob, type ReasonLike } from './shell';
 
 /** Small key–value store on the device (adapters/storage.ts). */
@@ -42,6 +43,11 @@ export interface ShellState {
   limitWarn: { left: number; day: string } | null;
   /** D-151: the one-time "over the daily limit, this kitchen stops at 8 photos" notice for a started job. */
   overLimit: { job: string; day: string } | null;
+  /** T-018: the account's country (GET /me); null = not chosen yet (first sign-in asks) or not read. */
+  country: Country | null;
+  /** Whether the account (GET /me) was read for this login: 'idle' not yet, 'ready' read, 'failed' could not be read
+   * (the app still works; dates then follow the app language's home country). */
+  account: 'idle' | 'ready' | 'failed';
 }
 
 export interface ShellActions {
@@ -61,8 +67,12 @@ export interface ShellActions {
   retryMap(photoId: string): Promise<void>;
   preview(photoId: string, color: string): Promise<void>;
   clearRefusal(): void;
-  /** Read the login's daily quota ($0). A failed read changes nothing (the hard stop still comes from the engine). */
+  /** Read the login's daily quota and account country ($0). A failed read changes nothing (the hard stop still comes
+   * from the engine). */
   loadLimits(): Promise<void>;
+  /** T-018: set the account's country (first sign-in or settings). Returns null when saved, else the reason code. Only
+   * display follows it (dates, currency of NEW quotes, paper size); no stored money changes. */
+  setCountry(c: Country): Promise<string | null>;
   /** The carpenter acknowledged the notice: not shown again to this login on this quota day. */
   ackLimitWarning(): void;
   /** The carpenter acknowledged the over-the-limit notice: not shown again for this job (login, quota day). */
@@ -136,6 +146,8 @@ export function createShellStore(d: ShellDeps) {
       userId: null,
       limitWarn: null,
       overLimit: null,
+      country: null,
+      account: 'idle',
 
       async loadProjects() {
         let list: Project[];
@@ -295,8 +307,21 @@ export function createShellStore(d: ShellDeps) {
       async loadLimits() {
         try {
           const me = await d.client.me();
-          set({ userId: me.user_id, limits: me.limits, limitWarn: warnFor(me.limits, me.user_id) });
-        } catch { /* no quota read: nothing shown; a reached limit still comes back as USER_DAILY */ }
+          set({ userId: me.user_id, limits: me.limits, limitWarn: warnFor(me.limits, me.user_id),
+            country: isCountry(me.country) ? me.country : null, account: 'ready' });
+        } catch {   // no quota read: nothing shown; a reached limit still comes back as USER_DAILY
+          if (get().account === 'idle') set({ account: 'failed' });
+        }
+      },
+
+      async setCountry(c) {
+        try {
+          const me = await d.client.updateMe({ country: c });
+          set({ country: isCountry(me.country) ? me.country : c, account: 'ready' });
+          return null;
+        } catch (e) {
+          return e instanceof EngineError ? e.reason : 'SERVER_ERROR';
+        }
       },
 
       ackOverLimit() {

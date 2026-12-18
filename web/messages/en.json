@@ -387,6 +387,16 @@
     "PHOTO_LIMIT_short": "This job has as many photos as it can take. Start another job for more."
   },
   "shell": {
+    "country": {
+      "title": "Where do you work?",
+      "sub": "Your country sets the dates, the currency of new quotes and the PDF paper size. The app language is separate: you can switch it any time.",
+      "label": "Country",
+      "names": { "US": "United States", "IL": "Israel" },
+      "example": "Dates: {{d}} · Paper: {{paper}}",
+      "paper": { "letter": "Letter", "a4": "A4" },
+      "confirm": "Continue",
+      "saving": "Saving…"
+    },
     "back": "Back",
     "loading": "Loading…",
     "signOut": "Log out",
@@ -518,6 +528,7 @@
     },
     "defaults": {
       "taxLabel": "VAT",
+      "salesTax": "Sales tax",
       "pay1": "Deposit on signing",
       "pay2": "On material delivery",
       "pay3": "When installed",
@@ -526,6 +537,8 @@
       "ex3": "Cabinet interiors"
     },
     "settings": {
+      "country": "Country",
+      "countryNote": "New quotes in {{cur}}. Quotes already made keep their own currency.",
       "open": "Pricing",
       "title": "Pricing and quotes",
       "sub": "Your defaults",

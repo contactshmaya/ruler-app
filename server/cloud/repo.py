@@ -28,6 +28,7 @@ class Profile:
     user_id: str
     tz: str
     lang: str = "he"
+    country: str | None = None    # T-018: US / IL (schema/locales.json); None until the carpenter chose it
 
 
 @dataclass
