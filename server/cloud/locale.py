@@ -1,5 +1,5 @@
 """The account's country and what follows from it (T-018, D-157: US first, Israel second): currency, date format, PDF
-paper size, units (mm only for now) and the default tax of new quote settings. The app language is separate: a US
+paper size, units (mm; inches in the US, T-020) and the default tax of new quote settings. The app language is separate: a US
 account in Hebrew still gets US dates. Data: schema/locales.json, read the same way by the app
 (web/src/core/locale.ts); both suites run the shared cases in schema/rules.cases.json "locale"."""
 import json

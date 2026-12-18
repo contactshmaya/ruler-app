@@ -7,7 +7,10 @@ Two versions (T-012):
   only on the wall of that front and on walls with a front linked to it by "same size as" (`size_like`), each wall
   scaled from its own linked front; other walls get no mm and a note. Each front shows its order size – the estimate
   snapped to the standard sizes (cloud/sizes.py, the same rule and data as the app's measure sheet, CTO 2026-12-18) –
-  with the size measured from the photo small beside it when they differ; the dimension chains stay rounded to 5 mm. The API keeps this version switched off
+  with the size measured from the photo small beside it when they differ; the dimension chains stay rounded to 5 mm.
+  T-020 (D-161, CTO 12-18): a US account's sheet is in inches – every size to 1/16" (cloud/sizes.py `inches_text`, the
+  app's formatter), the chains to 1/8", NO snapping (no US standard list yet: the order size is the measured estimate),
+  still marked as an estimate. The API keeps this version switched off
   (ELEVATION_MM_ENABLED) until a server-side signed-final-quote record exists.
 
 Fonts: the bundled Noto Sans Hebrew Regular + Bold (D-121, SIL OFL 1.1, server/fonts/NotoSansHebrew, docs/licences.md)
@@ -134,8 +137,9 @@ class _Doc:
     """Canvas + language + fonts + scale. Keeps every string drawn (display order) for the tests, and its box with the
     zone it belongs to (layout rule L5: no text box leaves its zone, no two zones meet)."""
 
-    def __init__(self, c, lang, reg, bold, scales=None, deadline=None, pw=0.0, ph=0.0):
+    def __init__(self, c, lang, reg, bold, scales=None, deadline=None, pw=0.0, ph=0.0, units="mm"):
         self.c, self.lang, self.R, self.B = c, lang, reg, bold
+        self.units = units                           # T-020: "mm" or "in" (the account country's, cloud/locale.py)
         self.scales = scales or {}                   # wall index -> mm per unit (only walls with a measured front)
         self.scaled = scales is not None             # the mm version
         self.k = None                                # scale of the wall being drawn
@@ -150,7 +154,7 @@ class _Doc:
         self.fronts: dict[str, dict] = {}            # elevation (b): map fronts by id (opening, hinges, handle)
         self.open = False                            # the map carries openings: fills and symbols are drawn
         self.kitchen_handle: dict | None = None      # the map's handle_default
-        self.order: dict[str, tuple[int, int, int, int]] = {}   # front id → order w, h (snapped), measured w, h (mm)
+        self.order: dict[str, tuple[float, float, float, float]] = {}   # front id → order w, h (snapped), measured w, h (mm)
 
     def check_time(self) -> None:
         if self.deadline is not None and time.monotonic() > self.deadline:
@@ -203,6 +207,25 @@ class _Doc:
 
     def with_unit(self, n: int) -> str:
         return self.s(f"{n} {self.T['unit']}")
+
+    # T-020: sizes as the sheet's units write them (mm: as before; inches: 1/16", chains 1/8", no unit word – the " is
+    # on each number). Size strings are drawn as they are, never through the bidi of a Hebrew line.
+    def size(self, mm: float) -> str:
+        """One front size: whole mm, or inches to 1/16"."""
+        return SZ.inches_text(mm) if self.units == "in" else SZ.whole_mm(mm)
+
+    def pair(self, w: float, h: float) -> str:
+        """An order size "797×756" (mm, as before) or "23 5/8" × 28 1/4"" (inches)."""
+        return f"{self.size(w)} × {self.size(h)}" if self.units == "in" else f"{int(w)}×{int(h)}"
+
+    def chain(self, units: float) -> str | None:
+        """A dimension-chain number: mm rounded to 5 (as before), inches to 1/8"; None when it rounds to nothing."""
+        if self.units == "in":
+            return SZ.inches_text(units * self.k, 8) if SZ.inch_steps(units * self.k, 8) > 0 else None
+        return str(self.mm(units)) if self.mm(units) > 0 else None
+
+    def chain_total(self, units: float) -> str:
+        return SZ.inches_text(units * self.k, 8) if self.units == "in" else self.with_unit(self.mm(units))
 
     # page furniture mirrors in Hebrew (start = right); the kitchen drawing never does
     def X(self, u: float) -> float:
@@ -348,7 +371,7 @@ def draw_opening(d: _Doc, f: dict, row: str, b, X, Y, S):
             c.setFillColorRGB(*INK); c.circle(cx, cy, 0.6, stroke=0, fill=1)
             if mm is not None and d.k:
                 c.setFillColorRGB(*CUP_INK)
-                lbl = str(int(round(mm)))
+                lbl = SZ.inches_text(mm) if d.units == "in" else str(int(round(mm)))
                 near_apex = o in OP.SIDE_HINGED and abs(cy - ym) < 7      # F7: a middle cup sits on the apex point
                 ly = cy - 2 + (8 if near_apex and cy >= ym else -8 if near_apex else 0)
                 if o == "lift_up":
@@ -447,8 +470,8 @@ def draw_wall(d: _Doc, w, X, Y, S, fs_max=12):
         fs = max(5.5, min(fs_max, hpt * 0.45, wpt / (0.78 * len(lab) + 0.7)))
         cx, cy = P((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
         od = d.order.get(k) if d.k else None
-        cap = f"{od[0]}×{od[1]}" if od else None               # the order size (snapped estimate)
-        meas = d.with_size(d.T["measured"], f"{od[2]}×{od[3]}") if od and od[:2] != od[2:] else None
+        cap = d.pair(od[0], od[1]) if od else None             # the order size (snapped estimate; inches: as measured)
+        meas = d.with_size(d.T["measured"], d.pair(od[2], od[3])) if od and d.pair(*od[:2]) != d.pair(*od[2:]) else None
         room = bool(cap) and hpt > 3 * fs
         dy = fs * 0.36 - (fs * 0.35 if room else 0)
         d.backed("drawCentredString", cx, cy - dy, lab, d.B, fs)
@@ -483,9 +506,9 @@ def draw_wall(d: _Doc, w, X, Y, S, fs_max=12):
     if d.k:
         c.setFillGray(0.25)
         for a, b in zip(xs, xs[1:]):
-            if (b - a) * S > 16 and d.mm(b - a) > 0:
-                d.text("drawCentredString", X + (a + b) / 2 * S, yy + 2, str(d.mm(b - a)), d.R, 5.5)
-        d.text("drawCentredString", X + (xs[0] + xs[-1]) / 2 * S, yy2 + 2, d.with_unit(d.mm(xs[-1] - xs[0])), d.R, 6.5)
+            if (b - a) * S > 16 and d.chain(b - a) is not None:
+                d.text("drawCentredString", X + (a + b) / 2 * S, yy + 2, d.chain(b - a), d.R, 5.5)
+        d.text("drawCentredString", X + (xs[0] + xs[-1]) / 2 * S, yy2 + 2, d.chain_total(xs[-1] - xs[0]), d.R, 6.5)
         # heights: the height the fronts of that band show (their order size), else the band in whole mm – never
         # the 5 mm chain rounding beside a front labelled 633 (owner's eye r2 #7)
         for a, b, txt in height_marks(d, w):
@@ -512,7 +535,7 @@ def height_marks(d, w) -> list[tuple[float, float, str]]:
     for a, b in zip(ys, ys[1:]):
         h = next((d.order[k][1] for k, bb in w["boxes"].items()
                   if k in d.order and abs(round(bb[1], 4) - a) < 1e-6 and abs(round(bb[3], 4) - b) < 1e-6), None)
-        out.append((a, b, SZ.whole_mm(h) if h is not None else SZ.whole_mm((b - a) * d.k)))
+        out.append((a, b, d.size(h) if h is not None else d.size((b - a) * d.k)))
     return out
 
 
@@ -618,7 +641,10 @@ def header(d: _Doc, pw, ph, name, date_text, note, item=None):
     xe = pw - m if lang == "en" else pw - m - lw - 12           # the reading start of the text column (right edge)
     d.text("drawRightString", xe, ph - m - 14, d.s(title), d.B, 15)
     if item:                                                    # en: "Date … · W1 = 600 mm"; he: item at the reading end
-        iw = pdfmetrics.stringWidth(d.s(item), d.R, 8.5)
+        # T-020: an inch size comes as (template, size): the size goes in after the bidi (never reordered, F3)
+        item_v = d.with_size(*item) if isinstance(item, tuple) else d.s(item)
+        item = item[0].format(size=item[1]) if isinstance(item, tuple) else item
+        iw = pdfmetrics.stringWidth(item_v, d.R, 8.5)
         sep = pdfmetrics.stringWidth("   ·   ", d.R, 8.5)
         if lang == "en":
             d.text("drawRightString", xe - iw - sep, ph - m - 28, line2 + "   ·", d.R, 8.5)
@@ -628,7 +654,7 @@ def header(d: _Doc, pw, ph, name, date_text, note, item=None):
             d.text("drawRightString", xe, ph - m - 28, l2, d.R, 8.5)
             x2 = xe - pdfmetrics.stringWidth(l2, d.R, 8.5)
             d.text("drawCentredString", x2 - sep / 2, ph - m - 28, "·", d.R, 8.5)
-            d.text("drawRightString", x2 - sep, ph - m - 28, d.s(item), d.R, 8.5)
+            d.text("drawRightString", x2 - sep, ph - m - 28, item_v, d.R, 8.5)
     else:
         d.text("drawRightString", xe, ph - m - 28, d.s(line2), d.R, 8.5)
     for i, ln in enumerate(lines):
@@ -670,7 +696,8 @@ def legend_rows(d: _Doc, walls) -> list[tuple[str, str, str]]:
     if d.open and any(w["base"] for w in walls):
         marks.add("fill_kick")
     order = ["fill_door", "fill_drawer", "fill_kick", "apex", "lift", "cup", "bar", "knob", "profile", "push", "guess"]
-    rows = [("mark", m + ("_grip" if m == "fill_drawer" and "grip" in marks else ""), d.T["leg"][m]) for m in order if m in marks]
+    leg = {**d.T["leg"], "cup": d.T["leg"]["cup_in"]} if d.units == "in" else d.T["leg"]      # T-020: "inches from the edge"
+    rows = [("mark", m + ("_grip" if m == "fill_drawer" and "grip" in marks else ""), leg[m]) for m in order if m in marks]
     codes = [("code", c, names[c]) for c in CODES if c in used]
     note = [("note", "", d.T[CODE_NOTE])] if codes and d.T.get(CODE_NOTE) else []
     return rows + codes + note
@@ -871,10 +898,13 @@ def wall_scales(A, fronts: list[dict], front_id: str, width_mm: float) -> tuple[
     return scales, label
 
 
-def order_sizes(A, fronts: dict[str, dict], scales: dict[int, float], typed_id: str) -> dict[str, tuple[int, int, int, int]]:
+def order_sizes(A, fronts: dict[str, dict], scales: dict[int, float], typed_id: str, units: str = "mm"
+                ) -> dict[str, tuple[float, float, float, float]]:
     """Order size of every front on a scaled wall (CTO 2026-12-18, fixes owner's eye F5): the estimate snapped to the
     standard sizes by the same rule and data as the app's measure sheet (cloud/sizes.py = web/src/core/sizes.ts), and the
-    size measured from the photo, both whole mm. → front id: (order w, order h, measured w, measured h)."""
+    size measured from the photo, both whole mm. → front id: (order w, order h, measured w, measured h).
+    T-020 (CTO 12-18): `units` "in" (US) – no snapping (no US standard list yet): the order size is the measured estimate,
+    kept unrounded (the sheet writes it to 1/16")."""
     items = []
     for i, w in enumerate(A["walls"]):
         k = scales.get(i)
@@ -885,6 +915,8 @@ def order_sizes(A, fronts: dict[str, dict], scales: dict[int, float], typed_id: 
             items.append({"key": fid, "id": fid, "photo": "p", "kind": front_kind(f) if f else w["cat"][fid],
                           "widthMm": (b[2] - b[0]) * k, "heightMm": (b[3] - b[1]) * k, "sizeLike": f.get("size_like"),
                           "typedW": fid == typed_id})
+    if units == "in":
+        return {it["key"]: (it["widthMm"], it["heightMm"], it["widthMm"], it["heightMm"]) for it in items}
     snap = SZ.snap_sizes(items)
     return {it["key"]: (round(snap[it["key"]]["w"]), round(snap[it["key"]]["h"]), round(it["widthMm"]), round(it["heightMm"]))
             for it in items}
@@ -892,13 +924,15 @@ def order_sizes(A, fronts: dict[str, dict], scales: dict[int, float], typed_id: 
 
 def render_pdf(A, fronts: list[dict], lang: str, *, title: str, date_text: str, font_path=None, bold_path=None,
                scale: dict | None = None, deadline: float | None = None, layout: dict | None = None,
-               handle_default: dict | None = None, customer_openings: bool = False, pagesize=None):
+               handle_default: dict | None = None, customer_openings: bool = False, pagesize=None, units: str = "mm"):
     """Draw an analysed elevation. → (pdf bytes, strings drawn in display order). `layout` (tests): filled with the
     page's zones and every text box (rule L5). `customer_openings` (one switch, ELEVATION_CUSTOMER_OPENINGS; D-160 tentative: on by default): the
     customer copy draws openings and handles only when on; the ordering sheet always does. `pagesize` (tests, L5):
-    any page size, default A4 landscape."""
+    any page size, default A4 landscape. `units` (T-020): "mm" (as before) or "in" (US: inches, no snapping)."""
     if lang not in LANGS:
         raise ValueError(lang)
+    if units not in ("mm", "in"):
+        raise ValueError(units)
     reg, bold = fonts(lang, font_path, bold_path)
     T = TXT[lang]
     title = safe_title(title, lang, builtin_font=not font_path)
@@ -906,18 +940,22 @@ def render_pdf(A, fronts: list[dict], lang: str, *, title: str, date_text: str, 
     if scale is not None:
         width_mm = float(scale["width_mm"])
         scales, label = wall_scales(A, fronts, scale["front_id"], width_mm)
-        note = T["note_mm"].format(step=MM_STEP, unit=T["unit"])
-        item = T["measured_front"].format(front=label, width=f"{width_mm:g}", unit=T["unit"])
+        if units == "in":                        # T-020: the typed width in inches, put in after the bidi
+            note = T["note_in"]
+            item = (T["measured_front_in"].replace("{front}", label), SZ.inches_text(width_mm))
+        else:
+            note = T["note_mm"].format(step=MM_STEP, unit=T["unit"])
+            item = T["measured_front"].format(front=label, width=f"{width_mm:g}", unit=T["unit"])
     buf = io.BytesIO()
     pw, ph = pagesize or landscape(A4)
     c = canvas.Canvas(buf, pagesize=(pw, ph), invariant=1)
     c.setTitle(title); c.setAuthor(""); c.setCreator("Ruler")
-    d = _Doc(c, lang, reg, bold, scales, deadline, pw, ph)
+    d = _Doc(c, lang, reg, bold, scales, deadline, pw, ph, units)
     d.fronts = {f["id"]: f for f in fronts if isinstance(f, dict) and "id" in f}
     d.open = OP.has_openings(fronts) and (d.scaled or customer_openings)
     d.kitchen_handle = handle_default
     if scales is not None:
-        d.order = order_sizes(A, d.fronts, scales, scale["front_id"])
+        d.order = order_sizes(A, d.fronts, scales, scale["front_id"], units)
     page_drawing(d, A, pw, ph, title, date_text, note, item)
     d.check_time()
     if layout is not None:
@@ -929,9 +967,10 @@ def render_pdf(A, fronts: list[dict], lang: str, *, title: str, date_text: str, 
 def build_pdf(map_doc: dict, width: int, height: int, lang: str, *, title: str, date_text: str,
               font_path: str | None = None, bold_path: str | None = None, scale: dict | None = None,
               max_fronts: int | None = None, timeout_s: float | None = None, customer_openings: bool = False,
-              pagesize=None):
+              pagesize=None, units: str = "mm"):
     """→ (pdf bytes, strings drawn in display order). No scale = customer copy, no mm (D-91). `pagesize`: the account
-    country's paper (T-018, cloud/locale.py pdf_pagesize: Letter or A4, landscape); default A4 landscape.
+    country's paper (T-018, cloud/locale.py pdf_pagesize: Letter or A4, landscape); default A4 landscape. `units`: the
+    country's (T-020, cloud/locale.py locale_for: "in" for the US – inches, no snapping); default mm.
     Raises FontMissing, ElevationError, ScaleInvalid, TooManyFronts, ElevationTimeout."""
     if lang not in LANGS:
         raise ValueError(lang)
@@ -945,4 +984,4 @@ def build_pdf(map_doc: dict, width: int, height: int, lang: str, *, title: str, 
         raise ElevationTimeout()
     return render_pdf(A, fronts, lang, title=title, date_text=date_text, font_path=font_path, bold_path=bold_path,
                       scale=scale, deadline=deadline, handle_default=map_doc.get("handle_default"),
-                      customer_openings=customer_openings, pagesize=pagesize)
+                      customer_openings=customer_openings, pagesize=pagesize, units=units)

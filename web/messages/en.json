@@ -505,9 +505,14 @@
     "estSize": "Estimate",
     "estPhotos": "≈ estimate from the photos",
     "mm": "mm",
+    "inch": "in",
+    "withUnit": "{{label}} ({{unit}})",
+    "fractions": "Fractions of an inch",
+    "fractionsSixteenths": "1/16",
+    "fractionsEighths": "1/8",
     "unit": {
       "m2": "m²",
-      "ft2": "ft²"
+      "ft2": "sq ft"
     },
     "kindShort": {
       "door": "D",
@@ -636,11 +641,13 @@
       "noTiles": "No tiles",
       "disagree": "The two sizes disagree",
       "byTiles": "{{label}} by the tiles: {{a}} mm · by the width: {{b}} mm",
+      "byTilesIn": "{{label}} by the tiles: {{a}} · by the width: {{b}}",
       "useWidth": "Use the width of {{label}}",
       "useTiles": "Use the tiles",
       "again": "Measure again",
       "result": "Scale",
       "mmPerPx": "{{n}} mm per pixel",
+      "pxPerIn": "1″ = {{n}} px",
       "area": "Area in the quote",
       "photos": "Photos with a scale",
       "next": "Next: price",
@@ -678,6 +685,8 @@
       "onMap": "On the map",
       "scaleRow": "Scale: {{label}} = {{mm}} mm",
       "tilesRow": "Tiles: {{mm}} mm",
+      "scaleRowIn": "Scale: {{label}} = {{size}}",
+      "tilesRowIn": "Tiles: {{size}}",
       "check": "Check",
       "noScale": "No scale",
       "thisJob": "This job only",

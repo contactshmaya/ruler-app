@@ -3,6 +3,7 @@
   "title_mm": "Kitchen elevation – with sizes",
   "note": "Elevation – not to scale. Fill in dimensions on site.",
   "note_mm": "Sizes worked out from the measured front. Each front shows its order size – the estimate snapped to a standard size – with the size measured from the photo beside it when it differs; chain dimensions rounded to {step} {unit}. All are estimates: the measurer confirms every size before any order.",
+  "note_in": "Sizes worked out from the measured front. Each front shows the size measured from the photo, to 1/16\" (not matched to a standard size); chain dimensions rounded to 1/8\". All are estimates: the measurer confirms every size before any order.",
   "unit": "mm",
   "logo": "Your logo",
   "wall": "Wall",
@@ -70,6 +71,7 @@
     "apex": "Apex = hinge side",
     "lift": "Lift-up (opens upwards)",
     "cup": "Hinge cup, mm from the edge",
+    "cup_in": "Hinge cup, inches from the edge",
     "bar": "Bar handle",
     "knob": "Knob",
     "profile": "Grip profile",
@@ -77,6 +79,7 @@
     "guess": "Not confirmed"
   },
   "measured_front": "Measured front {front} = {width} {unit}",
+  "measured_front_in": "Measured front {front} = {size}",
   "measured": "measured {size}",
   "push_mark": "P",
   "unconfirmed_one": "1 front not confirmed: {list}",

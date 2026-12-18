@@ -502,11 +502,25 @@ class TestElevationPdfApi(ApiCase):
         self.assertEqual((r.status_code, r.json()["reason"]), (422, "ELEVATION_SCALE_INVALID"))
 
     def test_mm_pdf_when_signed_with_scale(self):
-        r = self.a.post(self.url + "/pdf-mm", json={"lang": "en", "final_quote_signed": True,
+        # T-020 (D-161): the units follow the country; this account has none stored and English → US → inches, so the
+        # metric sheet is asked for an Israeli quote (the inch sheet: test_us_sheet_in_inches below)
+        r = self.a.post(self.url + "/pdf-mm", json={"lang": "en", "final_quote_signed": True, "country": "IL",
                                                      "scale": {"front_id": "F1", "width_mm": 600}})
         self.assertEqual(r.status_code, 200, r.content)
         self.assertIn("elevation-mm-en.pdf", r.headers["content-disposition"])
         self.assertTrue(any(MM.search(t) for t in pdf_strings(r.content)))
+
+    def test_us_sheet_in_inches(self):
+        """T-020: a US quote's ordering sheet is in inches (1/16"), no mm anywhere, still marked as an estimate."""
+        r = self.a.post(self.url + "/pdf-mm", json={"lang": "en", "final_quote_signed": True, "country": "US",
+                                                     "scale": {"front_id": "F1", "width_mm": 600.08}})
+        self.assertEqual(r.status_code, 200, r.content)
+        shown = pdf_strings(r.content)
+        self.assertFalse([t for t in shown if MM.search(t)], shown)
+        # the embedded font's subset codes: the no-break space and × do not decode as themselves here
+        self.assertTrue(any(re.fullmatch(r'Measured front W1 = 23\s5/8"', t) for t in shown), shown)
+        self.assertTrue(any(re.match(r'23\s5/8" \S 29\s3/4"$', t) for t in shown), shown)
+        self.assertTrue(any("All are estimates" in t for t in shown))
 
     def test_hebrew_without_font_is_refused(self):
         self.make(elevation_font_path=None, elevation_font_bold_path=None)

@@ -75,7 +75,10 @@ describe('quote settings per country', () => {
     const s: QuoteSettings = { ...emptySettings(EN, 'IL'), minProfit: 500, materials: [{ id: 'm1', name: 'M', ratePerArea: 900 }] };
     const us = settingsForCountry(s, 'US');
     expect(us.currency).toBe('USD');
-    expect({ ...us, currency: 'ILS' }).toEqual(s);
+    // T-020 (D-161): the area unit rates are SHOWN in follows the country too (sq ft in the US); the stored rates (per m²) stay
+    expect({ ...us, currency: 'ILS', areaUnit: 'm2' }).toEqual(s);
+    expect(us.areaUnit).toBe('ft2');
+    expect(us.materials).toEqual(s.materials);
     expect(settingsForCountry(s, 'IL')).toBe(s);
   });
 

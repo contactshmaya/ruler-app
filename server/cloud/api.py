@@ -24,7 +24,7 @@ from .auth import FakeVerifier, Identity, SupabaseVerifier, Verifier
 from .config import ConfigError, Settings, resolve_tz
 from .elevation import ElevationError, elevation_json
 from .dates import format_day
-from .locale import COUNTRIES, pdf_pagesize, resolve_country
+from .locale import COUNTRIES, locale_for, pdf_pagesize, resolve_country
 from . import openings as OP
 from .elevation_pdf import MAX_MM, MIN_MM, ElevationTimeout, FontMissing, ScaleInvalid, TooManyFronts, build_pdf
 from .errors import ApiError, pick_lang
@@ -565,7 +565,8 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             pdf, _ = build_pdf(mv.map, ph.width, ph.height, lang, title=proj.title if proj else "", date_text=date_text,
                                font_path=s.elevation_font_path, bold_path=s.elevation_font_bold_path, scale=scale,
                                max_fronts=s.elevation_max_fronts, timeout_s=s.elevation_timeout_s,
-                               customer_openings=s.elevation_customer_openings, pagesize=pdf_pagesize(where))
+                               customer_openings=s.elevation_customer_openings, pagesize=pdf_pagesize(where),
+                               units=locale_for(where)["units"])   # T-020: inches for the US
         except FontMissing:
             raise ApiError("ELEVATION_FONT_MISSING")
         except ScaleInvalid:

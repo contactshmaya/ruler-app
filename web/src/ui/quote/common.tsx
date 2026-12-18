@@ -1,4 +1,5 @@
 // @NATIVE_MIGRATION navigation: window resize + ResizeObserver + requestAnimationFrame + scrollLeft keep the open quote step in view in the scrolling step bar, window.matchMedia tells a phone width (short titles); native: ScrollView.scrollTo on layout, useWindowDimensions.
+// @NATIVE_MIGRATION layout: window scroll / resize + getBoundingClientRect place the inch box's fraction chips under the box (fixed, so a scrolling table never clips them); native: a keyboard accessory view (InputAccessoryView) or onLayout + Modal.
 // Shared pieces of the quote screens: the job's quote hook, money / size formatting, number field, segmented
 // control, the quote flow bar (carpenter screens only, never on the customer's estimate) and the action bar.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -8,17 +9,19 @@ import { useStore } from 'zustand';
 import { AlertTriangle, Coins, DoorOpen, LayoutTemplate, PenLine, Ruler } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import {
-  flowSteps, jobFronts, kindOf, localizeJobQuote, localizeSettings, type Currency, type DefaultTexts, type FrontLabel, type QuoteKind, type QuoteStep,
+  flowSteps, jobFronts, kindOf, localizeJobQuote, quoteUnits, localizeSettings, type Currency, type DefaultTexts, type FrontLabel, type QuoteKind, type QuoteStep,
   type TaxDisplay, taxRateOf, type TaxRateInput, type JobQuote, type SaveState, type SaveFailReason,
   CODE_ROWS,
 } from '../../core/quoteFlow';
 import { ROW_TYPES, type RowGuess, type RowType } from '../../core/openings';
-import type { TaxMode } from '../../core/pricing';
+import { money, rateBoxText, rateIn, rateToSave, type AreaUnit, type TaxMode } from '../../core/pricing';
 import { quoteStore } from './deps';
 import { shellStore } from '../shell/deps';
 import { formatDateTime, formatDay, localeOf } from '../../core/dates';
 import { countryOfLang, type Country } from '../../core/locale';
-import { formatMm } from '../../core/numbers';
+import {
+  formatMm, formatSize, FRACTIONS_16, FRACTIONS_8, sizeBoxText, sizeText, sizeToSave, withFraction, type Units,
+} from '../../core/numbers';
 
 export function defaultTexts(t: TFunction): DefaultTexts {
   return {
@@ -53,7 +56,9 @@ export function useJobQuote(job: string) {
   const mine = st.job === job;
   const settings = useLocalSettings(st.settings);
   const q = useMemo(() => (mine && st.quote ? localizeJobQuote(st.quote, d.all, d.cur) : null), [mine, st.quote, d]);
-  const fronts = useMemo(() => (q ? jobFronts(st.maps, q.scales) : null), [q, st.maps]);
+  // T-020: the fronts' sizes follow the quote's units (no snapping on an inch quote); the screens get the settings with
+  // the area in the quote's unit (QuoteRoute, core withQuoteUnits)
+  const fronts = useMemo(() => (q ? jobFronts(st.maps, q.scales, quoteUnits(q)) : null), [q, st.maps]);
   return {
     s: settings, q, title: mine ? st.title : '', maps: mine ? st.maps : [], photos: mine ? st.photos : [], fronts,
     loading: st.loading || !q || !settings, error: st.error, codesError: mine ? st.codesError : null,
@@ -120,14 +125,19 @@ export function useFmt(quoteCountry?: Country) {
     const n2 = new Intl.NumberFormat(locale(lang), { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const n0 = new Intl.NumberFormat(locale(lang), { maximumFractionDigits: 0 });
     const n1 = new Intl.NumberFormat(locale(lang), { minimumFractionDigits: 1, maximumFractionDigits: 2 });
+    const d1 = new Intl.NumberFormat(locale(lang), { minimumFractionDigits: 1, maximumFractionDigits: 1 });
     // the sign comes from Intl (no literal currency sign in the repo: the privacy scan treats one as cost-sheet text)
     const sign = (c: Currency) => new Intl.NumberFormat(locale(lang), { style: 'currency', currency: c, currencyDisplay: 'narrowSymbol' })
       .formatToParts(0).find((x) => x.type === 'currency')?.value ?? c;
     return {
       money: (v: number, c?: Currency) => `${c ? sign(c) : ''}${n2.format(v)}`.replace(/^(.)-/, '-$1'),
       whole: (v: number, c?: Currency) => `${c ? sign(c) : ''}${n0.format(v)}`,
-      area: (v: number) => n1.format(v),
+      /** An area; T-020: sq ft to 1 decimal (≈ 23.3 sq ft), m² as before. */
+      area: (v: number, unit?: AreaUnit) => (unit === 'ft2' ? d1.format(v) : n1.format(v)),
       mm: (v: number) => formatMm(v, lang),   // the shared size formatter (core/numbers.ts)
+      /** T-020: an area rate (stored per m²) as shown: whole per m² (as before), per sq ft with cents. */
+      rate: (ratePerM2: number, unit: AreaUnit, c?: Currency) => (unit === 'm2'
+        ? `${c ? sign(c) : ''}${n0.format(ratePerM2)}` : `${c ? sign(c) : ''}${n2.format(money(rateIn(ratePerM2, unit)))}`),
       pct: (v: number) => `${v > 0 ? '+' : ''}${n1.format(Math.round(v * 10) / 10)}%`,
       sign,
       // one date format for every screen and the PDF (core/dates.ts, F16), by the ACCOUNT'S COUNTRY (T-018), not the
@@ -137,6 +147,109 @@ export function useFmt(quoteCountry?: Country) {
       day: (d: Date) => formatDay(d, country),
     };
   }, [lang, country]);
+}
+
+/** T-020 (D-161): sizes in a quote's units. `sizeText` is the shared formatter (core/numbers.ts) bound to the units
+ * (whole mm, or inches to 1/16 with ″); `size` one size; `word` the unit word after a size (mm only: an inch size
+ * carries its ″); `head` the unit for column headers and labels ("in" / «אינץ'»; nothing for mm, as before). */
+export function useSizes(units: Units) {
+  const { t } = useTranslation();
+  return useMemo(() => ({
+    units,
+    sizeText: (w: number, h: number, lang: string, approx = false) => sizeText(w, h, lang, approx, units),
+    size: (mm: number, lang: string) => formatSize(mm, units, lang),
+    word: units === 'in' ? '' : t('quote.mm'),
+    head: units === 'in' ? t('quote.inch') : '',
+  }), [units, t]);
+}
+
+/** "Real width (in)": a header or label with the inch unit; unchanged for mm. */
+export const withHead = (label: string, head: string, t: TFunction) => (head ? t('quote.withUnit', { label, unit: head }) : label);
+
+/**
+ * T-020: a size box in inches (US quotes). The keyboard is the numeric pad (whole inches and decimals); while the box
+ * has focus a row of fraction chips (1/8 … 7/8, and "1/16" for the odd sixteenths) sits under it: one tap sets the
+ * fraction. Takes 23 5/8, 23-5/8, 23.625 and 600mm (core parseSize). Writes only on a real edit (core sizeToSave), so a
+ * stored 600 mm shown as 23 5/8″ never becomes 600.08 by being opened and left.
+ */
+export function InchField({ value, onChange, label, width = 88 }:
+  { value: number | null | undefined; onChange: (mm: number | null) => void; label: string; width?: number }) {
+  const { t } = useTranslation();
+  const [text, setText] = useState(() => sizeBoxText(value, 'in'));
+  const [open, setOpen] = useState(false);
+  const [odd, setOdd] = useState(false);
+  const [bad, setBad] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  // the chips sit under the box in a fixed layer (a table that scrolls sideways would clip them), on screen, kept
+  // under the box while the page scrolls; in Hebrew they line up with the box's right edge
+  const [at, setAt] = useState<{ top: number; left?: number; right?: number; maxWidth: number } | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    const place = () => {
+      const el = input.current?.parentElement;
+      if (!el) return;
+      const r = el.getBoundingClientRect(), vw = window.innerWidth, maxWidth = Math.min(440, vw - 16);
+      const rtl = getComputedStyle(el).direction === 'rtl';
+      setAt(rtl ? { top: r.bottom + 4, right: Math.max(8, vw - r.right), maxWidth } : { top: r.bottom + 4, left: Math.max(8, Math.min(r.left, vw - 8 - maxWidth)), maxWidth });
+    };
+    place();
+    window.addEventListener('scroll', place, true);
+    window.addEventListener('resize', place);
+    return () => { window.removeEventListener('scroll', place, true); window.removeEventListener('resize', place); };
+  }, [open]);
+  useEffect(() => {
+    const r = sizeToSave(value, text, 'in');
+    if (r.write) { setText(sizeBoxText(value, 'in')); setBad(false); }
+  }, [value]);   // follow outside changes, keep what is being typed
+  const apply = (next: string) => {
+    setText(next);
+    const r = sizeToSave(value, next, 'in');
+    setBad(!r.write && r.invalid);
+    if (r.write) onChange(r.mm);
+  };
+  const fr = odd ? FRACTIONS_16 : FRACTIONS_8;
+  return (
+    <span className="inch-field" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) { setOpen(false); setOdd(false); } }}>
+      <span className="unit-input">
+        <input ref={input} aria-label={label} inputMode="decimal" dir="ltr" value={text} style={{ width }} aria-invalid={bad || undefined}
+          onFocus={() => setOpen(true)} onChange={(e) => apply(e.target.value)} />
+        <span className="u">{t('quote.inch')}</span>
+      </span>
+      {open && at && (
+        <span className="frac-row" role="group" aria-label={t('quote.fractions')} dir="ltr" style={at}>
+          {fr.map((x) => (
+            <button key={x} type="button" className="frac" tabIndex={-1} onPointerDown={(e) => e.preventDefault()}
+              onClick={() => { apply(withFraction(text, x)); input.current?.focus(); }}>{x}</button>
+          ))}
+          <button type="button" className="frac frac-more" tabIndex={-1} aria-pressed={odd} onPointerDown={(e) => e.preventDefault()}
+            onClick={() => { setOdd(!odd); input.current?.focus(); }}>{odd ? t('quote.fractionsEighths') : t('quote.fractionsSixteenths')}</button>
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** T-020: a material's rate box. Per m² it is the plain number box (as before); per sq ft it shows cents and stores per
+ * m², unrounded, only on a real edit (core rateToSave), so a stored rate never drifts by being shown. */
+export function RateField({ value, onChange, unit, label, unitText, width = 72 }:
+  { value: number; onChange: (ratePerM2: number) => void; unit: AreaUnit; label: string; unitText: string; width?: number }) {
+  const [text, setText] = useState(() => rateBoxText(value, unit));
+  useEffect(() => {
+    if (rateToSave(value, text, unit).write) setText(rateBoxText(value, unit));
+  }, [value, unit]);   // follow outside changes, keep what is being typed
+  if (unit === 'm2') return <NumField label={label} unit={unitText} width={width} value={value || null} onChange={(v) => onChange(v ?? 0)} />;
+  return (
+    <span className="unit-input">
+      <input aria-label={label} inputMode="decimal" value={text} style={{ width }}
+        onChange={(e) => {
+          const v = e.target.value.replace(/[^\d.,]/g, '');
+          setText(v);
+          const r = rateToSave(value, v, unit);
+          if (r.write) onChange(r.ratePerM2);
+        }} />
+      <span className="u"><CurText text={unitText} /></span>
+    </span>
+  );
 }
 
 /** T-019 r10 (D-163): the customer's "Tax not included" line right under the total, while the rate is not set (core

@@ -26,7 +26,50 @@ import { neverQuoted } from './quote';
 export type AreaUnit = 'm2' | 'ft2';
 export const FT2_PER_M2 = 1 / 0.09290304;
 
+/** T-020 (D-161, CTO 12-18): `ratePerArea` is stored per m², unrounded, whatever unit the screens show (a US carpenter
+ * types it per sq ft: $12.50/sq ft is stored as 134.548880… per m²). Rounding happens only on screen (cents) and on
+ * each money line (`money`), never on the stored rate. */
 export interface MaterialSlot { id: string; name: string; ratePerArea: number }
+
+/** A rate per m² as the screens show it: per m², or per sq ft. */
+export const rateIn = (ratePerM2: number, unit: AreaUnit): number => (unit === 'm2' ? ratePerM2 : ratePerM2 / FT2_PER_M2);
+/** A rate typed per `unit` as it is stored (per m², unrounded). */
+export const rateFrom = (rate: number, unit: AreaUnit): number => (unit === 'm2' ? rate : rate * FT2_PER_M2);
+
+/** The text a rate box starts with: per m² as stored (as typed), or per sq ft to the cent ("12.50"). '' = no rate. */
+export function rateBoxText(ratePerM2: number | null | undefined, unit: AreaUnit): string {
+  if (ratePerM2 == null || !Number.isFinite(ratePerM2) || ratePerM2 === 0) return '';
+  return unit === 'm2' ? String(ratePerM2) : money(rateIn(ratePerM2, unit)).toFixed(2);
+}
+/**
+ * What a rate box writes when its text changes (T-020): nothing while it is not a number, or when it shows the rate
+ * already stored to the cent (a stored 134.548880… per m² reads 12.50 per sq ft; typing 12.50 again keeps it exact);
+ * else the typed rate per m², unrounded. Empty = 0 (no rate), as the m² box.
+ */
+export type RateSave = { write: false } | { write: true; ratePerM2: number };
+export function rateToSave(current: number, text: string, unit: AreaUnit): RateSave {
+  const v = text.trim().replace(/,/g, '');
+  const n = v === '' ? 0 : Number(v);
+  if (!Number.isFinite(n) || n < 0) return { write: false };
+  const shown = unit === 'm2' ? current : money(rateIn(current, unit));
+  if (Math.abs(n - shown) < (unit === 'm2' ? 1e-12 : 0.005)) return { write: false };
+  return { write: true, ratePerM2: rateFrom(n, unit) };
+}
+
+/**
+ * T-020: settings saved before the rates were canonical kept `ratePerArea` per their own `areaUnit` (always m² in
+ * practice: every account was Israeli or a test account). They load per m²: a rate per ft² is converted once, and the
+ * settings are marked `rateBasis: 'm2'`, so running it again changes nothing (idempotent). In memory only: the next
+ * save stores the converted form, as any other edit. Settings already marked are returned as they are.
+ */
+export function migrateRates<T extends Partial<PricingSettings>>(s: T): T & { rateBasis: 'm2' } {
+  if (s.rateBasis === 'm2') return s as T & { rateBasis: 'm2' };
+  const perFt2 = s.areaUnit === 'ft2';
+  const materials = s.materials && perFt2
+    ? s.materials.map((m) => ({ ...m, ratePerArea: Number.isFinite(m.ratePerArea) ? rateFrom(m.ratePerArea, 'ft2') : m.ratePerArea }))
+    : s.materials;
+  return { ...s, ...(materials ? { materials } : {}), rateBasis: 'm2' };
+}
 export const MAX_MATERIALS = 10;
 
 export type DeliveryRule = { mode: 'flat'; amount: number } | { mode: 'percentOfMaterial'; pct: number };
@@ -47,7 +90,11 @@ export type QuoteMethodId = 'area' | 'perUnit';
 
 export interface PricingSettings {
   method: QuoteMethodId;
+  /** The unit the computed area is shown in (`internal.area`); T-020: it follows the quote's units (m² / sq ft) and
+   * never changes a rate (rates are per m², `MaterialSlot`). */
   areaUnit: AreaUnit;
+  /** T-020: 'm2' = the rates are canonical per m² (`migrateRates`); missing = saved before T-020. */
+  rateBasis?: 'm2';
   materials: MaterialSlot[];
   activeMaterial: string;
   perFrontFee: number | null;         // null = area only
@@ -174,9 +221,9 @@ export const areaMethod: QuoteMethod = {
     return e;
   },
   material: (fronts, s) => {
-    const rate = s.materials.find((x) => x.id === s.activeMaterial)!.ratePerArea;
-    const area = fronts.reduce((a, f) => a + areaOf(f, s.areaUnit), 0);
-    const byArea = money(area * rate);
+    const rate = s.materials.find((x) => x.id === s.activeMaterial)!.ratePerArea;   // per m² (T-020)
+    const area = fronts.reduce((a, f) => a + areaOf(f, s.areaUnit), 0);              // shown in the quote's unit
+    const byArea = money(fronts.reduce((a, f) => a + areaOf(f, 'm2'), 0) * rate);
     const feeFronts = s.perFrontFee === null ? 0 : fronts.filter(isDoorOrDrawer).length;
     const fees = money(feeFronts * (s.perFrontFee ?? 0));
     return { amount: money(byArea + fees), area, feeFronts, fees, byArea };

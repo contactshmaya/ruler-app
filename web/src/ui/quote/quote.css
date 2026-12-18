@@ -294,3 +294,15 @@
   .shell .actionbar .warnline { flex-basis: 100%; font-size: var(--fs-cap); }
   .shell .actionbar:has(.warnline) { flex-wrap: wrap; }
 }
+
+/* T-020 (D-161): inch boxes on US quotes. While a box has focus a row of fraction chips (≥ 44 px targets) floats under
+   it (a fixed layer placed from the box); one tap sets the fraction. Fractions always read left to right (dir=ltr on the row). */
+.shell .inch-field { position: relative; display: inline-flex; flex-direction: column; align-items: flex-start; }
+.shell .inch-field input[aria-invalid] { color: var(--c-danger); }
+.shell .frac-row { position: fixed; z-index: 30;   /* top / left (or right in Hebrew) / max-width set from the box (common.tsx) */
+  display: flex; flex-wrap: wrap; gap: 6px; padding: 6px; width: max-content;
+  background: var(--c-surface); border: 1px solid var(--c-border-strong); border-radius: var(--r-sm); box-shadow: 0 4px 14px rgb(0 0 0 / 0.14); }
+.shell .frac { min-width: 44px; min-height: 44px; padding-inline: 6px; border: 1.5px solid var(--c-border-strong); border-radius: var(--r-sm);
+  background: var(--c-surface-2); color: var(--c-text); font: inherit; font-size: var(--fs-body); font-variant-numeric: tabular-nums; user-select: none; touch-action: manipulation; }
+.shell .frac-more { background: var(--c-surface); border-style: dashed; }
+.shell .frac-more[aria-pressed="true"] { border-style: solid; border-color: var(--c-primary); background: var(--c-primary-soft); }

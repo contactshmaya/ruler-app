@@ -9,17 +9,21 @@ import { quads, centroid } from '../../core/geom';
 import { fitView, toImage } from '../../core/view';
 import type { Pt } from '../../core/schema';
 import {
-  frontLabels, jobFronts, mmPerPx, quotedArea, tileCheck, tileWidth, type JobQuote, type PhotoMap, type PhotoScale, type QuoteSettings,
+  frontLabels, jobFronts, mmPerPx, quotedArea, quoteUnits, tileCheck, tileWidth, type JobQuote, type PhotoMap, type PhotoScale, type QuoteSettings,
 } from '../../core/quoteFlow';
 import { client } from '../shell/deps';
 import { useEngineImage } from '../shell/parts';
-import { ActionBar, labelText, NumField, useFmt } from './common';
+import { MM_PER_IN } from '../../core/numbers';
+import { ActionBar, InchField, labelText, NumField, useFmt, useSizes } from './common';
 
 export default function Scale({ job, s, q, maps, update, measurer = false }:
   { job: string; s: QuoteSettings; q: JobQuote; maps: PhotoMap[]; update: (f: (q: JobQuote) => JobQuote) => Promise<void>;
     measurer?: boolean }) {
   const { t } = useTranslation();
   const f = useFmt();
+  const units = quoteUnits(q);   // T-020: the width and the tile in inches on a US quote
+  const sz = useSizes(units);
+  const lang = useTranslation().i18n.language;
   const [photo, setPhoto] = useState<string | null>(maps[0]?.photo ?? null);
   const [marking, setMarking] = useState<Pt[] | null>(null);
   const [tileMm, setTileMm] = useState<number | null>(null);   // typed before the tile is marked
@@ -29,7 +33,7 @@ export default function Scale({ job, s, q, maps, update, measurer = false }:
   const qs = useMemo(() => (pm ? quads(pm.map) : new Map<string, Pt[]>()), [pm]);
   const img = useEngineImage(pm ? client.photoImagePath(pm.photo) : null);
   const tc = pm && sc ? tileCheck(pm.map, sc) : null;
-  const all = useMemo(() => jobFronts(maps, q.scales), [maps, q.scales]);
+  const all = useMemo(() => jobFronts(maps, q.scales, units), [maps, q.scales, units]);
   const area = all.fronts.length ? quotedArea(all.fronts, s) : null;
   const ratio = pm && sc ? mmPerPx(pm.map, sc) : null;
   const selLabel = sc ? labelText(t, labels.get(sc.frontId), sc.frontId) : '';
@@ -103,15 +107,20 @@ export default function Scale({ job, s, q, maps, update, measurer = false }:
                     <b>{t('quote.scale.front')}</b>
                     <span>{sc?.frontId ? t('quote.scale.selected', { label: selLabel }) : t('quote.scale.none')}</span>
                     {sc?.frontId && <label className="field"><span>{t('quote.scale.width', { label: selLabel })}</span>
-                      <NumField label={t('quote.scale.width', { label: selLabel })} unit={t('quote.mm')} step="int" width={96}
-                        value={sc.widthMm || null} onChange={(v) => setScale({ widthMm: v ?? 0 })} /></label>}
+                      {units === 'in'
+                        ? <InchField label={t('quote.scale.width', { label: selLabel })} value={sc.widthMm || null} onChange={(v) => setScale({ widthMm: v ?? 0 })} />
+                        : <NumField label={t('quote.scale.width', { label: selLabel })} unit={t('quote.mm')} step="int" width={96}
+                          value={sc.widthMm || null} onChange={(v) => setScale({ widthMm: v ?? 0 })} />}</label>}
                   </div>
                 </div>
                 <div className="hstack" style={{ alignItems: 'flex-start' }}><span className="step-n opt">2</span>
                   <div className="vstack" style={{ gap: 8, flex: 1 }}>
                     <b>{t('quote.scale.tile')} <span className="muted">{t('quote.scale.optional')}</span></b>
-                    <NumField label={t('quote.scale.tileSize')} unit={t('quote.mm')} step="int" width={72}
-                      value={sc?.tile?.mm || tileMm} onChange={(v) => { setTileMm(v); if (sc?.tile) setScale({ tile: { ...sc.tile, mm: v ?? 0 } }); }} />
+                    {units === 'in'
+                      ? <InchField label={t('quote.scale.tileSize')} value={sc?.tile?.mm || tileMm}
+                        onChange={(v) => { setTileMm(v); if (sc?.tile) setScale({ tile: { ...sc.tile, mm: v ?? 0 } }); }} />
+                      : <NumField label={t('quote.scale.tileSize')} unit={t('quote.mm')} step="int" width={72}
+                        value={sc?.tile?.mm || tileMm} onChange={(v) => { setTileMm(v); if (sc?.tile) setScale({ tile: { ...sc.tile, mm: v ?? 0 } }); }} />}
                     <div className="hstack">
                       <button type="button" className={`chip chip-tap${marking || sc?.tile ? ' on' : ''}`} disabled={!sc?.frontId}
                         aria-pressed={!!marking} onClick={() => setMarking(marking ? null : [])}>
@@ -126,7 +135,9 @@ export default function Scale({ job, s, q, maps, update, measurer = false }:
                 <div className="banner banner-warn" role="status"><AlertTriangle size={20} />
                   <div className="banner-text vstack" style={{ gap: 8 }}>
                     <b>{t('quote.scale.disagree')}</b>
-                    <span>{t('quote.scale.byTiles', { label: selLabel, a: f.mm(tc.byTile), b: f.mm(tc.byWidth) })}</span>
+                    <span>{units === 'in'
+                      ? t('quote.scale.byTilesIn', { label: selLabel, a: `\u2066${sz.size(tc.byTile, lang)}\u2069`, b: `\u2066${sz.size(tc.byWidth, lang)}\u2069` })
+                      : t('quote.scale.byTiles', { label: selLabel, a: f.mm(tc.byTile), b: f.mm(tc.byWidth) })}</span>
                     <div className="hstack">
                       <button type="button" className="btn btn-outline" onClick={() => setScale({ tile: null })}>{t('quote.scale.useWidth', { label: selLabel })}</button>
                       <button type="button" className="btn btn-outline" onClick={() => sc && pm && setScale(tileWidth(sc, pm.map))}>{t('quote.scale.useTiles')}</button>
@@ -137,9 +148,9 @@ export default function Scale({ job, s, q, maps, update, measurer = false }:
               )}
 
               <div className="card res">
-                <span className="muted">{t('quote.scale.result')}</span><span>{ratio ? t('quote.scale.mmPerPx', { n: f.area(ratio) }) : '—'}</span>
+                <span className="muted">{t('quote.scale.result')}</span><span>{ratio ? (units === 'in' ? t('quote.scale.pxPerIn', { n: f.area(MM_PER_IN / ratio) }) : t('quote.scale.mmPerPx', { n: f.area(ratio) })) : '—'}</span>
                 <span className="muted">{t('quote.scale.area')}</span>
-                <span>{area !== null ? <><span className="estv">≈ {f.area(area)}</span> {t(`quote.unit.${s.areaUnit}`)} <span className="chip chip-est">{t('quote.estSize')}</span></> : '—'}</span>
+                <span>{area !== null ? <><span className="estv">≈ {f.area(area, s.areaUnit)}</span> {t(`quote.unit.${s.areaUnit}`)} <span className="chip chip-est">{t('quote.estSize')}</span></> : '—'}</span>
                 <span className="muted">{t('quote.scale.photos')}</span><span className="num">{all.scaled.length} / {maps.length}</span>
               </div>
             </aside>

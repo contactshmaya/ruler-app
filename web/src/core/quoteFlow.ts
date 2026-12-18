@@ -7,15 +7,18 @@ import { centroid, quad } from './geom';
 import { quoteClass } from './classes';
 import { frontKind, type FrontKind } from './ops';
 import {
-  areaOf, computeQuote, DECIDED_DEFAULTS, frontsFromMap, money, pixelSize, taxAndPayments,
+  areaOf, computeQuote, DECIDED_DEFAULTS, frontsFromMap, FT2_PER_M2, money, pixelSize, taxAndPayments,
   type CustomerView, type Discount, type ExtraLine, type Milestone, type PricingSettings, type ProjectQuote,
-  type QuotedFront, type QuoteResult, type TaxRule,
+  type AreaUnit, type QuotedFront, type QuoteResult, type TaxRule,
 } from './pricing';
 import { snapSizes } from './sizes';
 import { handlesNotSet, inferRows, rowOverride, toConfirm, type RowType } from './openings';
-import { COUNTRIES, localeFor, type Country, type Currency, type TaxKind } from './locale';
+import { COUNTRIES, localeFor, type Country, type Currency, type TaxKind, type Units } from './locale';
 
-export type { Currency } from './locale';
+export type { Currency, Units } from './locale';
+
+/** T-020 (D-161): the area unit that goes with a quote's units (mm → m², inches → sq ft). */
+export const areaUnitOf = (u: Units): AreaUnit => (u === 'in' ? 'ft2' : 'm2');
 
 // ---------------------------------------------------------------- settings
 
@@ -49,7 +52,7 @@ export function emptySettings(t: DefaultTexts, country: Country = LEGACY_COUNTRY
   const loc = localeFor(country);
   const taxLabel = loc.tax.kind === 'sales' ? t.salesTaxLabel ?? t.taxLabel : t.taxLabel;
   return {
-    method: DECIDED_DEFAULTS.method, areaUnit: 'm2', materials: [], activeMaterial: '', perFrontFee: null,
+    method: DECIDED_DEFAULTS.method, areaUnit: areaUnitOf(loc.units), rateBasis: 'm2', materials: [], activeMaterial: '', perFrontFee: null,
     delivery: { mode: 'flat', amount: 0 }, install: { mode: 'daily', dayRate: 0, frontsPerDay: FRONTS_PER_DAY },
     hardware: { hingesPerDoor: null, handlePerFront: null },
     bufferPct: DECIDED_DEFAULTS.bufferPct, profitPct: 0, minProfit: 0,
@@ -64,7 +67,8 @@ export function emptySettings(t: DefaultTexts, country: Country = LEGACY_COUNTRY
  * carpenter's numbers are never changed; job quotes keep the currency they were made in (`quoteCurrency`). */
 export const settingsForCountry = (s: QuoteSettings, country: Country): QuoteSettings => {
   const c = localeFor(country).currency;
-  return s.currency === c ? s : { ...s, currency: c };
+  const a = areaUnitOf(localeFor(country).units);   // T-020: rates shown per m² or per sq ft (stored per m²)
+  return s.currency === c && s.areaUnit === a ? s : { ...s, currency: c, areaUnit: a };
 };
 /**
  * Owner-eye 12-17 (D-157, English first): the default texts were kept as text in the language the settings were first
@@ -137,7 +141,10 @@ export interface Signed {
   beforeTax: number;
   total: number;
   package: number | null;        // calculated only
-  area: number | null;           // estimated area (settings unit) when the scale was known
+  area: number | null;           // estimated area (in `areaUnit`) when the scale was known
+  /** T-020: the units the customer signed in (sizes) and the unit of `area`; missing = signed before T-020: m². */
+  units?: Units;
+  areaUnit?: AreaUnit;
 }
 
 export interface JobQuote {
@@ -157,6 +164,9 @@ export interface JobQuote {
    * after the account's country changes, as the currency does. Missing = before T-019: from the stamped currency, and
    * an unmarked quote (before T-018) is Israeli. */
   country?: Country;
+  /** T-020 (D-161, CTO 12-18): the units the quote was made in (mm / inches), stamped with the country: its sizes and
+   * area keep them after the account's country changes. Missing = before T-020: the units of its country. */
+  units?: Units;
 }
 
 export const emptyJobQuote = (): JobQuote => ({ scales: {}, calc: {}, simple: { lines: [] }, measures: {} });
@@ -165,15 +175,26 @@ export function quoteCountry(q: JobQuote): Country {
   if (q.country && COUNTRIES.includes(q.country)) return q.country;
   return COUNTRIES.find((c) => q.currency && localeFor(c).currency === q.currency) ?? LEGACY_COUNTRY;
 }
+/** The units a job quote's sizes are shown and typed in: its own stamp, else its country's (IL → mm). */
+export const quoteUnits = (q: JobQuote): Units => (q.units === 'mm' || q.units === 'in' ? q.units : localeFor(quoteCountry(q)).units);
+/** The settings as a job's screens use them: the area shown in the quote's unit (rates stay per m²). */
+export const withQuoteUnits = (s: QuoteSettings, q: JobQuote): QuoteSettings => {
+  const a = areaUnitOf(quoteUnits(q));
+  return s.areaUnit === a ? s : { ...s, areaUnit: a };
+};
 /** The currency a job quote's money is shown in. */
 export const quoteCurrency = (q: JobQuote): Currency => q.currency ?? localeFor(quoteCountry(q)).currency;
 /** The job quote as it opens: a new one (nothing saved) gets the account's country and currency now; a saved one keeps
  * its own (an older one without a stamp was made in Israel, ILS, the only locale before T-018). Amounts never change. */
 export function openedQuote(saved: JobQuote | null, accountCountry: Country): JobQuote {
-  if (!saved) return { ...emptyJobQuote(), country: accountCountry, currency: localeFor(accountCountry).currency };
+  if (!saved) {
+    const loc = localeFor(accountCountry);
+    return { ...emptyJobQuote(), country: accountCountry, currency: loc.currency, units: loc.units };
+  }
   const country = quoteCountry(saved);
   const simple = saved.simple?.tax ? { ...saved.simple, tax: fixTaxRate(saved.simple.tax) } : saved.simple;   // T-019 r4
-  return { ...emptyJobQuote(), ...saved, ...(simple ? { simple } : {}), country, currency: saved.currency ?? localeFor(country).currency };
+  return { ...emptyJobQuote(), ...saved, ...(simple ? { simple } : {}), country, currency: saved.currency ?? localeFor(country).currency,
+    units: quoteUnits(saved) };
 }
 
 // ---------------------------------------------------------------- how the tax shows (T-019; r5 CTO 12-18: a rate
@@ -463,7 +484,9 @@ export function labelOrder(code: string | null): [number, number] {
   return [i < 0 ? 98 : i, Number(m[2])];
 }
 
-export function jobFronts(maps: PhotoMap[], scales: Record<string, PhotoScale>): JobFronts {
+/** `units`: the quote's units. T-020 (CTO 12-18): sizes snap to Yuval's metric standard list only on a metric quote;
+ * an inch quote keeps the estimate as measured from the photo (no US standard list yet). */
+export function jobFronts(maps: PhotoMap[], scales: Record<string, PhotoScale>, units: Units = 'mm'): JobFronts {
   const out: JobFronts = { fronts: [], scaled: [], unscaled: [], errors: [] };
   const typed = new Set<string>();
   for (const pm of maps) {
@@ -483,6 +506,7 @@ export function jobFronts(maps: PhotoMap[], scales: Record<string, PhotoScale>):
         ...(byId.get(f.id)?.size_like ? { sizeLike: byId.get(f.id)!.size_like } : {}) });
     }
   }
+  if (units !== 'mm') return out;   // T-020: no snapping for inch quotes (snap sizes = the estimate)
   // Yuval 8(a): standard sizes minus the gap, identical fronts one size; the typed width stays exact (D-111)
   const snap = snapSizes(out.fronts.map((f) => ({ ...f, typedW: typed.has(f.key) })));
   for (const f of out.fronts) {
@@ -502,8 +526,8 @@ export function openingCounts(maps: PhotoMap[]): { toCheck: number; noHandle: nu
   return { toCheck: toCheckIds.flat().length, noHandle: noHandleIds.flat().length, toCheckIds, noHandleIds };
 }
 
-export function photoSizes(photo: string, map: MapSpec, sc: PhotoScale): Map<string, { w: number; h: number }> {
-  const r = jobFronts([{ photo, map, w: 0, h: 0 }], { [photo]: sc });
+export function photoSizes(photo: string, map: MapSpec, sc: PhotoScale, units: Units = 'mm'): Map<string, { w: number; h: number }> {
+  const r = jobFronts([{ photo, map, w: 0, h: 0 }], { [photo]: sc }, units);
   return new Map(r.fronts.map((f) => [f.id, { w: f.snapWidthMm, h: f.snapHeightMm }] as const));
 }
 
@@ -561,7 +585,9 @@ export function mmPerPx(map: MapSpec, sc: PhotoScale): number | null {
 // ---------------------------------------------------------------- the calculated quote
 
 export function calcQuote(s: QuoteSettings, fronts: JobFront[], q: JobQuote): QuoteResult {
-  return computeQuote(s, fronts, { ...q.calc, mode: q.calc.mode ?? 'detailed' });
+  // T-020: the area is shown in the quote's unit; a job override never changes it (rates are per m² anyway)
+  const { areaUnit: _a, ...override } = q.calc.override ?? {};
+  return computeQuote(withQuoteUnits(s, q), fronts, { ...q.calc, ...(q.calc.override ? { override } : {}), mode: q.calc.mode ?? 'detailed' });
 }
 
 /** One-number mode check (carpenter only): what the number leaves as profit against the floor and the cost. */
@@ -619,13 +645,19 @@ export function simpleQuote(s: QuoteSettings, sq: SimpleQuote): { ok: true; view
 
 // ---------------------------------------------------------------- signing
 
+/** `units` (T-020, CTO 12-18): the quote's units, written into the signed copy with the unit of `area`, so a later
+ * change of the locale data never changes what the customer signed. */
 export function signSnapshot(kind: QuoteKind, view: CustomerView, calc: QuoteResult | null, area: number | null,
-  name: string, strokes: Pt[][], at: Date): Signed {
+  name: string, strokes: Pt[][], at: Date, units?: Units): Signed {
   return {
     at: at.toISOString(), name: name.trim(), kind, strokes, beforeTax: view.beforeTax, total: view.total,
     package: calc?.ok ? calc.internal.package : null, area,
+    ...(units ? { units, areaUnit: areaUnitOf(units) } : {}),
   };
 }
+/** A signed area in another unit (a copy signed before T-020 holds m²). */
+export const areaInUnit = (area: number, from: AreaUnit, to: AreaUnit): number =>
+  (from === to ? area : from === 'm2' ? area * FT2_PER_M2 : area / FT2_PER_M2);
 export const canSign = (name: string, strokes: Pt[][], agreed: boolean) =>
   name.trim().length > 0 && strokes.some((s) => s.length > 1) && agreed;
 
@@ -703,7 +735,9 @@ export function variance(s: QuoteSettings, fronts: JobFront[], q: JobQuote): Var
   const mf = measuredFronts(fronts, q.measures);
   const rows: VarianceRow[] = [];
   const areaNow = quotedArea(mf, s);
-  if (sg.area !== null) rows.push({ id: 'area', est: sg.area, now: areaNow, pct: pctChange(sg.area, areaNow) });
+  // T-020: the signed area in the unit shown now (a copy signed before T-020 holds m²)
+  const est = sg.area === null ? null : areaInUnit(sg.area, sg.areaUnit ?? 'm2', s.areaUnit);
+  if (est !== null) rows.push({ id: 'area', est, now: areaNow, pct: pctChange(est, areaNow) });
   return { rows, measured, total: list.length };
 }
 

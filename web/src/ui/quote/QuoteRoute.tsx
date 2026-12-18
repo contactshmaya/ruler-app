@@ -4,7 +4,7 @@ import { useEffect, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Settings as Gear } from 'lucide-react';
 import { go } from '../../adapters/nav';
-import { openingCounts, quoteChrome, quoteCountry, type QuoteStep } from '../../core/quoteFlow';
+import { openingCounts, quoteChrome, quoteCountry, withQuoteUnits, type QuoteStep } from '../../core/quoteFlow';
 import { ReasonBanner, Stepper, TopBar } from '../shell/parts';
 import { JobSaveBanner, QuoteFlow, quoteWord, retryJobSave, useJobQuote } from './common';
 import Elevation from './Elevation';
@@ -44,7 +44,8 @@ export default function QuoteRoute({ job, step: asked }: { job: string; step: Qu
   let body: ReactNode = <div className="content"><span className="spin" /></div>;
   if (jq.error) body = <div className="content"><div className="wrap"><ReasonBanner r={{ reason: jq.error }} /></div></div>;
   else if (!jq.loading && jq.s && jq.q && jq.fronts) {
-    const p = { job, s: jq.s, q: jq.q, maps: jq.maps, fronts: jq.fronts.fronts, update: jq.update };
+    // T-020: every job screen shows the area in the quote's own unit (m² / sq ft); rates stay per m²
+    const p = { job, s: withQuoteUnits(jq.s, jq.q), q: jq.q, maps: jq.maps, fronts: jq.fronts.fronts, update: jq.update };
     if (step === 'scale') body = <Scale {...p} measurer={measurer} />;
     else if (step === 'price') {
       body = jq.kind === 'simple' ? <Simple {...p} firstPhoto={firstPhoto} />

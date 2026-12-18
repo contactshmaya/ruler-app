@@ -8,12 +8,12 @@ import { useStore } from 'zustand';
 import { Check, Plus, X } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import { MAX_MATERIALS, type PricingSettings, type TaxMode } from '../../core/pricing';
-import { FRONTS_PER_DAY, MAX_PAYMENTS, MIN_PAYMENTS, paymentsTotal, saveChip, taxDisplay, type GateMode, type QuoteKind, type QuoteSettings } from '../../core/quoteFlow';
+import { areaUnitOf, FRONTS_PER_DAY, MAX_PAYMENTS, MIN_PAYMENTS, paymentsTotal, saveChip, taxDisplay, type GateMode, type QuoteKind, type QuoteSettings } from '../../core/quoteFlow';
 import { COUNTRIES, localeFor, type Country } from '../../core/locale';
 import { TAX_FIELD } from '../../core/quoteStore';
 import { shellStore } from '../shell/deps';
 import { ReasonBanner, TopBar } from '../shell/parts';
-import { CurText, defaultTexts, NumField, Seg, SetTaxRateNote, useCountry, useFmt, useLocalSettings, usePhone, TaxRateField } from './common';
+import { CurText, defaultTexts, NumField, RateField, Seg, SetTaxRateNote, useCountry, useFmt, useLocalSettings, usePhone, TaxRateField } from './common';
 import { quoteBackend, quoteStore } from './deps';
 import Gate from './Gate';
 import { lockPrice, unlockPrice, usePriceLock } from './lock';
@@ -46,7 +46,9 @@ function SettingsBody() {
   // a failed save shows on the chip (store saveState), so the error is not thrown on further here
   const save = (p: Partial<QuoteSettings>) => void quoteStore.getState().saveSettings({ ...s, ...p }).catch(() => {});
   const cur = f.sign(s.currency);
-  const unit = t(`quote.unit.${s.areaUnit}`);
+  // T-020 (D-161): rates are shown per the account country's area unit (m² / sq ft) and stored per m²
+  const areaUnit = areaUnitOf(localeFor(country).units);
+  const unit = t(`quote.unit.${areaUnit}`);
   const free = Array.from({ length: MAX_MATERIALS * 2 }, (_, i) => `m${i + 1}`).filter((id) => !s.materials.some((m) => m.id === id));
   const slots = Array.from({ length: MAX_MATERIALS }, (_, i) => s.materials[i] ?? { id: free[i - s.materials.length]!, name: '', ratePerArea: 0 });
   const shown = more ? slots : slots.slice(0, Math.max(5, s.materials.length + 1));
@@ -115,8 +117,9 @@ function SettingsBody() {
                 <div key={m.id} className={`mat${m.name || m.ratePerArea ? '' : ' empty'}`}>
                   <span className="no num">{i + 1}</span>
                   <input className="input" aria-label={t('quote.settings.materialName', { n: i + 1 })} value={m.name} onChange={(e) => setMat(i, { name: e.target.value })} />
-                  <NumField label={t('quote.settings.rate', { unit, n: i + 1 })} unit={t('quote.settings.rateUnit', { cur, unit })} width={72}
-                    value={m.ratePerArea || null} onChange={(v) => setMat(i, { ratePerArea: v ?? 0 })} />
+                  {/* T-020: per m² (IL), or per sq ft with cents (US); stored per m², unrounded */}
+                  <RateField label={t('quote.settings.rate', { unit, n: i + 1 })} unitText={t('quote.settings.rateUnit', { cur, unit })} width={72}
+                    unit={areaUnit} value={m.ratePerArea} onChange={(v) => setMat(i, { ratePerArea: v })} />
                 </div>
               ))}
               {!more && shown.length < MAX_MATERIALS && (

@@ -21,6 +21,35 @@ def whole_mm(v: float) -> str:
     return str(int(math.floor(v + 0.5)))
 
 
+MM_PER_IN = 25.4
+IN_STEP = 16                      # sizes in inches to 1/16" (T-020, D-161); the PDF's dimension chains to 1/8"
+NBSP = "\u00a0"
+
+
+def _exact(x: float) -> float:
+    """x read back at 12 significant digits (as the app's numbers.ts `exact`), so 377.99999999 rounds as 378."""
+    return float(f"{x:.12g}")
+
+
+def inch_steps(mm: float, step: int = IN_STEP) -> int:
+    """A size in mm as a whole number of 1/`step` inches, nearest, halves up (as JS Math.round)."""
+    return int(math.floor(_exact(mm / MM_PER_IN * step) + 0.5))
+
+
+def inches_text(mm: float, step: int = IN_STEP, mark: str = '"') -> str:
+    """A size in mm as inches, reduced fraction to 1/`step` (600 → 23 5/8", 609.6 → 24", 15.9 → 5/8"): the same text as
+    web/src/core/numbers.ts `formatInches` (shared cases in schema/rules.cases.json "units"), except the mark: the PDF
+    writes an ASCII " (its font has no U+2033); whole number and fraction joined by a no-break space."""
+    n = inch_steps(mm, step)
+    a = abs(n)
+    w, num, den = a // step, a % step, step
+    while num and num % 2 == 0 and den % 2 == 0:
+        num //= 2
+        den //= 2
+    body = str(w) if num == 0 else f"{num}/{den}" if w == 0 else f"{w}{NBSP}{num}/{den}"
+    return f"{'-' if n < 0 else ''}{body}{mark}"
+
+
 def snap_mm(raw: float, axis: str, r: dict = RULES) -> tuple[float, float | None]:
     """→ (size, standard it snapped to or None). Same as sizes.ts `snapMm`."""
     if not (isinstance(raw, (int, float)) and math.isfinite(raw) and raw > 0):

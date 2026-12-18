@@ -5,19 +5,21 @@ import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowLeft, Check, CircleCheck, Copy, PenLine } from 'lucide-react';
 import { go } from '../../adapters/nav';
-import { sizeText } from '../../core/numbers';
+import type { Units } from '../../core/numbers';
 import {
   copyToIdentical, identicalGroups, isMeasured, kindOf, openingCounts, sheetFronts, variance, type JobFront, type JobQuote, type Measure as M,
   type PhotoMap, type QuoteSettings,
-  quoteCountry,
+  quoteCountry, quoteUnits,
 } from '../../core/quoteFlow';
-import { ActionBar, labelText, NumField, OpeningsWarn, quoteWord, useFmt } from './common';
+import { ActionBar, InchField, labelText, NumField, OpeningsWarn, quoteWord, useFmt, useSizes, withHead } from './common';
 
 export default function Measure({ job, s, q, fronts, maps, update, measurer = false }:
   { job: string; s: QuoteSettings; q: JobQuote; fronts: JobFront[]; maps: PhotoMap[]; update: (f: (q: JobQuote) => JobQuote) => Promise<void>;
     measurer?: boolean }) {
   const { t, i18n } = useTranslation();
   const f = useFmt(quoteCountry(q));   // T-019: signed / measured dates in the quote's own locale
+  const units = quoteUnits(q);         // T-020: sizes in the quote's own units (inches on a US quote)
+  const { sizeText, head } = useSizes(units);
   const [toast, setToast] = useState<{ text: string; before: Record<string, M> } | null>(null);
   useEffect(() => { if (!toast) return; const id = setTimeout(() => setToast(null), 6000); return () => clearTimeout(id); }, [toast]);
   const list = sheetFronts(fronts);
@@ -63,7 +65,7 @@ export default function Measure({ job, s, q, fronts, maps, update, measurer = fa
           <section className="card tw">
             <table className="table mtable">
               <thead><tr><th>{t('quote.measure.part')}</th><th>{t('quote.measure.fromPhoto')} <span className="chip chip-est sm">{t('quote.estSize')}</span></th>
-                <th>{t('quote.measure.realW')}</th><th>{t('quote.measure.realH')}</th><th>{t('quote.measure.note')}</th></tr></thead>
+                <th>{withHead(t('quote.measure.realW'), head, t)}</th><th>{withHead(t('quote.measure.realH'), head, t)}</th><th>{t('quote.measure.note')}</th></tr></thead>
               <tbody>
                 {maps.map((pm, pi) => {
                   const rows = list.filter((x) => x.photo === pm.photo);
@@ -80,8 +82,8 @@ export default function Measure({ job, s, q, fronts, maps, update, measurer = fa
                           <td><span className="hstack"><span className={`kind k-${x.label?.kind ?? 'other'}`}>{t(`quote.kindShort.${x.label?.kind ?? 'other'}`)}</span>{l}
                             {lead && <span className="same">{t('quote.measure.same', { list: g.map((k) => lab(byKey.get(k))).join(', ') })}</span>}</span></td>
                           <td data-h={t('quote.measure.fromPhoto')}><span className="estv wh" dir={i18n.dir()}>{sizeText(x.snapWidthMm, x.snapHeightMm, i18n.language, true)}</span></td>
-                          <td data-h={t('quote.measure.realW')}><MmInput label={t('quote.measure.widthOf', { label: l })} value={m?.w} copied={!!m?.from} onChange={(w) => setM(x.key, { w })} /></td>
-                          <td data-h={t('quote.measure.realH')}><MmInput label={t('quote.measure.heightOf', { label: l })} value={m?.h} copied={!!m?.from} onChange={(h) => setM(x.key, { h })} /></td>
+                          <td data-h={withHead(t('quote.measure.realW'), head, t)}><MmInput units={units} label={t('quote.measure.widthOf', { label: l })} value={m?.w} copied={!!m?.from} onChange={(w) => setM(x.key, { w })} /></td>
+                          <td data-h={withHead(t('quote.measure.realH'), head, t)}><MmInput units={units} label={t('quote.measure.heightOf', { label: l })} value={m?.h} copied={!!m?.from} onChange={(h) => setM(x.key, { h })} /></td>
                           <td>{lead ? <button type="button" className="btn" disabled={!isMeasured(m)} onClick={() => copy(x.key)}><Copy size={18} />{t('quote.measure.copy')}</button>
                             : m?.from ? <span className="rem">{t('quote.measure.copiedFrom', { label: lab(byKey.get(`${x.photo}/${m.from}`)) })}</span>
                             : !isMeasured(m) ? <span className="chip chip-warn">{t('quote.measure.missing')}</span> : null}</td>
@@ -104,7 +106,7 @@ export default function Measure({ job, s, q, fronts, maps, update, measurer = fa
               <div className="var">
                 <span className="h">{t('quote.measure.row')}</span><span className="h">{t(quoteWord('quote.measure.estNow', qk))}</span><span className="h">{t('quote.measure.change')}</span>
                 {v.rows.map((r) => (
-                  <Frag key={r.id} a={`${t('quote.measure.area')} (${unit})`} b={`${f.area(r.est)} → ${f.area(r.now)}`} c={f.pct(r.pct)} />
+                  <Frag key={r.id} a={`${t('quote.measure.area')} (${unit})`} b={`${f.area(r.est, s.areaUnit)} → ${f.area(r.now, s.areaUnit)}`} c={f.pct(r.pct)} />
                 ))}
               </div>
             )}
@@ -129,11 +131,12 @@ function Frag({ a, b, c }: { a: string; b: string; c: string }) {
   return <><span>{a}</span><span className="num">{b}</span><b className="num">{c}</b></>;
 }
 
-function MmInput({ label, value, copied, onChange }: { label: string; value: number | undefined; copied: boolean; onChange: (v: number | undefined) => void }) {
+function MmInput({ label, value, copied, onChange, units }:
+  { label: string; value: number | undefined; copied: boolean; onChange: (v: number | undefined) => void; units: Units }) {
   const cls = value ? (copied ? 'mm copied' : 'mm filled') : 'mm';
   return (
     <span className={cls}>
-      <NumField label={label} step="int" width={84} value={value ?? null} onChange={(v) => onChange(v ?? undefined)} />
+      {units === 'in' ? <InchField label={label} value={value ?? null} onChange={(v) => onChange(v ?? undefined)} /> : <NumField label={label} step="int" width={84} value={value ?? null} onChange={(v) => onChange(v ?? undefined)} />}
     </span>
   );
 }
