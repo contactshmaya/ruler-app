@@ -107,7 +107,7 @@ class TestInchSheet(unittest.TestCase):
 
     def test_typed_sizes_same_numbers_in_both_languages(self):
         """r2 (owner-eye 6): F1 typed 30" high orders 23 5/8" × 30"; the band heights and chains are the same on the
-        English and the Hebrew sheet (a typed size that disagrees with its band's other fronts does not set the band)."""
+        English and the Hebrew sheet. r3: the height beside F1 is its typed 30" (as its label), see below."""
         ms = {"F1": (600.08, 762.0)}
         kw = dict(title="Synthetic", date_text="12/18/2026", scale={"front_id": "F1", "width_mm": 600.08}, units="in", measures=ms)
         _, en = render_pdf(self.A, self.m["fronts"], "en", **kw)
@@ -115,8 +115,38 @@ class TestInchSheet(unittest.TestCase):
         self.assertIn('23\xa05/8" × 30"', en)
         self.assertIn('23\xa05/8" × 30"', he)
         self.assertEqual(sorted(t for t in en if INCH.match(t)), sorted(t for t in he if INCH.match(t)))
-        _, plain = render_pdf(self.A, self.m["fronts"], "en", **{**kw, "measures": None})
-        self.assertEqual([t for t in en if INCH.match(t)], [t for t in plain if INCH.match(t)])   # chains, heights: the photo's
+
+    def test_dimensions_match_the_labels(self):
+        """r3 (owner-eye medium, Vera 4): the chain and height numbers next to a typed front are its typed size, as on its
+        label; without typed sizes the sheet is as before; the overall chain is the sum of the numbers shown."""
+        kw = dict(title="Synthetic", date_text="12/18/2026", scale={"front_id": "F1", "width_mm": 600.08}, units="in")
+        _, plain = render_pdf(self.A, self.m["fronts"], "en", **kw)
+        _, typed = render_pdf(self.A, self.m["fronts"], "en", measures={"F1": (615.95, 762.0)}, **kw)
+        self.assertIn('24\xa01/4" × 30"', typed)                                      # the label: typed 24 1/4" × 30"
+        nums = [t for t in typed if INCH.match(t)]
+        self.assertIn('24\xa01/4"', nums)                                              # its width chain segment
+        self.assertIn('30"', nums)                                                      # its height band
+        self.assertNotIn('30"', [t for t in plain if INCH.match(t)])
+        segs = self.chain_texts(600.08)
+        photo_total = SZ.inches_text(max(segs.values()))
+        f1 = min(segs.values(), key=lambda v: abs(v - 600.08))                          # F1's segment (the photo's)
+        typed_total = SZ.inches_text(max(segs.values()) - f1 + 615.95)                   # the sum of the numbers shown
+        self.assertIn(photo_total, plain)
+        self.assertIn(typed_total, typed)
+        self.assertNotIn(photo_total, typed)
+
+    def test_order_sizes_black_and_photo_only_marked(self):
+        """r3 (CTO, owner-eye low): an order size from the photo only carries ≈ (kept right after it in the texts); a
+        typed one does not; the photo's size beside a typed front stays the small second line."""
+        kw = dict(title="Synthetic", date_text="12/18/2026", scale={"front_id": "F1", "width_mm": 600.08}, units="in",
+                  measures={"F1": (600.08, 762.0)})
+        _, t = render_pdf(self.A, self.m["fronts"], "en", **kw)
+        caps = [i for i, x in enumerate(t) if PAIR.match(x)]
+        typed = t.index('23\xa05/8" × 30"')
+        self.assertNotEqual(t[typed + 1], "≈")
+        self.assertTrue(all(t[i + 1] == "≈" for i in caps if i != typed))
+        self.assertEqual(sum(1 for i in caps if i != typed), 7)
+        self.assertTrue(any(x.startswith("from photo ") for x in t))
 
     def test_hebrew_sheet_keeps_each_size_whole(self):
         _, texts = self.render("he")

@@ -117,7 +117,8 @@ export default function Price({ job, s, q, fronts, maps, update }:
                     <button key={pm.photo} type="button" className="li" onClick={() => go({ name: 'quote', job, step: 'scale' })}>
                       <Ruler size={20} />
                       <div className="vstack" style={{ gap: 0 }}>
-                        <span className="t">{sc ? (units === 'in' ? t('quote.price.scaleRowIn', { label: lab, size: inch(sc.widthMm) })
+                        {/* r3 (owner-eye): "W1 = 23 5/8″" is one left-to-right run, the same way round as IL's "W1 = 600 מ״מ" */}
+                        <span className="t">{sc ? (units === 'in' ? t('quote.price.scaleRowIn', { eq: `\u2066${lab} = ${sz.size(sc.widthMm, i18n.language)}\u2069` })
                           : t('quote.price.scaleRow', { label: lab, mm: f.mm(sc.widthMm) })) : t('quote.price.noScale')}</span>
                         {tc && <span className="s">{units === 'in' ? t('quote.price.tilesRowIn', { size: inch(tc.byTile) }) : t('quote.price.tilesRow', { mm: f.mm(tc.byTile) })}</span>}
                       </div>

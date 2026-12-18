@@ -3,13 +3,13 @@
 // calculated quote alike; no money, no OK / check chip. The carpenter decides any price difference by hand.
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ArrowLeft, Check, CircleCheck, Copy, PenLine } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Check, CircleCheck, Copy, PenLine } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import type { Units } from '../../core/numbers';
 import {
   copyToIdentical, identicalGroups, isMeasured, kindOf, openingCounts, sheetFronts, variance, type JobFront, type JobQuote, type Measure as M,
   type PhotoMap, type QuoteSettings,
-  quoteCountry, quoteUnits,
+  quoteCountry, quoteUnits, ORDER_MM, outOfOrderRange,
 } from '../../core/quoteFlow';
 import { ActionBar, InchField, labelText, NumField, OpeningsWarn, quoteWord, useFmt, useSizes, withHead } from './common';
 
@@ -19,7 +19,7 @@ export default function Measure({ job, s, q, fronts, maps, update, measurer = fa
   const { t, i18n } = useTranslation();
   const f = useFmt(quoteCountry(q));   // T-019: signed / measured dates in the quote's own locale
   const units = quoteUnits(q);         // T-020: sizes in the quote's own units (inches on a US quote)
-  const { sizeText, head } = useSizes(units);
+  const { sizeText, head, size, word } = useSizes(units);
   const [toast, setToast] = useState<{ text: string; before: Record<string, M> } | null>(null);
   useEffect(() => { if (!toast) return; const id = setTimeout(() => setToast(null), 6000); return () => clearTimeout(id); }, [toast]);
   const list = sheetFronts(fronts);
@@ -55,12 +55,21 @@ export default function Measure({ job, s, q, fronts, maps, update, measurer = fa
     );
   }
   const unit = t(`quote.unit.${s.areaUnit}`);
+  const bad = outOfOrderRange(q);
+  const rangeEnd = (mm: number) => `\u2066${size(mm, i18n.language)}${word ? ` ${word}` : ''}\u2069`;
   return (
     <>
       <div className="content">
         <div className="banner banner-ok" style={{ marginBlockEnd: 'var(--s-4)' }}><CircleCheck size={20} />
           <div className="banner-text"><b>{t(quoteWord('quote.measure.signed', qk), { at: f.date(q.signed.at) })}</b>
             {q.measuredAt && <span> · {t('quote.measure.finished', { at: f.date(q.measuredAt) })}</span>}</div></div>
+        {/* T-020 r3 (Vera 8): a typed size the order sheet cannot take is named here, in the quote's units; the sheet is
+            not asked for until it is fixed (core orderSheetAsk) */}
+        {bad.length > 0 && (
+          <div className="banner banner-warn" role="alert" data-error="ORDER_SIZE_RANGE" style={{ marginBlockEnd: 'var(--s-4)' }}><AlertTriangle size={20} />
+            <div className="banner-text">{t('quote.measure.orderRange', { list: bad.map((k) => lab(byKey.get(k)) || k.split('/')[1]).join(', '),
+              min: rangeEnd(ORDER_MM.min), max: rangeEnd(ORDER_MM.max) })}</div></div>
+        )}
         <div className="qgrid">
           <section className="card tw">
             <table className="table mtable">

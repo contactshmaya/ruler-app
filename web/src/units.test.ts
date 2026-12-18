@@ -76,6 +76,13 @@ describe('measuring sheet units (T-020)', () => {
       expect(text(h)).not.toMatch(/אינץ|\(in\)|\(mm\)/);
     }
   });
+  it('r3 (Vera 8): a typed size the order sheet cannot take is named, with the range in the quote\'s units', async () => {
+    const us = text(await sheet('US', 'en', true, { 'p1/A': { w: 50.8, h: 717 } }));
+    expect(us.replace(/[\u2066-\u2069]/g, '')).toMatch(/Check W1: the order sheet takes sizes from 3\u00a015\/16″ to 118\u00a01\/8″\./);
+    const he = text(await sheet('IL', 'he', true, { 'p1/A': { w: 600, h: 3500 } }));
+    expect(he.replace(/[\u2066-\u2069]/g, '')).toMatch(/יש לבדוק את W1: דף ההזמנה מקבל מידות מ-100 מ״מ עד 3,?000 מ״מ/);
+    expect(text(await sheet('US', 'en'))).not.toMatch(/order sheet takes/);
+  });
   it('a US quote made before T-020 (no stamp) stays in whole mm with its snapping (r2, Vera 2)', async () => {
     const h = await sheet('US', 'en', false);
     expect(h).not.toMatch(/inch-field|″/);

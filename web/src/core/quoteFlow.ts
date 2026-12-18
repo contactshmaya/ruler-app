@@ -682,19 +682,47 @@ export function measuredFronts(fronts: JobFront[], ms: Record<string, Measure>):
 
 export const isMeasured = (m: Measure | undefined) => !!m && !!m.w && m.w > 0 && !!m.h && m.h > 0;
 
-/** T-020 r2: what the ordering sheet of one photo needs from its quote (engine ElevationMmPdfIn): the scale, the
- * quote's units STAMP (never the account's country; no stamp = mm, Vera 1–2) and the sizes typed on the measuring sheet
- * (front id → mm), which the sheet orders instead of the photo's (owner-eye 6). null = no scale on that photo yet. */
-export interface OrderSheetAsk { scale: { front_id: string; width_mm: number }; units: Units; measures: Record<string, { w_mm: number; h_mm: number }> }
-export function orderSheetAsk(q: JobQuote, photo: string): OrderSheetAsk | null {
+/** The signing gate (D-159, D-113): the customer signed this quote's estimate – the same test as the tabs (QuoteRoute
+ * `!!jq.q.signed`) and the estimate screen; it gives the ordering sheet's `final_quote_signed` (T-020 r3, Vera 7: never
+ * a hard-coded true). */
+export const quoteIsSigned = (q: JobQuote): boolean => !!q.signed;
+
+/** The sizes the engine's ordering sheet takes, per side (server/cloud/api.py MeasureIn, elevation_pdf MIN_MM/MAX_MM). */
+export const ORDER_MM = { min: 100, max: 3000 } as const;
+const inOrderRange = (mm: number) => mm >= ORDER_MM.min && mm <= ORDER_MM.max;
+const sideOut = (mm: number | null | undefined) => mm != null && mm > 0 && !inOrderRange(mm);   // typed and out of range
+
+/** T-020 r2: what the ordering sheet of one photo needs from its quote (engine ElevationMmPdfIn): the signed state, the
+ * scale, the quote's units STAMP (never the account's country; no stamp = mm, Vera 1–2) and the sizes typed on the
+ * measuring sheet (front id → mm), which the sheet orders instead of the photo's (owner-eye 6).
+ * r3 (Vera 8): a typed size or the scale outside 100–3000 mm would make the engine refuse the whole sheet (422) – such
+ * fronts are named (`out`) and nothing is sent. null = no scale on that photo yet. */
+export interface OrderSheetAsk {
+  final_quote_signed: boolean;
+  scale: { front_id: string; width_mm: number }; units: Units; measures: Record<string, { w_mm: number; h_mm: number }>;
+}
+export type OrderSheet = { ok: true; ask: OrderSheetAsk } | { ok: false; error: 'ORDER_SIZE_RANGE'; out: string[] };
+export function orderSheetAsk(q: JobQuote, photo: string): OrderSheet | null {
   const sc = q.scales[photo];
   if (!sc) return null;
   const measures: OrderSheetAsk['measures'] = {};
+  const out: string[] = [];
+  if (!inOrderRange(sc.widthMm)) out.push(sc.frontId);
   for (const [key, m] of Object.entries(q.measures)) {
     const cut = key.indexOf('/');
-    if (key.slice(0, cut) === photo && isMeasured(m)) measures[key.slice(cut + 1)] = { w_mm: m.w as number, h_mm: m.h as number };
+    if (key.slice(0, cut) !== photo) continue;
+    const id = key.slice(cut + 1);
+    // one rule with the measuring sheet's warning (outOfOrderRange): any typed side out of range blocks the sheet
+    if (sideOut(m.w) || sideOut(m.h)) { if (!out.includes(id)) out.push(id); continue; }
+    if (isMeasured(m)) measures[id] = { w_mm: m.w as number, h_mm: m.h as number };
   }
-  return { scale: { front_id: sc.frontId, width_mm: sc.widthMm }, units: quoteUnits(q), measures };
+  if (out.length) return { ok: false, error: 'ORDER_SIZE_RANGE', out };
+  return { ok: true, ask: { final_quote_signed: quoteIsSigned(q), scale: { front_id: sc.frontId, width_mm: sc.widthMm }, units: quoteUnits(q), measures } };
+}
+
+/** The typed sizes on the measuring sheet the ordering sheet cannot take (keys `${photo}/${front}`), for the warning. */
+export function outOfOrderRange(q: JobQuote): string[] {
+  return Object.entries(q.measures).filter(([, m]) => sideOut(m.w) || sideOut(m.h)).map(([k]) => k);
 }
 
 /** Fronts to measure: the quoted ones (the sheet lists only what the job prices). */

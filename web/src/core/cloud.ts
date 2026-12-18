@@ -63,7 +63,8 @@ export interface CloudClient {
    * one. */
   elevationPdf(photoId: string, lang: 'he' | 'en', country?: Country | null): { path: string; body: string };
   /** T-020 r2: the ordering sheet with sizes (the engine keeps it off until a signed-final-quote record exists, D-113):
-   * the quote's scale, units stamp and typed sizes (core orderSheetAsk); `country` sets only the date and the paper. */
+   * the quote's signed state, scale, units stamp and typed sizes (core orderSheetAsk, only when it is ok – sizes out of
+   * range are never sent); `country` sets only the date and the paper. */
   elevationMmPdf(photoId: string, lang: 'he' | 'en', ask: OrderSheetAsk, country?: Country | null): { path: string; body: string };
   /** Paths of the owner-only images (they need the login header: the image adapter fetches them). */
   photoImagePath(photoId: string): string;
@@ -138,7 +139,8 @@ export function createCloudClient(o: CloudClientOptions): CloudClient {
     elevationPdf: (photoId, lang, country) => ({ path: `${o.root}/photos/${enc(photoId)}/elevation/pdf`,
       body: JSON.stringify({ lang, ...(country ? { country } : {}) }) }),
     elevationMmPdf: (photoId, lang, ask, country) => ({ path: `${o.root}/photos/${enc(photoId)}/elevation/pdf-mm`,
-      body: JSON.stringify({ lang, final_quote_signed: true, ...ask, ...(country ? { country } : {}) }) }),
+      body: JSON.stringify({ lang, final_quote_signed: ask.final_quote_signed, scale: ask.scale, units: ask.units, measures: ask.measures,
+        ...(country ? { country } : {}) }) }),
     photoImagePath: (photoId) => `${o.root}/photos/${enc(photoId)}/image`,
     jobImagePath: (jobId) => `${o.root}/jobs/${enc(jobId)}/image`,
     authHeaders: headers,

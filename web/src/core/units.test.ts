@@ -10,9 +10,10 @@ import {
   computeQuote, FT2_PER_M2, migrateRates, money, rateBoxText, rateFrom, rateIn, rateToSave, shownArea, shownRate, type PricingSettings, type QuotedFront,
 } from './pricing';
 import {
-  areaUnitOf, calcQuote, emptyJobQuote, emptySettings, jobFronts, openedQuote, photoSizes, quoteUnits, settingsForCountry, signSnapshot,
-  variance, withQuoteUnits, type JobFront, type JobQuote, type PhotoMap,
+  areaUnitOf, calcQuote, emptyJobQuote, emptySettings, jobFronts, openedQuote, orderSheetAsk, outOfOrderRange, photoSizes, quoteIsSigned,
+  quoteUnits, settingsForCountry, signSnapshot, variance, withQuoteUnits, type JobFront, type JobQuote, type OrderSheetAsk, type PhotoMap,
 } from './quoteFlow';
+import { createCloudClient } from './cloud';
 import { localeFor } from './locale';
 import type { MapSpec } from './schema';
 
@@ -300,5 +301,49 @@ describe('settings migration when they load (store)', () => {
     expect(s.materials).toEqual(il.materials);
     expect(s.areaUnit).toBe('m2');
     expect(writes).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------- the ordering sheet request (T-020 r2/r3)
+
+describe('ordering sheet request (orderSheetAsk, elevationMmPdf)', () => {
+  const client = createCloudClient({ http: (async () => { throw new Error('no network in tests'); }) as never, root: '/cloud/api/v1',
+    token: async () => 't', lang: () => 'en' });
+  const signed = { at: '2026-12-18T10:00:00Z', name: 'C', kind: 'calculated' as const, strokes: [], beforeTax: 1, total: 1, package: 1, area: 1 };
+  const base: JobQuote = { ...emptyJobQuote(), country: 'US', units: 'in', scales: { p1: { frontId: 'A', widthMm: 600.08 } },
+    measures: { 'p1/A': { w: 600.08, h: 762 }, 'p1/B': { w: 603.25 }, 'p2/C': { w: 500, h: 700 } } };
+  it('the request: scale, the quote\'s units stamp, typed sizes of that photo only (both sides typed), the real signed state', () => {
+    const r = orderSheetAsk({ ...base, signed }, 'p1');
+    expect(r).toEqual({ ok: true, ask: { final_quote_signed: true, scale: { front_id: 'A', width_mm: 600.08 }, units: 'in',
+      measures: { A: { w_mm: 600.08, h_mm: 762 } } } });
+    expect(orderSheetAsk(base, 'p9')).toBeNull();                                         // no scale on that photo
+    const { path, body } = client.elevationMmPdf('ph 1', 'he', (r as { ask: OrderSheetAsk }).ask, 'US');
+    expect(path).toBe('/cloud/api/v1/photos/ph%201/elevation/pdf-mm');
+    expect(JSON.parse(body)).toEqual({ lang: 'he', final_quote_signed: true, scale: { front_id: 'A', width_mm: 600.08 }, units: 'in',
+      measures: { A: { w_mm: 600.08, h_mm: 762 } }, country: 'US' });
+  });
+  it('Vera 7: final_quote_signed follows the signing gate – false before signing, never a fixed true', () => {
+    const r = orderSheetAsk(base, 'p1');
+    expect((r as { ask: OrderSheetAsk }).ask.final_quote_signed).toBe(false);
+    expect(quoteIsSigned(base)).toBe(false);
+    expect(quoteIsSigned({ ...base, signed })).toBe(true);
+    const body = JSON.parse(client.elevationMmPdf('p', 'en', (r as { ask: OrderSheetAsk }).ask).body);
+    expect(body.final_quote_signed).toBe(false);
+    expect('country' in body).toBe(false);
+  });
+  it('units from the stamp: no stamp (made before T-020, a US quote too) = mm; an IL account\'s quote stamped in = in', () => {
+    const old = { ...base, units: undefined, signed };
+    const r = orderSheetAsk(old, 'p1');
+    expect((r as { ask: OrderSheetAsk }).ask.units).toBe('mm');
+    expect(orderSheetAsk({ ...base, country: 'IL', units: 'in' }, 'p1')!.ok && (orderSheetAsk({ ...base, country: 'IL', units: 'in' }, 'p1') as { ask: OrderSheetAsk }).ask.units).toBe('in');
+  });
+  it('Vera 8: a typed size outside 100–3000 mm is named and nothing is sent; the scale too', () => {
+    const q = { ...base, signed, measures: { ...base.measures, 'p1/B': { w: 603.25, h: 3200 }, 'p1/D': { w: 50, h: 700 } } };
+    expect(orderSheetAsk(q, 'p1')).toEqual({ ok: false, error: 'ORDER_SIZE_RANGE', out: ['B', 'D'] });
+    expect(outOfOrderRange(q)).toEqual(['p1/B', 'p1/D']);
+    expect(orderSheetAsk({ ...base, scales: { p1: { frontId: 'A', widthMm: 3001 } } }, 'p1')).toEqual({ ok: false, error: 'ORDER_SIZE_RANGE', out: ['A'] });
+    expect(orderSheetAsk({ ...q, measures: { 'p1/A': { w: 100, h: 3000 } } }, 'p1')!.ok).toBe(true);   // the ends are in
+    expect(outOfOrderRange(base)).toEqual([]);                                             // an empty side is not out of range
+    expect(orderSheetAsk({ ...base, measures: { 'p1/B': { w: 50.8 } } }, 'p1')).toEqual({ ok: false, error: 'ORDER_SIZE_RANGE', out: ['B'] });   // one side typed
   });
 });
