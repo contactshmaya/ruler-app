@@ -691,6 +691,8 @@ export const quoteIsSigned = (q: JobQuote): boolean => !!q.signed;
 export const ORDER_MM = { min: 100, max: 3000 } as const;
 const inOrderRange = (mm: number) => mm >= ORDER_MM.min && mm <= ORDER_MM.max;
 const sideOut = (mm: number | null | undefined) => mm != null && mm > 0 && !inOrderRange(mm);   // typed and out of range
+/** One typed side the order sheet cannot take (the measuring sheet marks its box). */
+export const sideOutOfRange = sideOut;
 
 /** T-020 r2: what the ordering sheet of one photo needs from its quote (engine ElevationMmPdfIn): the signed state, the
  * scale, the quote's units STAMP (never the account's country; no stamp = mm, Vera 1–2) and the sizes typed on the

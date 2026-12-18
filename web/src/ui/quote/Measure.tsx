@@ -9,7 +9,7 @@ import type { Units } from '../../core/numbers';
 import {
   copyToIdentical, identicalGroups, isMeasured, kindOf, openingCounts, sheetFronts, variance, type JobFront, type JobQuote, type Measure as M,
   type PhotoMap, type QuoteSettings,
-  quoteCountry, quoteUnits, ORDER_MM, outOfOrderRange,
+  quoteCountry, quoteUnits, ORDER_MM, outOfOrderRange, sideOutOfRange,
 } from '../../core/quoteFlow';
 import { ActionBar, InchField, labelText, NumField, OpeningsWarn, quoteWord, useFmt, useSizes, withHead } from './common';
 
@@ -56,7 +56,6 @@ export default function Measure({ job, s, q, fronts, maps, update, measurer = fa
   }
   const unit = t(`quote.unit.${s.areaUnit}`);
   const bad = outOfOrderRange(q);
-  const rangeEnd = (mm: number) => `\u2066${size(mm, i18n.language)}${word ? ` ${word}` : ''}\u2069`;
   return (
     <>
       <div className="content">
@@ -67,8 +66,10 @@ export default function Measure({ job, s, q, fronts, maps, update, measurer = fa
             not asked for until it is fixed (core orderSheetAsk) */}
         {bad.length > 0 && (
           <div className="banner banner-warn" role="alert" data-error="ORDER_SIZE_RANGE" style={{ marginBlockEnd: 'var(--s-4)' }}><AlertTriangle size={20} />
-            <div className="banner-text">{t('quote.measure.orderRange', { list: bad.map((k) => lab(byKey.get(k)) || k.split('/')[1]).join(', '),
-              min: rangeEnd(ORDER_MM.min), max: rangeEnd(ORDER_MM.max) })}</div></div>
+            <div className="banner-text vstack" style={{ gap: 2 }}>{bad.map((k) => (
+              <span key={k} data-front={k}>{withLtr(t('quote.measure.orderRange', { label: SLOT_L, min: SLOT_A, max: SLOT_B }),
+                { [SLOT_L]: lab(byKey.get(k)) || k.split('/')[1]!, [SLOT_A]: size(ORDER_MM.min, i18n.language), [SLOT_B]: size(ORDER_MM.max, i18n.language) }, word)}</span>
+            ))}</div></div>
         )}
         <div className="qgrid">
           <section className="card tw">
@@ -91,10 +92,11 @@ export default function Measure({ job, s, q, fronts, maps, update, measurer = fa
                           <td><span className="hstack"><span className={`kind k-${x.label?.kind ?? 'other'}`}>{t(`quote.kindShort.${x.label?.kind ?? 'other'}`)}</span>{l}
                             {lead && <span className="same">{t('quote.measure.same', { list: g.map((k) => lab(byKey.get(k))).join(', ') })}</span>}</span></td>
                           <td data-h={t('quote.measure.fromPhoto')}><span className="estv wh" dir={i18n.dir()}>{sizeText(x.snapWidthMm, x.snapHeightMm, i18n.language, true)}</span></td>
-                          <td data-h={withHead(t('quote.measure.realW'), head, t)}><MmInput units={units} label={t('quote.measure.widthOf', { label: l })} value={m?.w} copied={!!m?.from} onChange={(w) => setM(x.key, { w })} /></td>
-                          <td data-h={withHead(t('quote.measure.realH'), head, t)}><MmInput units={units} label={t('quote.measure.heightOf', { label: l })} value={m?.h} copied={!!m?.from} onChange={(h) => setM(x.key, { h })} /></td>
+                          <td data-h={withHead(t('quote.measure.realW'), head, t)}><MmInput units={units} label={t('quote.measure.widthOf', { label: l })} value={m?.w} copied={!!m?.from} out={sideOutOfRange(m?.w)} onChange={(w) => setM(x.key, { w })} /></td>
+                          <td data-h={withHead(t('quote.measure.realH'), head, t)}><MmInput units={units} label={t('quote.measure.heightOf', { label: l })} value={m?.h} copied={!!m?.from} out={sideOutOfRange(m?.h)} onChange={(h) => setM(x.key, { h })} /></td>
                           <td>{lead ? <button type="button" className="btn copy-btn" disabled={!isMeasured(m)} onClick={() => copy(x.key)}><Copy size={18} />{t('quote.measure.copy')}</button>
                             : m?.from ? <span className="rem">{t('quote.measure.copiedFrom', { label: lab(byKey.get(`${x.photo}/${m.from}`)) })}</span>
+                            : bad.includes(x.key) ? <span className="chip chip-err" data-error="ORDER_SIZE_RANGE">{t('quote.measure.outOfRange')}</span>
                             : !isMeasured(m) ? <span className="chip chip-warn">{t('quote.measure.missing')}</span> : null}</td>
                         </tr>
                       );
@@ -140,9 +142,18 @@ function Frag({ a, b, c }: { a: string; b: string; c: string }) {
   return <><span>{a}</span><span className="num">{b}</span><b className="num">{c}</b></>;
 }
 
-function MmInput({ label, value, copied, onChange, units }:
-  { label: string; value: number | undefined; copied: boolean; onChange: (v: number | undefined) => void; units: Units }) {
-  const cls = value ? (copied ? 'mm copied' : 'mm filled') : 'mm';
+// T-020 r4 (owner-eye R3-1): the range message with each size in its own left-to-right run (<bdi dir="ltr">), so the
+// inch marks stay on the right of their numbers in Hebrew; the label too; a mm word stays outside, in the line's direction
+const SLOT_L = '\u0001L', SLOT_A = '\u0001A', SLOT_B = '\u0001B';
+function withLtr(text: string, slots: Record<string, string>, word: string) {
+  return text.split(/(\u0001[LAB])/).map((x, i) => (x in slots
+    ? <span key={i}><bdi dir="ltr">{slots[x]}</bdi>{x !== SLOT_L && word ? ` ${word}` : ''}</span> : x));
+}
+
+function MmInput({ label, value, copied, onChange, units, out = false }:
+  { label: string; value: number | undefined; copied: boolean; onChange: (v: number | undefined) => void; units: Units; out?: boolean }) {
+  // T-020 r4 (owner-eye R3-2): a size the order sheet cannot take has the error look (red), never the green "filled"
+  const cls = out ? 'mm bad' : value ? (copied ? 'mm copied' : 'mm filled') : 'mm';
   return (
     <span className={cls}>
       {units === 'in' ? <InchField label={label} value={value ?? null} onChange={(v) => onChange(v ?? undefined)} /> : <NumField label={label} step="int" width={84} value={value ?? null} onChange={(v) => onChange(v ?? undefined)} />}

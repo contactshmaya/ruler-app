@@ -3,6 +3,7 @@ schema/rules.cases.json "units", also run by web/src/core/units.test.ts), and th
 inches – every front to 1/16", chains to 1/8", no snapping (CTO 12-18), still an estimate; mm sheets are unchanged.
 Synthetic kitchen only, $0."""
 import json
+import math
 import os
 import re
 import sys
@@ -13,7 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from cloud import sizes as SZ  # noqa: E402
 from cloud.elevation import analyse_map  # noqa: E402
-from cloud.elevation_pdf import order_sizes, render_pdf, visual, wall_scales  # noqa: E402
+from cloud.elevation_pdf import _Doc, height_marks, largest_remainder, order_sizes, render_pdf, visual, wall_scales, width_marks  # noqa: E402
 from cloud.locale import locale_for  # noqa: E402
 from tests.test_elevation_pdf import FONT, MM, kitchen_map  # noqa: E402
 
@@ -116,24 +117,115 @@ class TestInchSheet(unittest.TestCase):
         self.assertIn('23\xa05/8" × 30"', he)
         self.assertEqual(sorted(t for t in en if INCH.match(t)), sorted(t for t in he if INCH.match(t)))
 
-    def test_dimensions_match_the_labels(self):
-        """r3 (owner-eye medium, Vera 4): the chain and height numbers next to a typed front are its typed size, as on its
-        label; without typed sizes the sheet is as before; the overall chain is the sum of the numbers shown."""
-        kw = dict(title="Synthetic", date_text="12/18/2026", scale={"front_id": "F1", "width_mm": 600.08}, units="in")
-        _, plain = render_pdf(self.A, self.m["fronts"], "en", **kw)
-        _, typed = render_pdf(self.A, self.m["fronts"], "en", measures={"F1": (615.95, 762.0)}, **kw)
-        self.assertIn('24\xa01/4" × 30"', typed)                                      # the label: typed 24 1/4" × 30"
-        nums = [t for t in typed if INCH.match(t)]
-        self.assertIn('24\xa01/4"', nums)                                              # its width chain segment
-        self.assertIn('30"', nums)                                                      # its height band
-        self.assertNotIn('30"', [t for t in plain if INCH.match(t)])
-        segs = self.chain_texts(600.08)
-        photo_total = SZ.inches_text(max(segs.values()))
-        f1 = min(segs.values(), key=lambda v: abs(v - 600.08))                          # F1's segment (the photo's)
-        typed_total = SZ.inches_text(max(segs.values()) - f1 + 615.95)                   # the sum of the numbers shown
-        self.assertIn(photo_total, plain)
-        self.assertIn(typed_total, typed)
-        self.assertNotIn(photo_total, typed)
+    def sheet_chain(self, units, width, measures=None):
+        """The kitchen's wall 0 chain as the sheet draws it (the same functions), plus the true segment values."""
+        scales, _ = wall_scales(self.A, self.m["fronts"], "F1", width)
+        fr = {f["id"]: f for f in self.m["fronts"]}
+        d = _Doc(None, "en", "Helvetica", "Helvetica-Bold", scales, units=units)
+        d.k = scales[0]
+        d.order = order_sizes(self.A, fr, scales, "F1", units, measures)
+        d.typed = {k for k in (measures or {}) if k in d.order}
+        w = self.A["walls"][0]
+        xs = sorted(set(round(v, 4) for b in w["boxes"].values() for v in (b[0], b[2])))
+        return d, w, xs, [(b - a) * d.k for a, b in zip(xs, xs[1:])]
+
+    def test_chain_adds_up_and_the_overall_does_not_drift(self):
+        """r4 (CTO, Vera 1): the printed segments add up exactly to the printed overall; the overall is the true length
+        rounded once (1/16" or 1 mm); no segment is more than one step off its own rounding. Both units, and Vera's
+        case (a typed width that made the old overall 94 11/16" against segments of 94 5/8")."""
+        for units, width, ms in (("in", 600.08, None), ("in", 600.08, {"F1": (615.95, 762.0)}), ("mm", 600, None),
+                                 ("mm", 601.3, {"F1": (603.0, 700.0)}), ("in", 601.66, None)):
+            d, w, xs, true = self.sheet_chain(units, width, ms)
+            segs, total, _ = width_marks(d, w, xs)
+            step = d.step_mm
+            near = lambda v: int(math.floor(SZ._exact(v / step) + 0.5))
+            parsed = [self.steps(t, units) for _, _, t, _ in segs]
+            self.assertEqual(sum(parsed), self.steps(total, units), (units, ms, segs, total))       # adds up as printed
+            self.assertEqual(self.steps(total, units), near(sum(true)), (units, ms))                # the true length
+            for n, v in zip(parsed, true):
+                self.assertLessEqual(abs(n - near(v)), 1)                                          # one step at most
+            _, texts = render_pdf(self.A, self.m["fronts"], "en", title="S", date_text="d",
+                                  scale={"front_id": "F1", "width_mm": width}, units=units, measures=ms)
+            self.assertIn(total, texts)
+            for _, _, t, _ in segs:
+                self.assertIn(t, texts)
+        # the old way would not have added up here: segments each rounded on their own
+        d, w, xs, true = self.sheet_chain("mm", 600, None)
+        self.assertNotEqual(sum(5 * round(v / 5) for v in true), round(sum(true)))
+
+    @staticmethod
+    def steps(text, units):
+        """A printed chain number back in steps (1/16" or mm)."""
+        t = text.replace(" mm", "").replace('"', "")
+        if units == "mm":
+            return int(t)
+        whole, _, frac = t.partition("\xa0")
+        if "/" in whole:
+            whole, frac = "0", whole
+        n = int(whole) * 16
+        if frac:
+            a, b = frac.split("/")
+            n += int(a) * 16 // int(b)
+        return n
+
+    def test_largest_remainder(self):
+        import random
+        rnd = random.Random(7)
+        for step in (1.0, SZ.MM_PER_IN / 16):
+            for _ in range(300):
+                vals = [rnd.uniform(50, 1200) for _ in range(rnd.randint(1, 8))]
+                parts, total = largest_remainder(vals, step)
+                near = lambda v: int(math.floor(SZ._exact(v / step) + 0.5))
+                self.assertEqual(sum(parts), total)
+                self.assertEqual(total, near(sum(vals)))
+                self.assertTrue(all(abs(p - near(v)) <= 1 for p, v in zip(parts, vals)))
+        parts, total = largest_remainder([600.4, 600.4, 600.4, 600.4], 1.0, keep={0})   # 2401.6 → 2402
+        self.assertEqual((parts, total), ([600, 601, 601, 600], 2402))                   # the typed part moves last
+
+    def fake(self, boxes, typed=None, order=None):
+        d = _Doc(None, "en", "Helvetica", "Helvetica-Bold", {0: 1000.0}, units="in")
+        d.k = 1000.0
+        d.order = {k: (order or {}).get(k, ((b[2] - b[0]) * 1000, (b[3] - b[1]) * 1000, (b[2] - b[0]) * 1000, (b[3] - b[1]) * 1000))
+                   for k, b in boxes.items()}
+        d.typed = set(typed or ())
+        w = {"boxes": boxes}
+        xs = sorted(set(round(v, 4) for b in boxes.values() for v in (b[0], b[2])))
+        return d, w, xs
+
+    def test_typed_segment_only_when_one_front_on_exactly_it(self):
+        """r4 (Vera 2–3): a chain segment shows a typed width only when exactly one front covers it and spans exactly it;
+        otherwise it stays the photo's and is marked ≈."""
+        typed = {"A": (520.0, 1000.0, 500.0, 1000.0)}
+        d, w, xs = self.fake({"A": [0, 0, .5, 1], "B": [.5, 0, 1, 1]}, {"A"}, typed)
+        segs, total, approx = width_marks(d, w, xs)
+        self.assertEqual([(t, ap) for *_, t, ap in segs], [(SZ.inches_text(520), False), (SZ.inches_text(500), True)])
+        self.assertTrue(approx)                                                       # the overall mixes photo and typed
+        # a typed front spanning two segments
+        d, w, xs = self.fake({"A": [0, 0, 1, .5], "B": [0, .5, .5, 1], "C": [.5, .5, 1, 1]}, {"A"}, {"A": (1040.0, 500.0, 1000.0, 500.0)})
+        segs, _, _ = width_marks(d, w, xs)
+        self.assertEqual([(t, ap) for *_, t, ap in segs], [(SZ.inches_text(500), True)] * 2)
+        # two fronts on one segment (a wall door above a base door), one of them typed
+        d, w, xs = self.fake({"A": [0, 0, .5, .5], "B": [0, .5, .5, 1]}, {"A"}, {"A": (520.0, 500.0, 500.0, 500.0)})
+        segs, _, _ = width_marks(d, w, xs)
+        self.assertEqual([(t, ap) for *_, t, ap in segs], [(SZ.inches_text(500), True)])
+        # no typed front on the wall: as before, no ≈
+        d, w, xs = self.fake({"A": [0, 0, .5, 1], "B": [.5, 0, 1, 1]})
+        self.assertEqual([ap for *_, ap in width_marks(d, w, xs)[0]], [False, False])
+
+    def test_row_with_different_heights_gets_no_height(self):
+        """r4 (owner-eye R3-4, CTO): a row whose fronts show different heights gets no single height number; a row that
+        agrees keeps it; the gap between rows keeps its height."""
+        boxes = {"A": [0, 0, .5, .4], "B": [.5, 0, 1, .4], "C": [0, .6, 1, 1]}
+        d, w, _ = self.fake(boxes, {"A"}, {"A": (500.0, 762.0, 500.0, 400.0)})
+        marks = height_marks(d, w)
+        self.assertEqual(marks[0][2], None)                                           # 30" typed vs photo 15 3/4"
+        self.assertEqual(marks[1][2], SZ.inches_text(200))                            # the gap
+        self.assertEqual(marks[2][2], SZ.inches_text(400))                            # C alone
+        d, w, _ = self.fake(boxes)
+        self.assertEqual(height_marks(d, w)[0][2:], (SZ.inches_text(400), False))     # all agree: as before
+        _, texts = render_pdf(self.A, self.m["fronts"], "en", title="S", date_text="d", units="in",
+                              scale={"front_id": "F1", "width_mm": 600.08}, measures={"F1": (600.08, 762.0)})
+        self.assertNotIn('30"', [t for t in texts if INCH.match(t)])                 # the kitchen's wall row: no 30" claim
 
     def test_order_sizes_black_and_photo_only_marked(self):
         """r3 (CTO, owner-eye low): an order size from the photo only carries ≈ (kept right after it in the texts); a

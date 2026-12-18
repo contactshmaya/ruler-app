@@ -76,12 +76,18 @@ describe('measuring sheet units (T-020)', () => {
       expect(text(h)).not.toMatch(/אינץ|\(in\)|\(mm\)/);
     }
   });
-  it('r3 (Vera 8): a typed size the order sheet cannot take is named, with the range in the quote\'s units', async () => {
-    const us = text(await sheet('US', 'en', true, { 'p1/A': { w: 50.8, h: 717 } }));
-    expect(us.replace(/[\u2066-\u2069]/g, '')).toMatch(/Check W1: the order sheet takes sizes from 3\u00a015\/16″ to 118\u00a01\/8″\./);
-    const he = text(await sheet('IL', 'he', true, { 'p1/A': { w: 600, h: 3500 } }));
-    expect(he.replace(/[\u2066-\u2069]/g, '')).toMatch(/יש לבדוק את W1: דף ההזמנה מקבל מידות מ-100 מ״מ עד 3,?000 מ״מ/);
-    expect(text(await sheet('US', 'en'))).not.toMatch(/order sheet takes/);
+  it('r3/r4 (Vera 8, owner-eye R3-1..3): an out-of-range size – one line per front, each size its own LTR run, red box, no "Missing"', async () => {
+    const h = await sheet('US', 'en', true, { 'p1/A': { w: 50.8 }, 'p1/B': { w: 600, h: 3500 } });
+    const lines = [...h.matchAll(/<span data-front="([^"]+)">(.*?)<\/span><\/span>/g)].map((m) => [m[1], text(m[2]!).replace(/[ \n]+/g, ' ').trim()]);
+    expect(lines).toEqual([['p1/A', 'W1 : size must be 3\u00a015/16″ – 118\u00a01/8″'], ['p1/B', 'W2 : size must be 3\u00a015/16″ – 118\u00a01/8″']]);
+    expect(h).toMatch(/<bdi dir="ltr">3\u00a015\/16″<\/bdi>/);
+    expect([...h.matchAll(/class="mm bad"/g)].length).toBe(2);                         // W1 width, W2 height
+    expect([...h.matchAll(/data-error="ORDER_SIZE_RANGE">Out of range</g)].length).toBe(1);   // W2 (W1 leads its group: its note cell holds "Copy")
+    expect(h).not.toMatch(/Missing/);                                                 // both rows: out of range, not missing
+    const he = await sheet('IL', 'he', true, { 'p1/A': { w: 600, h: 3500 } });
+    expect(text(he).replace(/\s+/g, ' ')).toMatch(/W1 : מידה בין 100 מ״מ ל־ 3,?000 מ״מ/);
+    expect(he).toMatch(/<bdi dir="ltr">100<\/bdi> מ״מ/);                             // the mm word outside the run
+    expect(text(await sheet('US', 'en'))).not.toMatch(/size must be/);
   });
   it('a US quote made before T-020 (no stamp) stays in whole mm with its snapping (r2, Vera 2)', async () => {
     const h = await sheet('US', 'en', false);

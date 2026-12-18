@@ -816,7 +816,8 @@
     "measure": {
       "signed": "The estimate was signed · {{at}}",
       "notSigned": "The estimate is not signed yet",
-      "orderRange": "Check {{list}}: the order sheet takes sizes from {{min}} to {{max}}. It is not made until these are fixed.",
+      "orderRange": "{{label}}: size must be {{min}} – {{max}}",
+      "outOfRange": "Out of range",
       "toEstimate": "To the estimate",
       "part": "Part",
       "fromPhoto": "From the photo",

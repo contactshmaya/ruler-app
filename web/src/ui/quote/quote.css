@@ -143,6 +143,8 @@
 .shell .mm .unit-input { border-color: var(--c-border-strong); }
 .shell .mm.filled .unit-input { border-color: var(--c-success); background: var(--c-success-soft); }
 .shell .mm.copied .unit-input { border-color: var(--c-primary); background: var(--c-primary-soft); }
+/* T-020 r4: the error look – an out-of-range size box, and a refused rate box (the same red as the tax-rate box) */
+.shell .mm.bad .unit-input, .shell .mat .unit-input:has(input[aria-invalid]) { border-color: var(--c-danger); background: var(--c-danger-soft); }
 .shell .var { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 6px 10px; font-size: var(--fs-label); align-items: baseline; }
 .shell .var .h { color: var(--c-text-3); font-size: var(--fs-cap); }
 .shell .toast.hstack { flex-wrap: nowrap; }

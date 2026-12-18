@@ -26,6 +26,7 @@ ordering sheet (mm version). The PDF never guesses (CTO Q14): it reads `opening`
 defaults from schema/hinge-rules.json (cloud/openings.py). Unconfirmed fronts are a warning line, never a refusal (Q13).
 """
 import io
+import math
 import json
 import re
 import threading
@@ -239,6 +240,50 @@ class _Doc:
 
     def total_mm(self, mm: float) -> str:
         return SZ.inches_text(mm) if self.units == "in" else self.with_unit(round(mm))
+
+    # T-020 r4: chain numbers in steps – 1/16" (inches) or 1 mm – so the overall and its segments are whole steps
+    @property
+    def step_mm(self) -> float:
+        return SZ.MM_PER_IN / SZ.IN_STEP if self.units == "in" else 1.0
+
+    def steps_text(self, n: int, total: bool = False) -> str | None:
+        if n <= 0:
+            return None
+        if self.units == "in":
+            return SZ.inches_text(n * self.step_mm)
+        return self.with_unit(n) if total else str(n)
+
+    def mark(self, how: str, x: float, y: float, s: str, font: str, size: float, approx: bool) -> None:
+        """A chain number, with "≈" before it when it comes from the photo on a wall that has typed sizes (r4)."""
+        if not approx:
+            return self.text(how, x, y, s, font, size)
+        tw, gap, sw = (pdfmetrics.stringWidth(t, font, size) for t in ("~", " ", s))
+        x0 = x - (tw + gap + sw) / 2
+        tx, sx = (x0 + sw + gap, x0) if self.lang == "he" else (x0, x0 + tw + gap)
+        self.c.setFont(font, size)
+        self.c.drawString(sx, y, s)
+        for dy in (0.13, -0.13):
+            self.c.drawString(tx, y + dy * size, "~")
+        asc, desc = pdfmetrics.getAscentDescent(font, size)
+        self.texts += [s, "≈"]
+        self.boxes.append((self.zone, (x0, y + desc, x0 + tw + gap + sw, y + asc), s))
+
+    def mark_up(self, x: float, y: float, s: str, font: str, size: float, approx: bool) -> None:
+        """A height number turned 90°, with "≈" like `mark`."""
+        if not approx:
+            return self.text_up(x, y, s, font, size)
+        tw, gap, sw = (pdfmetrics.stringWidth(t, font, size) for t in ("~", " ", s))
+        total = tw + gap + sw
+        self.c.saveState()
+        self.c.translate(x, y); self.c.rotate(90)
+        self.c.setFont(font, size)
+        self.c.drawString(-total / 2 + tw + gap, 0, s)
+        for dy in (0.13, -0.13):
+            self.c.drawString(-total / 2, dy * size, "~")
+        self.c.restoreState()
+        asc, desc = pdfmetrics.getAscentDescent(font, size)
+        self.texts += [s, "≈"]
+        self.boxes.append((self.zone, (x - asc, y - total / 2, x - desc, y + total / 2), s))
 
     def approx_backed(self, x: float, y: float, s: str, font: str, size: float, pad: float = 1.2) -> None:
         """T-020 r3 (owner-eye): a size from the photo only, centred at x with "≈" before it, as on screen (in Hebrew at
@@ -546,18 +591,19 @@ def draw_wall(d: _Doc, w, X, Y, S, fs_max=12):
     c.setStrokeGray(0)
     if d.k:
         c.setFillGray(0.25)
-        segs = width_marks(d, w, xs)
-        for a, b, txt, _ in segs:
+        # r4 (CTO): the overall is the true length rounded once; the segments are rounded to the same step by largest
+        # remainder, so the printed segments add up exactly to the printed overall (no drift either way)
+        segs, total, total_approx = width_marks(d, w, xs)
+        for a, b, txt, approx in segs:
             if (b - a) * S > 16 and txt is not None:
-                d.text("drawCentredString", X + (a + b) / 2 * S, yy + 2, txt, d.R, 5.5)
-        total = (d.total_mm(sum(mm for *_, mm in segs)) if any(k in d.typed for k in typed_at(d, w, xs))
-                 else d.chain_total(xs[-1] - xs[0]))       # r3: with a typed width the total is the sum shown
-        d.text("drawCentredString", X + (xs[0] + xs[-1]) / 2 * S, yy2 + 2, total, d.R, 6.5)
+                d.mark("drawCentredString", X + (a + b) / 2 * S, yy + 2, txt, d.R, 5.5, approx)
+        d.mark("drawCentredString", X + (xs[0] + xs[-1]) / 2 * S, yy2 + 2, total, d.R, 6.5, total_approx)
         # heights: the height the fronts of that band show (their order size), else the band in whole mm – never
-        # the 5 mm chain rounding beside a front labelled 633 (owner's eye r2 #7)
-        for a, b, txt in height_marks(d, w):
-            if (b - a) * S > 12:
-                d.text_up(xl - 2.5, Y - (a + b) / 2 * S, txt, d.R, 5.5)
+        # the 5 mm chain rounding beside a front labelled 633 (owner's eye r2 #7); r4: none for a row whose fronts
+        # show different heights (each front's label carries its own)
+        for a, b, txt, approx in height_marks(d, w):
+            if (b - a) * S > 12 and txt is not None:
+                d.mark_up(xl - 2.5, Y - (a + b) / 2 * S, txt, d.R, 5.5, approx)
         c.setFillGray(0)
 
 
@@ -570,39 +616,72 @@ def height_chain_x(w, X: float, S: float) -> float:
     return X + min(b[0] for b in w["boxes"].values()) * S - CHAIN_PT
 
 
-def _typed_on(d, w, lo: float, hi: float, axis: int) -> str | None:
-    """The first front with a typed size whose box spans exactly lo..hi (axis 0 = x, 1 = y), else None."""
-    return next((k for k, bb in w["boxes"].items() if k in d.typed and k in d.order
-                 and abs(round(bb[axis], 4) - lo) < 1e-6 and abs(round(bb[axis + 2], 4) - hi) < 1e-6), None)
-
-
-def typed_at(d, w, xs) -> list[str]:
-    return [k for a, b in zip(xs, xs[1:]) if (k := _typed_on(d, w, a, b, 0))]
-
-
-def width_marks(d, w, xs) -> list[tuple[float, float, str | None, float]]:
-    """The width chain's numbers: (left, right, text, mm) per segment. T-020 r3: a segment that is exactly a front with
-    a typed size shows its typed width (as its label); any other segment as before (the photo's)."""
+def _on(w, lo: float, hi: float, axis: int, exact: bool) -> list[str]:
+    """Fronts whose box spans exactly lo..hi (exact) or covers it (axis 0 = x, 1 = y)."""
     out = []
-    for a, b in zip(xs, xs[1:]):
-        k = _typed_on(d, w, a, b, 0)
-        out.append((a, b, d.chain_mm(d.order[k][0]), d.order[k][0]) if k else (a, b, d.chain(b - a), (b - a) * d.k))
+    for k, bb in w["boxes"].items():
+        b0, b1 = round(bb[axis], 4), round(bb[axis + 2], 4)
+        if (abs(b0 - lo) < 1e-6 and abs(b1 - hi) < 1e-6) if exact else (b0 <= lo + 1e-6 and b1 >= hi - 1e-6):
+            out.append(k)
     return out
 
 
-def height_marks(d, w) -> list[tuple[float, float, str]]:
-    """The height chain's numbers (mm version): (top, bottom, text) per band between the chain's ticks. A band that
-    is exactly a front's height shows that front's order height (as written on the front); any other band (a gap)
-    its height in whole mm (`sizes.whole_mm`).
-    T-020 r3 (owner-eye, Vera 4): a band spanned by a front with a typed size shows that typed height – the height
-    beside a front matches its label; else as before."""
+def largest_remainder(values: list[float], step: float, keep: set[int] | None = None) -> tuple[list[int], int]:
+    """T-020 r4 (CTO): the overall = the true sum rounded once to `step`; each part rounded to the same step, then the
+    difference given to the parts nearest their rounding boundary (largest remainder), parts in `keep` (typed sizes)
+    last – so the parts add up exactly to the overall and none is more than one step off its own rounding.
+    → (parts in steps, overall in steps)."""
+    near = lambda v: int(math.floor(SZ._exact(v / step) + 0.5))      # nearest step, halves up (as the size texts)
+    total = near(sum(values))
+    parts = [near(v) for v in values]
+    diff = total - sum(parts)
+    keep = keep or set()
+    if diff:
+        sign = 1 if diff > 0 else -1
+        # how far each part's true value leans the way it must move (largest remainder first), typed parts last
+        order = sorted(range(len(values)), key=lambda i: (i in keep, -sign * (values[i] / step - parts[i])))
+        for i in order[:abs(diff)]:
+            parts[i] += sign
+    return parts, total
+
+
+def width_marks(d, w, xs):
+    """The width chain: ([(left, right, text, approx)], overall text, overall approx).
+    T-020 r3/r4 (Vera 2–4): a segment shows a typed width only when exactly one front covers it, that front is typed and
+    spans exactly that segment; any other segment is the photo's – marked ≈ when the wall has typed fronts, so nothing
+    on the chain claims to be typed when it is not. Rounding: `largest_remainder` (1/16" or 1 mm), the overall from the
+    true sum."""
+    wall_typed = any(k in d.typed for k in w["boxes"])
+    vals, typed = [], set()
+    for i, (a, b) in enumerate(zip(xs, xs[1:])):
+        cover = _on(w, a, b, 0, exact=False)
+        k = cover[0] if len(cover) == 1 and cover[0] in d.typed and cover[0] in d.order and _on(w, a, b, 0, exact=True) == cover else None
+        vals.append(d.order[k][0] if k else (b - a) * d.k)
+        if k:
+            typed.add(i)
+    parts, total = largest_remainder(vals, d.step_mm, typed)
+    segs = [(a, b, d.steps_text(n), wall_typed and i not in typed) for i, ((a, b), n) in enumerate(zip(zip(xs, xs[1:]), parts))]
+    return segs, d.steps_text(total, total=True), wall_typed and len(typed) < len(vals)
+
+
+def height_marks(d, w) -> list[tuple[float, float, str | None, bool]]:
+    """The height chain's numbers (mm version): (top, bottom, text, approx) per band between the chain's ticks. A band
+    that is exactly fronts' height shows their order height (as written on them); any other band (a gap) its height in
+    whole mm (`sizes.whole_mm`) or inches.
+    T-020 r4 (owner-eye R3-4, CTO): a band whose fronts show different heights gets no number (None) – each front's
+    label carries its own; a height from the photo on a wall with typed fronts is marked ≈."""
     ys = sorted(set(round(v, 4) for b in w["boxes"].values() for v in (b[1], b[3])))
+    wall_typed = any(k in d.typed for k in w["boxes"])
     out = []
     for a, b in zip(ys, ys[1:]):
-        k = _typed_on(d, w, a, b, 1)
-        h = d.order[k][1] if k else next((d.order[k][1] for k, bb in w["boxes"].items()
-                                          if k in d.order and abs(round(bb[1], 4) - a) < 1e-6 and abs(round(bb[3], 4) - b) < 1e-6), None)
-        out.append((a, b, d.size(h) if h is not None else d.size((b - a) * d.k)))
+        span = [k for k in _on(w, a, b, 1, exact=True) if k in d.order]
+        shown = {d.size(d.order[k][1]) for k in span}
+        if len(shown) > 1:
+            out.append((a, b, None, False))
+        elif span:
+            out.append((a, b, shown.pop(), wall_typed and not all(k in d.typed for k in span)))
+        else:
+            out.append((a, b, d.size((b - a) * d.k), wall_typed))
     return out
 
 
@@ -1020,7 +1099,7 @@ def render_pdf(A, fronts: list[dict], lang: str, *, title: str, date_text: str, 
             note = T["note_in"]
             item = (T["measured_front_in"].replace("{front}", label), SZ.inches_text(width_mm))
         else:
-            note = T["note_mm"].format(step=MM_STEP, unit=T["unit"])
+            note = T["note_mm"].format(step=1, unit=T["unit"])      # r4: chains to 1 mm, adding up to the overall
             item = T["measured_front"].format(front=label, width=f"{width_mm:g}", unit=T["unit"])
     buf = io.BytesIO()
     pw, ph = pagesize or landscape(A4)
@@ -1034,7 +1113,7 @@ def render_pdf(A, fronts: list[dict], lang: str, *, title: str, date_text: str, 
         d.order = order_sizes(A, d.fronts, scales, scale["front_id"], units, measures)
         d.typed = {k for k in (measures or {}) if k in d.order}
         if d.typed and units == "mm":            # r2: the mm note says typed sizes win (no typed size: as before)
-            note = T["note_mm_typed"].format(step=MM_STEP, unit=T["unit"])
+            note = T["note_mm_typed"].format(step=1, unit=T["unit"])
     page_drawing(d, A, pw, ph, title, date_text, note, item)
     d.check_time()
     if layout is not None:

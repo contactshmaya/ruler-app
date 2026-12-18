@@ -816,7 +816,8 @@
     "measure": {
       "signed": "האומדן נחתם · {{at}}",
       "notSigned": "האומדן עוד לא נחתם",
-      "orderRange": "יש לבדוק את {{list}}: דף ההזמנה מקבל מידות מ-{{min}} עד {{max}}. הוא לא ייווצר עד שיתוקנו.",
+      "orderRange": "{{label}}: מידה בין {{min}} ל־{{max}}",
+      "outOfRange": "מחוץ לטווח",
       "toEstimate": "לאומדן",
       "part": "חלק",
       "fromPhoto": "מהתמונה",
