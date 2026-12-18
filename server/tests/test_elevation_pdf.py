@@ -757,12 +757,19 @@ class TestSharedRules(unittest.TestCase):
 
     def test_codes(self):
         """F17 / F19 / F20: the engine's front codes against the shared cases (core/quoteFlow.ts frontCodes runs them too)."""
-        from cloud.elevation import classify, infer_groups, number
+        from cloud.elevation import classify, infer_groups, infer_rows, number
         for c in self.C["codes"]:
             fmeta = {k: dict(v) for k, v in c["fronts"].items()}
             walls = [{"boxes": {k: list(b) for k, b in w["boxes"].items()}, "drawn": True} for w in c["walls"]]
             if c["infer"]:
-                fmeta = infer_groups({k: b for w in walls for k, b in w["boxes"].items()}, fmeta)
+                allb = {k: b for w in walls for k, b in w["boxes"].items()}
+                # T-009d: the row read with no floor cue is marked guessed (all its fronts), the same in TS
+                _, guessed = infer_rows(allb, fmeta, c.get("row_override"))
+                self.assertIsInstance(c["guessed"], bool, c["$comment"])
+                self.assertEqual(bool(guessed), c["guessed"], c["$comment"])
+                if c["guessed"]:
+                    self.assertEqual(guessed, {k for k, f in fmeta.items() if f.get("kind") != "plinth"}, c["$comment"])
+                fmeta = infer_groups(allb, fmeta, c.get("row_override"))
             for w in walls:
                 classify(w, fmeta)
             number(walls, fmeta)
@@ -787,6 +794,34 @@ class TestSharedRules(unittest.TestCase):
         self.assertIn(visual(TXT["he"]["codes_note"]), he, "O3 / F22: one short legend line, never split, no letters in it")
         self.assertFalse(re.search("[A-Z]", TXT["he"]["codes_note"]))  # the code rows above it pair each letter with its word
         self.assertEqual(TXT["en"]["codes_note"], "")                    # one swap: English has no such line
+
+    def test_pdf_follows_row_override(self):
+        """T-009d (CTO): one plain row with no floor cue is guessed W; the map's row_override B makes the drawing,
+        the PDF codes and its legend base. The schema takes W / B only."""
+        from cloud.elevation import analyse_map, infer_rows
+        from cloud.mapdoc import MapInvalid, validate_map
+        H = lambda y: [[0, y], [1800, y]]                                 # noqa: E731
+        V = lambda x: [[x, 0], [x, 1200]]                                 # noqa: E731
+        m = {"lines": {"T": H(500), "B": H(1000), "X0": V(300), "X1": V(700), "X2": V(1100), "X3": V(1500)},
+             "fronts": [{"id": f"F{i}", "type": "front", "kind": "door", "sides": ["T", f"X{i + 1}", "B", f"X{i}"]}
+                        for i in range(3)]}
+        boxes = {f"F{i}": [300 + 400 * i, 500, 700 + 400 * i, 1000] for i in range(3)}
+        self.assertEqual(infer_rows(boxes, {k: {"kind": "door"} for k in boxes})[1], set(boxes))   # guessed
+        names = dict(TXT["en"]["codes"])
+        for over, code, word, other in ((None, "W", names["W"], names["B"]), ("B", "B", names["B"], names["W"]),
+                                        ("W", "W", names["W"], names["B"])):
+            d = copy.deepcopy(m)
+            if over:
+                d["row_override"] = over
+                validate_map(copy.deepcopy(d))
+            labels = sorted(v for w in analyse_map(d, 1800, 1200)["walls"] for v in w["label"].values())
+            self.assertEqual(labels, [f"{code}1", f"{code}2", f"{code}3"], over)
+            _, texts = build_pdf(d, 1800, 1200, "en", title="t", date_text="1")
+            self.assertIn(word, texts, over)                              # the legend follows the override
+            self.assertNotIn(other, texts, over)
+            self.assertIn(f"{code}1", texts, over)                        # and the codes on the drawing
+        with self.assertRaises(MapInvalid):
+            validate_map({**copy.deepcopy(m), "row_override": "T"})
 
     def test_backsplash_is_never_an_oven(self):
         """Owner's eye T-009c: the synthetic kitchen's gap between the wall row and the worktop is the backsplash. Even

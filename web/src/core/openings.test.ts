@@ -5,7 +5,7 @@ import rules from '../../../schema/hinge-rules.json';
 import { parseMap, type Front, type MapSpec } from './schema';
 import {
   applyGuesses, confirmOpening, cupsOf, defaultHinges, frontSizeMm, guessOpening, handleForAll, handleOf, handlesNotSet,
-  hingeCount, HINGE_RULES, nextToConfirm, openingSymbols, readingOrder, sameForSimilar, setCup, setHandle, setHinges,
+  hingeCount, HINGE_RULES, inferRows, nextToConfirm, openingSymbols, readingOrder, sameForSimilar, setCup, setHandle, setHinges,
   setOpening, similarFronts, stampSetBy, toConfirm, type Opening,
 } from './openings';
 import { setFrontKind } from './ops';
@@ -330,7 +330,15 @@ describe('shared rule cases (schema/rules.cases.json, the server runs the same o
     expect(['B4', 'W10', 'B3', 'W2', 'T1', 'G1', 'P1'].sort(byOrder)).toEqual(['W2', 'W10', 'T1', 'B3', 'B4', 'P1', 'G1']);   // F20                  // F17 / F19 / F20: the engine's front codes
     for (const c of cases.codes) {
       const walls = c.walls as unknown as { boxes: Record<string, [number, number, number, number]> }[];
-      expect(Object.fromEntries(frontCodes(walls, c.fronts as unknown as Record<string, { kind?: string }>, c.infer)), c.$comment).toEqual(c.expect);
+      const cc = c as { row_override?: 'W' | 'B'; guessed?: boolean };
+      expect(Object.fromEntries(frontCodes(walls, c.fronts as unknown as Record<string, { kind?: string }>, c.infer, cc.row_override)), c.$comment).toEqual(c.expect);
+      if (c.infer) {   // T-009d: the row read with no floor cue is marked guessed (all its fronts), the same in Python
+        const kinds = c.fronts as unknown as Record<string, { kind?: string }>;
+        const g = inferRows(walls.flatMap((w) => Object.entries(w.boxes)), (k) => kinds[k]?.kind, cc.row_override).guessed;
+        expect(typeof cc.guessed, c.$comment).toBe('boolean');
+        expect(g.size > 0, c.$comment).toBe(cc.guessed);
+        if (cc.guessed) expect([...g].sort(), c.$comment).toEqual(Object.keys(kinds).filter((k) => kinds[k]!.kind !== 'plinth').sort());
+      }
     }
   });
 

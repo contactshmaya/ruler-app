@@ -12,7 +12,7 @@ import {
   type QuotedFront, type QuoteResult, type TaxRule,
 } from './pricing';
 import { snapSizes } from './sizes';
-import { handlesNotSet, inferUpper, toConfirm } from './openings';
+import { handlesNotSet, inferRows, rowOverride, toConfirm, type RowType } from './openings';
 
 // ---------------------------------------------------------------- settings
 
@@ -220,7 +220,7 @@ export function rowCodes(map: MapSpec): Map<string, string> {
     box[f.id] = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
   }
   const meta = Object.fromEntries(map.fronts.map((f) => [f.id, f] as const));
-  return frontCodes([{ boxes: box }], meta, !map.fronts.some((f) => f.group !== undefined));
+  return frontCodes([{ boxes: box }], meta, !map.fronts.some((f) => f.group !== undefined), rowOverride(map));
 }
 
 type CodeBox = [number, number, number, number];
@@ -228,11 +228,13 @@ type CodeMeta = { kind?: string; type?: string; group?: string };
 
 /** The engine's classify + number (cloud/elevation.py) on boxes [x0, y0, x1, y1], y down, one entry per wall; the
  * numbers run on across walls as the engine's do. `infer`: the map has no row groups, so they are inferred first
- * (F19). Shared cases: schema/rules.cases.json "codes" (Vera T-009c, so the two cannot drift). */
-export function frontCodes(walls: { boxes: Record<string, CodeBox> }[], fronts: Record<string, CodeMeta>, infer: boolean): Map<string, string> {
+ * (F19); `override` = the map's row_override for a row guessed with no floor cue (T-009d). Shared cases:
+ * schema/rules.cases.json "codes" (Vera T-009c, so the two cannot drift). */
+export function frontCodes(walls: { boxes: Record<string, CodeBox> }[], fronts: Record<string, CodeMeta>, infer: boolean,
+  override?: RowType): Map<string, string> {
   let meta = fronts;
   if (infer) {
-    const up = inferUpper(walls.flatMap((w) => Object.entries(w.boxes)), (k) => fronts[k]?.kind);
+    const up = inferRows(walls.flatMap((w) => Object.entries(w.boxes)), (k) => fronts[k]?.kind, override).up;
     meta = Object.fromEntries(Object.entries(fronts).map(([k, f]) => [k, { ...f, group: up.has(k) ? 'U' : 'B' }]));
   }
   const n: Record<string, number> = {};

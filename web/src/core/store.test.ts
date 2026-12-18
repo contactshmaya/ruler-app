@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { Api, MapSource } from './api';
 import type { MapSpec } from './schema';
-import { createEditorStore } from './store';
+import { createEditorStore, whenSaved } from './store';
 import { startDrag } from './drag';
+import { rowGuess } from './openings';
+import { rowCodes } from './quoteFlow';
 
 const MAP: MapSpec = {
   lines: {
@@ -172,6 +174,53 @@ describe('editor store', () => {
     expect(s.getState().message).toEqual({ code: 'info.straightened', params: { n: 1, kept: 1 } });
     s.getState().undo();
     expect(s.getState().map).toEqual(before);
+  });
+
+  it('T-009d: W / B on the guessed row is one saved, logged undo step; the codes follow it, undo brings the guess back', async () => {
+    const { api, saved, logged } = fakeApi();
+    const s = createEditorStore(api, () => 1000);
+    await s.getState().loadKitchens();
+    await s.getState().open('k1', 'agent');
+    const before = s.getState().map!;
+    expect(rowGuess(before)).toEqual({ ids: ['U1', 'U2'], type: 'W', set: false });   // one plain row: guessed W
+    expect([...rowCodes(before).values()]).toEqual(['W1', 'W2']);
+    s.getState().setRowType('B');
+    const m = s.getState().map!;
+    expect(m.row_override).toBe('B');
+    expect(rowGuess(m)).toEqual({ ids: ['U1', 'U2'], type: 'B', set: true });           // the note goes
+    expect([...rowCodes(m).values()]).toEqual(['B1', 'B2']);
+    expect(s.getState().past).toHaveLength(1);
+    expect(await whenSaved(s)).toBe(true);
+    expect(saved[saved.length - 1]!.row_override).toBe('B');                          // kept over a reload
+    expect(logged.at(-1)).toMatchObject({ op: 'row', detail: { row_override: 'B', from: null } });
+    s.getState().setRowType('B');                                                      // nothing changes: no step
+    expect(s.getState().past).toHaveLength(1);
+    s.getState().undo();
+    expect(s.getState().map).toEqual(before);
+    expect(rowGuess(s.getState().map!)!.set).toBe(false);
+    await whenSaved(s);
+    expect(saved[saved.length - 1]!.row_override).toBeUndefined();
+    s.getState().redo();
+    expect(s.getState().map!.row_override).toBe('B');
+    s.getState().setRowType('W');                                                      // confirming W also sets it
+    expect(rowGuess(s.getState().map!)).toEqual({ ids: ['U1', 'U2'], type: 'W', set: true });
+    // the measurer's tab has no openings gate for this: it works with openingsBy null too (a code, no money, D-146)
+    expect(s.getState().openingsBy).toBeNull();
+  });
+
+  it('T-009d: a map with a floor cue or row groups has no guessed row; W / B does nothing there', async () => {
+    const { api } = fakeApi();
+    api.getMap = async () => ({ ...structuredClone(MAP), fronts: MAP.fronts.map((f) => ({ ...f, group: 'B' })) });
+    const s = createEditorStore(api, () => 1000);
+    await s.getState().loadKitchens();
+    await s.getState().open('k1', 'agent');
+    expect(rowGuess(s.getState().map!)).toBeNull();
+    s.getState().setRowType('B');
+    expect(s.getState().map!.row_override).toBeUndefined();
+    expect(s.getState().past).toHaveLength(0);
+    const drawer = { ...structuredClone(MAP), fronts: MAP.fronts.map((f, i) => ({ ...f, kind: i ? 'door' : 'drawer' })) };
+    expect(rowGuess(drawer)).toBeNull();                                               // a drawer is a floor cue
+    expect([...rowCodes(drawer).values()]).toEqual(['B1', 'B2']);
   });
 
   it('a kitchen with only a hand map opens it, even when the last kind used was agent', async () => {

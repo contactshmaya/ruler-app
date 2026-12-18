@@ -69,8 +69,18 @@ export function rowOf(map: MapSpec, boxes: Map<string, Box>, f: Front): 'W' | 'B
   const b = boxes.get(f.id);
   if (!b) return 'B';
   const kinds = new Map(map.fronts.map((x) => [x.id, x.kind] as const));
-  return inferUpper([...boxes].map(([id, x]) => [id, [x.x0, x.y0, x.x1, x.y1]] as const), (id) => kinds.get(id)).has(f.id) ? 'W' : 'B';
+  return inferRows([...boxes].map(([id, x]) => [id, [x.x0, x.y0, x.x1, x.y1]] as const), (id) => kinds.get(id), rowOverride(map)).up.has(f.id) ? 'W' : 'B';
 }
+
+export type RowType = 'W' | 'B';
+export const ROW_TYPES: readonly RowType[] = ['W', 'B'];
+/** T-009d: the carpenter's (or measurer's) type for the row the app guessed with no floor cue, if set. */
+export const rowOverride = (map: MapSpec): RowType | undefined =>
+  map.row_override === 'W' || map.row_override === 'B' ? map.row_override : undefined;
+
+/** The row inference's answer: the wall-row fronts (`up`) and the fronts of a row whose type was guessed with no floor
+ * cue (`guessed`: one row, no drawer, no plinth under it, no tall part level with it or reaching well below it). */
+export interface RowInference { up: Set<string>; guessed: Set<string> }
 
 type Run = [number, number, string[]];
 /** Vertical runs of boxes (y down): [top, bottom, ids], joined when they overlap or touch within tol. */
@@ -93,13 +103,22 @@ function runsOf(bx: Map<string, readonly [number, number, number, number]>, ids:
  * sign reads as W (Vera's case c). */
 export function inferUpper(boxes: Iterable<readonly [string, readonly [number, number, number, number]]>,
   kindOf: (id: string) => string | undefined = () => undefined): Set<string> {
+  return inferRows(boxes, kindOf).up;
+}
+
+/** `inferUpper` plus the guessed row (T-009d, CTO): a row read with no floor cue is marked `guessed` (it reads as W);
+ * `override` (the map's `row_override`) then sets that row's type – it changes only a guessed row, never one with a
+ * cue. Same as cloud/elevation.py `infer_rows`; shared cases schema/rules.cases.json "codes" (`guessed`, `row_override`). */
+export function inferRows(boxes: Iterable<readonly [string, readonly [number, number, number, number]]>,
+  kindOf: (id: string) => string | undefined = () => undefined, override?: RowType): RowInference {
   const bx = new Map(boxes);
   const kind = (k: string) => kindOf(k) ?? 'door';
   const h = (k: string) => bx.get(k)![3] - bx.get(k)![1];
   const plinths = [...bx.keys()].filter((k) => kind(k) === 'plinth');
   const fr = [...bx.keys()].filter((k) => kind(k) !== 'plinth');
   const up = new Set<string>();
-  if (!fr.length) return up;
+  const guessed = new Set<string>();
+  if (!fr.length) return { up, guessed };
   const hs = fr.map(h).sort((a, b) => a - b), n = hs.length;
   const med = n % 2 ? hs[(n - 1) / 2]! : (hs[n / 2 - 1]! + hs[n / 2]!) / 2;
   const tol = 0.05 * med, y0 = Math.min(...fr.map((k) => bx.get(k)![1])), y1 = Math.max(...fr.map((k) => bx.get(k)![3]));
@@ -129,7 +148,35 @@ export function inferUpper(boxes: Iterable<readonly [string, readonly [number, n
     else if (!wall) { const below = runs[i + 1]!; wall = !floorSign(r) && below[0] - r[1] > 0.35 * (below[1] - below[0]); }
     if (wall) for (const k of r[2]) up.add(k);
   }
-  return up;
+  // the only run, with no floor sign and no tall part reaching well below it: its type is a guess (read as W)
+  const only = runs.length === 1 ? runs[0]! : null;
+  if (only && !floorSign(only) && !(floor - only[1] > 0.5 * (only[1] - only[0]))) {
+    for (const k of only[2]) guessed.add(k);
+    if (override === 'B') for (const k of only[2]) up.delete(k);
+    else if (override === 'W') for (const k of only[2]) up.add(k);
+  }
+  return { up, guessed };
+}
+
+/** T-009d: the row the app guessed with no floor cue on a map without row groups – its fronts (photo boxes), the type
+ * shown and whether a person set it (the soft note shows while `set` is false; it never blocks). Null: no guessed row. */
+export interface RowGuess { ids: string[]; type: RowType; set: boolean }
+export function rowGuess(map: MapSpec): RowGuess | null {
+  if (map.fronts.some((x) => x.group !== undefined)) return null;
+  const boxes = boxesOf(map);
+  const kinds = new Map(map.fronts.map((x) => [x.id, x.kind] as const));
+  const o = rowOverride(map);
+  const r = inferRows([...boxes].map(([id, x]) => [id, [x.x0, x.y0, x.x1, x.y1]] as const), (id) => kinds.get(id), o);
+  if (!r.guessed.size) return null;
+  const ids = map.fronts.filter((f) => r.guessed.has(f.id)).map((f) => f.id);
+  return { ids, type: r.up.has(ids[0]!) ? 'W' : 'B', set: o !== undefined };
+}
+
+/** One tap on W / B for the guessed row: stored on the map as `row_override` (kept over a reload; the PDF codes and
+ * legend follow it). Returns the same map when there is no guessed row or nothing changes. */
+export function setRowType(map: MapSpec, type: RowType): MapSpec {
+  if (!ROW_TYPES.includes(type) || !rowGuess(map) || map.row_override === type) return map;
+  return { ...map, row_override: type };
 }
 
 function boxesOf(map: MapSpec): Map<string, Box> {

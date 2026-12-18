@@ -11,6 +11,7 @@ export const HANDLE_TYPES = ['none', 'knob', 'bar', 'profile', 'push'] as const;
 export const HANDLE_PLACES = ['top', 'middle', 'bottom', 'center'] as const;
 export const CUP_EDGES = ['top', 'bottom', 'left', 'right'] as const;
 export const SET_BY = ['carpenter', 'measurer'] as const;
+export const ROW_OVERRIDES = ['W', 'B'] as const;
 const Mm = z.number().min(0).max(3000);
 export const HandleSchema = z
   .object({
@@ -64,6 +65,7 @@ export const MapSchema = z
     owner_checked: z.string().optional(),        // ISO time the owner marked this map as checked (D-70, D-77); any edit clears it
     quote_moved_out: z.array(z.string()).optional(),   // D-119: appliance / other parts the migration took out of the quote
     handle_default: HandleSchema.optional(),     // elevation (b): one handle for the whole kitchen
+    row_override: z.enum(ROW_OVERRIDES).optional(),   // T-009d: type of the row guessed with no floor cue (W / B)
   })
   .passthrough();
 

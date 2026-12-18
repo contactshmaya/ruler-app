@@ -1,7 +1,7 @@
 // The Zod map check and the repo's JSON Schema (schema/map.schema.json) must describe the same required fields.
 import { describe, expect, it } from 'vitest';
 import js from '../../../schema/map.schema.json';
-import { CUP_EDGES, FrontSchema, HANDLE_PLACES, HANDLE_TYPES, MapSchema, OPENINGS, SeamSchema } from './schema';
+import { CUP_EDGES, FrontSchema, HANDLE_PLACES, HANDLE_TYPES, MapSchema, OPENINGS, parseMap, ROW_OVERRIDES, SeamSchema } from './schema';
 
 const req = (z: { shape: Record<string, { isOptional(): boolean }> }) =>
   Object.entries(z.shape).filter(([, v]) => !v.isOptional()).map(([k]) => k).sort();
@@ -24,5 +24,12 @@ describe('map schema', () => {
     expect([...HANDLE_PLACES]).toEqual(js.$defs.handle.properties.place.enum);
     expect([...CUP_EDGES]).toEqual(p.hinge_cups.items.properties.edge.enum);
     expect(p.hinges.maximum).toBe(6);
+    expect([...ROW_OVERRIDES]).toEqual(js.properties.row_override.enum);   // T-009d
+  });
+  it('T-009d: row_override takes W or B only', () => {
+    const m = { lines: {}, fronts: [] };
+    expect(parseMap({ ...m, row_override: 'B' }).ok).toBe(true);
+    expect(parseMap({ ...m, row_override: 'W' }).ok).toBe(true);
+    expect(parseMap({ ...m, row_override: 'T' }).ok).toBe(false);
   });
 });

@@ -11,6 +11,7 @@ import {
   flowSteps, jobFronts, kindOf, localizeJobQuote, localizeSettings, type Currency, type DefaultTexts, type FrontLabel, type QuoteKind, type QuoteStep,
   CODE_ROWS,
 } from '../../core/quoteFlow';
+import { ROW_TYPES, type RowGuess, type RowType } from '../../core/openings';
 import { quoteStore } from './deps';
 import { formatDateTime, formatDay, localeOf } from '../../core/dates';
 
@@ -114,6 +115,24 @@ export function CodesKey({ codes }: { codes: Iterable<string> }) {
 }
 
 export const labelText = (_t: TFunction, l: FrontLabel | null | undefined, fallback = '') => (l ? l.code : fallback);
+
+/** T-009d: the row the app guessed with no floor cue (core rowGuess): a soft note while nobody set it (warns only,
+ * never blocks) and W / B in one tap (core setRowType through the editor store). Nothing when no row was guessed. */
+export function RowGuessBar({ guess, onSet }: { guess: RowGuess | null; onSet: (t: RowType) => void }) {
+  const { t } = useTranslation();
+  if (!guess) return null;
+  return (
+    <div className="row-guess hstack">
+      {!guess.set && <span className="chip chip-warn" role="status">{t('quote.rowGuess.note')}</span>}
+      <div role="radiogroup" aria-label={t('quote.rowGuess.switch')} className="seg">
+        {ROW_TYPES.map((r) => (
+          <button key={r} type="button" role="radio" aria-checked={guess.type === r} className={guess.type === r ? 'on' : ''}
+            onClick={() => onSet(r)}><b dir="ltr">{r}</b>&nbsp;{t(`quote.codeName.${r}`)}</button>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 /** Number input with a unit box; empty = null. Accepts "1,000" and "12.5". */
 /** Text with the currency sign drawn readable: at small sizes the UI font's shekel sign is a tiny glyph (owner's eye 12-17). */

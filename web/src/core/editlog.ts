@@ -3,7 +3,7 @@ import type { Line } from './schema';
 
 export type EditOp =
   | 'open' | 'drag' | 'snap' | 'split' | 'join' | 'add' | 'delete' | 'type' | 'undo' | 'redo' | 'reset'
-  | 'quote' | 'check' | 'square' | 'behind' | 'finish' | 'sink' | 'size' | 'plinth' | 'gaps' | 'reopen' | 'appliances' | 'owner_check' | 'straighten' | 'floor' | 'seam' | 'nudge' | 'fill' | 'move' | 'opening';
+  | 'quote' | 'check' | 'square' | 'behind' | 'finish' | 'sink' | 'size' | 'plinth' | 'gaps' | 'reopen' | 'appliances' | 'owner_check' | 'straighten' | 'floor' | 'seam' | 'nudge' | 'fill' | 'move' | 'opening' | 'row';
 
 export interface EditEvent {
   t: string;                 // ISO time on the device

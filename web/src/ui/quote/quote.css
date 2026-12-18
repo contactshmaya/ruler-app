@@ -252,6 +252,9 @@
 .shell .codes-key li { display: inline-flex; gap: var(--s-2); align-items: center; white-space: nowrap; }
 .shell .codes-key b { min-width: 1.6em; text-align: center; background: var(--c-surface-3); border-radius: 4px; color: var(--c-text); }
 .shell .codes-err { padding-block-start: var(--s-3); }
+/* T-009d: the row guessed with no floor cue – soft note + W / B (44 pt taps, wraps on a phone) */
+.shell .row-guess { flex-wrap: wrap; gap: var(--s-2) var(--s-3); align-items: center; margin-block: var(--s-2); }
+.shell .row-guess .seg button { min-height: 44px; min-width: 88px; }
 /* F15: Same for N similar and Confirm · next stay in view at the bottom of the screen while the inspector scrolls */
 .shell .op-walk { position: sticky; inset-block-end: 0; z-index: 1; margin-inline: calc(-1 * var(--s-4)); margin-block-end: calc(-1 * var(--s-4));
   padding: var(--s-3) var(--s-4); background: var(--c-surface); border-block-start: 1px solid var(--c-border); border-end-start-radius: var(--r-md); border-end-end-radius: var(--r-md); }

@@ -230,7 +230,7 @@ def _runs(boxes, keys, tol):
     return out
 
 
-def infer_groups(boxes: dict, fmeta: dict) -> dict:
+def infer_groups(boxes: dict, fmeta: dict, override: str | None = None) -> dict:
     """Owner's eye F19 (CTO) + Vera's edge cases (T-009c): row groups for a map that has none, by the photo's boxes
     (y down). Same rule as web/src/core/openings.ts `inferUpper`; shared cases schema/rules.cases.json "codes".
     1. Tall parts: the tallest fronts are taken out one by one until an empty band shows (the backsplash); those
@@ -240,14 +240,25 @@ def infer_groups(boxes: dict, fmeta: dict) -> dict:
     3. Going up, a run is base while it has a floor sign or sits close over the run below (a back run seen over an
        island); the first one over a clear gap is the wall row, and so is all above it.
     A photo of one row with no floor sign reads as W (Vera's case c: the photo of the upper row alone).
+    `override` (the map's row_override, T-009d) sets the type of that guessed row only.
     → fmeta copies with group "U" / "B"."""
     if not boxes:
         return fmeta
+    up, _ = infer_rows(boxes, fmeta, override)
+    return {k: {**f, "group": "U" if k in up else "B"} for k, f in fmeta.items()}
+
+
+def infer_rows(boxes: dict, fmeta: dict, override: str | None = None) -> tuple[set, set]:
+    """`infer_groups`' rule → (wall-row keys, guessed keys). Guessed (T-009d, CTO): the only run, with no floor sign
+    (no drawer, no plinth under it, no tall part level with it) and no tall part reaching well below it – its type is
+    a guess (read as W). `override` "W" / "B" sets that guessed row's type; a row with a cue never changes. Same as
+    web/src/core/openings.ts `inferRows`; shared cases schema/rules.cases.json "codes" (`guessed`, `row_override`)."""
     kind = lambda k: fmeta.get(k, {}).get("kind", "door")
     h = lambda k: boxes[k][3] - boxes[k][1]
     plinths = [k for k in boxes if kind(k) == "plinth"]
     fr = [k for k in boxes if kind(k) != "plinth"]
     up: set = set()
+    guessed: set = set()
     if fr:
         hs = sorted(h(k) for k in fr)
         med = hs[len(hs) // 2] if len(hs) % 2 else (hs[len(hs) // 2 - 1] + hs[len(hs) // 2]) / 2
@@ -287,12 +298,27 @@ def infer_groups(boxes: dict, fmeta: dict) -> dict:
                 wall = not floor_sign(runs[i]) and below[0] - b > 0.35 * (below[1] - below[0])
             if wall:
                 up.update(keys)
-    return {k: {**f, "group": "U" if k in up else "B"} for k, f in fmeta.items()}
+        if len(runs) == 1:
+            t, b, keys = runs[0]
+            if not floor_sign(runs[0]) and not floor - b > 0.5 * (b - t):
+                guessed.update(keys)
+                if override == "B":
+                    up.difference_update(keys)
+                elif override == "W":
+                    up.update(keys)
+    return up, guessed
+
+
+def row_override(map_doc: dict) -> str | None:
+    """The map's row_override (T-009d) when it is "W" or "B", else None."""
+    v = map_doc.get("row_override")
+    return v if v in ("W", "B") else None
 
 
 def analyse_map(map_doc: dict, width: int, height: int) -> dict:
     """`analyse` on a saved map (only fronts with 4 sides). Raises ElevationError when it can't be drawn. A map
-    without row groups gets them inferred first (F19)."""
+    without row groups gets them inferred first (F19); a row guessed with no floor cue takes the map's row_override
+    (T-009d), so the drawing, PDF codes and legend follow it."""
     fronts = [f for f in map_doc.get("fronts", []) if len(f.get("sides", [])) >= 4]
     m = {"lines": map_doc.get("lines", {}), "fronts": fronts}
     q = front_quads(m)
@@ -300,7 +326,7 @@ def analyse_map(map_doc: dict, width: int, height: int) -> dict:
         raise ElevationError("TOO_FEW_FRONTS")
     if not any("group" in f for f in fronts):
         boxes = {k: [float(v[:, 0].min()), float(v[:, 1].min()), float(v[:, 0].max()), float(v[:, 1].max())] for k, v in q.items()}
-        g = infer_groups(boxes, {f["id"]: f for f in fronts})
+        g = infer_groups(boxes, {f["id"]: f for f in fronts}, row_override(map_doc))
         m = {"lines": m["lines"], "fronts": [g[f["id"]] for f in fronts]}
     try:
         return analyse(m, (height, width))

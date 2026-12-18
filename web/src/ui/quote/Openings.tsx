@@ -11,7 +11,7 @@ import { go } from '../../adapters/nav';
 import { createCloudEditorApi } from '../../core/cloudEditor';
 import { quads } from '../../core/geom';
 import { frontKind } from '../../core/ops';
-import { handlesNotSet, isSet, needsOpening, openingSymbols, toConfirm, type Sym } from '../../core/openings';
+import { handlesNotSet, isSet, needsOpening, openingSymbols, rowGuess, toConfirm, type Sym } from '../../core/openings';
 import {
   frontLabels, isMeasured, measureKey, mmPerPx, openingCounts, photoSizes, type JobQuote, type PhotoMap, type QuoteKind,
 } from '../../core/quoteFlow';
@@ -19,7 +19,7 @@ import type { Front, MapSpec, Pt } from '../../core/schema';
 import { createEditorStore, type EditorStore } from '../../core/store';
 import { client } from '../shell/deps';
 import { ReasonBanner } from '../shell/parts';
-import { ActionBar, CodesKey, labelText, OpeningsWarn, quoteWord } from './common';
+import { ActionBar, CodesKey, labelText, OpeningsWarn, quoteWord, RowGuessBar } from './common';
 import { quoteStore } from './deps';
 import OpeningsPanel, { type ShownSize } from './OpeningsPanel';
 
@@ -132,6 +132,8 @@ function PhotoOpenings({ pm, q, measurer }: { pm: PhotoMap; q: JobQuote; measure
           <span className={`chip ${left ? 'chip-warn' : 'chip-ok'}`}>{left ? t('openings.toCheck', { n: left }) : t('openings.allChecked')}</span>
           {noHandle > 0 && <span className="chip chip-unset">{t('openings.handlesNotSet', { n: noHandle })}</span>}
         </div>
+        {/* T-009d: the row guessed with no floor cue – a soft note and W / B in one tap (carpenter or measurer) */}
+        <RowGuessBar guess={rowGuess(map)} onSet={(r) => s.setRowType(r)} />
         <FrontsDrawing map={map} selected={s.selectedFront} label={label} sizeOf={sizeOf} onPick={(id) => s.selectFront(id)}
           fixedWord={t('openings.opening.fixed')} pushWord={t('openings.pushMark')} />
         <CodesKey codes={[...labels.values()].map((l) => l.code)} />
