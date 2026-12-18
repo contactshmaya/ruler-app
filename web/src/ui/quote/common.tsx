@@ -139,6 +139,18 @@ export function useFmt(quoteCountry?: Country) {
   }, [lang, country]);
 }
 
+/** T-019 r10 (D-163): the customer's "Tax not included" line right under the total, while the rate is not set (core
+ * taxDisplay.customerNotIncluded). Plain small text; it prints with the estimate. Nothing otherwise. */
+export function TaxNotIncludedRow({ d, tax }: { d: TaxDisplay; tax: string }) {
+  const { t } = useTranslation();
+  if (!d.customerNotIncluded) return null;
+  return (
+    <tr className="tax-not-included" data-note="tax-not-included">
+      <td colSpan={2}>{d.customerNotIncluded === 'sales' ? t('quote.estimate.taxNotIncluded') : t('quote.estimate.vatNotIncluded', { tax })}</td>
+    </tr>
+  );
+}
+
 /** The row before the tax: "Subtotal" in a sales-tax country (US), else "Before <tax>" (core taxDisplay, T-019). */
 export const beforeTaxText = (t: TFunction, d: TaxDisplay, tax: string) =>
   (d.subtotal ? t('quote.price.l.subtotal') : t('quote.price.l.beforeTax', { tax }));
