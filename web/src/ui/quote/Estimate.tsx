@@ -82,8 +82,8 @@ export default function Estimate({ job, title, s, q, kind, fronts, firstPhoto, u
                           why={t('quote.estimate.packageWhy', { n: fronts.filter((x) => x.cls === 'quoted').length, material: material?.name ?? '' })} />)
                       : l.kind === 'extra' ? <Row key={i} k={l.label} v={f.money(l.amount)} />
                       : <Row key={i} k={kind === 'calculated' && q.calc.discount?.kind === 'percent' ? t('quote.estimate.discountPct', { pct: q.calc.discount.value }) : t('quote.estimate.discount')} v={f.money(l.amount)} />)}
-                    <Row cls="sub" k={beforeTaxText(t, taxDisplay(view.tax, qc), tax)} v={f.money(view.beforeTax)} />
-                    {/* the customer never sees a tax row at an explicit 0 % or a rate not set: Subtotal = Total (core taxDisplay, T-019 r5) */}
+                    {/* no tax row at an explicit 0 % or a rate not set (T-019 r5), and then no Subtotal either: one total (r6 F2; core taxDisplay) */}
+                    {taxDisplay(view.tax, qc).customerSubtotal && <Row cls="sub" k={beforeTaxText(t, taxDisplay(view.tax, qc), tax)} v={f.money(view.beforeTax)} />}
                     {taxDisplay(view.tax, qc).customerRow && <Row k={taxRowText(t, view.tax, tax)} v={f.money(view.tax.amount)} />}
                     <Row cls="total-row" k={t(quoteWord('quote.estimate.total', kind))} v={f.money(view.total, cur)} />
                   </tbody></table>

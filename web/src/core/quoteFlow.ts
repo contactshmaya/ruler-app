@@ -189,6 +189,9 @@ export const taxNotSet = (tax: Pick<TaxRule, 'ratePct'>): boolean => tax.ratePct
 export interface TaxDisplay {
   /** The customer sees the tax row: the tax is on and its rate is set and above 0. */
   customerRow: boolean;
+  /** T-019 r6 (owner-eye F2): the customer sees the row before the tax (Subtotal / Before <tax>) only beside a tax row;
+   * without one it would repeat the total. The estimate, its print and the Price screen's preview all use this. */
+  customerSubtotal: boolean;
   /** The carpenter sees the tax row (always, unless the tax is off; a rate not set reads "not set"). */
   carpenterRow: boolean;
   /** The row before the tax is called "Subtotal" (sales-tax countries, US) instead of "Before <tax>". */
@@ -204,8 +207,9 @@ export function taxDisplay(tax: Pick<TaxRule, 'mode' | 'ratePct'>, country: Coun
   const notSet = taxNotSet(tax);
   const zero = tax.ratePct === 0;
   const kind = localeFor(country).tax.kind;
+  const customerRow = on && !notSet && !(HIDE_ZERO_TAX_FOR_CUSTOMER && zero);
   return {
-    customerRow: on && !notSet && !(HIDE_ZERO_TAX_FOR_CUSTOMER && zero), carpenterRow: on, subtotal: kind === 'sales',
+    customerRow, customerSubtotal: customerRow, carpenterRow: on, subtotal: kind === 'sales',
     setRateNote: on && notSet ? kind : null,
   };
 }

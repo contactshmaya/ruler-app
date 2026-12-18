@@ -178,7 +178,7 @@ function SettingsBody() {
             <Frow label={t('quote.settings.rounding')}><span className="chip"><CurText text={t('quote.settings.roundFixed', { n: f.whole(s.roundTo, s.currency) })} /></span></Frow>
           </div>
 
-          <h3 className="section-h">{t('quote.settings.taxPay')}</h3>
+          <h3 className="section-h">{t(localeFor(country).tax.kind === 'sales' ? 'quote.settings.taxPaySales' : 'quote.settings.taxPay')}</h3>
           <div className="list-card">
             <Frow label={t('quote.settings.taxName')}>
               <input className="input narrow" aria-label={t('quote.settings.taxLabel')} value={s.tax.label} onChange={(e) => save({ tax: { ...s.tax, label: e.target.value } })} />

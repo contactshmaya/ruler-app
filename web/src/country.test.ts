@@ -62,6 +62,17 @@ describe('account country (T-018)', () => {
     expect(est).not.toMatch(/SetTaxRateNote/);                                  // never on the customer's page
     expect(est).toMatch(/@page \{ size: \$\{localeFor\(qc\)\.paper === 'letter' \? 'letter' : 'A4'\}; \}/);
     expect(est).toMatch(/customerRow && <Row k=\{taxRowText\(t, view\.tax, tax\)\}/);
+    // T-019 r6: the Subtotal only beside a tax row (owner-eye F2), on the estimate and the Price screen's preview (Vera #2)
+    expect(est).toMatch(/\{taxDisplay\(view\.tax, qc\)\.customerSubtotal && <Row cls="sub"/);
+    const price = src('./ui/quote/Price.tsx');
+    expect(price).toMatch(/\{taxDisplay\(cust\.tax, qc\)\.customerSubtotal && <Row cls="sub"/);
+    expect(price).toMatch(/\{taxDisplay\(cust\.tax, qc\)\.customerRow && <Row k=\{taxRowText\(t, cust\.tax, tax\)\}/);
+    // T-019 r6 (owner-eye F1): the settings tax heading names the account's kind of tax
+    expect(src('./ui/quote/Settings.tsx')).toMatch(/t\(localeFor\(country\)\.tax\.kind === 'sales' \? 'quote\.settings\.taxPaySales' : 'quote\.settings\.taxPay'\)/);
+    expect(he.quote.settings.taxPaySales).toContain('מס מכירה');
+    expect(he.quote.settings.taxPaySales).not.toContain('מע״מ');
+    expect(he.quote.settings.taxPay).toContain('מע״מ');
+    expect(en.quote.settings.taxPaySales).toContain('Sales tax');
     expect(src('./ui/quote/Settings.tsx')).toMatch(/<SetTaxRateNote d=\{taxDisplay\(s\.tax, country\)\} tax=\{s\.tax\.label\} \/>/);
     for (const f of ['./ui/quote/Price.tsx', './ui/quote/Simple.tsx']) {
       expect(src(f), f).toMatch(/<SetTaxRateNote d=\{[^}]*\} tax=\{/);

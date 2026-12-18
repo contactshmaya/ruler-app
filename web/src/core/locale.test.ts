@@ -97,22 +97,22 @@ describe('quote settings per country', () => {
 describe('tax display (T-019 r5, CTO 12-18: not set ≠ 0; one place in core)', () => {
   it('not set: the carpenter gets the soft note, the customer no tax row; an explicit 0 %: no note, no customer row', () => {
     expect(HIDE_ZERO_TAX_FOR_CUSTOMER).toBe(true);
-    expect(taxDisplay({ mode: 'add', ratePct: null }, 'US')).toEqual({ customerRow: false, carpenterRow: true, subtotal: true, setRateNote: 'sales' });
-    expect(taxDisplay({ mode: 'add', ratePct: 0 }, 'US')).toEqual({ customerRow: false, carpenterRow: true, subtotal: true, setRateNote: null });
-    expect(taxDisplay({ mode: 'add', ratePct: 7.25 }, 'US')).toEqual({ customerRow: true, carpenterRow: true, subtotal: true, setRateNote: null });
-    expect(taxDisplay({ mode: 'none', ratePct: null }, 'US')).toEqual({ customerRow: false, carpenterRow: false, subtotal: true, setRateNote: null });
-    expect(taxDisplay({ mode: 'none', ratePct: 0 }, 'US')).toEqual({ customerRow: false, carpenterRow: false, subtotal: true, setRateNote: null });
-    expect(taxDisplay({ mode: 'add', ratePct: 18 }, 'IL')).toEqual({ customerRow: true, carpenterRow: true, subtotal: false, setRateNote: null });
-    expect(taxDisplay({ mode: 'included', ratePct: 0 }, 'IL')).toEqual({ customerRow: false, carpenterRow: true, subtotal: false, setRateNote: null });
+    expect(taxDisplay({ mode: 'add', ratePct: null }, 'US')).toEqual({ customerRow: false, customerSubtotal: false, carpenterRow: true, subtotal: true, setRateNote: 'sales' });
+    expect(taxDisplay({ mode: 'add', ratePct: 0 }, 'US')).toEqual({ customerRow: false, customerSubtotal: false, carpenterRow: true, subtotal: true, setRateNote: null });
+    expect(taxDisplay({ mode: 'add', ratePct: 7.25 }, 'US')).toEqual({ customerRow: true, customerSubtotal: true, carpenterRow: true, subtotal: true, setRateNote: null });
+    expect(taxDisplay({ mode: 'none', ratePct: null }, 'US')).toEqual({ customerRow: false, customerSubtotal: false, carpenterRow: false, subtotal: true, setRateNote: null });
+    expect(taxDisplay({ mode: 'none', ratePct: 0 }, 'US')).toEqual({ customerRow: false, customerSubtotal: false, carpenterRow: false, subtotal: true, setRateNote: null });
+    expect(taxDisplay({ mode: 'add', ratePct: 18 }, 'IL')).toEqual({ customerRow: true, customerSubtotal: true, carpenterRow: true, subtotal: false, setRateNote: null });
+    expect(taxDisplay({ mode: 'included', ratePct: 0 }, 'IL')).toEqual({ customerRow: false, customerSubtotal: false, carpenterRow: true, subtotal: false, setRateNote: null });
     // a VAT country whose box was blanked: the same note in its own words (setVatRate), never blocking
-    expect(taxDisplay({ mode: 'add', ratePct: null }, 'IL')).toEqual({ customerRow: false, carpenterRow: true, subtotal: false, setRateNote: 'vat' });
+    expect(taxDisplay({ mode: 'add', ratePct: null }, 'IL')).toEqual({ customerRow: false, customerSubtotal: false, carpenterRow: true, subtotal: false, setRateNote: 'vat' });
     expect([taxNotSet({ ratePct: null }), taxNotSet({ ratePct: 0 })]).toEqual([true, false]);
   });
 
   it('IL is unaffected: new settings VAT 18 %, shown to the customer, no note', () => {
     const il = emptySettings(EN, 'IL');
     expect(il.tax).toEqual({ label: 'VAT', ratePct: 18, mode: 'add' });
-    expect(taxDisplay(il.tax, 'IL')).toEqual({ customerRow: true, carpenterRow: true, subtotal: false, setRateNote: null });
+    expect(taxDisplay(il.tax, 'IL')).toEqual({ customerRow: true, customerSubtotal: true, carpenterRow: true, subtotal: false, setRateNote: null });
     const r = simpleQuote(il, { lines: [{ label: 'x', amount: 1000 }] });
     expect(r.ok && [r.view.beforeTax, r.view.tax.amount, r.view.total]).toEqual([1000, 180, 1180]);
   });
@@ -284,9 +284,9 @@ describe('tax rate input (T-019 r3, Vera 4; r5): negative is invalid and never s
 
   it('blank → not set → the carpenter\'s note (no customer row); "0" → no note; a negative one is not quietly hidden', () => {
     const blank = taxRateOf('');
-    expect(blank.ok && taxDisplay({ mode: 'add', ratePct: blank.ratePct }, 'US')).toEqual({ customerRow: false, carpenterRow: true, subtotal: true, setRateNote: 'sales' });
+    expect(blank.ok && taxDisplay({ mode: 'add', ratePct: blank.ratePct }, 'US')).toEqual({ customerRow: false, customerSubtotal: false, carpenterRow: true, subtotal: true, setRateNote: 'sales' });
     const zero = taxRateOf('0');
-    expect(zero.ok && taxDisplay({ mode: 'add', ratePct: zero.ratePct }, 'US')).toEqual({ customerRow: false, carpenterRow: true, subtotal: true, setRateNote: null });
+    expect(zero.ok && taxDisplay({ mode: 'add', ratePct: zero.ratePct }, 'US')).toEqual({ customerRow: false, customerSubtotal: false, carpenterRow: true, subtotal: true, setRateNote: null });
     expect(taxDisplay({ mode: 'add', ratePct: -1 }, 'US').customerRow).toBe(true);
     expect(taxDisplay({ mode: 'add', ratePct: -1 }, 'US').setRateNote).toBeNull();
   });
