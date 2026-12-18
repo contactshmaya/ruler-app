@@ -90,7 +90,7 @@ describe('measuring sheet units (T-020)', () => {
     expect(await sheet('US', 'en')).toMatch(/copy-btn/);                                // a good first row keeps "Copy"
     expect(h).not.toMatch(/Missing/);                                                 // both rows: out of range, not missing
     const he = await sheet('IL', 'he', true, { 'p1/A': { w: 600, h: 3500 } });
-    expect(text(he).replace(/\s+/g, ' ')).toMatch(/W1 : מידה בטווח 100 – 3,?000 מ״מ/);
+    expect(text(he).replace(/\s+/g, ' ')).toMatch(/W1 : מידה מותרת 100 – 3,?000 מ״מ/);
     expect(he).toMatch(/<bdi dir="ltr">100 – 3,?000<\/bdi> מ״מ/);                   // the mm word outside the run
     expect(text(await sheet('US', 'en'))).not.toMatch(/size must be/);
   });
