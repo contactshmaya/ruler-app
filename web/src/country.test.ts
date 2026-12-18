@@ -143,6 +143,14 @@ describe('printed quote and the tax-rate field (T-019 r3)', () => {
     expect(common).toMatch(/if \(r\.ok\) onChange\(r\.ratePct\);/);           // a negative rate is never passed on
     expect(common).toMatch(/const shown = \(v: number \| null\) => \(v === null \? '' : String\(v\)\);/);   // r5: not set = a blank box
     expect(common).toMatch(/role="alert" data-error=\{err\}/);
+    expect(common).toMatch(/<input aria-label=\{label\} inputMode="decimal" dir="ltr" value=\{text\}/);   // T-019 r8: "-3" reads right in Hebrew
+    // T-019 r7: the error line never moves the boxes beside the rate (its own flex line under them)
+    const shell = css('./ui/shell/shell.css');
+    expect(shell).toMatch(/\.shell \.tax-rate \{ display: contents; \}/);
+    expect(shell).toMatch(/\.shell \.tax-rate \.field-err \{ flex-basis: 100%; order: 99; \}/);
+    // T-019 r7: the plainer Hebrew word for the rate («אחוז»), no «שיעור» left
+    expect(JSON.stringify(he)).not.toContain('שיעור');
+    expect([he.quote.settings.taxRate, he.quote.simple.taxRate, he.quote.settings.taxRateErr.TAX_RATE_NEGATIVE].every((x) => x.includes('אחוז'))).toBe(true);
     for (const m of [en, he]) {
       expect(m.quote.settings.taxRateErr.TAX_RATE_NEGATIVE).toBeTruthy();
       expect(m.quote.settings.taxRateErr.TAX_RATE_INVALID).toBeTruthy();

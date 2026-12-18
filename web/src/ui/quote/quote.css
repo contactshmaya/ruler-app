@@ -173,6 +173,7 @@
 .shell .frow:last-child { border-block-end: 0; }
 .shell .frow .t { font-weight: 500; }
 .shell .frow .ctl { display: flex; gap: var(--s-2); align-items: center; justify-content: flex-end; flex-wrap: wrap; }
+.shell .frow .tax-rate .field-err { text-align: end; }   /* T-019 r7: under the controls, which end the row */
 .shell .mats { display: grid; grid-template-columns: 1fr 1fr; }
 .shell .mat { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; gap: var(--s-3); align-items: center; padding: 8px var(--s-4); border-block-end: 1px solid var(--c-border); min-height: 60px; }
 .shell .mat:nth-child(odd) { border-inline-end: 1px solid var(--c-border); }
@@ -183,6 +184,7 @@
 @media (max-width: 1199px) { .shell .mats { grid-template-columns: 1fr; } .shell .mat:nth-child(odd) { border-inline-end: 0; } }
 @media (max-width: 599px) {
   .shell .frow { grid-template-columns: minmax(0, 1fr); } .shell .frow .ctl { justify-content: flex-start; }
+  .shell .frow .tax-rate .field-err { text-align: start; }   /* T-019 r7: the controls start the line on a phone */
   /* phone: a line's text gets the whole row, its amount and remove button go under it */
   .shell .xrow { grid-template-columns: minmax(0, 1fr) auto; } .shell .xrow > .input:first-child { grid-column: 1 / -1; }
   .shell .xrow > textarea.line-text { min-height: var(--t-std); } .shell .xrow > .unit-input { justify-self: start; }
@@ -268,6 +270,9 @@
 .shell .codes-key li { display: inline-flex; gap: var(--s-2); align-items: center; white-space: nowrap; }
 .shell .codes-key b { min-width: 1.6em; text-align: center; background: var(--c-surface-3); border-radius: 4px; color: var(--c-text); }
 .shell .codes-err { padding-block-start: var(--s-3); }
+/* T-019 r8: the job-save banner lines up with the cards below it (the content's padding, the quote grid's width) */
+.shell .job-save-err { padding: var(--s-3) var(--s-4) 0; max-width: calc(1240px + 2 * var(--s-4)); width: 100%; margin-inline: auto; box-sizing: border-box; }
+.shell .job-save-err .banner { align-items: center; }
 /* T-009d: the row guessed with no floor cue – soft note + W / B (44 pt taps, wraps on a phone) */
 .shell .row-guess { flex-wrap: wrap; gap: var(--s-2) var(--s-3); align-items: center; margin-block: var(--s-2); }
 .shell .row-guess .seg button { min-height: 44px; min-width: 88px; }

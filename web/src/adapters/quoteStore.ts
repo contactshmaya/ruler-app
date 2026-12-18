@@ -9,7 +9,7 @@
 // next login of the same user. Wrong codes are counted under the same prefix, so a reload does not reset the wait.
 import { afterPinTry, NO_TRIES, pinBlockedMs, type JobQuote, type PinTries, type QuoteSettings } from '../core/quoteFlow';
 import type { QuoteBackend } from '../core/quoteStore';
-import { deviceKv } from './storage';
+import { deviceKv, deviceKvSave } from './storage';
 
 async function sha256(text: string): Promise<string> {
   const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
@@ -24,9 +24,9 @@ export function createDeviceQuoteBackend(user: () => Promise<string | null>): Qu
   const key = async (k: string) => `ruler.quote.${(await user()) ?? 'none'}.${k}`;
   return {
     loadSettings: async () => read<QuoteSettings>(await key('settings')),
-    saveSettings: async (s) => deviceKv.set(await key('settings'), JSON.stringify(s)),
+    saveSettings: async (s) => deviceKvSave(await key('settings'), JSON.stringify(s)),   // T-019 r7: a failure is shown
     loadJob: async (job) => read<JobQuote>(await key(`job.${job}`)),
-    saveJob: async (job, q) => deviceKv.set(await key(`job.${job}`), JSON.stringify(q)),
+    saveJob: async (job, q) => deviceKvSave(await key(`job.${job}`), JSON.stringify(q)),
     hasPin: async () => !!deviceKv.get(await key('pin')),
     async setPin(pin) {
       const salt = crypto.randomUUID();

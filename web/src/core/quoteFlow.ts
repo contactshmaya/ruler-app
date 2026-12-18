@@ -234,6 +234,27 @@ export const taxRateOk = (ratePct: unknown): ratePct is number | null =>
 export const fixTaxRate = <T extends { ratePct: unknown }>(tax: T): T & { ratePct: number | null } =>
   (taxRateOk(tax.ratePct) ? tax as T & { ratePct: number | null } : { ...tax, ratePct: null });
 
+/** T-019 r7: why a save on the device failed (the storage adapter throws these codes; anything else is SAVE_FAILED).
+ * Each has its own text in web/messages (quote.jobSave.STORAGE_FULL / STORAGE_BLOCKED / SAVE_FAILED). */
+export type SaveFailReason = 'STORAGE_FULL' | 'STORAGE_BLOCKED' | 'SAVE_FAILED';
+export const saveFailReason = (e: unknown): SaveFailReason => {
+  const m = e instanceof Error ? e.message : '';
+  return m === 'STORAGE_FULL' || m === 'STORAGE_BLOCKED' ? m : 'SAVE_FAILED';
+};
+
+/** T-019 r7: a writer for one stored value that keeps the writes in the order they were asked for and drops a waiting
+ * write once a newer one is asked for: the last edit always wins, even when the storage answers out of order. */
+export function lastWriteWins(): (write: () => Promise<void>) => Promise<void> {
+  let chain: Promise<void> = Promise.resolve();
+  let latest = 0;
+  return (write) => {
+    const n = ++latest;
+    const run = chain.then(() => (n === latest ? write() : undefined));
+    chain = run.then(() => undefined, () => undefined);
+    return run;
+  };
+}
+
 /** T-019 r4: the settings screen's save chip, from the store's real state. `idle` = nothing changed since opening. */
 export type SaveState = 'idle' | 'saving' | 'saved' | 'failed';
 export type SaveChip = SaveState | 'invalid';
