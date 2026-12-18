@@ -768,8 +768,8 @@
       "more": "מחיר"
     },
     "estimate": {
-      "taxNotIncluded": "לא כולל מס מכירה",
-      "vatNotIncluded": "המחיר לא כולל {{tax}}",
+      "taxNotIncluded": "לא כולל {{tax}}",
+      "vatNotIncluded": "לא כולל {{tax}}",
       "titleCalc": "אומדן מקדמי – חידוש חזיתות מטבח",
       "titleSimple": "הצעת מחיר – חידוש חזיתות מטבח",
       "for": "עבור: {{name}}",

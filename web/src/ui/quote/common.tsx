@@ -146,7 +146,7 @@ export function TaxNotIncludedRow({ d, tax }: { d: TaxDisplay; tax: string }) {
   if (!d.customerNotIncluded) return null;
   return (
     <tr className="tax-not-included" data-note="tax-not-included">
-      <td colSpan={2}>{d.customerNotIncluded === 'sales' ? t('quote.estimate.taxNotIncluded') : t('quote.estimate.vatNotIncluded', { tax })}</td>
+      <td colSpan={2}>{d.customerNotIncluded === 'sales' ? t('quote.estimate.taxNotIncluded', { tax }) : t('quote.estimate.vatNotIncluded', { tax })}</td>
     </tr>
   );
 }

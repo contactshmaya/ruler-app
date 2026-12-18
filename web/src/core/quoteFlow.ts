@@ -201,7 +201,7 @@ export interface TaxDisplay {
    * blocks (saving, signing and the PDF all still work). null = no note. */
   setRateNote: TaxKind | null;
   /** T-019 r10 (D-163, owner): the CUSTOMER copy says the price does not include the tax while the rate is NOT SET
-   * (tax on, rate null): US "Tax not included"; a VAT country with a blanked rate the same in its own words. Shown
+   * (tax added to the price, rate null; r11: never for "included" or "none"): US "Tax not included"; a VAT country with a blanked rate the same in its own words. Shown
    * right under the total (estimate, its print, the Price screen's preview). An explicit 0 % or a set rate: none.
    * null = no note. */
   customerNotIncluded: TaxKind | null;
@@ -216,7 +216,9 @@ export function taxDisplay(tax: Pick<TaxRule, 'mode' | 'ratePct'>, country: Coun
   return {
     customerRow, customerSubtotal: customerRow, carpenterRow: on, subtotal: kind === 'sales',
     setRateNote: on && notSet ? kind : null,
-    customerNotIncluded: on && notSet ? kind : null,
+    // T-019 r11 (Vera): only when the tax is ADDED to the price; "included" with a blank rate is included, and "none"
+    // has no tax: no note in either
+    customerNotIncluded: tax.mode === 'add' && notSet ? kind : null,
   };
 }
 /** What the carpenter typed in a tax-rate field. T-019 r5: a blank field is NOT SET (null; the note asks for a rate)

@@ -71,7 +71,9 @@ describe('account country (T-018)', () => {
     expect(est).toMatch(/v=\{f\.money\(view\.total, cur\)\} \/>\s*<TaxNotIncludedRow d=\{taxDisplay\(view\.tax, qc\)\} tax=\{tax\} \/>/);
     expect(price).toMatch(/v=\{f\.money\(cust\.total, cur\)\} \/>\s*<TaxNotIncludedRow d=\{taxDisplay\(cust\.tax, qc\)\} tax=\{tax\} \/>/);
     expect(en.quote.estimate.taxNotIncluded).toBe('Tax not included');
-    expect(he.quote.estimate.taxNotIncluded).toBe('לא כולל מס מכירה');
+    expect(he.quote.estimate.taxNotIncluded).toBe('לא כולל {{tax}}');   // r11: one pattern for both countries
+    expect(he.quote.estimate.vatNotIncluded).toBe('לא כולל {{tax}}');
+    expect(css('./ui/quote/quote.css')).toMatch(/@media screen \{ \.shell \.ledger \.tax-not-included td \{ font-size: 13px; \} \}/);
     // T-019 r6 (owner-eye F1): the settings tax heading names the account's kind of tax
     expect(src('./ui/quote/Settings.tsx')).toMatch(/t\(localeFor\(country\)\.tax\.kind === 'sales' \? 'quote\.settings\.taxPaySales' : 'quote\.settings\.taxPay'\)/);
     expect(he.quote.settings.taxPaySales).toContain('מס מכירה');

@@ -106,6 +106,11 @@ describe('tax display (T-019 r5, CTO 12-18: not set ≠ 0; one place in core)', 
     expect(taxDisplay({ mode: 'included', ratePct: 0 }, 'IL')).toEqual({ customerRow: false, customerSubtotal: false, carpenterRow: true, subtotal: false, setRateNote: null, customerNotIncluded: null });
     // a VAT country whose box was blanked: the same note in its own words (setVatRate), never blocking
     expect(taxDisplay({ mode: 'add', ratePct: null }, 'IL')).toEqual({ customerRow: false, customerSubtotal: false, carpenterRow: true, subtotal: false, setRateNote: 'vat', customerNotIncluded: 'vat' });
+    // T-019 r11 (Vera): "included" or "none" with a blank rate never tell the customer the tax is not included
+    for (const c of ['US', 'IL'] as const) {
+      expect(taxDisplay({ mode: 'included', ratePct: null }, c).customerNotIncluded).toBeNull();
+      expect(taxDisplay({ mode: 'none', ratePct: null }, c).customerNotIncluded).toBeNull();
+    }
     expect([taxNotSet({ ratePct: null }), taxNotSet({ ratePct: 0 })]).toEqual([true, false]);
   });
 

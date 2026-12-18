@@ -20,11 +20,12 @@ const { default: Estimate } = await import('./ui/quote/Estimate');
 
 const TEXTS = { taxLabel: 'VAT', salesTaxLabel: 'Sales tax', payments: ['Deposit', 'Delivery', 'Installed'] as [string, string, string], exclusions: ['Countertop'] };
 
-function page(ratePct: number | null, country: 'US' | 'IL' = 'US'): { rows: [string, string][]; html: string; note: string | null; noteAfterTotal: boolean } {
+function page(ratePct: number | null, country: 'US' | 'IL' = 'US', o: { label?: string; mode?: 'add' | 'included' | 'none' } = {}):
+  { rows: [string, string][]; html: string; note: string | null; noteAfterTotal: boolean } {
   const s = emptySettings(TEXTS, country);
-  const label = country === 'US' ? 'Sales tax' : 'VAT';
+  const label = o.label ?? (country === 'US' ? 'Sales tax' : 'VAT');
   const q: JobQuote = { ...emptyJobQuote(), country, currency: country === 'US' ? 'USD' : 'ILS', kind: 'simple',
-    simple: { lines: [{ label: 'Kitchen fronts', amount: 2810 }], tax: { label, ratePct, mode: 'add' } } };
+    simple: { lines: [{ label: 'Kitchen fronts', amount: 2810 }], tax: { label, ratePct, mode: o.mode ?? 'add' } } };
   const html = renderToStaticMarkup(createElement(Estimate, { job: 'j1', title: 'Synthetic kitchen', s, q, kind: 'simple', fronts: [],
     firstPhoto: null, update: async () => {} }));
   // the first ledger (the price table); each row: label cell, value cell
@@ -63,7 +64,7 @@ describe('US customer page: tax not set, explicit 0 %, 7.25 % (whole screen)', (
     expect(zero.note).toBeNull();
     expect(zero.rows.map(([k]) => k)).toEqual(['Kitchen fronts', en.quote.estimate.totalSimple]);
     await i18next.changeLanguage('he');
-    expect(page(null).note).toBe('לא כולל מס מכירה');
+    expect(page(null, 'US', { label: 'מס מכירה' }).note).toBe('לא כולל מס מכירה');   // r11: one pattern, from the label
     await i18next.changeLanguage('en');
   });
 
@@ -82,6 +83,24 @@ describe('US customer page: tax not set, explicit 0 %, 7.25 % (whole screen)', (
   });
 });
 
+describe('T-019 r11 (Vera): no "not included" note unless the tax is ADDED to the price', () => {
+  for (const country of ['US', 'IL'] as const) {
+    it(`${country}: "included" with a blank rate → no note (the price includes the tax); "none" + blank → no note`, async () => {
+      for (const lang of ['en', 'he']) {
+        await i18next.changeLanguage(lang);
+        const inc = page(null, country, { mode: 'included' });
+        expect(inc.note).toBeNull();
+        expect(inc.html).not.toMatch(/not included|לא כולל/);
+        expect(inc.rows.map(([, v]) => num(v))).toEqual([2810, 2810]);   // the line and one total
+        const none = page(null, country, { mode: 'none' });
+        expect(none.note).toBeNull();
+        expect(none.html).not.toMatch(/not included|לא כולל/);
+      }
+      await i18next.changeLanguage('en');
+    });
+  }
+});
+
 describe('Israeli customer page at VAT 18 % (unchanged by T-019 r6)', () => {
   it('Before VAT, VAT 18 %, total', async () => {
     await i18next.changeLanguage('en');
@@ -93,7 +112,7 @@ describe('Israeli customer page at VAT 18 % (unchanged by T-019 r6)', () => {
 
   it('T-019 r10: an Israeli quote with the VAT rate blanked (not set) gets the same note in its own words', async () => {
     await i18next.changeLanguage('he');
-    expect(page(null, 'IL').note).toBe('המחיר לא כולל VAT');               // label from the synthetic settings
+    expect(page(null, 'IL', { label: 'מע״מ' }).note).toBe('לא כולל מע״מ');   // r11: «לא כולל {{tax}}», as the US
     await i18next.changeLanguage('en');
     expect(page(null, 'IL').note).toBe('VAT not included');
   });
