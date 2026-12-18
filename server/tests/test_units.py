@@ -180,8 +180,10 @@ class TestInchSheet(unittest.TestCase):
                 self.assertEqual(sum(parts), total)
                 self.assertEqual(total, near(sum(vals)))
                 self.assertTrue(all(abs(p - near(v)) <= 1 for p, v in zip(parts, vals)))
-        parts, total = largest_remainder([600.4, 600.4, 600.4, 600.4], 1.0, keep={0})   # 2401.6 → 2402
-        self.assertEqual((parts, total), ([600, 601, 601, 600], 2402))                   # the typed part moves last
+        parts, total = largest_remainder([600.4, 600.4, 600.4, 600.4], 1.0, fixed={0: 600})   # 2401.6 → 2402
+        self.assertEqual((parts, total), ([600, 601, 601, 600], 2402))                   # r6: a labelled part never moves
+        parts, total = largest_remainder([600.4, 600.4], 1.0, fixed={0: 600, 1: 600})   # r6: all labelled
+        self.assertEqual((parts, total), ([600, 600], 1200))                             # the overall = the labels' sum
 
     def test_narrow_fillers_are_printed_and_add_up(self):
         """r5 (CTO, Vera 1): no segment number is hidden – two 30 px fillers between doors are too narrow for their
@@ -218,23 +220,51 @@ class TestInchSheet(unittest.TestCase):
                     for _, r2, t2 in chain[i + 1:]:
                         self.assertFalse(r1[0] < r2[2] and r2[0] < r1[2] and r1[1] < r2[3] and r2[1] < r1[3], (t1, t2, units, lang))
 
+    def test_many_fillers_side_by_side_never_overlap(self):
+        """r6 (Vera 2/3): five narrow fillers side by side on a small wall – every outside number is printed, none
+        overlaps another number or the drawing's own text (a 4th level or more, small type)."""
+        H = lambda y: [[0, y], [1800, y]]
+        V = lambda x: [[x, 0], [x, 1200]]
+        xs = [100, 480, 510, 540, 570, 600, 630, 1010]
+        m = {"lines": {"T0": H(100), "T1": H(800), **{f"X{i}": V(x) for i, x in enumerate(xs)}},
+             "fronts": [{"id": f"F{i}", "type": "front", "kind": "panel" if 1 <= i <= 5 else "door",
+                         "sides": ["T0", f"X{i + 1}", "T1", f"X{i}"]} for i in range(7)]}
+        A = analyse_map(m, 1800, 1200)
+        for units in ("in", "mm"):
+            for lang in ("en", "he"):
+                for size in (None, (420, 298)):                                   # A4, and A6 (a small wall)
+                    lay = {}
+                    _, texts = render_pdf(A, m["fronts"], lang, title="S", date_text="d", units=units, layout=lay,
+                                          font_path=FONT if lang == "he" else None, pagesize=size,
+                                          scale={"front_id": "F0", "width_mm": 600})
+                    # each filler's outside number (47 mm = 1 7/8") against every text on the page (the caps of narrow
+                    # fronts may touch each other – a known older issue, not the chain's)
+                    rects = [(r, s in ("47", '1\xa07/8"')) for _, r, s in lay["boxes"]]
+                    self.assertEqual(sum(n for _, n in rects), 5)
+                    for i, (r1, n1) in enumerate(rects):
+                        for r2, n2 in rects[i + 1:]:
+                            if not (n1 or n2):
+                                continue
+                            hit = r1[0] < r2[2] - 0.3 and r2[0] < r1[2] - 0.3 and r1[1] < r2[3] - 0.3 and r2[1] < r1[3] - 0.3
+                            self.assertFalse(hit, (units, lang, size, lay["boxes"][i], r2))
+
     def test_no_part_below_zero(self):
         """r5 (Vera 2): a tiny photo segment next to typed ones never goes to -1; the step goes to the next in line."""
-        # typed 599.6 + 599.6 (kept last), two tiny photo pieces of 0.1: parts 600 + 600 + 0 + 0 = 1200, true 1199.4 → 1199.
-        # The tiny pieces come first but are already 0 – before r5 one went to -1; now a typed part takes the step
-        parts, total = largest_remainder([599.6, 599.6, 0.1, 0.1], 1.0, {0, 1})
-        self.assertEqual((parts, total), ([599, 600, 0, 0], 1199))
+        # labelled 600 + 600, two tiny photo pieces of 0.1: true 1199.4 → 1199, but the pieces are already 0 – before r5
+        # one went to -1; r6 (chain = label): the labels never move either, so the overall is what the chain adds up to
+        parts, total = largest_remainder([599.6, 599.6, 0.1, 0.1], 1.0, {0: 600, 1: 600})
+        self.assertEqual((parts, total), ([600, 600, 0, 0], 1200))
         # a tiny piece that rounds to 1 can still give its step
-        parts, total = largest_remainder([599.6, 599.6, 0.6, 0.2], 1.0, {0, 1})        # 600+600+1+0 vs 1200.0
+        parts, total = largest_remainder([599.6, 599.6, 0.6, 0.2], 1.0, {0: 600, 1: 600})   # 600+600+1+0 vs 1200.0
         self.assertEqual((parts, total), ([600, 600, 0, 0], 1200))
         for step in (1.0, SZ.MM_PER_IN / 16):                                           # never negative, always adds up
             for tiny in (0.0, 0.1, 0.3, 0.49):
-                parts, total = largest_remainder([599.6 * step, 599.6 * step, tiny * step, tiny * step], step, {0, 1})
+                parts, total = largest_remainder([599.6 * step, 599.6 * step, tiny * step, tiny * step], step, {0: 600, 1: 600})
                 self.assertEqual(sum(parts), total)
                 self.assertTrue(all(p >= 0 for p in parts), parts)
 
-    def fake(self, boxes, typed=None, order=None):
-        d = _Doc(None, "en", "Helvetica", "Helvetica-Bold", {0: 1000.0}, units="in")
+    def fake(self, boxes, typed=None, order=None, units="in"):
+        d = _Doc(None, "en", "Helvetica", "Helvetica-Bold", {0: 1000.0}, units=units)
         d.k = 1000.0
         d.order = {k: (order or {}).get(k, ((b[2] - b[0]) * 1000, (b[3] - b[1]) * 1000, (b[2] - b[0]) * 1000, (b[3] - b[1]) * 1000))
                    for k, b in boxes.items()}
@@ -262,6 +292,60 @@ class TestInchSheet(unittest.TestCase):
         # no typed front on the wall: as before, no ≈
         d, w, xs = self.fake({"A": [0, 0, .5, 1], "B": [.5, 0, 1, 1]})
         self.assertEqual([ap for *_, ap in width_marks(d, w, xs)[0]], [False, False])
+
+    def test_chain_equals_label_with_free_segments(self):
+        """r6 (CTO, binding: chain = label) (a): a segment printed on a front's own label carries exactly the label's
+        number; the gaps take the rounding, so the segments add up to the overall = the true sum rounded once. Both units."""
+        # two fronts whose labels (snapped / typed order widths) differ from the photo, a gap between them, a wall end
+        boxes = {"A": [0, 0, .4537, 1], "B": [.4837, 0, .9411, 1]}
+        xs_true = [0, .4537, .4837, .9411, 1.0]
+        for units in ("mm", "in"):
+            for typed in ((), ("A",)):
+                order = {"A": (450.0, 1000.0, 453.7, 1000.0), "B": (460.0, 1000.0, 457.4, 1000.0)}
+                d, w, _ = self.fake(boxes, typed, order, units)
+                segs, total, approx = width_marks(d, w, xs_true)
+                step = d.step_mm
+                near = lambda v: int(math.floor(SZ._exact(v / step) + 0.5))
+                n = [self.steps(t, units) for _, _, t, _ in segs]
+                self.assertEqual(segs[0][2], d.size(450.0) if units == "in" else "450")       # = A's label
+                self.assertEqual(segs[2][2], d.size(460.0) if units == "in" else "460")       # = B's label
+                true = [450.0 if typed else 453.7, 30.0, 457.4, 58.9]
+                self.assertEqual(self.steps(total, units), near(sum(true)), (units, typed))   # the true sum, once
+                self.assertEqual(sum(n), self.steps(total, units), (units, typed, segs, total))  # adds up
+                self.assertEqual(approx, bool(typed))                                         # ≈ only with typed sizes
+
+    def test_chain_equals_label_all_labelled(self):
+        """r6 (CTO, binding: chain = label) (b): every segment is on a front's label – the overall is the sum of the labels,
+        ≈ kept when a size is from the photo. The IL case from the owner's shot: a 30 px filler between 600 mm doors,
+        label 47 (the chain said 48 before r6) – the chain now says 47 and the overall 2494 mm (labels' sum)."""
+        H = lambda y: [[0, y], [1800, y]]
+        V = lambda x: [[x, 0], [x, 1200]]
+        xs = [100, 480, 510, 890, 1270, 1300, 1680]
+        m = {"lines": {"T0": H(100), "T1": H(800), **{f"X{i}": V(x) for i, x in enumerate(xs)}},
+             "fronts": [{"id": f"F{i}", "type": "front", "kind": "panel" if i in (1, 4) else "door",
+                         "sides": ["T0", f"X{i + 1}", "T1", f"X{i}"]} for i in range(6)]}
+        A = analyse_map(m, 1800, 1200)
+        fr = {f["id"]: f for f in m["fronts"]}
+        scales, _ = wall_scales(A, m["fronts"], "F0", 600)
+        w = A["walls"][0]
+        cx = sorted(set(round(v, 4) for b in w["boxes"].values() for v in (b[0], b[2])))
+        for units in ("mm", "in"):
+            for ms in (None, {"F0": (600.0, 1105.0)}):
+                d = _Doc(None, "en", "Helvetica", "Helvetica-Bold", scales, units=units)
+                d.k, d.order, d.typed = scales[0], order_sizes(A, fr, scales, "F0", units, ms), set(ms or ())
+                segs, total, approx = width_marks(d, w, cx)
+                labels = [d.size(d.order[f"F{i}"][0]) for i in range(6)]
+                if units == "mm":
+                    labels = [t.replace('"', "") for t in labels]
+                self.assertEqual([t for *_, t, _ in segs], labels, (units, ms))                  # chain = label
+                self.assertEqual(self.steps(total, units), sum(self.steps(t, units) for t in labels))
+                self.assertEqual(approx, bool(ms))                                               # ≈: photo sizes beside a typed one
+                if units == "mm":
+                    self.assertEqual([t for *_, t, _ in segs][1], "47")                          # the owner's filler: 47, not 48
+                    self.assertEqual(total, "2494 mm")                                           # the labels' sum (true 2494.7)
+                _, texts = render_pdf(A, m["fronts"], "en", title="S", date_text="d", units=units, measures=ms,
+                                      scale={"front_id": "F0", "width_mm": 600})
+                self.assertIn(total, texts)
 
     def test_row_with_different_heights_gets_no_height(self):
         """r4 (owner-eye R3-4, CTO): a row whose fronts show different heights gets no single height number; a row that

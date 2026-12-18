@@ -816,7 +816,7 @@
     "measure": {
       "signed": "The estimate was signed · {{at}}",
       "notSigned": "The estimate is not signed yet",
-      "orderRange": "{{label}}: size must be {{min}} – {{max}}",
+      "orderRange": "{{label}}: size must be {{range}}",
       "outOfRange": "Out of range",
       "toEstimate": "To the estimate",
       "part": "Part",

@@ -575,7 +575,8 @@ def draw_wall(d: _Doc, w, X, Y, S, fs_max=12):
     if d.k:
         c.setFillGray(0.25)
         # r4 (CTO): the overall is the true length rounded once; the segments are rounded to the same step by largest
-        # remainder, so the printed segments add up exactly to the printed overall (no drift either way)
+        # remainder, so the printed segments add up exactly to the printed overall (no drift either way); r6: a segment
+        # on a front's label is exactly that label – only the unlabelled ones take the rounding (`width_marks`)
         segs, total, total_approx = width_marks(d, w, xs)
         # r5 (CTO): every segment's number is printed – one too narrow for its number (a filler) gets it outside the
         # chain, above it, with a short leader; staggered on free levels so outside numbers never overlap; small when
@@ -591,14 +592,21 @@ def draw_wall(d: _Doc, w, X, Y, S, fs_max=12):
                 taken[0].append((xm - wid / 2, xm + wid / 2))
             else:
                 narrow.append((xm, txt, approx))
-        free = lambda lv, x0, x1: all(x1 + 2 < u0 or x0 - 2 > u1 for u0, u1 in taken.setdefault(lv, []))
+        # r6 (Vera 2/3): a level is free only clear of the outside numbers already there and of the drawing's own text
+        # (caps, labels – small walls put levels 2–3 among them); 5.5 pt on levels 1–3, else 4.5 pt on levels 1–6, else
+        # the first level above every outside number (never an overlap, however many fillers stand side by side)
+        drawn = [r for _, r, _ in d.boxes]
+        clear = lambda lv, x0, x1, fs: all(x1 + 1 < r[0] or x0 - 1 > r[2] or yy + 7.5 * lv + 0.5 > r[3]
+                                           or yy + 2 + 7.5 * lv + fs < r[1] for r in drawn)
+        free = lambda lv, x0, x1, fs: (all(x1 + 2 < u0 or x0 - 2 > u1 for u0, u1 in taken.setdefault(lv, []))
+                                       and clear(lv, x0, x1, fs))
         for xm, txt, approx in narrow:
-            for fs in (5.5, 4.5):
+            for fs, lvs in ((5.5, (1, 2, 3)), (4.5, (1, 2, 3, 4, 5, 6))):
                 wid = d.mark_width(txt, d.R, fs, approx)
-                lv = next((v for v in (1, 2, 3) if free(v, xm - wid / 2, xm + wid / 2)), None)
+                lv = next((v for v in lvs if free(v, xm - wid / 2, xm + wid / 2, fs)), None)
                 if lv is not None:
                     break
-            lv = lv or 3
+            lv = lv or max(v for v in taken if taken[v] or v == 0) + 1
             ly = yy + 2 + 7.5 * lv
             taken.setdefault(lv, []).append((xm - wid / 2, xm + wid / 2))
             c.saveState(); c.setStrokeGray(0.45); c.setLineWidth(0.3)
@@ -634,49 +642,68 @@ def _on(w, lo: float, hi: float, axis: int, exact: bool) -> list[str]:
     return out
 
 
-def largest_remainder(values: list[float], step: float, keep: set[int] | None = None) -> tuple[list[int], int]:
+def largest_remainder(values: list[float], step: float, fixed: dict[int, int] | None = None) -> tuple[list[int], int]:
     """T-020 r4 (CTO): the overall = the true sum rounded once to `step`; each part rounded to the same step, then the
-    difference given to the parts nearest their rounding boundary (largest remainder), parts in `keep` (typed sizes)
-    last – so the parts add up exactly to the overall and none is more than one step off its own rounding.
+    difference given to the parts nearest their rounding boundary (largest remainder) – so the parts add up exactly to
+    the overall and none is more than one step off its own rounding; r5 (Vera 2): a part never goes below 0.
+    r6 (CTO, binding: chain = label): `fixed` – parts whose number is printed on a front's own label (index → steps)
+    never change; the spare steps go only to the other parts (gaps, wall ends), widest remainder first. All parts fixed
+    (or the free ones cannot take the steps without going below 0): the overall is the sum of the parts.
     → (parts in steps, overall in steps)."""
     near = lambda v: int(math.floor(SZ._exact(v / step) + 0.5))      # nearest step, halves up (as the size texts)
+    fixed = fixed or {}
+    parts = [fixed[i] if i in fixed else near(v) for i, v in enumerate(values)]
+    free = [i for i in range(len(values)) if i not in fixed]
+    if not free:
+        return parts, sum(parts)
     total = near(sum(values))
-    parts = [near(v) for v in values]
     diff = total - sum(parts)
-    keep = keep or set()
     if diff:
         sign = 1 if diff > 0 else -1
-        # how far each part's true value leans the way it must move (largest remainder first), typed parts last;
-        # r5 (Vera 2): a part never goes below 0 – its step goes to the next in line
-        order = sorted(range(len(values)), key=lambda i: (i in keep, -sign * (values[i] / step - parts[i])))
+        order = sorted(free, key=lambda i: -sign * (values[i] / step - near(values[i])))
         left = abs(diff)
-        for i in order:
-            if not left:
+        while left:
+            moved = False
+            for i in order:
+                if not left:
+                    break
+                if sign < 0 and parts[i] <= 0:
+                    continue
+                parts[i] += sign
+                left -= 1
+                moved = True
+            if not moved:
                 break
-            if sign < 0 and parts[i] <= 0:
-                continue
-            parts[i] += sign
-            left -= 1
-    return parts, total
+    return parts, sum(parts)
 
 
 def width_marks(d, w, xs):
     """The width chain: ([(left, right, text, approx)], overall text, overall approx).
-    T-020 r3/r4 (Vera 2–4): a segment shows a typed width only when exactly one front covers it, that front is typed and
-    spans exactly that segment; any other segment is the photo's – marked ≈ when the wall has typed fronts, so nothing
-    on the chain claims to be typed when it is not. Rounding: `largest_remainder` (1/16" or 1 mm), the overall from the
-    true sum."""
+    T-020 r6 (CTO, binding: chain = label): a segment that one front's label prints – the fronts on it all span exactly
+    that segment and their labels show one width (typed, or from the photo) – carries exactly that label's number; the
+    other segments (gaps, wall ends, columns whose fronts show different widths) are the photo's and take the rounding
+    (`largest_remainder`, 1/16" or 1 mm), so the chain adds up to the overall: the true sum rounded once, or – every
+    segment labelled – the sum of the labels. r3/r4: on a wall with typed fronts, a size not typed is marked ≈, the
+    overall too when any size comes from the photo."""
     wall_typed = any(k in d.typed for k in w["boxes"])
-    vals, typed = [], set()
+    steps = (lambda mm: SZ.inch_steps(mm)) if d.units == "in" else (lambda mm: int(math.floor(mm + 0.5)))
+    vals, fixed, photo = [], {}, set()
     for i, (a, b) in enumerate(zip(xs, xs[1:])):
         cover = _on(w, a, b, 0, exact=False)
-        k = cover[0] if len(cover) == 1 and cover[0] in d.typed and cover[0] in d.order and _on(w, a, b, 0, exact=True) == cover else None
-        vals.append(d.order[k][0] if k else (b - a) * d.k)
-        if k:
-            typed.add(i)
-    parts, total = largest_remainder(vals, d.step_mm, typed)
-    segs = [(a, b, d.steps_text(n), wall_typed and i not in typed) for i, ((a, b), n) in enumerate(zip(zip(xs, xs[1:]), parts))]
-    return segs, d.steps_text(total, total=True), wall_typed and len(typed) < len(vals)
+        on = cover if cover and _on(w, a, b, 0, exact=True) == cover and all(k in d.order for k in cover) else []
+        shown = {steps(d.order[k][0]) for k in on}
+        if len(shown) == 1:
+            fixed[i] = shown.pop()
+            typed = [k for k in on if k in d.typed]
+            vals.append(d.order[typed[0]][0] if typed else (b - a) * d.k)
+            if len(typed) < len(on):
+                photo.add(i)
+        else:
+            vals.append((b - a) * d.k)
+            photo.add(i)
+    parts, total = largest_remainder(vals, d.step_mm, fixed)
+    segs = [(a, b, d.steps_text(n), wall_typed and i in photo) for i, ((a, b), n) in enumerate(zip(zip(xs, xs[1:]), parts))]
+    return segs, d.steps_text(total, total=True), wall_typed and bool(photo)
 
 
 def height_marks(d, w) -> list[tuple[float, float, str | None, bool]]:

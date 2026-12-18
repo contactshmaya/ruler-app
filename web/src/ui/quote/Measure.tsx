@@ -67,8 +67,8 @@ export default function Measure({ job, s, q, fronts, maps, update, measurer = fa
         {bad.length > 0 && (
           <div className="banner banner-warn" role="alert" data-error="ORDER_SIZE_RANGE" style={{ marginBlockEnd: 'var(--s-4)' }}><AlertTriangle size={20} />
             <div className="banner-text vstack" style={{ gap: 2 }}>{bad.map((k) => (
-              <span key={k} data-front={k}>{withLtr(t('quote.measure.orderRange', { label: SLOT_L, min: SLOT_A, max: SLOT_B }),
-                { [SLOT_L]: lab(byKey.get(k)) || k.split('/')[1]!, [SLOT_A]: size(ORDER_MM.min, i18n.language), [SLOT_B]: size(ORDER_MM.max, i18n.language) }, word)}</span>
+              <span key={k} data-front={k}>{withLtr(t('quote.measure.orderRange', { label: SLOT_L, range: SLOT_R }),
+                { [SLOT_L]: lab(byKey.get(k)) || k.split('/')[1]!, [SLOT_R]: `${size(ORDER_MM.min, i18n.language)} \u2013 ${size(ORDER_MM.max, i18n.language)}` }, word)}</span>
             ))}</div></div>
         )}
         <div className="qgrid">
@@ -144,11 +144,13 @@ function Frag({ a, b, c }: { a: string; b: string; c: string }) {
   return <><span>{a}</span><span className="num">{b}</span><b className="num">{c}</b></>;
 }
 
-// T-020 r4 (owner-eye R3-1): the range message with each size in its own left-to-right run (<bdi dir="ltr">), so the
-// inch marks stay on the right of their numbers in Hebrew; the label too; a mm word stays outside, in the line's direction
-const SLOT_L = '\u0001L', SLOT_A = '\u0001A', SLOT_B = '\u0001B';
+// T-020 r4 (owner-eye R3-1): the range message with its sizes in a left-to-right run (<bdi dir="ltr">), so the
+// inch marks stay on the right of their numbers in Hebrew; the label too; a mm word stays outside, in the line's direction.
+// r6 (owner-eye #3): the whole range "min – max" is one LTR run, as the table writes sizes – a size run on its own
+// touched the Hebrew word before it (ל־), so its inch mark read as if it came first
+const SLOT_L = '\u0001L', SLOT_R = '\u0001R';
 function withLtr(text: string, slots: Record<string, string>, word: string) {
-  return text.split(/(\u0001[LAB])/).map((x, i) => (x in slots
+  return text.split(/(\u0001[LR])/).map((x, i) => (x in slots
     ? <span key={i}><bdi dir="ltr">{slots[x]}</bdi>{x !== SLOT_L && word ? ` ${word}` : ''}</span> : x));
 }
 

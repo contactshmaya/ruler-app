@@ -816,7 +816,7 @@
     "measure": {
       "signed": "האומדן נחתם · {{at}}",
       "notSigned": "האומדן עוד לא נחתם",
-      "orderRange": "{{label}}: מידה בין {{min}} ל־{{max}}",
+      "orderRange": "{{label}}: מידה בטווח {{range}}",
       "outOfRange": "מחוץ לטווח",
       "toEstimate": "לאומדן",
       "part": "חלק",
