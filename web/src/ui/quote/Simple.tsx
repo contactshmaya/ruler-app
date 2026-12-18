@@ -10,7 +10,7 @@ import { TAX_FIELD } from '../../core/quoteStore';
 import {
   exclusionsOf, mapCounts, quoteCountry, quoteCurrency, quotedArea, simpleQuote, taxDisplay, type JobFront, type JobQuote, type PhotoMap, type QuoteSettings,
 } from '../../core/quoteFlow';
-import { ActionBar, beforeTaxText, ErrorList, NumField, Seg, SetTaxRateNote, useFmt, TaxRateField } from './common';
+import { ActionBar, beforeTaxText, ErrorList, NumField, Seg, SetTaxRateNote, taxRowText, useFmt, TaxRateField } from './common';
 import Gate from './Gate';
 import { unlockPrice } from './lock';
 import { Row } from './Price';
@@ -103,10 +103,10 @@ export default function Simple({ job, s, q, fronts, maps, firstPhoto, update }:
                   <Row k={t('quote.simple.linesRow', { n: r.view.lines.filter((l) => l.kind === 'extra').length })} v={f.money(r.view.linesTotal)} />
                   <Row k={t('quote.price.discount')} v={r.view.discount ? f.money(-r.view.discount) : '—'} />
                   <Row cls="sub" k={beforeTaxText(t, taxDisplay(tax, qc), tax.label)} v={f.money(r.view.beforeTax)} />
-                  {tax.mode !== 'none' && <Row k={tax.mode === 'included' ? t('quote.price.l.taxIncl', { tax: tax.label, pct: tax.ratePct }) : t('quote.price.l.tax', { tax: tax.label, pct: tax.ratePct })} v={f.money(r.view.tax.amount)} />}
+                  {tax.mode !== 'none' && <Row k={taxRowText(t, tax, tax.label)} v={f.money(r.view.tax.amount)} />}
                   <Row cls="total-row" k={t('quote.simple.total')} v={f.money(r.view.total, cur)} />
                 </tbody></table>
-                <SetTaxRateNote d={taxDisplay(tax, qc)} />
+                <SetTaxRateNote d={taxDisplay(tax, qc)} tax={tax.label} />
                 <table className="ledger"><tbody>
                   {r.view.payments.map((p, i) => <Row key={i} k={`${p.label} · ${p.pct}%`} v={f.money(p.amount)} />)}
                 </tbody></table>

@@ -720,6 +720,7 @@
         "subtotal": "Subtotal",
         "tax": "{{tax}} {{pct}}%",
         "taxIncl": "{{tax}} {{pct}}% (included)",
+        "taxNotSet": "{{tax}} (not set)",
         "total": "Customer total"
       },
       "belowFloor": "Below the floor",
@@ -732,7 +733,8 @@
       "yourPrice": "Your price",
       "beforeTax": "Before {{tax}}",
       "subtotal": "Subtotal",
-      "setTaxRate": "Set your sales tax rate",
+      "setTaxRate": "Set your sales tax rate (0% if none)",
+      "setVatRate": "Set your {{tax}} rate (0% if none)",
       "checkTitle": "Check",
       "baseBuffer": "Cost + buffer",
       "extrasAsIs": "Extras",

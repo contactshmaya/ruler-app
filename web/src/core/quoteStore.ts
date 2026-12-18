@@ -99,7 +99,8 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
       set({ saveState: 'idle' });   // T-019 r4: nothing changed yet on this screen
       const saved = await d.backend.loadSettings();
       const s0 = settingsForCountry(withDefaults(saved ?? {}, t, country()), country());
-      const s = { ...s0, tax: fixTaxRate(s0.tax) };   // T-019 r4: an old negative rate loads as 0 (the next edit saves)
+      // T-019 r4/r5: an old negative or unreadable rate loads as not set (the next edit saves); a stored 0 stays 0
+      const s = { ...s0, tax: fixTaxRate(s0.tax) };
       set({ settings: s });
       // T-018: the first defaults are kept at once, so a later country change can't swap the tax under quotes already
       // priced with them (only the currency of new quotes follows the country)
@@ -111,8 +112,9 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
       // T-019 r3/r4: a negative rate is never saved, but nothing else is dropped: the other fields save, the rate keeps
       // its last good value and the field is marked invalid (the chip says "Not saved – fix the highlighted field")
       const bad = !taxRateOk(next.tax.ratePct);
-      const prev = get().settings?.tax.ratePct ?? 0;
-      const s = bad ? { ...next, tax: { ...next.tax, ratePct: taxRateOk(prev) ? prev : 0 } } : next;
+      const cur = get().settings;
+      const prev = cur ? cur.tax.ratePct : null;   // T-019 r5: null = not set (never turned into 0)
+      const s = bad ? { ...next, tax: { ...next.tax, ratePct: taxRateOk(prev) ? prev : null } } : next;
       // the mark is set by a bad rate and cleared by a new good one; an edit of another field leaves it as it is
       if (bad || next.tax.ratePct !== prev) get().setFieldInvalid(TAX_FIELD.settings, bad);
       set({ settings: s });
@@ -158,10 +160,11 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
       let next = f(quote);
       // T-019 r3/r4: as saveSettings – a negative rate is not saved (last good value kept, field marked), the rest is
       const bad = !!next.simple?.tax && !taxRateOk(next.simple.tax.ratePct);
-      const prev = quote.simple?.tax?.ratePct ?? 0;
+      // the job's own last rate; with none yet (it used the settings' tax), the settings' rate (T-019 r5: null = not set)
+      const prev = quote.simple?.tax ? quote.simple.tax.ratePct : get().settings?.tax.ratePct ?? null;
       const changed = next.simple?.tax?.ratePct !== quote.simple?.tax?.ratePct;
       if (bad && next.simple.tax) {
-        next = { ...next, simple: { ...next.simple, tax: { ...next.simple.tax, ratePct: taxRateOk(prev) ? prev : 0 } } };
+        next = { ...next, simple: { ...next.simple, tax: { ...next.simple.tax, ratePct: taxRateOk(prev) ? prev : null } } };
       }
       if (bad || changed) get().setFieldInvalid(TAX_FIELD.job, bad);
       set({ quote: next });

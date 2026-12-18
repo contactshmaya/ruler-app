@@ -55,14 +55,18 @@ describe('account country (T-018)', () => {
     expect(src('./ui/quote/QuoteRoute.tsx')).toMatch(/<Elevation [^>]*country=\{quoteCountry\(jq\.q\)\}/);
   });
 
-  it('T-019 tax display: core decides; the customer estimate hides a 0 % row, carpenter screens show the note', () => {
+  it('T-019 tax display: core decides; the customer estimate hides a 0 % or not-set row, carpenter screens show the note', () => {
     const est = src('./ui/quote/Estimate.tsx');
     expect(est).toMatch(/\{taxDisplay\(view\.tax, qc\)\.customerRow && <Row/);
     expect(est).toMatch(/beforeTaxText\(t, taxDisplay\(view\.tax, qc\), tax\)/);
     expect(est).not.toMatch(/SetTaxRateNote/);                                  // never on the customer's page
     expect(est).toMatch(/@page \{ size: \$\{localeFor\(qc\)\.paper === 'letter' \? 'letter' : 'A4'\}; \}/);
+    expect(est).toMatch(/customerRow && <Row k=\{taxRowText\(t, view\.tax, tax\)\}/);
+    expect(src('./ui/quote/Settings.tsx')).toMatch(/<SetTaxRateNote d=\{taxDisplay\(s\.tax, country\)\} tax=\{s\.tax\.label\} \/>/);
     for (const f of ['./ui/quote/Price.tsx', './ui/quote/Simple.tsx']) {
-      expect(src(f), f).toMatch(/<SetTaxRateNote d=\{/);
+      expect(src(f), f).toMatch(/<SetTaxRateNote d=\{[^}]*\} tax=\{/);
+      expect(src(f), f).toMatch(/<Row k=\{taxRowText\(t, /);              // T-019 r5: "Sales tax (not set)", never "null%"
+      expect(src(f), f).not.toMatch(/t\('quote\.price\.l\.tax(Incl)?', \{/);
       expect(src(f), f).toMatch(/beforeTaxText\(t, /);
       expect(src(f), f).toMatch(/useFmt\(qc\)/);
     }
@@ -71,6 +75,17 @@ describe('account country (T-018)', () => {
       expect(m.quote.price.l.subtotal.length * m.quote.price.subtotal.length * m.quote.price.setTaxRate.length).toBeGreaterThan(0);
     }
     expect(en.quote.price.l.subtotal).toBe('Subtotal');
+    // T-019 r5 (CTO 12-18): the exact US wording; the Hebrew twin says «אחוז»; a VAT country's twin names its tax
+    expect(en.quote.price.setTaxRate).toBe('Set your sales tax rate (0% if none)');
+    expect(he.quote.price.setTaxRate).toContain('אחוז');
+    expect(he.quote.price.setTaxRate).toContain('0%');
+    for (const m of [he, en] as { quote: { price: { setVatRate: string; l: { taxNotSet: string } } } }[]) {
+      expect(m.quote.price.setVatRate).toContain('{{tax}}');
+      expect(m.quote.price.l.taxNotSet).toContain('{{tax}}');
+    }
+    const common = src('./ui/quote/common.tsx');
+    expect(common).toMatch(/tax\.ratePct === null \? t\('quote\.price\.l\.taxNotSet'/);
+    expect(common).toMatch(/d\.setRateNote === 'sales' \? t\('quote\.price\.setTaxRate'\) : t\('quote\.price\.setVatRate', \{ tax \}\)/);
   });
 
   it('measurer screens still show no currency', () => {
@@ -115,6 +130,7 @@ describe('printed quote and the tax-rate field (T-019 r3)', () => {
     const common = src('./ui/quote/common.tsx');
     expect(common).toMatch(/const r = taxRateOf\(v\);/);
     expect(common).toMatch(/if \(r\.ok\) onChange\(r\.ratePct\);/);           // a negative rate is never passed on
+    expect(common).toMatch(/const shown = \(v: number \| null\) => \(v === null \? '' : String\(v\)\);/);   // r5: not set = a blank box
     expect(common).toMatch(/role="alert" data-error=\{err\}/);
     for (const m of [en, he]) {
       expect(m.quote.settings.taxRateErr.TAX_RATE_NEGATIVE).toBeTruthy();

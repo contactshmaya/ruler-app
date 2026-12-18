@@ -13,6 +13,7 @@ import {
   CODE_ROWS,
 } from '../../core/quoteFlow';
 import { ROW_TYPES, type RowGuess, type RowType } from '../../core/openings';
+import type { TaxMode } from '../../core/pricing';
 import { quoteStore } from './deps';
 import { shellStore } from '../shell/deps';
 import { formatDateTime, formatDay, localeOf } from '../../core/dates';
@@ -118,12 +119,20 @@ export function useFmt(quoteCountry?: Country) {
 export const beforeTaxText = (t: TFunction, d: TaxDisplay, tax: string) =>
   (d.subtotal ? t('quote.price.l.subtotal') : t('quote.price.l.beforeTax', { tax }));
 
-/** T-019 (tentative): the carpenter's soft note while a US sales tax rate is 0. Warns only, never blocks. */
-export function SetTaxRateNote({ d }: { d: TaxDisplay }) {
+/** T-019 r5 (CTO 12-18): the carpenter's soft note while the tax rate is NOT SET (core taxDisplay); an explicit 0 % gets
+ * none. US: "Set your sales tax rate (0% if none)"; a VAT country names its own tax. Warns only, never blocks. */
+export function SetTaxRateNote({ d, tax }: { d: TaxDisplay; tax: string }) {
   const { t } = useTranslation();
   if (!d.setRateNote) return null;
-  return <span className="chip chip-warn" role="status" data-note="set-tax-rate">{t('quote.price.setTaxRate')}</span>;
+  return <span className="chip chip-warn" role="status" data-note="set-tax-rate">
+    {d.setRateNote === 'sales' ? t('quote.price.setTaxRate') : t('quote.price.setVatRate', { tax })}</span>;
 }
+
+/** The carpenter's tax row: "Sales tax 7.25%", "VAT 18% (included)", or "Sales tax (not set)" while no rate is set
+ * (T-019 r5; the total counts it as 0). */
+export const taxRowText = (t: TFunction, tax: { ratePct: number | null; mode: TaxMode }, label: string) =>
+  (tax.ratePct === null ? t('quote.price.l.taxNotSet', { tax: label })
+    : tax.mode === 'included' ? t('quote.price.l.taxIncl', { tax: label, pct: tax.ratePct }) : t('quote.price.l.tax', { tax: label, pct: tax.ratePct }));
 
 /** A front's name on every screen: the PDF's code (W1, B1 …; F17), Latin in both languages. */
 /** O3 (interim) + owner's eye F22: in Hebrew the Latin codes get a key, one code per row with its word (a letter is
@@ -192,12 +201,13 @@ export function NumField({ value, onChange, unit, label, width = 88, step }:
   );
 }
 
-/** T-019 r3: the tax-rate box. A blank box is 0; a negative or unreadable rate is not passed on (never saved) and the
- * field says why under the box. */
+/** T-019 r3/r5: the tax-rate box. A blank box is NOT SET (null); "0" is a real 0 %; a negative or unreadable rate is
+ * not passed on (never saved) and the field says why under the box. */
 export function TaxRateField({ value, onChange, label, field }:
-  { value: number; onChange: (ratePct: number) => void; label: string; field: string }) {
+  { value: number | null; onChange: (ratePct: number | null) => void; label: string; field: string }) {
   const { t } = useTranslation();
-  const [text, setText] = useState(String(value));
+  const shown = (v: number | null) => (v === null ? '' : String(v));
+  const [text, setText] = useState(shown(value));
   const [err, setErr] = useState<Extract<TaxRateInput, { ok: false }>['error'] | null>(null);
   // T-019 r4: the store knows a field holds an unsaved, invalid value (the settings chip says "Not saved"); leaving the
   // screen drops the typed text, so the mark goes with it
@@ -205,7 +215,7 @@ export function TaxRateField({ value, onChange, label, field }:
   useEffect(() => () => quoteStore.getState().setFieldInvalid(field, false), [field]);
   useEffect(() => {
     const r = taxRateOf(text);
-    if (!(r.ok && r.ratePct === value)) { setText(String(value)); setErr(null); }
+    if (!(r.ok && r.ratePct === value)) { setText(shown(value)); setErr(null); }
   }, [value]);   // follow outside changes, keep what is being typed
   return (
     <span className="vstack tax-rate" style={{ gap: 2 }}>

@@ -13,7 +13,7 @@ import {
 } from './pricing';
 import { snapSizes } from './sizes';
 import { handlesNotSet, inferRows, rowOverride, toConfirm, type RowType } from './openings';
-import { COUNTRIES, localeFor, type Country, type Currency } from './locale';
+import { COUNTRIES, localeFor, type Country, type Currency, type TaxKind } from './locale';
 
 export type { Currency } from './locale';
 
@@ -42,8 +42,8 @@ export const LEGACY_CURRENCY: Currency = 'ILS';
 /**
  * A new carpenter's settings: no money at all (every price is the carpenter's), the decided defaults (allowance 5 %,
  * rounding to 10, area method, safety buffer 10 % D-150) and editable starting points for tax and the payment split.
- * T-018: the account's country sets the currency and the starting tax (IL: VAT 18 %; US: sales tax, rate 0 for the
- * carpenter to set). Without a country: the pre-T-018 Israeli defaults.
+ * T-018: the account's country sets the currency and the starting tax (IL: VAT 18 %; US: sales tax with the rate
+ * NOT SET, null, for the carpenter to set: T-019 r5). Without a country: the pre-T-018 Israeli defaults.
  */
 export function emptySettings(t: DefaultTexts, country: Country = LEGACY_COUNTRY): QuoteSettings {
   const loc = localeFor(country);
@@ -176,49 +176,59 @@ export function openedQuote(saved: JobQuote | null, accountCountry: Country): Jo
   return { ...emptyJobQuote(), ...saved, ...(simple ? { simple } : {}), country, currency: saved.currency ?? localeFor(country).currency };
 }
 
-// ---------------------------------------------------------------- how the tax shows (T-019, TENTATIVE: the CTO may
-// change it; this is the one place)
+// ---------------------------------------------------------------- how the tax shows (T-019; r5 CTO 12-18: a rate
+// can be NOT SET, null, apart from 0; this is the one place)
 
-/** Hide the tax row from the CUSTOMER (estimate and its PDF) while the rate is 0: a "Sales tax 0 %" row reads as a
- * forgotten tax. Subtotal then equals the total. */
+/** Hide the tax row from the CUSTOMER (estimate and its PDF) while the rate is an explicit 0: a "Sales tax 0 %" row
+ * reads as a forgotten tax. Subtotal then equals the total. A rate not set never shows a customer row either. */
 export const HIDE_ZERO_TAX_FOR_CUSTOMER = true;
 
+/** T-019 r5: a tax whose rate the carpenter has not set yet (null). Totals count it as 0. */
+export const taxNotSet = (tax: Pick<TaxRule, 'ratePct'>): boolean => tax.ratePct === null;
+
 export interface TaxDisplay {
-  /** The customer sees the tax row. */
+  /** The customer sees the tax row: the tax is on and its rate is set and above 0. */
   customerRow: boolean;
-  /** The carpenter sees the tax row (always, unless the tax is off). */
+  /** The carpenter sees the tax row (always, unless the tax is off; a rate not set reads "not set"). */
   carpenterRow: boolean;
   /** The row before the tax is called "Subtotal" (sales-tax countries, US) instead of "Before <tax>". */
   subtotal: boolean;
-  /** The carpenter's own screens show a soft "Set your sales tax rate" note: a sales-tax country with the rate at 0.
-   * It warns only and never blocks. */
-  setRateNote: boolean;
+  /** T-019 r5: the carpenter's own screens show a soft "Set your … rate (0% if none)" note while the rate is NOT SET
+   * (null); its wording follows the country's kind of tax. An explicit 0 is a set rate: no note. Warns only and never
+   * blocks (saving, signing and the PDF all still work). null = no note. */
+  setRateNote: TaxKind | null;
 }
 
 export function taxDisplay(tax: Pick<TaxRule, 'mode' | 'ratePct'>, country: Country): TaxDisplay {
   const on = tax.mode !== 'none';
-  // T-019 r3 (Vera): only a real 0 counts as "no rate"; a negative rate is invalid (never saved, see taxRateOf) and is
-  // not quietly hidden here
+  const notSet = taxNotSet(tax);
   const zero = tax.ratePct === 0;
-  const sales = localeFor(country).tax.kind === 'sales';
-  return { customerRow: on && !(HIDE_ZERO_TAX_FOR_CUSTOMER && zero), carpenterRow: on, subtotal: sales, setRateNote: sales && on && zero };
+  const kind = localeFor(country).tax.kind;
+  return {
+    customerRow: on && !notSet && !(HIDE_ZERO_TAX_FOR_CUSTOMER && zero), carpenterRow: on, subtotal: kind === 'sales',
+    setRateNote: on && notSet ? kind : null,
+  };
 }
-/** T-019 r3: what the carpenter typed in a tax-rate field. A blank field is 0 (the customer sees no tax row and the
- * carpenter gets the set-rate note); a negative or unreadable rate is invalid: it is not saved and the field says why. */
-export type TaxRateInput = { ok: true; ratePct: number } | { ok: false; error: 'TAX_RATE_NEGATIVE' | 'TAX_RATE_INVALID' };
+/** What the carpenter typed in a tax-rate field. T-019 r5: a blank field is NOT SET (null; the note asks for a rate)
+ * and "0" is a real 0 % (no note). A negative or unreadable rate is invalid: it is not saved and the field says why. */
+export type TaxRateInput = { ok: true; ratePct: number | null } | { ok: false; error: 'TAX_RATE_NEGATIVE' | 'TAX_RATE_INVALID' };
 export function taxRateOf(text: string): TaxRateInput {
   const v = text.trim().replace(/,/g, '');
-  if (v === '') return { ok: true, ratePct: 0 };
+  if (v === '') return { ok: true, ratePct: null };
   const n = Number(v);
   if (!Number.isFinite(n)) return { ok: false, error: 'TAX_RATE_INVALID' };
   if (n < 0) return { ok: false, error: 'TAX_RATE_NEGATIVE' };
   return { ok: true, ratePct: n };
 }
-/** A tax rate that may be saved: a finite number, 0 or more. */
-export const taxRateOk = (ratePct: number): boolean => Number.isFinite(ratePct) && ratePct >= 0;
-/** T-019 r4: data saved before the check (a negative or unreadable rate) loads as 0: the customer sees no tax row, the
- * carpenter gets the set-rate note, and the next edit saves normally. */
-export const fixTaxRate = <T extends { ratePct: number }>(tax: T): T => (taxRateOk(tax.ratePct) ? tax : { ...tax, ratePct: 0 });
+/** A tax rate that may be saved: not set (null), or a finite number 0 or more. */
+export const taxRateOk = (ratePct: unknown): ratePct is number | null =>
+  ratePct === null || (typeof ratePct === 'number' && Number.isFinite(ratePct) && ratePct >= 0);
+/** Saved data as it loads. A stored 0 stays an explicit 0 (quotes from before r5 are not reinterpreted); null stays
+ * not set. T-019 r4 → r5: a rate saved before the check that is negative, unreadable or missing loads as NOT SET
+ * (r4 loaded it as 0, which was then "no rate": same totals, no customer row, the carpenter's note), and the next
+ * edit saves normally. */
+export const fixTaxRate = <T extends { ratePct: unknown }>(tax: T): T & { ratePct: number | null } =>
+  (taxRateOk(tax.ratePct) ? tax as T & { ratePct: number | null } : { ...tax, ratePct: null });
 
 /** T-019 r4: the settings screen's save chip, from the store's real state. `idle` = nothing changed since opening. */
 export type SaveState = 'idle' | 'saving' | 'saved' | 'failed';
@@ -554,7 +564,7 @@ export function simpleQuote(s: QuoteSettings, sq: SimpleQuote): { ok: true; view
   const d = sq.discount;
   if (d && (!(d.value >= 0) || (d.kind === 'percent' && d.value > 100))) errors.push('DISCOUNT_INVALID');
   const tax = sq.tax ?? s.tax;
-  if (!(tax.ratePct >= 0)) errors.push('TAX_RATE_INVALID');
+  if (!taxRateOk(tax.ratePct)) errors.push('TAX_RATE_INVALID');   // not set (null) is fine: tax 0 (T-019 r5)
   if (Math.abs(paymentsTotal(s.payments) - 100) > 1e-9) errors.push('PAYMENTS_NOT_100');
   if (errors.length) return { ok: false, errors };
   const linesTotal = money(lines.reduce((a, l) => a + l.amount, 0));

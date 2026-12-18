@@ -720,6 +720,7 @@
         "subtotal": "סכום ביניים",
         "tax": "{{tax}} {{pct}}%",
         "taxIncl": "{{tax}} {{pct}}% (כלול)",
+        "taxNotSet": "{{tax}} (לא הוגדר)",
         "total": "סה״כ ללקוח"
       },
       "belowFloor": "מתחת לרצפה",
@@ -732,7 +733,8 @@
       "yourPrice": "המחיר שלך",
       "beforeTax": "לפני {{tax}}",
       "subtotal": "סכום ביניים",
-      "setTaxRate": "הגדירו את שיעור מס המכירה",
+      "setTaxRate": "הגדירו את אחוז מס המכירה (0% אם אין)",
+      "setVatRate": "הגדירו את אחוז {{tax}} (0% אם אין)",
       "checkTitle": "בדיקה",
       "baseBuffer": "עלות + ביטחון",
       "extrasAsIs": "תוספות",

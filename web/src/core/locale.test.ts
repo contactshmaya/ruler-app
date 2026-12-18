@@ -8,7 +8,7 @@ import { formatDateTime, formatDay } from './dates';
 import { COUNTRIES, countryOfLang, DEFAULT_COUNTRY, guessCountry, isCountry, localeFor, type Country } from './locale';
 import {
   emptyJobQuote, emptySettings, HIDE_ZERO_TAX_FOR_CUSTOMER, LEGACY_CURRENCY, localizeSettings, openedQuote, quoteCountry, quoteCurrency,
-  settingsForCountry, simpleQuote, taxDisplay, taxRateOf, taxRateOk, saveChip, fixTaxRate,
+  settingsForCountry, simpleQuote, taxDisplay, taxNotSet, taxRateOf, taxRateOk, saveChip, fixTaxRate, canSign, signSnapshot,
   type DefaultTexts, type JobQuote, type QuoteSettings,
 } from './quoteFlow';
 import { createQuoteStore, TAX_FIELD, type QuoteBackend } from './quoteStore';
@@ -55,10 +55,10 @@ describe('locale from the country (shared cases)', () => {
 });
 
 describe('quote settings per country', () => {
-  it('new settings: IL in ILS with VAT 18 %, US in USD with sales tax (rate for the carpenter)', () => {
+  it('new settings: IL in ILS with VAT 18 %, US in USD with sales tax NOT SET (T-019 r5: the carpenter sets it)', () => {
     const il = emptySettings(EN, 'IL'), us = emptySettings(EN, 'US');
     expect([il.currency, il.tax.label, il.tax.ratePct]).toEqual(['ILS', 'VAT', 18]);
-    expect([us.currency, us.tax.label, us.tax.ratePct]).toEqual(['USD', 'Sales tax', 0]);
+    expect([us.currency, us.tax.label, us.tax.ratePct]).toEqual(['USD', 'Sales tax', null]);
     expect(emptySettings(HE, 'US').tax.label).toBe('מס מכירה');                     // a US account in Hebrew
     expect(emptySettings({ ...EN, salesTaxLabel: undefined }, 'US').tax.label).toBe('VAT');
     expect(emptySettings(EN)).toEqual(il);                                          // no country: as before T-018
@@ -94,14 +94,47 @@ describe('quote settings per country', () => {
   });
 });
 
-describe('tax display (T-019, tentative: one place in core)', () => {
-  it('the customer never sees a 0 % tax row; the carpenter does, with a soft note for a US rate of 0', () => {
+describe('tax display (T-019 r5, CTO 12-18: not set ≠ 0; one place in core)', () => {
+  it('not set: the carpenter gets the soft note, the customer no tax row; an explicit 0 %: no note, no customer row', () => {
     expect(HIDE_ZERO_TAX_FOR_CUSTOMER).toBe(true);
-    expect(taxDisplay({ mode: 'add', ratePct: 0 }, 'US')).toEqual({ customerRow: false, carpenterRow: true, subtotal: true, setRateNote: true });
-    expect(taxDisplay({ mode: 'add', ratePct: 7.25 }, 'US')).toEqual({ customerRow: true, carpenterRow: true, subtotal: true, setRateNote: false });
-    expect(taxDisplay({ mode: 'none', ratePct: 0 }, 'US')).toEqual({ customerRow: false, carpenterRow: false, subtotal: true, setRateNote: false });
-    expect(taxDisplay({ mode: 'add', ratePct: 18 }, 'IL')).toEqual({ customerRow: true, carpenterRow: true, subtotal: false, setRateNote: false });
-    expect(taxDisplay({ mode: 'included', ratePct: 0 }, 'IL')).toEqual({ customerRow: false, carpenterRow: true, subtotal: false, setRateNote: false });
+    expect(taxDisplay({ mode: 'add', ratePct: null }, 'US')).toEqual({ customerRow: false, carpenterRow: true, subtotal: true, setRateNote: 'sales' });
+    expect(taxDisplay({ mode: 'add', ratePct: 0 }, 'US')).toEqual({ customerRow: false, carpenterRow: true, subtotal: true, setRateNote: null });
+    expect(taxDisplay({ mode: 'add', ratePct: 7.25 }, 'US')).toEqual({ customerRow: true, carpenterRow: true, subtotal: true, setRateNote: null });
+    expect(taxDisplay({ mode: 'none', ratePct: null }, 'US')).toEqual({ customerRow: false, carpenterRow: false, subtotal: true, setRateNote: null });
+    expect(taxDisplay({ mode: 'none', ratePct: 0 }, 'US')).toEqual({ customerRow: false, carpenterRow: false, subtotal: true, setRateNote: null });
+    expect(taxDisplay({ mode: 'add', ratePct: 18 }, 'IL')).toEqual({ customerRow: true, carpenterRow: true, subtotal: false, setRateNote: null });
+    expect(taxDisplay({ mode: 'included', ratePct: 0 }, 'IL')).toEqual({ customerRow: false, carpenterRow: true, subtotal: false, setRateNote: null });
+    // a VAT country whose box was blanked: the same note in its own words (setVatRate), never blocking
+    expect(taxDisplay({ mode: 'add', ratePct: null }, 'IL')).toEqual({ customerRow: false, carpenterRow: true, subtotal: false, setRateNote: 'vat' });
+    expect([taxNotSet({ ratePct: null }), taxNotSet({ ratePct: 0 })]).toEqual([true, false]);
+  });
+
+  it('IL is unaffected: new settings VAT 18 %, shown to the customer, no note', () => {
+    const il = emptySettings(EN, 'IL');
+    expect(il.tax).toEqual({ label: 'VAT', ratePct: 18, mode: 'add' });
+    expect(taxDisplay(il.tax, 'IL')).toEqual({ customerRow: true, carpenterRow: true, subtotal: false, setRateNote: null });
+    const r = simpleQuote(il, { lines: [{ label: 'x', amount: 1000 }] });
+    expect(r.ok && [r.view.beforeTax, r.view.tax.amount, r.view.total]).toEqual([1000, 180, 1180]);
+  });
+
+  it('totals: not set counts as tax 0 (subtotal = total), exactly as an explicit 0 %', () => {
+    const us = emptySettings(EN, 'US');
+    const ns = simpleQuote(us, { lines: [{ label: 'x', amount: 1234.5 }] });
+    const zero = simpleQuote({ ...us, tax: { ...us.tax, ratePct: 0 } }, { lines: [{ label: 'x', amount: 1234.5 }] });
+    expect(ns.ok && [ns.view.beforeTax, ns.view.tax.ratePct, ns.view.tax.amount, ns.view.total]).toEqual([1234.5, null, 0, 1234.5]);
+    expect(zero.ok && [zero.view.beforeTax, zero.view.tax.ratePct, zero.view.tax.amount, zero.view.total]).toEqual([1234.5, 0, 0, 1234.5]);
+    const inc = simpleQuote(us, { lines: [{ label: 'x', amount: 500 }], tax: { label: 'Sales tax', ratePct: null, mode: 'included' } });
+    expect(inc.ok && [inc.view.tax.amount, inc.view.total]).toEqual([0, 500]);
+  });
+
+  it('the not-set note never blocks: the quote still prices and the customer can still sign', () => {
+    const us = emptySettings(EN, 'US');
+    const r = simpleQuote(us, { lines: [{ label: 'Fronts', amount: 2000 }] });
+    expect(r.ok).toBe(true);
+    expect(r.ok && taxDisplay(r.view.tax, 'US').setRateNote).toBe('sales');
+    expect(canSign('Synthetic Customer', [[[0, 0], [1, 1]]], true)).toBe(true);
+    const snap = r.ok ? signSnapshot('simple', r.view, null, null, 'Synthetic Customer', [[[0, 0], [1, 1]]], new Date('2026-12-18T10:00:00Z')) : null;
+    expect([snap?.beforeTax, snap?.total]).toEqual([2000, 2000]);
   });
 });
 
@@ -178,7 +211,8 @@ describe('quote store: the account country and existing quotes', () => {
     const { store, account } = quoteSetup();
     account.country = 'US';
     const s = await store.getState().loadSettings(EN);
-    expect([s.currency, s.tax.label, s.tax.ratePct]).toEqual(['USD', 'Sales tax', 0]);
+    expect([s.currency, s.tax.label, s.tax.ratePct]).toEqual(['USD', 'Sales tax', null]);   // T-019 r5: not set
+    expect(taxDisplay(s.tax, 'US').setRateNote).toBe('sales');
   });
 
   it('no country given: the pre-T-018 Israeli defaults', async () => {
@@ -235,24 +269,41 @@ describe('shell store: the account country', () => {
   });
 });
 
-describe('tax rate input (T-019 r3, Vera 4): negative is invalid and never saved; blank is 0', () => {
-  it('reads the field: blank = 0, a number = that rate, negative or unreadable = the reason', () => {
-    expect(taxRateOf('')).toEqual({ ok: true, ratePct: 0 });
-    expect(taxRateOf('  ')).toEqual({ ok: true, ratePct: 0 });
+describe('tax rate input (T-019 r3, Vera 4; r5): negative is invalid and never saved; blank is NOT SET', () => {
+  it('reads the field: blank = not set (null), "0" = an explicit 0, a number = that rate, negative or unreadable = the reason', () => {
+    expect(taxRateOf('')).toEqual({ ok: true, ratePct: null });
+    expect(taxRateOf('  ')).toEqual({ ok: true, ratePct: null });
     expect(taxRateOf('7.25')).toEqual({ ok: true, ratePct: 7.25 });
     expect(taxRateOf('0')).toEqual({ ok: true, ratePct: 0 });
     expect(taxRateOf('-1')).toEqual({ ok: false, error: 'TAX_RATE_NEGATIVE' });
     expect(taxRateOf('-0.5')).toEqual({ ok: false, error: 'TAX_RATE_NEGATIVE' });
     expect(taxRateOf('7-')).toEqual({ ok: false, error: 'TAX_RATE_INVALID' });
-    expect([0, 7.25].map(taxRateOk)).toEqual([true, true]);
-    expect([-1, Number.NaN, Infinity].map(taxRateOk)).toEqual([false, false, false]);
+    expect([0, 7.25, null].map(taxRateOk)).toEqual([true, true, true]);
+    expect([-1, Number.NaN, Infinity, undefined, '7'].map(taxRateOk)).toEqual([false, false, false, false, false]);
   });
 
-  it('a blank rate (0) is hidden from the customer with the carpenter\'s note; a negative one is not quietly hidden', () => {
+  it('blank → not set → the carpenter\'s note (no customer row); "0" → no note; a negative one is not quietly hidden', () => {
     const blank = taxRateOf('');
-    expect(blank.ok && taxDisplay({ mode: 'add', ratePct: blank.ratePct }, 'US')).toEqual({ customerRow: false, carpenterRow: true, subtotal: true, setRateNote: true });
+    expect(blank.ok && taxDisplay({ mode: 'add', ratePct: blank.ratePct }, 'US')).toEqual({ customerRow: false, carpenterRow: true, subtotal: true, setRateNote: 'sales' });
+    const zero = taxRateOf('0');
+    expect(zero.ok && taxDisplay({ mode: 'add', ratePct: zero.ratePct }, 'US')).toEqual({ customerRow: false, carpenterRow: true, subtotal: true, setRateNote: null });
     expect(taxDisplay({ mode: 'add', ratePct: -1 }, 'US').customerRow).toBe(true);
-    expect(taxDisplay({ mode: 'add', ratePct: -1 }, 'US').setRateNote).toBe(false);
+    expect(taxDisplay({ mode: 'add', ratePct: -1 }, 'US').setRateNote).toBeNull();
+  });
+
+  it('the store saves blank as not set and "0" as an explicit 0 (both settings and the job\'s own tax)', async () => {
+    const { store, data } = quoteSetup();
+    await store.getState().openJob('j', EN);
+    const s0 = store.getState().settings!;
+    await store.getState().saveSettings({ ...s0, tax: { ...s0.tax, ratePct: null } });
+    expect((data.get('s') as QuoteSettings).tax.ratePct).toBeNull();
+    await store.getState().saveSettings({ ...s0, tax: { ...s0.tax, ratePct: 0 } });
+    expect((data.get('s') as QuoteSettings).tax.ratePct).toBe(0);
+    await store.getState().update((q) => ({ ...q, simple: { ...q.simple, tax: { label: 'Sales tax', ratePct: null, mode: 'add' } } }));
+    expect((data.get('j') as JobQuote).simple.tax!.ratePct).toBeNull();
+    // a negative rate after a not-set one keeps it not set (never turned into 0)
+    await store.getState().update((q) => ({ ...q, simple: { ...q.simple, tax: { label: 'Sales tax', ratePct: -2, mode: 'add' } } }));
+    expect((data.get('j') as JobQuote).simple.tax!.ratePct).toBeNull();
   });
 
   it('the store never saves a negative rate: settings and the job\'s own (simple) tax stay as they were', async () => {
@@ -326,7 +377,7 @@ describe('save chip from the real save state (T-019 r4)', () => {
     expect(chipOf(store.getState())).toBe('saved');
     // a negative rate reaching the store: the rest saves, the rate keeps its last good value, the field is marked
     await store.getState().saveSettings({ ...store.getState().settings!, business: 'Third', tax: { ...store.getState().settings!.tax, ratePct: -4 } });
-    expect(data.get('s')).toMatchObject({ business: 'Third', tax: { ratePct: 0 } });
+    expect(data.get('s')).toMatchObject({ business: 'Third', tax: { ratePct: null } });   // r5: the US start is not set
     expect(store.getState().invalidFields).toEqual([TAX_FIELD.settings]);
     await store.getState().saveSettings({ ...store.getState().settings!, tax: { ...store.getState().settings!.tax, ratePct: 7.25 } });
     expect(chipOf(store.getState())).toBe('saved');
@@ -353,34 +404,63 @@ describe('save chip from the real save state (T-019 r4)', () => {
   });
 });
 
-describe('old data with a negative tax rate (T-019 r4): loads as 0, every later edit saves', () => {
+describe('old data with a negative tax rate (T-019 r4 → r5): loads as NOT SET, every later edit saves', () => {
   it('core: fixTaxRate', () => {
-    expect(fixTaxRate({ label: 'x', ratePct: -5, mode: 'add' as const })).toEqual({ label: 'x', ratePct: 0, mode: 'add' });
-    expect(fixTaxRate({ label: 'x', ratePct: Number.NaN, mode: 'add' as const }).ratePct).toBe(0);
+    expect(fixTaxRate({ label: 'x', ratePct: -5, mode: 'add' as const })).toEqual({ label: 'x', ratePct: null, mode: 'add' });
+    expect(fixTaxRate({ label: 'x', ratePct: Number.NaN, mode: 'add' as const }).ratePct).toBeNull();
+    expect(fixTaxRate({ label: 'x', mode: 'add' as const } as unknown as { ratePct: unknown }).ratePct).toBeNull();   // missing
     const ok = { label: 'x', ratePct: 7.25, mode: 'add' as const };
     expect(fixTaxRate(ok)).toBe(ok);
+    const zero = { label: 'x', ratePct: 0, mode: 'add' as const };
+    expect(fixTaxRate(zero)).toBe(zero);                                            // an old 0 stays an explicit 0
+    const ns = { label: 'x', ratePct: null, mode: 'add' as const };
+    expect(fixTaxRate(ns)).toBe(ns);
   });
 
-  it('settings saved with -5: load as 0 (set-rate note), then another field saves with the rate at 0', async () => {
+  it('settings saved with -5: load as not set (set-rate note), then another field saves with the rate not set', async () => {
     const { store, data } = chipSetup();
     const old = emptySettings(EN, 'US');
     data.set('s', { ...old, tax: { ...old.tax, ratePct: -5 } });
     const s = await store.getState().loadSettings(EN);
-    expect(s.tax.ratePct).toBe(0);
-    expect(taxDisplay(s.tax, 'US')).toMatchObject({ customerRow: false, setRateNote: true });
+    expect(s.tax.ratePct).toBeNull();
+    expect(taxDisplay(s.tax, 'US')).toMatchObject({ customerRow: false, setRateNote: 'sales' });
     await store.getState().saveSettings({ ...s, business: 'After the fix' });
-    expect(data.get('s')).toMatchObject({ business: 'After the fix', tax: { ratePct: 0 } });
+    expect(data.get('s')).toMatchObject({ business: 'After the fix', tax: { ratePct: null } });
     expect(chipOf(store.getState())).toBe('saved');
     expect(store.getState().invalidFields).toEqual([]);
   });
 
-  it('a job saved with its own tax at -3: opens as 0, then a line edit saves', async () => {
+  it('a job saved with its own tax at -3: opens as not set, then a line edit saves', async () => {
     const { store, data } = chipSetup();
     data.set('j', { ...emptyJobQuote(), country: 'US', currency: 'USD', simple: { lines: [], tax: { label: 'Sales tax', ratePct: -3, mode: 'add' } } });
     await store.getState().openJob('j', EN);
-    expect(store.getState().quote!.simple.tax!.ratePct).toBe(0);
+    expect(store.getState().quote!.simple.tax!.ratePct).toBeNull();
     await store.getState().update((q) => ({ ...q, simple: { ...q.simple, lines: [{ label: 'Fronts', amount: 1000 }] } }));
-    expect(data.get('j')).toMatchObject({ simple: { lines: [{ label: 'Fronts', amount: 1000 }], tax: { ratePct: 0 } } });
+    expect(data.get('j')).toMatchObject({ simple: { lines: [{ label: 'Fronts', amount: 1000 }], tax: { ratePct: null } } });
     expect(chipOf(store.getState())).toBe('saved');
+  });
+});
+
+describe('old saved data with a 0 rate (T-019 r5): stays an explicit 0, never reread as not set', () => {
+  it('settings saved before r5 with a US sales tax of 0: load as 0, no note, saved as 0', async () => {
+    const { store, data } = chipSetup();
+    const old = emptySettings(EN, 'US');
+    data.set('s', { ...old, tax: { ...old.tax, ratePct: 0 } });
+    const s = await store.getState().loadSettings(EN);
+    expect(s.tax.ratePct).toBe(0);
+    expect(taxDisplay(s.tax, 'US').setRateNote).toBeNull();
+    await store.getState().saveSettings({ ...s, business: 'Later edit' });
+    expect(data.get('s')).toMatchObject({ business: 'Later edit', tax: { ratePct: 0 } });
+  });
+
+  it('a job saved with its own sales tax at 0 opens at 0; one marked not set (null) opens not set', async () => {
+    const { store, data } = chipSetup();
+    data.set('j0', { ...emptyJobQuote(), country: 'US', currency: 'USD', simple: { lines: [], tax: { label: 'Sales tax', ratePct: 0, mode: 'add' } } });
+    data.set('jn', { ...emptyJobQuote(), country: 'US', currency: 'USD', simple: { lines: [], tax: { label: 'Sales tax', ratePct: null, mode: 'add' } } });
+    await store.getState().openJob('j0', EN);
+    expect(store.getState().quote!.simple.tax!.ratePct).toBe(0);
+    await store.getState().openJob('jn', EN);
+    expect(store.getState().quote!.simple.tax!.ratePct).toBeNull();
+    expect(openedQuote({ ...emptyJobQuote(), simple: { lines: [], tax: { label: 'VAT', ratePct: 0, mode: 'add' } } }, 'US').simple.tax!.ratePct).toBe(0);
   });
 });

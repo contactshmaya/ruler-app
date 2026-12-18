@@ -20,10 +20,11 @@ export interface Locale {
   dateTag: string;
   paper: Paper;
   units: Units;
-  tax: { kind: TaxKind; ratePct: number };
+  /** `ratePct` null = not set (T-019 r5: the US starts with no rate until the carpenter types one; 0 is a real rate). */
+  tax: { kind: TaxKind; ratePct: number | null };
 }
 
-interface Row { currency: string; date: string; paper: string; units: string; tax: { kind: string; rate_pct: number }; languages: string[] }
+interface Row { currency: string; date: string; paper: string; units: string; tax: { kind: string; rate_pct: number | null }; languages: string[] }
 const ROWS = data.countries as Record<string, Row>;
 
 /** Every country an account can choose, in the file's order (US first). */

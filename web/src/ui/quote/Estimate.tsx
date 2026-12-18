@@ -16,7 +16,7 @@ import {
 } from '../../core/quoteFlow';
 import { client, shellStore } from '../shell/deps';
 import { useEngineImage } from '../shell/parts';
-import { ActionBar, beforeTaxText, quoteWord, useFmt } from './common';
+import { ActionBar, beforeTaxText, quoteWord, taxRowText, useFmt } from './common';
 import { localeFor } from '../../core/locale';
 import { Row } from './Price';
 import { Exclusions } from './Simple';
@@ -83,8 +83,8 @@ export default function Estimate({ job, title, s, q, kind, fronts, firstPhoto, u
                       : l.kind === 'extra' ? <Row key={i} k={l.label} v={f.money(l.amount)} />
                       : <Row key={i} k={kind === 'calculated' && q.calc.discount?.kind === 'percent' ? t('quote.estimate.discountPct', { pct: q.calc.discount.value }) : t('quote.estimate.discount')} v={f.money(l.amount)} />)}
                     <Row cls="sub" k={beforeTaxText(t, taxDisplay(view.tax, qc), tax)} v={f.money(view.beforeTax)} />
-                    {/* the customer never sees a 0 % tax row (core taxDisplay, T-019 tentative) */}
-                    {taxDisplay(view.tax, qc).customerRow && <Row k={view.tax.mode === 'included' ? t('quote.price.l.taxIncl', { tax, pct: view.tax.ratePct }) : t('quote.price.l.tax', { tax, pct: view.tax.ratePct })} v={f.money(view.tax.amount)} />}
+                    {/* the customer never sees a tax row at an explicit 0 % or a rate not set: Subtotal = Total (core taxDisplay, T-019 r5) */}
+                    {taxDisplay(view.tax, qc).customerRow && <Row k={taxRowText(t, view.tax, tax)} v={f.money(view.tax.amount)} />}
                     <Row cls="total-row" k={t(quoteWord('quote.estimate.total', kind))} v={f.money(view.total, cur)} />
                   </tbody></table>
                   <h3>{t('quote.estimate.payments')}</h3>
