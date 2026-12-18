@@ -486,6 +486,7 @@
     }
   },
   "quote": {
+    "jobSave": {"title": "Not saved on this device.", "reason": {"STORAGE_FULL": "The browser's storage for this app is full: free some space (delete old jobs or other sites' data).", "STORAGE_BLOCKED": "This browser does not let the app store data (private mode or a privacy setting): allow site data for this app.", "SAVE_FAILED": "The device did not accept the save."}, "still": "Your changes stay on this screen until you leave or reload it; change anything again to retry."},
     "flow": {
       "title": "Quote steps",
       "scale": "Scale",

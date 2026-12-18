@@ -173,6 +173,7 @@
 .shell .frow:last-child { border-block-end: 0; }
 .shell .frow .t { font-weight: 500; }
 .shell .frow .ctl { display: flex; gap: var(--s-2); align-items: center; justify-content: flex-end; flex-wrap: wrap; }
+.shell .frow .tax-rate .field-err { text-align: end; }   /* T-019 r7: under the controls, which end the row */
 .shell .mats { display: grid; grid-template-columns: 1fr 1fr; }
 .shell .mat { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; gap: var(--s-3); align-items: center; padding: 8px var(--s-4); border-block-end: 1px solid var(--c-border); min-height: 60px; }
 .shell .mat:nth-child(odd) { border-inline-end: 1px solid var(--c-border); }
@@ -183,6 +184,7 @@
 @media (max-width: 1199px) { .shell .mats { grid-template-columns: 1fr; } .shell .mat:nth-child(odd) { border-inline-end: 0; } }
 @media (max-width: 599px) {
   .shell .frow { grid-template-columns: minmax(0, 1fr); } .shell .frow .ctl { justify-content: flex-start; }
+  .shell .frow .tax-rate .field-err { text-align: start; }   /* T-019 r7: the controls start the line on a phone */
   /* phone: a line's text gets the whole row, its amount and remove button go under it */
   .shell .xrow { grid-template-columns: minmax(0, 1fr) auto; } .shell .xrow > .input:first-child { grid-column: 1 / -1; }
   .shell .xrow > textarea.line-text { min-height: var(--t-std); } .shell .xrow > .unit-input { justify-self: start; }

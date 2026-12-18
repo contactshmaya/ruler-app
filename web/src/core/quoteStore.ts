@@ -7,7 +7,7 @@ import { migrateMap } from './classes';
 import { parseMap, type MapSpec } from './schema';
 import { photoOrder } from './shell';
 import {
-  emptySettings, LEGACY_COUNTRY, openedQuote, settingsForCountry, fixTaxRate, taxRateOk, type DefaultTexts, type SaveState, type JobQuote, type PhotoMap,
+  emptySettings, LEGACY_COUNTRY, openedQuote, settingsForCountry, fixTaxRate, taxRateOk, lastWriteWins, saveFailReason, type SaveFailReason, type DefaultTexts, type SaveState, type JobQuote, type PhotoMap,
   type PinCheck, type QuoteSettings,
 } from './quoteFlow';
 import type { Country } from './locale';
@@ -44,6 +44,9 @@ export interface QuoteState {
   saveState: SaveState;
   /** Fields whose typed value is invalid and therefore not saved (e.g. 'settings.tax.ratePct'); the other fields save. */
   invalidFields: string[];
+  /** T-019 r7: how the open job's last save went and, when it failed, why (core saveFailReason); the job screens show
+   * it (CLAUDE.md §6: the exact reason, what still works). Reset when another job opens. */
+  jobSave: { state: SaveState; reason: SaveFailReason | null };
 }
 
 export interface QuoteActions {
@@ -78,6 +81,26 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
   // T-019 r4: the save chip follows the real result; only the latest of several quick saves sets it. A failure is
   // shown ("Not saved") and still thrown to the caller, as before.
   let seq = 0;
+  // T-019 r7 (Vera r4 note 1): writes to one place go one at a time and only the newest waiting value is written, so
+  // two quick saves can never land out of order (the older value never wins); a skipped older save just resolves
+  const writers = new Map<string, (write: () => Promise<void>) => Promise<void>>();
+  const writeLatest = (key: string, write: () => Promise<void>) => {
+    let w = writers.get(key);
+    if (!w) { w = lastWriteWins(); writers.set(key, w); }
+    return w(write);
+  };
+  let jobSeq = 0;
+  async function savingJob(run: () => Promise<void>) {
+    const n = ++jobSeq;
+    set({ jobSave: { state: 'saving', reason: null } });
+    try {
+      await run();
+      if (n === jobSeq) set({ jobSave: { state: 'saved', reason: null } });
+    } catch (e) {
+      if (n === jobSeq) set({ jobSave: { state: 'failed', reason: saveFailReason(e) } });
+      throw e;
+    }
+  }
   async function saving(run: () => Promise<void>) {
     const n = ++seq;
     set({ saveState: 'saving' });
@@ -91,7 +114,7 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
   }
   return {
     settings: null, job: null, title: '', quote: null, photos: [], maps: [], loading: false, error: null, codesError: null,
-    saveState: 'idle', invalidFields: [],
+    saveState: 'idle', invalidFields: [], jobSave: { state: 'idle', reason: null },
 
     async loadSettings(t) {
       // always from the backend: another login on this device must never see the previous carpenter's prices
@@ -118,11 +141,11 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
       // the mark is set by a bad rate and cleared by a new good one; an edit of another field leaves it as it is
       if (bad || next.tax.ratePct !== prev) get().setFieldInvalid(TAX_FIELD.settings, bad);
       set({ settings: s });
-      await saving(() => d.backend.saveSettings(s));
+      await saving(() => writeLatest('settings', () => d.backend.saveSettings(s)));
     },
 
     async openJob(job, t) {
-      if (get().job !== job) set({ job, title: '', quote: null, photos: [], maps: [] });
+      if (get().job !== job) set({ job, title: '', quote: null, photos: [], maps: [], jobSave: { state: 'idle', reason: null } });
       set({ loading: true, error: null, codesError: null });
       try {
         await get().loadSettings(t);
@@ -168,7 +191,7 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
       }
       if (bad || changed) get().setFieldInvalid(TAX_FIELD.job, bad);
       set({ quote: next });
-      await saving(() => d.backend.saveJob(job, next));
+      await saving(() => savingJob(() => writeLatest(`job:${job}`, () => d.backend.saveJob(job, next))));
     },
 
     setFieldInvalid(field, invalid) {
@@ -190,7 +213,8 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
     },
 
     async forget() {
-      set({ settings: null, job: null, title: '', quote: null, photos: [], maps: [], error: null, saveState: 'idle', invalidFields: [] });
+      set({ settings: null, job: null, title: '', quote: null, photos: [], maps: [], error: null, saveState: 'idle', invalidFields: [],
+        jobSave: { state: 'idle', reason: null } });
       await d.backend.forgetJobs();
     },
   };

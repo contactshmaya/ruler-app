@@ -144,3 +144,7 @@
 /* T-019 r3: a field's own message under the box (a negative tax rate) */
 .shell .field-err { font-size: var(--fs-cap); color: var(--c-danger); }
 .shell .tax-rate .unit-input:has(input[aria-invalid]) { border-color: var(--c-danger); }
+/* T-019 r7: the rate box sits on its row's line like the boxes beside it (the tax-name box no longer moves when the
+   error shows); the error takes a line of its own under them (a settings row puts it at the controls' end, quote.css) */
+.shell .tax-rate { display: contents; }
+.shell .tax-rate .field-err { flex-basis: 100%; order: 99; }

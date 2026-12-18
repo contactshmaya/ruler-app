@@ -5,11 +5,11 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { useStore } from 'zustand';
-import { Coins, DoorOpen, LayoutTemplate, PenLine, Ruler } from 'lucide-react';
+import { AlertTriangle, Coins, DoorOpen, LayoutTemplate, PenLine, Ruler } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import {
   flowSteps, jobFronts, kindOf, localizeJobQuote, localizeSettings, type Currency, type DefaultTexts, type FrontLabel, type QuoteKind, type QuoteStep,
-  type TaxDisplay, taxRateOf, type TaxRateInput,
+  type TaxDisplay, taxRateOf, type TaxRateInput, type JobQuote, type SaveState, type SaveFailReason,
   CODE_ROWS,
 } from '../../core/quoteFlow';
 import { ROW_TYPES, type RowGuess, type RowType } from '../../core/openings';
@@ -58,8 +58,24 @@ export function useJobQuote(job: string) {
     s: settings, q, title: mine ? st.title : '', maps: mine ? st.maps : [], photos: mine ? st.photos : [], fronts,
     loading: st.loading || !q || !settings, error: st.error, codesError: mine ? st.codesError : null,
     kind: (settings && q ? kindOf(settings, q) : 'calculated') as QuoteKind,
-    update: st.update,
+    // T-019 r7: a failed save is shown by JobSaveBanner (store jobSave, with its reason), so it is not thrown on here
+    update: (f: (q: JobQuote) => JobQuote) => st.update(f).catch(() => undefined),
+    jobSave: mine ? st.jobSave : { state: 'idle' as const, reason: null },
   };
+}
+
+/** T-019 r7: a job save the device did not keep: the exact reason, what still works and how to retry (CLAUDE.md §6).
+ * Never printed (the customer's paper). Nothing while the saves go through. */
+export function JobSaveBanner({ save }: { save: { state: SaveState; reason: SaveFailReason | null } }) {
+  const { t } = useTranslation();
+  if (save.state !== 'failed') return null;
+  const reason = save.reason ?? 'SAVE_FAILED';
+  return (
+    <div className="wrap no-print job-save-err">
+      <div className="banner banner-err" role="alert" data-save="failed" data-reason={reason}><AlertTriangle size={20} />
+        <div className="banner-text"><b>{t('quote.jobSave.title')}</b> {t(`quote.jobSave.reason.${reason}`)} {t('quote.jobSave.still')}</div></div>
+    </div>
+  );
 }
 
 const locale = localeOf;   // core/dates.ts: numbers by app language, en → en-US, he → he-IL
