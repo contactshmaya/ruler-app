@@ -9,7 +9,7 @@ import type { ExtraLine, PricingSettings } from '../../core/pricing';
 import {
   calcQuote, frontLabels, oneNumberCheck, quoteCountry, quoteCurrency, suggestedDays, taxDisplay, tileCheck, type JobFront, type JobQuote, type PhotoMap, type QuoteSettings,
 } from '../../core/quoteFlow';
-import { ActionBar, beforeTaxText, ErrorList, labelText, NumField, Seg, SetTaxRateNote, taxRowText, useFmt } from './common';
+import { ActionBar, beforeTaxText, ErrorList, labelText, NumField, Seg, SetTaxRateNote, TaxNotIncludedRow, taxRowText, useFmt } from './common';
 import { lockPrice } from './lock';
 
 type Mode = 'detailed' | 'oneNumber' | 'simple';
@@ -222,6 +222,7 @@ export default function Price({ job, s, q, fronts, maps, update }:
                   {taxDisplay(cust.tax, qc).customerSubtotal && <Row cls="sub" k={beforeTaxText(t, taxDisplay(cust.tax, qc), tax)} v={f.money(cust.beforeTax)} />}
                   {taxDisplay(cust.tax, qc).customerRow && <Row k={taxRowText(t, cust.tax, tax)} v={f.money(cust.tax.amount)} />}
                   <Row cls="sub" k={t('quote.simple.total')} v={f.money(cust.total, cur)} />
+                  <TaxNotIncludedRow d={taxDisplay(cust.tax, qc)} tax={tax} />
                   {cust.payments.map((p, i) => <Row key={i} k={`${p.label} ${p.pct}%`} v={f.money(p.amount)} />)}
                 </tbody></table>
               </>

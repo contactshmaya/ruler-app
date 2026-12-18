@@ -20,18 +20,22 @@ const { default: Estimate } = await import('./ui/quote/Estimate');
 
 const TEXTS = { taxLabel: 'VAT', salesTaxLabel: 'Sales tax', payments: ['Deposit', 'Delivery', 'Installed'] as [string, string, string], exclusions: ['Countertop'] };
 
-function page(ratePct: number | null, country: 'US' | 'IL' = 'US'): { rows: [string, string][]; html: string } {
+function page(ratePct: number | null, country: 'US' | 'IL' = 'US', o: { label?: string; mode?: 'add' | 'included' | 'none' } = {}):
+  { rows: [string, string][]; html: string; note: string | null; noteAfterTotal: boolean } {
   const s = emptySettings(TEXTS, country);
-  const label = country === 'US' ? 'Sales tax' : 'VAT';
+  const label = o.label ?? (country === 'US' ? 'Sales tax' : 'VAT');
   const q: JobQuote = { ...emptyJobQuote(), country, currency: country === 'US' ? 'USD' : 'ILS', kind: 'simple',
-    simple: { lines: [{ label: 'Kitchen fronts', amount: 2810 }], tax: { label, ratePct, mode: 'add' } } };
+    simple: { lines: [{ label: 'Kitchen fronts', amount: 2810 }], tax: { label, ratePct, mode: o.mode ?? 'add' } } };
   const html = renderToStaticMarkup(createElement(Estimate, { job: 'j1', title: 'Synthetic kitchen', s, q, kind: 'simple', fronts: [],
     firstPhoto: null, update: async () => {} }));
   // the first ledger (the price table); each row: label cell, value cell
   const ledger = /<table class="ledger big"><tbody>(.*?)<\/tbody><\/table>/.exec(html)![1]!;
   const rows = [...ledger.matchAll(/<tr[^>]*><td>(.*?)<\/td><td class="v"><span class="num">(.*?)<\/span><\/td><\/tr>/g)]
     .map((m) => [m[1]!.replace(/<[^>]+>/g, ''), m[2]!] as [string, string]);
-  return { rows, html };
+  // T-019 r10 (D-163): the "tax not included" line, and whether it comes right after the total row
+  const note = /<tr class="tax-not-included"[^>]*><td colSpan="2">(.*?)<\/td><\/tr>/.exec(ledger)?.[1] ?? null;
+  const noteAfterTotal = /<tr class="total-row">.*?<\/tr><tr class="tax-not-included"/.test(ledger);
+  return { rows, html, note, noteAfterTotal };
 }
 const num = (v: string) => Number(v.replace(/[^\d.-]/g, ''));
 
@@ -49,6 +53,21 @@ describe('US customer page: tax not set, explicit 0 %, 7.25 % (whole screen)', (
     });
   }
 
+  it('T-019 r10 (D-163): not set → "Tax not included" right under the total, no tax row; explicit 0 → no note', async () => {
+    await i18next.changeLanguage('en');
+    const ns = page(null);
+    expect(ns.note).toBe('Tax not included');
+    expect(ns.note).toBe(en.quote.estimate.taxNotIncluded);
+    expect(ns.noteAfterTotal).toBe(true);
+    expect(ns.rows.some(([k]) => k.startsWith('Sales tax'))).toBe(false);
+    const zero = page(0);
+    expect(zero.note).toBeNull();
+    expect(zero.rows.map(([k]) => k)).toEqual(['Kitchen fronts', en.quote.estimate.totalSimple]);
+    await i18next.changeLanguage('he');
+    expect(page(null, 'US', { label: 'מס מכירה' }).note).toBe('לא כולל מס מכירה');   // r11: one pattern, from the label
+    await i18next.changeLanguage('en');
+  });
+
   it('7.25 %: the tax row shows and total = subtotal + tax', async () => {
     await i18next.changeLanguage('en');
     const { rows } = page(7.25);
@@ -60,7 +79,26 @@ describe('US customer page: tax not set, explicit 0 %, 7.25 % (whole screen)', (
     expect(num(total[1])).toBeCloseTo(num(sub[1]) + num(taxRow[1]), 2);
     expect(num(total[1])).toBeCloseTo(3013.73, 2);
     expect(rows.map(([k]) => k)).toEqual(['Kitchen fronts', en.quote.price.l.subtotal, taxRow[0], en.quote.estimate.totalSimple]);
+    expect(page(7.25).note).toBeNull();                                   // T-019 r10: a set rate: its own line, no note
   });
+});
+
+describe('T-019 r11 (Vera): no "not included" note unless the tax is ADDED to the price', () => {
+  for (const country of ['US', 'IL'] as const) {
+    it(`${country}: "included" with a blank rate → no note (the price includes the tax); "none" + blank → no note`, async () => {
+      for (const lang of ['en', 'he']) {
+        await i18next.changeLanguage(lang);
+        const inc = page(null, country, { mode: 'included' });
+        expect(inc.note).toBeNull();
+        expect(inc.html).not.toMatch(/not included|לא כולל/);
+        expect(inc.rows.map(([, v]) => num(v))).toEqual([2810, 2810]);   // the line and one total
+        const none = page(null, country, { mode: 'none' });
+        expect(none.note).toBeNull();
+        expect(none.html).not.toMatch(/not included|לא כולל/);
+      }
+      await i18next.changeLanguage('en');
+    });
+  }
 });
 
 describe('Israeli customer page at VAT 18 % (unchanged by T-019 r6)', () => {
@@ -69,5 +107,13 @@ describe('Israeli customer page at VAT 18 % (unchanged by T-019 r6)', () => {
     const { rows } = page(18, 'IL');
     expect(rows.map(([k]) => k)).toEqual(['Kitchen fronts', 'Before VAT', 'VAT 18%', en.quote.estimate.totalSimple]);
     expect(rows.map(([, v]) => num(v))).toEqual([2810, 2810, 505.8, 3315.8]);
+    expect(page(18, 'IL').note).toBeNull();                               // T-019 r10: unchanged, no note
+  });
+
+  it('T-019 r10: an Israeli quote with the VAT rate blanked (not set) gets the same note in its own words', async () => {
+    await i18next.changeLanguage('he');
+    expect(page(null, 'IL', { label: 'מע״מ' }).note).toBe('לא כולל מע״מ');   // r11: «לא כולל {{tax}}», as the US
+    await i18next.changeLanguage('en');
+    expect(page(null, 'IL').note).toBe('VAT not included');
   });
 });

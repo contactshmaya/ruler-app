@@ -768,6 +768,8 @@
       "more": "Price"
     },
     "estimate": {
+      "taxNotIncluded": "Tax not included",
+      "vatNotIncluded": "{{tax}} not included",
       "titleCalc": "Preliminary estimate – kitchen front renewal",
       "titleSimple": "Price quote – kitchen front renewal",
       "for": "For: {{name}}",

@@ -16,7 +16,7 @@ import {
 } from '../../core/quoteFlow';
 import { client, shellStore } from '../shell/deps';
 import { useEngineImage } from '../shell/parts';
-import { ActionBar, beforeTaxText, quoteWord, taxRowText, useFmt } from './common';
+import { ActionBar, beforeTaxText, quoteWord, taxRowText, TaxNotIncludedRow, useFmt } from './common';
 import { localeFor } from '../../core/locale';
 import { Row } from './Price';
 import { Exclusions } from './Simple';
@@ -86,6 +86,7 @@ export default function Estimate({ job, title, s, q, kind, fronts, firstPhoto, u
                     {taxDisplay(view.tax, qc).customerSubtotal && <Row cls="sub" k={beforeTaxText(t, taxDisplay(view.tax, qc), tax)} v={f.money(view.beforeTax)} />}
                     {taxDisplay(view.tax, qc).customerRow && <Row k={taxRowText(t, view.tax, tax)} v={f.money(view.tax.amount)} />}
                     <Row cls="total-row" k={t(quoteWord('quote.estimate.total', kind))} v={f.money(view.total, cur)} />
+                    <TaxNotIncludedRow d={taxDisplay(view.tax, qc)} tax={tax} />
                   </tbody></table>
                   <h3>{t('quote.estimate.payments')}</h3>
                   <table className="ledger big"><tbody>

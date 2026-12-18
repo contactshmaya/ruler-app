@@ -273,6 +273,10 @@
 /* T-019 r8: the job-save banner lines up with the cards below it (the content's padding, the quote grid's width) */
 .shell .job-save-err { padding: var(--s-3) var(--s-4) 0; max-width: calc(1240px + 2 * var(--s-4)); width: 100%; margin-inline: auto; box-sizing: border-box; }
 .shell .job-save-err .banner { align-items: center; }
+/* T-019 r10 (D-163): the customer's "Tax not included" line under the total: plain small text (r11: 13 px on screen,
+   the print keeps the caption size) */
+.shell .ledger .tax-not-included td { font-size: var(--fs-cap); color: var(--c-text-2); font-weight: 400; padding-block-start: var(--s-1); border: 0; }
+@media screen { .shell .ledger .tax-not-included td { font-size: 13px; } }
 /* T-009d: the row guessed with no floor cue – soft note + W / B (44 pt taps, wraps on a phone) */
 .shell .row-guess { flex-wrap: wrap; gap: var(--s-2) var(--s-3); align-items: center; margin-block: var(--s-2); }
 .shell .row-guess .seg button { min-height: 44px; min-width: 88px; }
