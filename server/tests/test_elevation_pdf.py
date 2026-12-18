@@ -115,11 +115,11 @@ class TestBuildPdf(unittest.TestCase):
         order = order_sizes(A, {f["id"]: f for f in self.m["fronts"]}, scales, "F1")
         self.assertEqual(sorted(caps), sorted(f"{o[0]}×{o[1]}" for o in order.values()))
         self.assertEqual(texts[texts.index("W1") + 1].split("×")[0], "600")     # F1 = W1, the measured front: exact
-        measured = [t for t in texts if t.startswith("measured ")]
+        measured = [t for t in texts if t.startswith("from photo ")]   # T-020 r5: one label for photo sizes (was "measured")
         self.assertTrue(measured)                                    # the photo size beside a snapped one
         for o in order.values():
             if o[:2] != o[2:]:
-                self.assertIn(f"measured {o[2]}×{o[3]}", texts)
+                self.assertIn(f"from photo {o[2]}×{o[3]}", texts)
         self.assertFalse([t for t in texts if "rounded to 5 mm –" in t])
 
     def test_bad_scale(self):
@@ -663,7 +663,7 @@ class TestOpenings(TestLayout):
             self.assertIn("13", table)
             self.assertIn("6", table)
             # F3: the measured size keeps width × height order in Hebrew too (the wide drawer B2: width first, larger)
-            word = tx(lang, "measured" if lang == "en" else "מדוד")
+            word = tx(lang, "from photo" if lang == "en" else "מהתמונה")   # T-020 r5: was "measured" / «מדוד»
             meas = [re.fullmatch(r"(\d+)×(\d+)", t.replace(word, "").strip()) for t in texts if word in t]
             self.assertTrue(any(m_ and int(m_[1]) > 2 * int(m_[2]) for m_ in meas), (lang, meas))
             # F10: the measured front is its own text call, never inside the Hebrew sentence

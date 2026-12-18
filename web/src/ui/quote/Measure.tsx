@@ -94,9 +94,11 @@ export default function Measure({ job, s, q, fronts, maps, update, measurer = fa
                           <td data-h={t('quote.measure.fromPhoto')}><span className="estv wh" dir={i18n.dir()}>{sizeText(x.snapWidthMm, x.snapHeightMm, i18n.language, true)}</span></td>
                           <td data-h={withHead(t('quote.measure.realW'), head, t)}><MmInput units={units} label={t('quote.measure.widthOf', { label: l })} value={m?.w} copied={!!m?.from} out={sideOutOfRange(m?.w)} onChange={(w) => setM(x.key, { w })} /></td>
                           <td data-h={withHead(t('quote.measure.realH'), head, t)}><MmInput units={units} label={t('quote.measure.heightOf', { label: l })} value={m?.h} copied={!!m?.from} out={sideOutOfRange(m?.h)} onChange={(h) => setM(x.key, { h })} /></td>
-                          <td>{lead ? <button type="button" className="btn copy-btn" disabled={!isMeasured(m)} onClick={() => copy(x.key)}><Copy size={18} />{t('quote.measure.copy')}</button>
+                          {/* r5 (Vera 5): an out-of-range row says so first – also the first row of a copy group (no "Copy" of a
+                              size the order sheet cannot take) */}
+                          <td>{bad.includes(x.key) ? <span className="chip chip-err" data-error="ORDER_SIZE_RANGE">{t('quote.measure.outOfRange')}</span>
+                            : lead ? <button type="button" className="btn copy-btn" disabled={!isMeasured(m)} onClick={() => copy(x.key)}><Copy size={18} />{t('quote.measure.copy')}</button>
                             : m?.from ? <span className="rem">{t('quote.measure.copiedFrom', { label: lab(byKey.get(`${x.photo}/${m.from}`)) })}</span>
-                            : bad.includes(x.key) ? <span className="chip chip-err" data-error="ORDER_SIZE_RANGE">{t('quote.measure.outOfRange')}</span>
                             : !isMeasured(m) ? <span className="chip chip-warn">{t('quote.measure.missing')}</span> : null}</td>
                         </tr>
                       );

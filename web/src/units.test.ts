@@ -82,7 +82,10 @@ describe('measuring sheet units (T-020)', () => {
     expect(lines).toEqual([['p1/A', 'W1 : size must be 3\u00a015/16″ – 118\u00a01/8″'], ['p1/B', 'W2 : size must be 3\u00a015/16″ – 118\u00a01/8″']]);
     expect(h).toMatch(/<bdi dir="ltr">3\u00a015\/16″<\/bdi>/);
     expect([...h.matchAll(/class="mm bad"/g)].length).toBe(2);                         // W1 width, W2 height
-    expect([...h.matchAll(/data-error="ORDER_SIZE_RANGE">Out of range</g)].length).toBe(1);   // W2 (W1 leads its group: its note cell holds "Copy")
+    // r5 (Vera 5): W1 leads its copy group – an out-of-range row still says so (no "Copy" there)
+    expect([...h.matchAll(/data-error="ORDER_SIZE_RANGE">Out of range</g)].length).toBe(2);
+    expect(h).not.toMatch(/copy-btn/);
+    expect(await sheet('US', 'en')).toMatch(/copy-btn/);                                // a good first row keeps "Copy"
     expect(h).not.toMatch(/Missing/);                                                 // both rows: out of range, not missing
     const he = await sheet('IL', 'he', true, { 'p1/A': { w: 600, h: 3500 } });
     expect(text(he).replace(/\s+/g, ' ')).toMatch(/W1 : מידה בין 100 מ״מ ל־ 3,?000 מ״מ/);

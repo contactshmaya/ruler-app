@@ -7,7 +7,9 @@ Two versions (T-012):
   only on the wall of that front and on walls with a front linked to it by "same size as" (`size_like`), each wall
   scaled from its own linked front; other walls get no mm and a note. Each front shows its order size – the estimate
   snapped to the standard sizes (cloud/sizes.py, the same rule and data as the app's measure sheet, CTO 2026-12-18) –
-  with the size measured from the photo small beside it when they differ; the dimension chains stay rounded to 5 mm.
+  with the size measured from the photo small beside it when they differ ("from photo"). Dimension chains (T-020 r4,
+  CTO): the overall is the true length rounded once (1 mm / 1/16"), the segments add up to it exactly, every one printed
+  (r5: a narrow one outside the chain with a leader line).
   T-020 (D-161, CTO 12-18): a quote stamped in inches gets a sheet in inches – every size AND every chain to 1/16"
   (cloud/sizes.py `inches_text`, the app's formatter; r2, CTO C), NO snapping (no US standard list yet). The units come
   from the quote's stamp (the request), never the account's country; no stamp = mm (r2, Vera 1–2). A front the quote
@@ -48,7 +50,6 @@ from . import sizes as SZ
 TEXTS_DIR = Path(__file__).resolve().parent / "messages" / "pdf"
 LANGS = ("he", "en")
 TXT = {lang: json.loads((TEXTS_DIR / f"{lang}.json").read_text(encoding="utf-8")) for lang in LANGS}
-MM_STEP = 5            # sizes are rounded to 5 mm: photo-based sizes must not look exact (D-113)
 MIN_MM, MAX_MM = 100, 3000          # a typed front width outside this is a typo, not a front
 HEBREW = re.compile(r"[\u0590-\u05FF]")
 # sizes are never printed from user text (a title like "Kitchen 3200 mm", "10 ft", "3200×600"), D-91:
@@ -205,9 +206,6 @@ class _Doc:
             return template.format(size=size)
         return visual(template.format(size="Z")).replace("Z", size)
 
-    def mm(self, units: float) -> int:
-        return int(MM_STEP * round(units * self.k / MM_STEP))
-
     def with_unit(self, n: int) -> str:
         return self.s(f"{n} {self.T['unit']}")
 
@@ -221,26 +219,6 @@ class _Doc:
         """An order size "797×756" (mm, as before) or "23 5/8" × 28 1/4"" (inches)."""
         return f"{self.size(w)} × {self.size(h)}" if self.units == "in" else f"{int(w)}×{int(h)}"
 
-    def chain(self, units: float) -> str | None:
-        """A dimension-chain number: mm rounded to 5 (as before), inches to 1/16" (r2); None when it rounds to nothing."""
-        if self.units == "in":
-            return SZ.inches_text(units * self.k) if SZ.inch_steps(units * self.k) > 0 else None
-        return str(self.mm(units)) if self.mm(units) > 0 else None
-
-    def chain_total(self, units: float) -> str:
-        return SZ.inches_text(units * self.k) if self.units == "in" else self.with_unit(self.mm(units))
-
-    # T-020 r3 (owner-eye, Vera 4): a chain segment / height band that is exactly a front with a TYPED size shows that
-    # size, as its label does; everything else as before (the photo's)
-    def chain_mm(self, mm: float) -> str | None:
-        """A chain number for a typed size in mm: inches to 1/16", or whole mm (never the 5 mm rounding)."""
-        if self.units == "in":
-            return SZ.inches_text(mm) if SZ.inch_steps(mm) > 0 else None
-        return SZ.whole_mm(mm) if round(mm) > 0 else None
-
-    def total_mm(self, mm: float) -> str:
-        return SZ.inches_text(mm) if self.units == "in" else self.with_unit(round(mm))
-
     # T-020 r4: chain numbers in steps – 1/16" (inches) or 1 mm – so the overall and its segments are whole steps
     @property
     def step_mm(self) -> float:
@@ -252,6 +230,10 @@ class _Doc:
         if self.units == "in":
             return SZ.inches_text(n * self.step_mm)
         return self.with_unit(n) if total else str(n)
+
+    def mark_width(self, s: str, font: str, size: float, approx: bool) -> float:
+        w = pdfmetrics.stringWidth(s, font, size)
+        return w + (pdfmetrics.stringWidth("~ ", font, size) if approx else 0)
 
     def mark(self, how: str, x: float, y: float, s: str, font: str, size: float, approx: bool) -> None:
         """A chain number, with "≈" before it when it comes from the photo on a wall that has typed sizes (r4)."""
@@ -548,8 +530,9 @@ def draw_wall(d: _Doc, w, X, Y, S, fs_max=12):
         cx, cy = P((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
         od = d.order.get(k) if d.k else None
         cap = d.pair(od[0], od[1]) if od else None             # the order size (snapped estimate; inches: as measured)
-        # r2: a front with a typed size – the small second size is the photo's ("from photo"), else "measured" as before
-        meas = (d.with_size(d.T["from_photo" if k in d.typed else "measured"], d.pair(od[2], od[3]))
+        # the small second size is the photo's: "from photo" on every front (r5, owner-eye R4-1; before: "measured" on
+        # snapped fronts)
+        meas = (d.with_size(d.T["from_photo"], d.pair(od[2], od[3]))
                 if od and d.pair(*od[:2]) != d.pair(*od[2:]) else None)
         room = bool(cap) and hpt > 3 * fs
         dy = fs * 0.36 - (fs * 0.35 if room else 0)
@@ -594,9 +577,34 @@ def draw_wall(d: _Doc, w, X, Y, S, fs_max=12):
         # r4 (CTO): the overall is the true length rounded once; the segments are rounded to the same step by largest
         # remainder, so the printed segments add up exactly to the printed overall (no drift either way)
         segs, total, total_approx = width_marks(d, w, xs)
+        # r5 (CTO): every segment's number is printed – one too narrow for its number (a filler) gets it outside the
+        # chain, above it, with a short leader; staggered on free levels so outside numbers never overlap; small when
+        # three levels are taken. Never merged into a neighbour (a merged number matches no single piece).
+        taken: dict[int, list[tuple[float, float]]] = {0: []}
+        narrow = []
         for a, b, txt, approx in segs:
-            if (b - a) * S > 16 and txt is not None:
-                d.mark("drawCentredString", X + (a + b) / 2 * S, yy + 2, txt, d.R, 5.5, approx)
+            if txt is None:
+                continue
+            xm, wid = X + (a + b) / 2 * S, d.mark_width(txt, d.R, 5.5, approx)
+            if (b - a) * S > max(16, wid + 2):
+                d.mark("drawCentredString", xm, yy + 2, txt, d.R, 5.5, approx)
+                taken[0].append((xm - wid / 2, xm + wid / 2))
+            else:
+                narrow.append((xm, txt, approx))
+        free = lambda lv, x0, x1: all(x1 + 2 < u0 or x0 - 2 > u1 for u0, u1 in taken.setdefault(lv, []))
+        for xm, txt, approx in narrow:
+            for fs in (5.5, 4.5):
+                wid = d.mark_width(txt, d.R, fs, approx)
+                lv = next((v for v in (1, 2, 3) if free(v, xm - wid / 2, xm + wid / 2)), None)
+                if lv is not None:
+                    break
+            lv = lv or 3
+            ly = yy + 2 + 7.5 * lv
+            taken.setdefault(lv, []).append((xm - wid / 2, xm + wid / 2))
+            c.saveState(); c.setStrokeGray(0.45); c.setLineWidth(0.3)
+            c.line(xm, yy + 0.8, xm, ly - 1)                    # the leader, from the segment up to its number
+            c.restoreState()
+            d.mark("drawCentredString", xm, ly, txt, d.R, fs, approx)
         d.mark("drawCentredString", X + (xs[0] + xs[-1]) / 2 * S, yy2 + 2, total, d.R, 6.5, total_approx)
         # heights: the height the fronts of that band show (their order size), else the band in whole mm – never
         # the 5 mm chain rounding beside a front labelled 633 (owner's eye r2 #7); r4: none for a row whose fronts
@@ -638,10 +646,17 @@ def largest_remainder(values: list[float], step: float, keep: set[int] | None = 
     keep = keep or set()
     if diff:
         sign = 1 if diff > 0 else -1
-        # how far each part's true value leans the way it must move (largest remainder first), typed parts last
+        # how far each part's true value leans the way it must move (largest remainder first), typed parts last;
+        # r5 (Vera 2): a part never goes below 0 – its step goes to the next in line
         order = sorted(range(len(values)), key=lambda i: (i in keep, -sign * (values[i] / step - parts[i])))
-        for i in order[:abs(diff)]:
+        left = abs(diff)
+        for i in order:
+            if not left:
+                break
+            if sign < 0 and parts[i] <= 0:
+                continue
             parts[i] += sign
+            left -= 1
     return parts, total
 
 

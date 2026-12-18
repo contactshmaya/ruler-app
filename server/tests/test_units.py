@@ -1,6 +1,7 @@
 """T-020 (D-161): US quotes in inches. The engine's inch formatter gives the app's text (shared cases in
 schema/rules.cases.json "units", also run by web/src/core/units.test.ts), and the ordering sheet of a US quote is in
-inches – every front to 1/16", chains to 1/8", no snapping (CTO 12-18), still an estimate; mm sheets are unchanged.
+inches – every front and every chain to 1/16" (r2), no snapping (CTO 12-18), still an estimate. Chains on both sheets:
+the overall is the true length rounded once, the segments add up to it, every segment printed (r4, r5).
 Synthetic kitchen only, $0."""
 import json
 import math
@@ -98,13 +99,13 @@ class TestInchSheet(unittest.TestCase):
             self.assertTrue(m is None or int(m[1]) in (2, 4, 8, 16), t)
 
     def test_chain_numbers_directly(self):
-        from cloud.elevation_pdf import _Doc
         d = _Doc(None, "en", "Helvetica", "Helvetica-Bold", {0: 1.0}, units="in")
-        d.k = 1.0
-        self.assertEqual(d.chain(601.66), '23\xa011/16"')                           # 1/8 would be 23 5/8"
-        self.assertEqual(d.chain_total(2394.67), '94\xa01/4"')
-        self.assertEqual(d.chain(200.94), '7\xa015/16"')
-        self.assertIsNone(d.chain(0.5))                                                # under 1/32": nothing
+        self.assertEqual(d.steps_text(SZ.inch_steps(601.66)), '23\xa011/16"')      # 1/8 would be 23 5/8"
+        self.assertEqual(d.steps_text(SZ.inch_steps(2394.67), total=True), '94\xa01/4"')
+        self.assertEqual(d.steps_text(SZ.inch_steps(200.94)), '7\xa015/16"')
+        self.assertIsNone(d.steps_text(0))                                             # nothing to cut: no number
+        m = _Doc(None, "en", "Helvetica", "Helvetica-Bold", {0: 1.0}, units="mm")
+        self.assertEqual((m.steps_text(603), m.steps_text(1803, total=True)), ("603", "1803 mm"))
 
     def test_typed_sizes_same_numbers_in_both_languages(self):
         """r2 (owner-eye 6): F1 typed 30" high orders 23 5/8" × 30"; the band heights and chains are the same on the
@@ -156,9 +157,9 @@ class TestInchSheet(unittest.TestCase):
     @staticmethod
     def steps(text, units):
         """A printed chain number back in steps (1/16" or mm)."""
-        t = text.replace(" mm", "").replace('"', "")
+        t = text.replace('"', "")
         if units == "mm":
-            return int(t)
+            return int(re.sub(r"\D", "", t))                                         # "2495 mm" (or its Hebrew)
         whole, _, frac = t.partition("\xa0")
         if "/" in whole:
             whole, frac = "0", whole
@@ -181,6 +182,56 @@ class TestInchSheet(unittest.TestCase):
                 self.assertTrue(all(abs(p - near(v)) <= 1 for p, v in zip(parts, vals)))
         parts, total = largest_remainder([600.4, 600.4, 600.4, 600.4], 1.0, keep={0})   # 2401.6 → 2402
         self.assertEqual((parts, total), ([600, 601, 601, 600], 2402))                   # the typed part moves last
+
+    def test_narrow_fillers_are_printed_and_add_up(self):
+        """r5 (CTO, Vera 1): no segment number is hidden – two 30 px fillers between doors are too narrow for their
+        numbers, so they are printed outside the chain with a leader; every segment's number is on the sheet, the
+        printed segments add up to the printed overall, and no number overlaps another."""
+        H = lambda y: [[0, y], [1800, y]]
+        V = lambda x: [[x, 0], [x, 1200]]
+        xs = [100, 480, 510, 890, 1270, 1300, 1680]
+        m = {"lines": {"T0": H(100), "T1": H(800), **{f"X{i}": V(x) for i, x in enumerate(xs)}},
+             "fronts": [{"id": f"F{i}", "type": "front", "kind": "panel" if i in (1, 4) else "door",
+                         "sides": ["T0", f"X{i + 1}", "T1", f"X{i}"]} for i in range(6)]}
+        A = analyse_map(m, 1800, 1200)
+        for units in ("in", "mm"):
+            for lang in ("en", "he"):
+                lay = {}
+                _, texts = render_pdf(A, m["fronts"], lang, title="S", date_text="d", units=units, layout=lay,
+                                      font_path=FONT if lang == "he" else None, scale={"front_id": "F0", "width_mm": 600})
+                scales, _ = wall_scales(A, m["fronts"], "F0", 600)
+                d = _Doc(None, lang, "Helvetica", "Helvetica-Bold", scales, units=units)
+                d.k, d.order, d.typed = scales[0], order_sizes(A, {f["id"]: f for f in m["fronts"]}, scales, "F0", units), set()
+                w = A["walls"][0]
+                cx = sorted(set(round(v, 4) for b in w["boxes"].values() for v in (b[0], b[2])))
+                segs, total, _ = width_marks(d, w, cx)
+                self.assertEqual(len(segs), 6)
+                narrow = [t for a, b, t, _ in segs if b - a < 0.05]
+                self.assertEqual(len(narrow), 2, segs)
+                chain = [b for b in lay["boxes"] if b[2] in {t for *_, t, _ in segs}]
+                for _, _, t, _ in segs:                                              # every number printed
+                    self.assertIn(t, texts, (units, lang))
+                self.assertIn(total, texts)
+                self.assertEqual(sum(self.steps(t, units) for *_, t, _ in segs), self.steps(total, units))
+                # the numbers on the chain and the outside ones never overlap
+                for i, (_, r1, t1) in enumerate(chain):
+                    for _, r2, t2 in chain[i + 1:]:
+                        self.assertFalse(r1[0] < r2[2] and r2[0] < r1[2] and r1[1] < r2[3] and r2[1] < r1[3], (t1, t2, units, lang))
+
+    def test_no_part_below_zero(self):
+        """r5 (Vera 2): a tiny photo segment next to typed ones never goes to -1; the step goes to the next in line."""
+        # typed 599.6 + 599.6 (kept last), two tiny photo pieces of 0.1: parts 600 + 600 + 0 + 0 = 1200, true 1199.4 → 1199.
+        # The tiny pieces come first but are already 0 – before r5 one went to -1; now a typed part takes the step
+        parts, total = largest_remainder([599.6, 599.6, 0.1, 0.1], 1.0, {0, 1})
+        self.assertEqual((parts, total), ([599, 600, 0, 0], 1199))
+        # a tiny piece that rounds to 1 can still give its step
+        parts, total = largest_remainder([599.6, 599.6, 0.6, 0.2], 1.0, {0, 1})        # 600+600+1+0 vs 1200.0
+        self.assertEqual((parts, total), ([600, 600, 0, 0], 1200))
+        for step in (1.0, SZ.MM_PER_IN / 16):                                           # never negative, always adds up
+            for tiny in (0.0, 0.1, 0.3, 0.49):
+                parts, total = largest_remainder([599.6 * step, 599.6 * step, tiny * step, tiny * step], step, {0, 1})
+                self.assertEqual(sum(parts), total)
+                self.assertTrue(all(p >= 0 for p in parts), parts)
 
     def fake(self, boxes, typed=None, order=None):
         d = _Doc(None, "en", "Helvetica", "Helvetica-Bold", {0: 1000.0}, units="in")

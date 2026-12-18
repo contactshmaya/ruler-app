@@ -81,7 +81,6 @@
   },
   "measured_front": "חזית נמדדת {front}: {width} {unit}",
   "measured_front_in": "חזית נמדדת {front}: {size}",
-  "measured": "מדוד {size}",
   "from_photo": "מהתמונה {size}",
   "push_mark": "P",
   "unconfirmed_one": "חזית אחת לא אושרה: {list}",
