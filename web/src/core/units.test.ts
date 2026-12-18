@@ -4,10 +4,10 @@
 import { describe, expect, it } from 'vitest';
 import cases from '../../../schema/rules.cases.json';
 import {
-  formatInches, formatSize, inchSteps, parseSize, sizeBoxText, sizeText, sizeToSave, withFraction, FRACTIONS_16, FRACTIONS_8,
+  formatInches, formatSize, inchSteps, parseSize, sizeBoxText, sizeText, sizeToSave, syncSizeBox, withFraction, FRACTIONS_16, FRACTIONS_8,
 } from './numbers';
 import {
-  computeQuote, FT2_PER_M2, migrateRates, money, rateBoxText, rateFrom, rateIn, rateToSave, type PricingSettings, type QuotedFront,
+  computeQuote, FT2_PER_M2, migrateRates, money, rateBoxText, rateFrom, rateIn, rateToSave, shownArea, shownRate, type PricingSettings, type QuotedFront,
 } from './pricing';
 import {
   areaUnitOf, calcQuote, emptyJobQuote, emptySettings, jobFronts, openedQuote, photoSizes, quoteUnits, settingsForCountry, signSnapshot,
@@ -32,7 +32,8 @@ describe('inch text (shared cases)', () => {
   });
   it('size pair: width first, each size (with its fraction and ″) isolated, in both languages; mm unchanged', () => {
     for (const lang of ['en', 'he']) {
-      expect(sizeText(600, 717, lang, true, 'in')).toBe('≈ \u206623 5/8″\u2069 × \u206628 1/4″\u2069');
+      // r2 (owner-eye 3): no-break spaces around × keep an inch pair on one line (no hanging ×)
+      expect(sizeText(600, 717, lang, true, 'in')).toBe('≈\u00a0\u206623\u00a05/8″\u2069\u00a0×\u00a0\u206628\u00a01/4″\u2069');
     }
     expect(sizeText(600, 717, 'he', true)).toBe('≈ \u2066600\u2069 × \u2066717\u2069');                     // IL: as before
     expect(plain(sizeText(600, 717, 'en', false, 'mm'))).toBe('600 × 717');
@@ -118,6 +119,16 @@ const fr = (id: string, w: number, h: number): QuotedFront => ({ id, kind: 'door
 // 2.16 m² (the pricing worked example): 4 × 600×700 + 2 × 600×200 + 2400×100
 const FRONTS = [fr('D1', 600, 700), fr('D2', 600, 700), fr('D3', 600, 700), fr('D4', 600, 700), fr('W1', 600, 200), fr('W2', 600, 200), fr('P', 2400, 100)];
 
+describe('size box follows the stored value (r2, Vera 5)', () => {
+  it('an outside change replaces the text, also while the text is not a size; what is typed for the value stays', () => {
+    expect(syncSizeBox(600, '23 5/', 'in')).toBe('23 5/8');                    // half-typed, then the value changes
+    expect(syncSizeBox(762, '23 5/8', 'in')).toBe('30');                       // another value
+    expect(syncSizeBox(600, '23 5/8', 'in')).toBe('23 5/8');                   // the text stands for the value
+    expect(syncSizeBox(600.08, '23.625', 'in')).toBe('23.625');                // typed in another form: kept
+    expect(syncSizeBox(null, 'abc', 'in')).toBe('');
+  });
+});
+
 describe('sq ft prices (rates stored per m², unrounded)', () => {
   it('$12.50 per sq ft is stored as 134.548880… per m² and shown back as 12.50', () => {
     const r = rateFrom(12.5, 'ft2');
@@ -133,7 +144,7 @@ describe('sq ft prices (rates stored per m², unrounded)', () => {
     expect(us.internal.area).toBeCloseTo(23.25, 2);                        // shown in sq ft
     expect(us.internal.material.byArea).toBe(290.63);
     expect(money(23.25 * 12.5)).toBe(290.63);
-    // the display unit never changes the money
+    // here both units give the same line (2.16 m² × 134.55 = 290.63); in general the line follows its shown parts (r2)
     const m2 = computeQuote({ ...S, areaUnit: 'm2' }, FRONTS);
     expect(m2.ok && m2.internal.material.byArea).toBe(290.63);
     expect(m2.ok && m2.internal.area).toBeCloseTo(2.16, 9);
@@ -143,8 +154,38 @@ describe('sq ft prices (rates stored per m², unrounded)', () => {
     expect(rateToSave(r, '12.50', 'ft2')).toEqual({ write: false });
     expect(rateToSave(r, '12.5', 'ft2')).toEqual({ write: false });
     expect(rateToSave(r, '12.75', 'ft2')).toEqual({ write: true, ratePerM2: 12.75 * FT2_PER_M2 });
-    expect(rateToSave(r, 'x', 'ft2')).toEqual({ write: false });
+    expect(rateToSave(r, 'x', 'ft2')).toEqual({ write: false, error: 'RATE_INVALID' });
     expect(rateToSave(500, '600', 'm2')).toEqual({ write: true, ratePerM2: 600 });
+  });
+  it('r2 (Vera 6): a comma only as a thousands sign – "12,5" is refused (never read as 125), "1,250.00" is 1250', () => {
+    const r = rateFrom(12.5, 'ft2');
+    expect(rateToSave(r, '12,5', 'ft2')).toEqual({ write: false, error: 'RATE_COMMA' });
+    expect(rateToSave(r, '1,25', 'ft2')).toEqual({ write: false, error: 'RATE_COMMA' });
+    expect(rateToSave(r, '1,2500', 'ft2')).toEqual({ write: false, error: 'RATE_COMMA' });
+    expect(rateToSave(r, '12,', 'ft2')).toEqual({ write: false, error: 'RATE_COMMA' });
+    expect(rateToSave(r, '1,250.00', 'ft2')).toEqual({ write: true, ratePerM2: 1250 * FT2_PER_M2 });
+    expect(rateToSave(r, '12,500', 'ft2')).toEqual({ write: true, ratePerM2: 12500 * FT2_PER_M2 });
+    expect(rateToSave(r, '1,250,000.5', 'ft2')).toEqual({ write: true, ratePerM2: 1250000.5 * FT2_PER_M2 });
+  });
+  it('r2 (CTO A): every material line adds up on the page – shown area (2 decimals) × shown rate = shown line, both countries', () => {
+    // US: 3 fronts → 25.833… sq ft, shown 25.83; $12.50/sq ft → 25.83 × 12.50 = 322.875 → $322.88 (exact area: $322.92)
+    const us = computeQuote({ ...S, areaUnit: 'ft2' }, [fr('a', 600, 720), fr('b', 600, 720), fr('c', 1000, 1536)]);
+    if (!us.ok) throw new Error(us.errors.join());
+    expect(shownArea(us.internal.area)).toBe(25.83);
+    expect(shownRate(rateFrom(12.5, 'ft2'), 'ft2')).toBe(12.5);
+    expect(us.internal.material.byArea).toBe(money(25.83 * 12.5));
+    expect(us.internal.material.byArea).toBe(322.88);
+    // IL: 2.4 m² exactly would not show the rule, so 2.3994 m² → shown 2.40 × 500 ILS = 1,200.00 ILS (before: 1,199.70 ILS)
+    const il = computeQuote({ ...S, areaUnit: 'm2', materials: [{ id: 'm1', name: 'A', ratePerArea: 500 }], activeMaterial: 'm1' },
+      [fr('a', 1999.5, 1200)]);
+    if (!il.ok) throw new Error(il.errors.join());
+    expect(shownArea(il.internal.area)).toBe(2.4);
+    expect(il.internal.material.byArea).toBe(1200);
+    for (const q of [us, il]) {                                                 // a line on the page = its shown parts
+      const m = q.internal.material;
+      expect(m.byArea).toBe(money(shownArea(q.internal.area) * shownRate(q === us ? rateFrom(12.5, 'ft2') : 500, q.internal.areaUnit)));
+      expect(m.amount).toBe(money(m.byArea + m.fees));
+    }
   });
   it('migration: a rate saved per ft² converts once; per m² (all IL / test data) stays; running it twice changes nothing', () => {
     const oldFt2 = { areaUnit: 'ft2' as const, materials: [{ id: 'm1', name: 'A', ratePerArea: 12.5 }] };
@@ -179,12 +220,16 @@ const MAP = { lines: { T0: H(100), T1: H(800), X0: V(100), X1: V(497), X2: V(894
 const PM: PhotoMap = { photo: 'p1', map: MAP, w: 1800, h: 1200 };
 
 describe('a quote keeps the units it was made in', () => {
-  it('new quotes are stamped with the account country\'s units; old ones take their country\'s (IL → mm)', () => {
+  it('new quotes are stamped with the account country\'s units; unstamped ones (before T-020, US too) are mm', () => {
     expect(openedQuote(null, 'US')).toMatchObject({ country: 'US', currency: 'USD', units: 'in' });
     expect(openedQuote(null, 'IL')).toMatchObject({ country: 'IL', currency: 'ILS', units: 'mm' });
     expect(quoteUnits(emptyJobQuote())).toBe('mm');                                       // unmarked = IL
     expect(openedQuote(emptyJobQuote(), 'US').units).toBe('mm');                          // an old IL quote after a switch
-    expect(openedQuote({ ...emptyJobQuote(), country: 'US', currency: 'USD' }, 'IL').units).toBe('in');
+    // r2 (Vera 2): a US quote made before T-020 has no stamp – it was made in mm and stays mm
+    expect(openedQuote({ ...emptyJobQuote(), country: 'US', currency: 'USD' }, 'IL').units).toBe('mm');
+    expect(openedQuote({ ...emptyJobQuote(), country: 'US', currency: 'USD' }, 'US').units).toBe('mm');
+    expect(quoteUnits({ ...emptyJobQuote(), country: 'US', currency: 'USD' })).toBe('mm');
+    expect(quoteUnits({ ...emptyJobQuote(), country: 'US', units: 'in' })).toBe('in');
     expect(openedQuote({ ...emptyJobQuote(), country: 'US', units: 'mm' }, 'US').units).toBe('mm');   // its own stamp wins
   });
   it('the signed copy keeps the units and the area unit', () => {

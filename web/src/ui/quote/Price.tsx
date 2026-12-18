@@ -105,7 +105,7 @@ export default function Price({ job, s, q, fronts, maps, update }:
                 <div className="li static"><span className="kind k-door">{t('quote.kindShort.door')}</span>
                   <div className="vstack" style={{ gap: 0 }}><span className="t">{t('quote.price.inQuote', { n: quoted.length })}</span>
                     <span className="s">{t('quote.price.detail', { doors: n('door'), drawers: n('drawer'), other: others })}</span></div>
-                  <span className="spacer" />{ledger && <span className="estv">≈ {f.area(ledger.area, ps.areaUnit)} {unit}</span>}</div>
+                  <span className="spacer" />{ledger && <span className="estv">≈ {f.area(ledger.area)} {unit}</span>}</div>
                 <div className="li static"><span className="kind k-other">{t('quote.kindShort.other')}</span>
                   <span className="t">{t('quote.price.paintOnly', { n: fronts.filter((x) => x.cls === 'paintOnly').length })}</span>
                   <span className="spacer" /><span className="t">{t('quote.price.notReplaced', { n: fronts.filter((x) => x.cls === 'notReplaced').length })}</span></div>
@@ -195,7 +195,7 @@ export default function Price({ job, s, q, fronts, maps, update }:
               <>
                 <h2>{t('quote.price.calc')}</h2>
                 <table className="ledger"><tbody>
-                  <Row k={t('quote.price.l.material')} why={material ? t('quote.price.l.materialWhy', { area: f.area(ledger.area, ps.areaUnit), unit, rate: f.rate(material.ratePerArea, ps.areaUnit, cur) }) : undefined} v={f.money(ledger.material.byArea)} />
+                  <Row k={t('quote.price.l.material')} why={material ? t('quote.price.l.materialWhy', { area: f.area(ledger.area), unit, rate: f.rate(material.ratePerArea, ps.areaUnit, cur) }) : undefined} v={f.money(ledger.material.byArea)} />
                   {ledger.material.feeFronts > 0 && <Row k={t('quote.price.l.fee')} why={t('quote.price.l.feeWhy', { n: ledger.material.feeFronts, fee: f.whole(ps.perFrontFee ?? 0, cur) })} v={f.money(ledger.material.fees)} />}
                   <Row k={t('quote.price.l.hardware')} why={t('quote.price.l.hardwareWhy', { d: ledger.fronts.doors, h: f.whole(ps.hardware.hingesPerDoor ?? 0, cur), f: ledger.fronts.doors + ledger.fronts.drawers, p: f.whole(ps.hardware.handlePerFront ?? 0, cur) })} v={f.money(ledger.hardware)} />
                   <Row k={t('quote.price.l.delivery')} why={ps.delivery.mode === 'percentOfMaterial' ? t('quote.price.l.deliveryWhy', { pct: ps.delivery.pct }) : undefined} v={f.money(ledger.delivery)} />

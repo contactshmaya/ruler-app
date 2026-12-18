@@ -165,7 +165,7 @@ export interface JobQuote {
    * an unmarked quote (before T-018) is Israeli. */
   country?: Country;
   /** T-020 (D-161, CTO 12-18): the units the quote was made in (mm / inches), stamped with the country: its sizes and
-   * area keep them after the account's country changes. Missing = before T-020: the units of its country. */
+   * area keep them after the account's country changes. Missing = made before T-020 = mm (r2, Vera 2). */
   units?: Units;
 }
 
@@ -175,8 +175,10 @@ export function quoteCountry(q: JobQuote): Country {
   if (q.country && COUNTRIES.includes(q.country)) return q.country;
   return COUNTRIES.find((c) => q.currency && localeFor(c).currency === q.currency) ?? LEGACY_COUNTRY;
 }
-/** The units a job quote's sizes are shown and typed in: its own stamp, else its country's (IL → mm). */
-export const quoteUnits = (q: JobQuote): Units => (q.units === 'mm' || q.units === 'in' ? q.units : localeFor(quoteCountry(q)).units);
+/** The units a job quote's sizes are shown and typed in: its own stamp; no stamp (made before T-020) = mm. */
+// T-020 r2 (Vera 2): only a quote stamped 'in' is in inches. A quote made before T-020 (no stamp, a US one too) was
+// made in mm: it keeps mm and its old snapping.
+export const quoteUnits = (q: JobQuote): Units => (q.units === 'in' ? 'in' : 'mm');
 /** The settings as a job's screens use them: the area shown in the quote's unit (rates stay per m²). */
 export const withQuoteUnits = (s: QuoteSettings, q: JobQuote): QuoteSettings => {
   const a = areaUnitOf(quoteUnits(q));
@@ -679,6 +681,21 @@ export function measuredFronts(fronts: JobFront[], ms: Record<string, Measure>):
 }
 
 export const isMeasured = (m: Measure | undefined) => !!m && !!m.w && m.w > 0 && !!m.h && m.h > 0;
+
+/** T-020 r2: what the ordering sheet of one photo needs from its quote (engine ElevationMmPdfIn): the scale, the
+ * quote's units STAMP (never the account's country; no stamp = mm, Vera 1–2) and the sizes typed on the measuring sheet
+ * (front id → mm), which the sheet orders instead of the photo's (owner-eye 6). null = no scale on that photo yet. */
+export interface OrderSheetAsk { scale: { front_id: string; width_mm: number }; units: Units; measures: Record<string, { w_mm: number; h_mm: number }> }
+export function orderSheetAsk(q: JobQuote, photo: string): OrderSheetAsk | null {
+  const sc = q.scales[photo];
+  if (!sc) return null;
+  const measures: OrderSheetAsk['measures'] = {};
+  for (const [key, m] of Object.entries(q.measures)) {
+    const cut = key.indexOf('/');
+    if (key.slice(0, cut) === photo && isMeasured(m)) measures[key.slice(cut + 1)] = { w_mm: m.w as number, h_mm: m.h as number };
+  }
+  return { scale: { front_id: sc.frontId, width_mm: sc.widthMm }, units: quoteUnits(q), measures };
+}
 
 /** Fronts to measure: the quoted ones (the sheet lists only what the job prices). */
 export const sheetFronts = (fronts: JobFront[]) => fronts.filter((f) => f.cls === 'quoted');

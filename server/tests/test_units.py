@@ -67,13 +67,56 @@ class TestInchSheet(unittest.TestCase):
         self.assertIn('Measured front W1 = 23\xa05/8"', texts)
         self.assertTrue(any("estimates" in t for t in texts))
 
-    def test_chains_to_an_eighth_heights_to_a_sixteenth(self):
-        _, texts = self.render()
-        nums = [t for t in texts if INCH.match(t)]
-        self.assertTrue(nums)
-        for t in nums:                                                               # chains: 1/8 at most
+    def chain_texts(self, width):
+        """The width chains of every scaled wall worked out here, independently of the drawing: segment → exact mm."""
+        scales, _ = wall_scales(self.A, self.m["fronts"], "F1", width)
+        out = {}
+        for i, w in enumerate(self.A["walls"]):
+            k = scales.get(i)
+            if not k or not w["drawn"]:
+                continue
+            xs = sorted(set(round(v, 4) for b in w["boxes"].values() for v in (b[0], b[2])))
+            out.update({(i, a, b): (b - a) * k for a, b in zip(xs, xs[1:])})
+            out[(i, xs[0], xs[-1])] = (xs[-1] - xs[0]) * k                              # the overall chain
+        return out
+
+    def test_chains_to_a_sixteenth(self):
+        """r2 (CTO C, Vera 3): every dimension chain is written to 1/16" – also where 1/8" would print another number."""
+        chains = self.chain_texts(601.66)
+        _, texts = self.render(width=601.66)
+        want = {SZ.inches_text(mm) for mm in chains.values()}
+        self.assertEqual(want - set(texts), set())                                   # every chain is drawn, to 1/16"
+        odd = {SZ.inches_text(mm) for mm in chains.values() if SZ.inch_steps(mm) % 2}
+        self.assertGreaterEqual(odd, {'15\xa011/16"', '23\xa07/16"', '23\xa011/16"'})  # odd sixteenths: 1/8 cannot say them
+        eighths = {SZ.inches_text(mm, 8) for mm in chains.values()} - want
+        self.assertTrue(eighths)                                                       # 1/8" would differ here …
+        self.assertNotIn('23\xa01/2"', texts)                                          # … the 23 7/16" chain at 1/8"
+        self.assertEqual(SZ.inches_text(595.79, 8), '23\xa01/2"')
+        for t in [t for t in texts if INCH.match(t)]:                                  # no coarser rounding anywhere
             m = re.search(r"/(\d+)", t)
             self.assertTrue(m is None or int(m[1]) in (2, 4, 8, 16), t)
+
+    def test_chain_numbers_directly(self):
+        from cloud.elevation_pdf import _Doc
+        d = _Doc(None, "en", "Helvetica", "Helvetica-Bold", {0: 1.0}, units="in")
+        d.k = 1.0
+        self.assertEqual(d.chain(601.66), '23\xa011/16"')                           # 1/8 would be 23 5/8"
+        self.assertEqual(d.chain_total(2394.67), '94\xa01/4"')
+        self.assertEqual(d.chain(200.94), '7\xa015/16"')
+        self.assertIsNone(d.chain(0.5))                                                # under 1/32": nothing
+
+    def test_typed_sizes_same_numbers_in_both_languages(self):
+        """r2 (owner-eye 6): F1 typed 30" high orders 23 5/8" × 30"; the band heights and chains are the same on the
+        English and the Hebrew sheet (a typed size that disagrees with its band's other fronts does not set the band)."""
+        ms = {"F1": (600.08, 762.0)}
+        kw = dict(title="Synthetic", date_text="12/18/2026", scale={"front_id": "F1", "width_mm": 600.08}, units="in", measures=ms)
+        _, en = render_pdf(self.A, self.m["fronts"], "en", **kw)
+        _, he = render_pdf(self.A, self.m["fronts"], "he", font_path=FONT, **kw)
+        self.assertIn('23\xa05/8" × 30"', en)
+        self.assertIn('23\xa05/8" × 30"', he)
+        self.assertEqual(sorted(t for t in en if INCH.match(t)), sorted(t for t in he if INCH.match(t)))
+        _, plain = render_pdf(self.A, self.m["fronts"], "en", **{**kw, "measures": None})
+        self.assertEqual([t for t in en if INCH.match(t)], [t for t in plain if INCH.match(t)])   # chains, heights: the photo's
 
     def test_hebrew_sheet_keeps_each_size_whole(self):
         _, texts = self.render("he")

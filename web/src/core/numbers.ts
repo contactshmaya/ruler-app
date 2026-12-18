@@ -66,7 +66,9 @@ export const formatSize = (mm: number, units: Units, lang: string): string =>
  * the right, read first) and the digits never reorder. */
 export function sizeText(w: number, h: number, lang: string, approx = false, units: Units = 'mm'): string {
   const n = (v: number) => `${LRI}${formatSize(v, units, lang)}${PDI}`;
-  return `${approx ? '≈ ' : ''}${n(w)} × ${n(h)}`;
+  // T-020 r2 (owner-eye 7): an inch pair is longer; no-break spaces keep "≈ W × H" on one line (never a hanging ×)
+  const sp = units === 'in' ? NBSP : ' ';
+  return `${approx ? `≈${sp}` : ''}${n(w)}${sp}×${sp}${n(h)}`;
 }
 
 // ---------------------------------------------------------------- typed sizes (T-020)
@@ -128,6 +130,14 @@ export function sizeToSave(current: number | null | undefined, text: string, uni
     if (same) return { write: false, invalid: false };
   }
   return { write: true, mm: p.mm };
+}
+
+/** T-020 r2 (Vera 5): the text a size box shows after the stored value changed: the value's text when the box's
+ * text no longer stands for it (another value, or not a size at all – a half-typed "23 5/" is dropped when the value
+ * changes from outside); else the text as typed. */
+export function syncSizeBox(value: number | null | undefined, text: string, units: Units): string {
+  const r = sizeToSave(value, text, units);
+  return r.write || r.invalid ? sizeBoxText(value, units) : text;
 }
 
 /** The fraction chips under an inch box (1/8 steps, and the odd sixteenths behind the "1/16" chip). */

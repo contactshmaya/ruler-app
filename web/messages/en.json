@@ -543,7 +543,10 @@
     },
     "settings": {
       "country": "Country",
-      "countryNote": "New quotes in {{cur}}. Quotes already made keep their own currency.",
+      "countryNote": "New quotes in {{cur}}, {{units}}. Quotes already made keep their own.",
+      "countryUnits": { "mm": "mm and m²", "in": "inches and sq ft" },
+      "perUnit": { "m2": "m²", "ft2": "sq ft" },
+      "rateErr": { "RATE_COMMA": "Use a point for cents (12.50). A comma only separates thousands (1,250.00).", "RATE_INVALID": "Type a number." },
       "currencyName": { "USD": "USD", "ILS": "ILS" },
       "open": "Pricing",
       "title": "Pricing and quotes",

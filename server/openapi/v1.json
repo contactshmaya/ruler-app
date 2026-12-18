@@ -114,7 +114,7 @@
                 "type": "null"
               }
             ],
-            "description": "As in ElevationPdfIn",
+            "description": "As in ElevationPdfIn (date format and paper only)",
             "title": "Country"
           },
           "final_quote_signed": {
@@ -149,6 +149,22 @@
             ],
             "title": "Map Version"
           },
+          "measures": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/MeasureIn"
+                },
+                "maxProperties": 400,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "T-020 r2: front id → the quote's typed / measured size; such a front's order size is this size, not the photo's",
+            "title": "Measures"
+          },
           "scale": {
             "anyOf": [
               {
@@ -159,6 +175,22 @@
               }
             ],
             "description": "Required (D-111); else 422 ELEVATION_SCALE_REQUIRED"
+          },
+          "units": {
+            "anyOf": [
+              {
+                "enum": [
+                  "mm",
+                  "in"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "T-020 r2: the quote's units stamp – 'in' = inches to 1/16\", no snapping; missing = mm (quotes made before T-020 too). Never taken from the account's country",
+            "title": "Units"
           }
         },
         "title": "ElevationMmPdfIn",
@@ -803,6 +835,31 @@
           }
         },
         "title": "MeUpdate",
+        "type": "object"
+      },
+      "MeasureIn": {
+        "additionalProperties": false,
+        "properties": {
+          "h_mm": {
+            "description": "The quote's typed / measured height (mm)",
+            "maximum": 3000.0,
+            "minimum": 100.0,
+            "title": "H Mm",
+            "type": "number"
+          },
+          "w_mm": {
+            "description": "The quote's typed / measured width (mm)",
+            "maximum": 3000.0,
+            "minimum": 100.0,
+            "title": "W Mm",
+            "type": "number"
+          }
+        },
+        "required": [
+          "w_mm",
+          "h_mm"
+        ],
+        "title": "MeasureIn",
         "type": "object"
       },
       "PhotoOut": {

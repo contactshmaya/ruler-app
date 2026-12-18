@@ -22,7 +22,7 @@ def whole_mm(v: float) -> str:
 
 
 MM_PER_IN = 25.4
-IN_STEP = 16                      # sizes in inches to 1/16" (T-020, D-161); the PDF's dimension chains to 1/8"
+IN_STEP = 16                      # sizes in inches to 1/16" (T-020, D-161), the PDF's dimension chains too (r2)
 NBSP = "\u00a0"
 
 

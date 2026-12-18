@@ -155,7 +155,7 @@
     { "front": { "type": "front", "kind": "door", "opening": "hinge_right", "handle": { "type": "push" } }, "row": "B", "kitchen": { "type": "knob" }, "handle": { "type": "push" } }
   ],
   "units": {
-    "$comment": "T-020 (D-161): sizes in inches for US quotes. format: stored mm → the text shown, fractions to 1/16″ (step 16) or 1/8″ (step 8, the PDF's dimension chains), reduced, nearest step, halves up; the whole number and its fraction joined by a no-break space (written \\u00a0 here). Run by both suites (web/src/core/numbers.test.ts, server/tests/test_units.py); the PDF writes an ASCII \" instead of ″ (its font has no U+2033). parse: what a typed box holds (the app's only, like locale.guess): mm to 0.01, null = cleared, false = not a size.",
+    "$comment": "T-020 (D-161): sizes in inches for US quotes. format: stored mm → the text shown, fractions to 1/16″ (step 16) or 1/8″ (step 8, a coarser step kept for the cases; the PDF writes everything, chains too, to 1/16″ since T-020 r2), reduced, nearest step, halves up; the whole number and its fraction joined by a no-break space (written \\u00a0 here). Run by both suites (web/src/core/units.test.ts, server/tests/test_units.py); the PDF writes an ASCII \" instead of ″ (its font has no U+2033). parse: what a typed box holds (the app's only, like locale.guess): mm to 0.01, null = cleared, false = not a size.",
     "format": [
       { "mm": 600, "step": 16, "text": "23\u00a05/8″" },
       { "mm": 600.08, "step": 16, "text": "23\u00a05/8″" },

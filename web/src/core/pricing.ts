@@ -31,6 +31,11 @@ export const FT2_PER_M2 = 1 / 0.09290304;
  * each money line (`money`), never on the stored rate. */
 export interface MaterialSlot { id: string; name: string; ratePerArea: number }
 
+/** T-020 r2 (CTO A): an area as every screen shows it and as the material line multiplies it: 2 decimals (sq ft or m²). */
+export const shownArea = (area: number): number => money(area);
+/** An area rate (stored per m²) as the screens show it and the material line uses it: per m² or per sq ft, to the cent. */
+export const shownRate = (ratePerM2: number, unit: AreaUnit): number => money(rateIn(ratePerM2, unit));
+
 /** A rate per m² as the screens show it: per m², or per sq ft. */
 export const rateIn = (ratePerM2: number, unit: AreaUnit): number => (unit === 'm2' ? ratePerM2 : ratePerM2 / FT2_PER_M2);
 /** A rate typed per `unit` as it is stored (per m², unrounded). */
@@ -46,11 +51,15 @@ export function rateBoxText(ratePerM2: number | null | undefined, unit: AreaUnit
  * already stored to the cent (a stored 134.548880… per m² reads 12.50 per sq ft; typing 12.50 again keeps it exact);
  * else the typed rate per m², unrounded. Empty = 0 (no rate), as the m² box.
  */
-export type RateSave = { write: false } | { write: true; ratePerM2: number };
+export type RateSave = { write: false; error?: 'RATE_COMMA' | 'RATE_INVALID' } | { write: true; ratePerM2: number };
 export function rateToSave(current: number, text: string, unit: AreaUnit): RateSave {
-  const v = text.trim().replace(/,/g, '');
+  const t = text.trim();
+  // T-020 r2 (Vera 6): a comma is a thousands sign only before exactly 3 digits ("1,250.00"); "12,5" is ambiguous
+  // (12.5 or 125?) and is refused with its own message, never read as 125
+  if (/,(?!\d{3}(?!\d))/.test(t)) return { write: false, error: 'RATE_COMMA' };
+  const v = t.replace(/,/g, '');
   const n = v === '' ? 0 : Number(v);
-  if (!Number.isFinite(n) || n < 0) return { write: false };
+  if (!Number.isFinite(n) || n < 0) return { write: false, error: 'RATE_INVALID' };
   const shown = unit === 'm2' ? current : money(rateIn(current, unit));
   if (Math.abs(n - shown) < (unit === 'm2' ? 1e-12 : 0.005)) return { write: false };
   return { write: true, ratePerM2: rateFrom(n, unit) };
@@ -222,8 +231,10 @@ export const areaMethod: QuoteMethod = {
   },
   material: (fronts, s) => {
     const rate = s.materials.find((x) => x.id === s.activeMaterial)!.ratePerArea;   // per m² (T-020)
-    const area = fronts.reduce((a, f) => a + areaOf(f, s.areaUnit), 0);              // shown in the quote's unit
-    const byArea = money(fronts.reduce((a, f) => a + areaOf(f, 'm2'), 0) * rate);
+    const area = fronts.reduce((a, f) => a + areaOf(f, s.areaUnit), 0);              // in the quote's unit
+    // T-020 r2 (CTO A): every printed line adds up – the line is the SHOWN area (2 decimals, sq ft or m²) × the SHOWN
+    // rate (to the cent), rounded to the cent. Israel too (before: the exact area × rate; a difference of agorot).
+    const byArea = money(shownArea(area) * shownRate(rate, s.areaUnit));
     const feeFronts = s.perFrontFee === null ? 0 : fronts.filter(isDoorOrDrawer).length;
     const fees = money(feeFronts * (s.perFrontFee ?? 0));
     return { amount: money(byArea + fees), area, feeFronts, fees, byArea };
