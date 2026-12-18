@@ -11,7 +11,7 @@ import { go } from '../../adapters/nav';
 import type { Pt } from '../../core/schema';
 import type { CustomerView } from '../../core/pricing';
 import {
-  calcQuote, canSign, exclusionsOf, quoteCountry, quoteCurrency, quotedArea, signSnapshot, simpleQuote, strokesPath, taxDisplay,
+  calcQuote, canSign, exclusionsOf, quoteCountry, quoteCurrency, quotedArea, quoteUnits, signSnapshot, simpleQuote, strokesPath, taxDisplay,
   type JobFront, type JobQuote, type QuoteKind, type QuoteSettings,
 } from '../../core/quoteFlow';
 import { client, shellStore } from '../shell/deps';
@@ -47,7 +47,8 @@ export default function Estimate({ job, title, s, q, kind, fronts, firstPhoto, u
 
   function sign() {
     if (!view || !canSign(name, strokes, agreed)) return;
-    const snap = signSnapshot(kind, view, calc, area, name, strokes, new Date());
+    // T-020 (CTO 12-18): the signed copy keeps the quote's units and the unit of its area
+    const snap = signSnapshot(kind, view, calc, area, name, strokes, new Date(), quoteUnits(q));
     void update((x) => ({ ...x, signed: snap }));
   }
 

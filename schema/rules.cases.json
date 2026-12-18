@@ -108,7 +108,7 @@
   "locale": {
     "$comment": "T-018: the account country's locale (schema/locales.json). derive, dates and lang_fallback run in both suites (web/src/core/locale.test.ts, server/tests/test_locale.py); guess (the browser's languages → the first-sign-in default) is the app's only. Dates follow the country, never the app language: a US account in Hebrew still gets 12/18/2026.",
     "derive": [
-      { "country": "US", "currency": "USD", "paper": "letter", "units": "mm", "tax_kind": "sales", "tax_rate_pct": null },
+      { "country": "US", "currency": "USD", "paper": "letter", "units": "in", "tax_kind": "sales", "tax_rate_pct": null },
       { "country": "IL", "currency": "ILS", "paper": "a4", "units": "mm", "tax_kind": "vat", "tax_rate_pct": 18 }
     ],
     "dates": [
@@ -153,5 +153,45 @@
     { "front": { "type": "front", "kind": "drawer", "opening": "drawer" }, "row": "B", "kitchen": { "type": "knob", "place": "middle" }, "handle": { "type": "knob", "place": "center" } },
     { "front": { "type": "front", "kind": "door", "opening": "hinge_right" }, "row": "B", "kitchen": { "type": "knob" }, "handle": { "type": "knob", "place": "top" } },
     { "front": { "type": "front", "kind": "door", "opening": "hinge_right", "handle": { "type": "push" } }, "row": "B", "kitchen": { "type": "knob" }, "handle": { "type": "push" } }
-  ]
+  ],
+  "units": {
+    "$comment": "T-020 (D-161): sizes in inches for US quotes. format: stored mm → the text shown, fractions to 1/16″ (step 16) or 1/8″ (step 8, a coarser step kept for the cases; the PDF writes everything, chains too, to 1/16″ since T-020 r2), reduced, nearest step, halves up; the whole number and its fraction joined by a no-break space (written \\u00a0 here). Run by both suites (web/src/core/units.test.ts, server/tests/test_units.py); the PDF writes an ASCII \" instead of ″ (its font has no U+2033). parse: what a typed box holds (the app's only, like locale.guess): mm to 0.01, null = cleared, false = not a size.",
+    "format": [
+      { "mm": 600, "step": 16, "text": "23\u00a05/8″" },
+      { "mm": 600.08, "step": 16, "text": "23\u00a05/8″" },
+      { "mm": 717, "step": 16, "text": "28\u00a01/4″" },
+      { "mm": 797, "step": 16, "text": "31\u00a03/8″" },
+      { "mm": 794, "step": 16, "text": "31\u00a01/4″" },
+      { "mm": 601.66, "step": 16, "text": "23\u00a011/16″" },
+      { "mm": 609.6, "step": 16, "text": "24″" },
+      { "mm": 15.875, "step": 16, "text": "5/8″" },
+      { "mm": 1, "step": 16, "text": "1/16″" },
+      { "mm": 0.4, "step": 16, "text": "0″" },
+      { "mm": 1200, "step": 16, "text": "47\u00a01/4″" },
+      { "mm": 600, "step": 8, "text": "23\u00a05/8″" },
+      { "mm": 605, "step": 8, "text": "23\u00a07/8″" },
+      { "mm": 2400, "step": 8, "text": "94\u00a01/2″" }
+    ],
+    "parse": [
+      { "text": "23 5/8", "mm": 600.08 },
+      { "text": "23-5/8", "mm": 600.08 },
+      { "text": "23 - 5/8", "mm": 600.08 },
+      { "text": "23 5/8\"", "mm": 600.08 },
+      { "text": "23 5/8″", "mm": 600.08 },
+      { "text": "23.625", "mm": 600.08 },
+      { "text": "24", "mm": 609.6 },
+      { "text": "5/8", "mm": 15.88 },
+      { "text": "23 11/16", "mm": 601.66 },
+      { "text": "23 1/32", "mm": 585.79 },
+      { "text": "600mm", "mm": 600 },
+      { "text": "600 mm", "mm": 600 },
+      { "text": "600 מ״מ", "mm": 600 },
+      { "text": "", "mm": null },
+      { "text": "abc", "mm": false },
+      { "text": "23 9/8", "mm": false },
+      { "text": "0", "mm": false },
+      { "text": "5/0", "mm": false },
+      { "text": "-3", "mm": false }
+    ]
+  }
 }

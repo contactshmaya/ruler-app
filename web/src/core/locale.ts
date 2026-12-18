@@ -1,5 +1,5 @@
 // The account's country and what follows from it (T-018, D-157: US first, Israel second): currency, date format, the
-// default texts and tax of NEW quote settings, the PDF paper size, and the place for units (mm only for now). The app
+// default texts and tax of NEW quote settings, the PDF paper size and the units of sizes (mm, or inches in the US: T-020). The app
 // language is separate: a US account can use Hebrew and still get US dates and dollars. Data: schema/locales.json,
 // read the same way by the engine (server/cloud/locale.py); shared cases in schema/rules.cases.json "locale".
 // Pure logic, no DOM: the browser's languages come in from adapters/locale.ts.
@@ -8,8 +8,9 @@ import data from '../../../schema/locales.json';
 export type Country = 'US' | 'IL';
 export type Currency = 'USD' | 'ILS';
 export type Paper = 'letter' | 'a4';
-/** Sizes are mm everywhere for now; a later inch option goes here (and in schema/locales.json `units`). */
-export type Units = 'mm';
+/** How sizes are shown and typed (T-020, D-161): mm (Israel) or inches with fractions to 1/16 (US). Stored sizes stay
+ * mm and area rates per m² whatever the units; a job quote keeps the units it was made in (quoteFlow `quoteUnits`). */
+export type Units = 'mm' | 'in';
 /** The default tax of new quote settings: VAT (Israel) or sales tax (US; the carpenter sets the rate). */
 export type TaxKind = 'vat' | 'sales';
 

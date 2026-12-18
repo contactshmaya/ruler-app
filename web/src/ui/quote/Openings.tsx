@@ -11,13 +11,13 @@ import { quads } from '../../core/geom';
 import { frontKind } from '../../core/ops';
 import { handlesNotSet, isSet, needsOpening, openingSymbols, rowGuess, toConfirm, type Sym } from '../../core/openings';
 import {
-  frontLabels, isMeasured, measureKey, mmPerPx, openingCounts, photoSizes, type JobQuote, type PhotoMap, type QuoteKind,
+  frontLabels, isMeasured, measureKey, mmPerPx, openingCounts, photoSizes, quoteUnits, type JobQuote, type PhotoMap, type QuoteKind,
 } from '../../core/quoteFlow';
 import type { Front, MapSpec, Pt } from '../../core/schema';
 import type { EditorStore } from '../../core/store';
-import { sizeText } from '../../core/numbers';
+import type { Units } from '../../core/numbers';
 import { ReasonBanner } from '../shell/parts';
-import { ActionBar, CodesKey, labelText, OpeningsWarn, quoteWord, RowGuessBar } from './common';
+import { ActionBar, CodesKey, labelText, OpeningsWarn, quoteWord, RowGuessBar, useSizes } from './common';
 import { quoteEditors, quoteStore } from './deps';
 import OpeningsPanel, { type ShownSize } from './OpeningsPanel';
 
@@ -101,7 +101,8 @@ function OpeningsBody({ store, pm, q, by }: { store: EditorStore; pm: PhotoMap; 
   const map = s.map;
   const sc = q.scales[pm.photo] ?? null;
   const mmPx = useMemo(() => (map && sc ? mmPerPx(map, sc) : null), [map, sc]);
-  const sizes = useMemo(() => (map && sc ? photoSizes(pm.photo, map, sc) : null), [map, sc, pm.photo]);
+  const units = quoteUnits(q);   // T-020: sizes in the quote's own units (no snapping on an inch quote)
+  const sizes = useMemo(() => (map && sc ? photoSizes(pm.photo, map, sc, units) : null), [map, sc, pm.photo, units]);
   const labels = useMemo(() => (map ? frontLabels(map, pm.codes) : new Map()), [map, pm.codes]);
   const label = (id: string) => labelText(t, labels.get(id), id);
   const sizeOf = (f: Front): ShownSize => {
@@ -128,12 +129,12 @@ function OpeningsBody({ store, pm, q, by }: { store: EditorStore; pm: PhotoMap; 
         </div>
         {/* T-009d: the row guessed with no floor cue – a soft note and W / B in one tap (carpenter or measurer) */}
         <RowGuessBar guess={rowGuess(map)} onSet={(r) => s.setRowType(r)} />
-        <FrontsDrawing map={map} selected={s.selectedFront} label={label} sizeOf={sizeOf} onPick={(id) => s.selectFront(id)}
+        <FrontsDrawing units={units} map={map} selected={s.selectedFront} label={label} sizeOf={sizeOf} onPick={(id) => s.selectFront(id)}
           fixedWord={t('openings.opening.fixed')} pushWord={t('openings.pushMark')} />
         <CodesKey codes={[...labels.values()].map((l) => l.code)} />
       </section>
       <aside className="card op-side">
-        <OpeningsPanel s={s} label={label} mmPerPx={mmPx} sizeOf={sizeOf} onHandleForAll={(n) => setAsk(n)} />
+        <OpeningsPanel units={units} s={s} label={label} mmPerPx={mmPx} sizeOf={sizeOf} onHandleForAll={(n) => setAsk(n)} />
       </aside>
       {s.bulkSet && (
         <div className="toast hstack" role="status">{t('openings.setOn', { list: s.bulkSet.map(label).join(', ') })}<span className="spacer" />
@@ -158,10 +159,11 @@ const FILL: Record<string, string> = { door: '#D6E4F2', drawer: '#FFFFFF', panel
 
 /** The fronts as a schematic drawing in photo px (no photo, never mirrored): kind fills, the PDF's symbols from core,
  * and each front's label with "?" while its opening is the default. Fills the card's width in both languages (F1). */
-function FrontsDrawing({ map, selected, label, sizeOf, onPick, fixedWord, pushWord }:
-  { map: MapSpec; selected: string | null; label: (id: string) => string; sizeOf: (f: Front) => ShownSize;
+function FrontsDrawing({ map, selected, label, sizeOf, onPick, fixedWord, pushWord, units }:
+  { units: Units; map: MapSpec; selected: string | null; label: (id: string) => string; sizeOf: (f: Front) => ShownSize;
     onPick: (id: string) => void; fixedWord: string; pushWord: string }) {
   const lang = useTranslation().i18n.language;
+  const { sizeText } = useSizes(units);   // T-020: whole mm, or inches to 1/16
   const qs = quads(map);
   const shown = map.fronts.filter((f) => qs.has(f.id) && frontKind(f) !== 'appliance' && frontKind(f) !== 'opening');
   const pts = shown.flatMap((f) => qs.get(f.id)!);

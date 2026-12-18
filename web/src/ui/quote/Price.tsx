@@ -7,21 +7,24 @@ import { AlertTriangle, ChevronLeft, CircleCheck, Plus, RotateCcw, Ruler, Trash2
 import { go } from '../../adapters/nav';
 import type { ExtraLine, PricingSettings } from '../../core/pricing';
 import {
-  calcQuote, frontLabels, oneNumberCheck, quoteCountry, quoteCurrency, suggestedDays, taxDisplay, tileCheck, type JobFront, type JobQuote, type PhotoMap, type QuoteSettings,
+  calcQuote, frontLabels, oneNumberCheck, quoteCountry, quoteCurrency, quoteUnits, suggestedDays, taxDisplay, tileCheck, type JobFront, type JobQuote, type PhotoMap, type QuoteSettings,
 } from '../../core/quoteFlow';
-import { ActionBar, beforeTaxText, ErrorList, labelText, NumField, Seg, SetTaxRateNote, TaxNotIncludedRow, taxRowText, useFmt } from './common';
+import { ActionBar, beforeTaxText, ErrorList, labelText, NumField, Seg, SetTaxRateNote, TaxNotIncludedRow, taxRowText, useFmt, useSizes } from './common';
 import { lockPrice } from './lock';
 
 type Mode = 'detailed' | 'oneNumber' | 'simple';
 
 export default function Price({ job, s, q, fronts, maps, update }:
   { job: string; s: QuoteSettings; q: JobQuote; fronts: JobFront[]; maps: PhotoMap[]; update: (f: (q: JobQuote) => JobQuote) => Promise<void> }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const qc = quoteCountry(q);   // T-019: the quote's own locale
+  const units = quoteUnits(q);  // T-020: sizes in inches and the area in sq ft on a US quote (rates stored per m²)
+  const sz = useSizes(units);
+  const inch = (mm: number) => `\u2066${sz.size(mm, i18n.language)}\u2069`;
   const f = useFmt(qc);
   const cur = quoteCurrency(q);   // T-018: the currency the quote was made in, not the account's current one
   const mode: Mode = q.calc.mode === 'oneNumber' ? 'oneNumber' : 'detailed';
-  const ps: PricingSettings = { ...s, ...(q.calc.override ?? {}) };
+  const ps: PricingSettings = { ...s, ...(q.calc.override ?? {}), areaUnit: s.areaUnit };   // T-020: the area in the quote's unit
   const detailed = useMemo(() => calcQuote(s, fronts, { ...q, calc: { ...q.calc, mode: 'detailed' } }), [s, fronts, q]);
   const r = useMemo(() => calcQuote(s, fronts, q), [s, fronts, q]);
   const one = mode === 'oneNumber' ? oneNumberCheck(r, detailed, ps.minProfit) : null;
@@ -95,7 +98,7 @@ export default function Price({ job, s, q, fronts, maps, update }:
                 {s.materials.filter((m) => m.name.trim()).map((m) => (
                   <button key={m.id} type="button" role="radio" aria-checked={m.id === ps.activeMaterial}
                     className={`chip chip-tap${m.id === ps.activeMaterial ? ' on' : ''}`} onClick={() => setOv({ activeMaterial: m.id })}>
-                    {m.name} · <span className="num">{f.whole(m.ratePerArea, cur)}</span></button>
+                    {m.name} · <span className="num">{f.rate(m.ratePerArea, ps.areaUnit, cur)}</span></button>
                 ))}
               </div>
               <div className="list">
@@ -114,8 +117,10 @@ export default function Price({ job, s, q, fronts, maps, update }:
                     <button key={pm.photo} type="button" className="li" onClick={() => go({ name: 'quote', job, step: 'scale' })}>
                       <Ruler size={20} />
                       <div className="vstack" style={{ gap: 0 }}>
-                        <span className="t">{sc ? t('quote.price.scaleRow', { label: lab, mm: f.mm(sc.widthMm) }) : t('quote.price.noScale')}</span>
-                        {tc && <span className="s">{t('quote.price.tilesRow', { mm: f.mm(tc.byTile) })}</span>}
+                        {/* r3 (owner-eye): "W1 = 23 5/8″" is one left-to-right run, the same way round as IL's "W1 = 600 מ״מ" */}
+                        <span className="t">{sc ? (units === 'in' ? t('quote.price.scaleRowIn', { eq: `\u2066${lab} = ${sz.size(sc.widthMm, i18n.language)}\u2069` })
+                          : t('quote.price.scaleRow', { label: lab, mm: f.mm(sc.widthMm) })) : t('quote.price.noScale')}</span>
+                        {tc && <span className="s">{units === 'in' ? t('quote.price.tilesRowIn', { size: inch(tc.byTile) }) : t('quote.price.tilesRow', { mm: f.mm(tc.byTile) })}</span>}
                       </div>
                       <span className="spacer" />
                       {tc && !tc.agree && <span className="chip chip-warn">{t('quote.price.check')}</span>}
@@ -191,7 +196,7 @@ export default function Price({ job, s, q, fronts, maps, update }:
               <>
                 <h2>{t('quote.price.calc')}</h2>
                 <table className="ledger"><tbody>
-                  <Row k={t('quote.price.l.material')} why={material ? t('quote.price.l.materialWhy', { area: f.area(ledger.area), unit, rate: f.whole(material.ratePerArea, cur) }) : undefined} v={f.money(ledger.material.byArea)} />
+                  <Row k={t('quote.price.l.material')} why={material ? t('quote.price.l.materialWhy', { area: f.area(ledger.area), unit, rate: f.rate(material.ratePerArea, ps.areaUnit, cur) }) : undefined} v={f.money(ledger.material.byArea)} />
                   {ledger.material.feeFronts > 0 && <Row k={t('quote.price.l.fee')} why={t('quote.price.l.feeWhy', { n: ledger.material.feeFronts, fee: f.whole(ps.perFrontFee ?? 0, cur) })} v={f.money(ledger.material.fees)} />}
                   <Row k={t('quote.price.l.hardware')} why={t('quote.price.l.hardwareWhy', { d: ledger.fronts.doors, h: f.whole(ps.hardware.hingesPerDoor ?? 0, cur), f: ledger.fronts.doors + ledger.fronts.drawers, p: f.whole(ps.hardware.handlePerFront ?? 0, cur) })} v={f.money(ledger.hardware)} />
                   <Row k={t('quote.price.l.delivery')} why={ps.delivery.mode === 'percentOfMaterial' ? t('quote.price.l.deliveryWhy', { pct: ps.delivery.pct }) : undefined} v={f.money(ledger.delivery)} />

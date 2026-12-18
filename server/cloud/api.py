@@ -172,11 +172,23 @@ class ScaleIn(BaseModel):
     width_mm: float = Field(ge=MIN_MM, le=MAX_MM, description="Its real width in mm, typed by the carpenter (D-111)")
 
 
+class MeasureIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    w_mm: float = Field(ge=MIN_MM, le=MAX_MM, description="The quote's typed / measured width (mm)")
+    h_mm: float = Field(ge=MIN_MM, le=MAX_MM, description="The quote's typed / measured height (mm)")
+
+
 class ElevationMmPdfIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     map_version: int | None = None
     lang: Literal["he", "en"] | None = None
-    country: Country | None = Field(None, description="As in ElevationPdfIn")
+    country: Country | None = Field(None, description="As in ElevationPdfIn (date format and paper only)")
+    units: Literal["mm", "in"] | None = Field(None, description="T-020 r2: the quote's units stamp – 'in' = inches to "
+                                              "1/16\", no snapping; missing = mm (quotes made before T-020 too). "
+                                              "Never taken from the account's country")
+    measures: dict[str, MeasureIn] | None = Field(None, max_length=400,
+                                                  description="T-020 r2: front id → the quote's typed / measured size; "
+                                                              "such a front's order size is this size, not the photo's")
     final_quote_signed: bool = Field(False, description="The customer signed the final quote (D-113); else 403. "
                                      "Not trusted alone: the route is off (501 ELEVATION_MM_OFF) until the server "
                                      "keeps a signed-final-quote record")
@@ -550,7 +562,8 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             raise ApiError("ELEVATION_TOO_FEW" if str(err) == "TOO_FEW_FRONTS" else "ELEVATION_FAILED")
         return ElevationOut(photo_id=ph.id, map_version=mv.version, **e)
 
-    def _elevation_pdf(request: Request, p: Profile, photo_id: str, map_version, lang, scale, country=None) -> Response:
+    def _elevation_pdf(request: Request, p: Profile, photo_id: str, map_version, lang, scale, country=None,
+                       units: str = "mm", measures: dict | None = None) -> Response:
         ph = own_photo(p, photo_id)
         mv = repo.get_map(p.user_id, ph.id, map_version) if map_version else repo.latest_map(p.user_id, ph.id)
         if mv is None:
@@ -565,7 +578,8 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             pdf, _ = build_pdf(mv.map, ph.width, ph.height, lang, title=proj.title if proj else "", date_text=date_text,
                                font_path=s.elevation_font_path, bold_path=s.elevation_font_bold_path, scale=scale,
                                max_fronts=s.elevation_max_fronts, timeout_s=s.elevation_timeout_s,
-                               customer_openings=s.elevation_customer_openings, pagesize=pdf_pagesize(where))
+                               customer_openings=s.elevation_customer_openings, pagesize=pdf_pagesize(where),
+                               units=units, measures=measures)   # T-020 r2: the quote's own units and sizes
         except FontMissing:
             raise ApiError("ELEVATION_FONT_MISSING")
         except ScaleInvalid:
@@ -601,7 +615,9 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             raise ApiError("ELEVATION_MM_LOCKED")
         if body.scale is None:
             raise ApiError("ELEVATION_SCALE_REQUIRED")
-        return _elevation_pdf(request, p, photo_id, body.map_version, body.lang, body.scale.model_dump(), body.country)
+        measures = {k: (m.w_mm, m.h_mm) for k, m in (body.measures or {}).items()}
+        return _elevation_pdf(request, p, photo_id, body.map_version, body.lang, body.scale.model_dump(), body.country,
+                              units=body.units or "mm", measures=measures)
 
     def _job_out(j: Job, lang: str, maps_left=None, over=None) -> JobOut:
         err = None

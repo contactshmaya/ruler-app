@@ -7,15 +7,18 @@ import { centroid, quad } from './geom';
 import { quoteClass } from './classes';
 import { frontKind, type FrontKind } from './ops';
 import {
-  areaOf, computeQuote, DECIDED_DEFAULTS, frontsFromMap, money, pixelSize, taxAndPayments,
+  areaOf, computeQuote, DECIDED_DEFAULTS, frontsFromMap, FT2_PER_M2, money, pixelSize, taxAndPayments,
   type CustomerView, type Discount, type ExtraLine, type Milestone, type PricingSettings, type ProjectQuote,
-  type QuotedFront, type QuoteResult, type TaxRule,
+  type AreaUnit, type QuotedFront, type QuoteResult, type TaxRule,
 } from './pricing';
 import { snapSizes } from './sizes';
 import { handlesNotSet, inferRows, rowOverride, toConfirm, type RowType } from './openings';
-import { COUNTRIES, localeFor, type Country, type Currency, type TaxKind } from './locale';
+import { COUNTRIES, localeFor, type Country, type Currency, type TaxKind, type Units } from './locale';
 
-export type { Currency } from './locale';
+export type { Currency, Units } from './locale';
+
+/** T-020 (D-161): the area unit that goes with a quote's units (mm → m², inches → sq ft). */
+export const areaUnitOf = (u: Units): AreaUnit => (u === 'in' ? 'ft2' : 'm2');
 
 // ---------------------------------------------------------------- settings
 
@@ -49,7 +52,7 @@ export function emptySettings(t: DefaultTexts, country: Country = LEGACY_COUNTRY
   const loc = localeFor(country);
   const taxLabel = loc.tax.kind === 'sales' ? t.salesTaxLabel ?? t.taxLabel : t.taxLabel;
   return {
-    method: DECIDED_DEFAULTS.method, areaUnit: 'm2', materials: [], activeMaterial: '', perFrontFee: null,
+    method: DECIDED_DEFAULTS.method, areaUnit: areaUnitOf(loc.units), rateBasis: 'm2', materials: [], activeMaterial: '', perFrontFee: null,
     delivery: { mode: 'flat', amount: 0 }, install: { mode: 'daily', dayRate: 0, frontsPerDay: FRONTS_PER_DAY },
     hardware: { hingesPerDoor: null, handlePerFront: null },
     bufferPct: DECIDED_DEFAULTS.bufferPct, profitPct: 0, minProfit: 0,
@@ -64,7 +67,8 @@ export function emptySettings(t: DefaultTexts, country: Country = LEGACY_COUNTRY
  * carpenter's numbers are never changed; job quotes keep the currency they were made in (`quoteCurrency`). */
 export const settingsForCountry = (s: QuoteSettings, country: Country): QuoteSettings => {
   const c = localeFor(country).currency;
-  return s.currency === c ? s : { ...s, currency: c };
+  const a = areaUnitOf(localeFor(country).units);   // T-020: rates shown per m² or per sq ft (stored per m²)
+  return s.currency === c && s.areaUnit === a ? s : { ...s, currency: c, areaUnit: a };
 };
 /**
  * Owner-eye 12-17 (D-157, English first): the default texts were kept as text in the language the settings were first
@@ -137,7 +141,10 @@ export interface Signed {
   beforeTax: number;
   total: number;
   package: number | null;        // calculated only
-  area: number | null;           // estimated area (settings unit) when the scale was known
+  area: number | null;           // estimated area (in `areaUnit`) when the scale was known
+  /** T-020: the units the customer signed in (sizes) and the unit of `area`; missing = signed before T-020: m². */
+  units?: Units;
+  areaUnit?: AreaUnit;
 }
 
 export interface JobQuote {
@@ -157,6 +164,9 @@ export interface JobQuote {
    * after the account's country changes, as the currency does. Missing = before T-019: from the stamped currency, and
    * an unmarked quote (before T-018) is Israeli. */
   country?: Country;
+  /** T-020 (D-161, CTO 12-18): the units the quote was made in (mm / inches), stamped with the country: its sizes and
+   * area keep them after the account's country changes. Missing = made before T-020 = mm (r2, Vera 2). */
+  units?: Units;
 }
 
 export const emptyJobQuote = (): JobQuote => ({ scales: {}, calc: {}, simple: { lines: [] }, measures: {} });
@@ -165,15 +175,28 @@ export function quoteCountry(q: JobQuote): Country {
   if (q.country && COUNTRIES.includes(q.country)) return q.country;
   return COUNTRIES.find((c) => q.currency && localeFor(c).currency === q.currency) ?? LEGACY_COUNTRY;
 }
+/** The units a job quote's sizes are shown and typed in: its own stamp; no stamp (made before T-020) = mm. */
+// T-020 r2 (Vera 2): only a quote stamped 'in' is in inches. A quote made before T-020 (no stamp, a US one too) was
+// made in mm: it keeps mm and its old snapping.
+export const quoteUnits = (q: JobQuote): Units => (q.units === 'in' ? 'in' : 'mm');
+/** The settings as a job's screens use them: the area shown in the quote's unit (rates stay per m²). */
+export const withQuoteUnits = (s: QuoteSettings, q: JobQuote): QuoteSettings => {
+  const a = areaUnitOf(quoteUnits(q));
+  return s.areaUnit === a ? s : { ...s, areaUnit: a };
+};
 /** The currency a job quote's money is shown in. */
 export const quoteCurrency = (q: JobQuote): Currency => q.currency ?? localeFor(quoteCountry(q)).currency;
 /** The job quote as it opens: a new one (nothing saved) gets the account's country and currency now; a saved one keeps
  * its own (an older one without a stamp was made in Israel, ILS, the only locale before T-018). Amounts never change. */
 export function openedQuote(saved: JobQuote | null, accountCountry: Country): JobQuote {
-  if (!saved) return { ...emptyJobQuote(), country: accountCountry, currency: localeFor(accountCountry).currency };
+  if (!saved) {
+    const loc = localeFor(accountCountry);
+    return { ...emptyJobQuote(), country: accountCountry, currency: loc.currency, units: loc.units };
+  }
   const country = quoteCountry(saved);
   const simple = saved.simple?.tax ? { ...saved.simple, tax: fixTaxRate(saved.simple.tax) } : saved.simple;   // T-019 r4
-  return { ...emptyJobQuote(), ...saved, ...(simple ? { simple } : {}), country, currency: saved.currency ?? localeFor(country).currency };
+  return { ...emptyJobQuote(), ...saved, ...(simple ? { simple } : {}), country, currency: saved.currency ?? localeFor(country).currency,
+    units: quoteUnits(saved) };
 }
 
 // ---------------------------------------------------------------- how the tax shows (T-019; r5 CTO 12-18: a rate
@@ -463,7 +486,9 @@ export function labelOrder(code: string | null): [number, number] {
   return [i < 0 ? 98 : i, Number(m[2])];
 }
 
-export function jobFronts(maps: PhotoMap[], scales: Record<string, PhotoScale>): JobFronts {
+/** `units`: the quote's units. T-020 (CTO 12-18): sizes snap to Yuval's metric standard list only on a metric quote;
+ * an inch quote keeps the estimate as measured from the photo (no US standard list yet). */
+export function jobFronts(maps: PhotoMap[], scales: Record<string, PhotoScale>, units: Units = 'mm'): JobFronts {
   const out: JobFronts = { fronts: [], scaled: [], unscaled: [], errors: [] };
   const typed = new Set<string>();
   for (const pm of maps) {
@@ -483,6 +508,7 @@ export function jobFronts(maps: PhotoMap[], scales: Record<string, PhotoScale>):
         ...(byId.get(f.id)?.size_like ? { sizeLike: byId.get(f.id)!.size_like } : {}) });
     }
   }
+  if (units !== 'mm') return out;   // T-020: no snapping for inch quotes (snap sizes = the estimate)
   // Yuval 8(a): standard sizes minus the gap, identical fronts one size; the typed width stays exact (D-111)
   const snap = snapSizes(out.fronts.map((f) => ({ ...f, typedW: typed.has(f.key) })));
   for (const f of out.fronts) {
@@ -502,8 +528,8 @@ export function openingCounts(maps: PhotoMap[]): { toCheck: number; noHandle: nu
   return { toCheck: toCheckIds.flat().length, noHandle: noHandleIds.flat().length, toCheckIds, noHandleIds };
 }
 
-export function photoSizes(photo: string, map: MapSpec, sc: PhotoScale): Map<string, { w: number; h: number }> {
-  const r = jobFronts([{ photo, map, w: 0, h: 0 }], { [photo]: sc });
+export function photoSizes(photo: string, map: MapSpec, sc: PhotoScale, units: Units = 'mm'): Map<string, { w: number; h: number }> {
+  const r = jobFronts([{ photo, map, w: 0, h: 0 }], { [photo]: sc }, units);
   return new Map(r.fronts.map((f) => [f.id, { w: f.snapWidthMm, h: f.snapHeightMm }] as const));
 }
 
@@ -561,7 +587,9 @@ export function mmPerPx(map: MapSpec, sc: PhotoScale): number | null {
 // ---------------------------------------------------------------- the calculated quote
 
 export function calcQuote(s: QuoteSettings, fronts: JobFront[], q: JobQuote): QuoteResult {
-  return computeQuote(s, fronts, { ...q.calc, mode: q.calc.mode ?? 'detailed' });
+  // T-020: the area is shown in the quote's unit; a job override never changes it (rates are per m² anyway)
+  const { areaUnit: _a, ...override } = q.calc.override ?? {};
+  return computeQuote(withQuoteUnits(s, q), fronts, { ...q.calc, ...(q.calc.override ? { override } : {}), mode: q.calc.mode ?? 'detailed' });
 }
 
 /** One-number mode check (carpenter only): what the number leaves as profit against the floor and the cost. */
@@ -619,13 +647,19 @@ export function simpleQuote(s: QuoteSettings, sq: SimpleQuote): { ok: true; view
 
 // ---------------------------------------------------------------- signing
 
+/** `units` (T-020, CTO 12-18): the quote's units, written into the signed copy with the unit of `area`, so a later
+ * change of the locale data never changes what the customer signed. */
 export function signSnapshot(kind: QuoteKind, view: CustomerView, calc: QuoteResult | null, area: number | null,
-  name: string, strokes: Pt[][], at: Date): Signed {
+  name: string, strokes: Pt[][], at: Date, units?: Units): Signed {
   return {
     at: at.toISOString(), name: name.trim(), kind, strokes, beforeTax: view.beforeTax, total: view.total,
     package: calc?.ok ? calc.internal.package : null, area,
+    ...(units ? { units, areaUnit: areaUnitOf(units) } : {}),
   };
 }
+/** A signed area in another unit (a copy signed before T-020 holds m²). */
+export const areaInUnit = (area: number, from: AreaUnit, to: AreaUnit): number =>
+  (from === to ? area : from === 'm2' ? area * FT2_PER_M2 : area / FT2_PER_M2);
 export const canSign = (name: string, strokes: Pt[][], agreed: boolean) =>
   name.trim().length > 0 && strokes.some((s) => s.length > 1) && agreed;
 
@@ -647,6 +681,51 @@ export function measuredFronts(fronts: JobFront[], ms: Record<string, Measure>):
 }
 
 export const isMeasured = (m: Measure | undefined) => !!m && !!m.w && m.w > 0 && !!m.h && m.h > 0;
+
+/** The signing gate (D-159, D-113): the customer signed this quote's estimate – the same test as the tabs (QuoteRoute
+ * `!!jq.q.signed`) and the estimate screen; it gives the ordering sheet's `final_quote_signed` (T-020 r3, Vera 7: never
+ * a hard-coded true). */
+export const quoteIsSigned = (q: JobQuote): boolean => !!q.signed;
+
+/** The sizes the engine's ordering sheet takes, per side (server/cloud/api.py MeasureIn, elevation_pdf MIN_MM/MAX_MM). */
+export const ORDER_MM = { min: 100, max: 3000 } as const;
+const inOrderRange = (mm: number) => mm >= ORDER_MM.min && mm <= ORDER_MM.max;
+const sideOut = (mm: number | null | undefined) => mm != null && mm > 0 && !inOrderRange(mm);   // typed and out of range
+/** One typed side the order sheet cannot take (the measuring sheet marks its box). */
+export const sideOutOfRange = sideOut;
+
+/** T-020 r2: what the ordering sheet of one photo needs from its quote (engine ElevationMmPdfIn): the signed state, the
+ * scale, the quote's units STAMP (never the account's country; no stamp = mm, Vera 1–2) and the sizes typed on the
+ * measuring sheet (front id → mm), which the sheet orders instead of the photo's (owner-eye 6).
+ * r3 (Vera 8): a typed size or the scale outside 100–3000 mm would make the engine refuse the whole sheet (422) – such
+ * fronts are named (`out`) and nothing is sent. null = no scale on that photo yet. */
+export interface OrderSheetAsk {
+  final_quote_signed: boolean;
+  scale: { front_id: string; width_mm: number }; units: Units; measures: Record<string, { w_mm: number; h_mm: number }>;
+}
+export type OrderSheet = { ok: true; ask: OrderSheetAsk } | { ok: false; error: 'ORDER_SIZE_RANGE'; out: string[] };
+export function orderSheetAsk(q: JobQuote, photo: string): OrderSheet | null {
+  const sc = q.scales[photo];
+  if (!sc) return null;
+  const measures: OrderSheetAsk['measures'] = {};
+  const out: string[] = [];
+  if (!inOrderRange(sc.widthMm)) out.push(sc.frontId);
+  for (const [key, m] of Object.entries(q.measures)) {
+    const cut = key.indexOf('/');
+    if (key.slice(0, cut) !== photo) continue;
+    const id = key.slice(cut + 1);
+    // one rule with the measuring sheet's warning (outOfOrderRange): any typed side out of range blocks the sheet
+    if (sideOut(m.w) || sideOut(m.h)) { if (!out.includes(id)) out.push(id); continue; }
+    if (isMeasured(m)) measures[id] = { w_mm: m.w as number, h_mm: m.h as number };
+  }
+  if (out.length) return { ok: false, error: 'ORDER_SIZE_RANGE', out };
+  return { ok: true, ask: { final_quote_signed: quoteIsSigned(q), scale: { front_id: sc.frontId, width_mm: sc.widthMm }, units: quoteUnits(q), measures } };
+}
+
+/** The typed sizes on the measuring sheet the ordering sheet cannot take (keys `${photo}/${front}`), for the warning. */
+export function outOfOrderRange(q: JobQuote): string[] {
+  return Object.entries(q.measures).filter(([, m]) => sideOut(m.w) || sideOut(m.h)).map(([k]) => k);
+}
 
 /** Fronts to measure: the quoted ones (the sheet lists only what the job prices). */
 export const sheetFronts = (fronts: JobFront[]) => fronts.filter((f) => f.cls === 'quoted');
@@ -703,7 +782,9 @@ export function variance(s: QuoteSettings, fronts: JobFront[], q: JobQuote): Var
   const mf = measuredFronts(fronts, q.measures);
   const rows: VarianceRow[] = [];
   const areaNow = quotedArea(mf, s);
-  if (sg.area !== null) rows.push({ id: 'area', est: sg.area, now: areaNow, pct: pctChange(sg.area, areaNow) });
+  // T-020: the signed area in the unit shown now (a copy signed before T-020 holds m²)
+  const est = sg.area === null ? null : areaInUnit(sg.area, sg.areaUnit ?? 'm2', s.areaUnit);
+  if (est !== null) rows.push({ id: 'area', est, now: areaNow, pct: pctChange(est, areaNow) });
   return { rows, measured, total: list.length };
 }
 

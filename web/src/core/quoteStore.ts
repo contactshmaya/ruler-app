@@ -6,6 +6,7 @@ import { EngineError, type CloudClient, type Photo } from './cloud';
 import { migrateMap } from './classes';
 import { parseMap, type MapSpec } from './schema';
 import { photoOrder } from './shell';
+import { migrateRates } from './pricing';
 import {
   emptySettings, LEGACY_COUNTRY, openedQuote, settingsForCountry, fixTaxRate, taxRateOk, lastWriteWins, saveFailReason, type SaveFailReason, type DefaultTexts, type SaveState, type JobQuote, type PhotoMap,
   type PinCheck, type QuoteSettings,
@@ -124,7 +125,8 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
       // the currency of new quotes follows the account's country (shown, not saved: the carpenter's numbers stay)
       set({ saveState: 'idle' });   // T-019 r4: nothing changed yet on this screen
       const saved = await d.backend.loadSettings();
-      const s0 = settingsForCountry(withDefaults(saved ?? {}, t, country()), country());
+      // T-020: rates saved per ft² before they were canonical load per m² (idempotent; saved by the next edit)
+      const s0 = settingsForCountry(withDefaults(saved ? migrateRates(saved) : {}, t, country()), country());
       // T-019 r4/r5: an old negative or unreadable rate loads as not set (the next edit saves); a stored 0 stays 0
       const s = { ...s0, tax: fixTaxRate(s0.tax) };
       set({ settings: s });

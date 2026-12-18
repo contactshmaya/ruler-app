@@ -36,7 +36,9 @@ describe('account country (T-018)', () => {
     // T-019 owner-eye 3: the currency's name in the screen's language, no Latin code inside Hebrew
     expect(s).toMatch(/quote\.settings\.currencyName\.\$\{s\.currency\}/);
     expect(he.quote.settings.currencyName).toEqual({ USD: 'דולרים', ILS: 'שקלים' });
-    expect(he.quote.settings.countryNote.replace('{{cur}}', '')).not.toMatch(/[A-Za-z]/);
+    // T-020 r2 (owner-eye 4): the line names the units too ({{units}}: «מ״מ ומ״ר» / «אינץ' ורגל²») – still no Latin
+    expect(he.quote.settings.countryNote.replace('{{cur}}', '').replace('{{units}}', '')).not.toMatch(/[A-Za-z]/);
+    expect(Object.values(he.quote.settings.countryUnits).join(' ')).not.toMatch(/[A-Za-z]/);
   });
 
   it('money screens show the quote\'s own currency, never the account\'s current one', () => {

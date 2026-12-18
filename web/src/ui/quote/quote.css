@@ -138,9 +138,13 @@
 .shell .grp td { background: var(--c-surface-2); font-weight: 650; height: 48px; }
 .shell .same { font-size: var(--fs-cap); color: var(--c-on-primary-soft); background: var(--c-primary-soft); border-radius: var(--r-full); padding: 2px 8px; white-space: nowrap; }
 .shell .rem { font-size: var(--fs-cap); color: var(--c-text-2); }
+/* T-020 r2 (owner-eye 1): "Copy to same size" wraps inside its cell instead of being clipped by the sideways scroll */
+.shell .mtable .copy-btn { white-space: normal; text-align: start; line-height: 1.2; min-height: 44px; max-width: 150px; }
 .shell .mm .unit-input { border-color: var(--c-border-strong); }
 .shell .mm.filled .unit-input { border-color: var(--c-success); background: var(--c-success-soft); }
 .shell .mm.copied .unit-input { border-color: var(--c-primary); background: var(--c-primary-soft); }
+/* T-020 r4: the error look – an out-of-range size box, and a refused rate box (the same red as the tax-rate box) */
+.shell .mm.bad .unit-input, .shell .mat .unit-input:has(input[aria-invalid]) { border-color: var(--c-danger); background: var(--c-danger-soft); }
 .shell .var { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 6px 10px; font-size: var(--fs-label); align-items: baseline; }
 .shell .var .h { color: var(--c-text-3); font-size: var(--fs-cap); }
 .shell .toast.hstack { flex-wrap: nowrap; }
@@ -177,6 +181,7 @@
 .shell .mats { display: grid; grid-template-columns: 1fr 1fr; }
 .shell .mat { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; gap: var(--s-3); align-items: center; padding: 8px var(--s-4); border-block-end: 1px solid var(--c-border); min-height: 60px; }
 .shell .mat:nth-child(odd) { border-inline-end: 1px solid var(--c-border); }
+.shell .mat .mat-err { grid-column: 2 / -1; }   /* T-020 r2: a refused rate's message, under the name and the box */
 .shell .mat .no { color: var(--c-text-3); text-align: center; font-size: var(--fs-label); }
 .shell .mat.empty .input { border-style: dashed; }
 .shell .ms { display: grid; grid-template-columns: minmax(0, 1fr) auto 48px; gap: var(--s-2); align-items: center; }
@@ -294,3 +299,22 @@
   .shell .actionbar .warnline { flex-basis: 100%; font-size: var(--fs-cap); }
   .shell .actionbar:has(.warnline) { flex-wrap: wrap; }
 }
+
+/* T-020 (D-161): inch boxes on US quotes. While a box has focus a row of fraction chips (≥ 44 px targets) floats under
+   it (a fixed layer placed from the box); one tap sets the fraction. Fractions always read left to right (dir=ltr on the row).
+   r2: one row on a tablet (eighths or sixteenths, never wrapped); on a phone a clean 2-row grid (columns set in common.tsx).
+   The box keeps the layer's height as padding under itself, so the next row moves down and stays reachable. */
+.shell .inch-field { position: relative; display: inline-flex; flex-direction: column; align-items: flex-start; }
+.shell .inch-field input[aria-invalid] { color: var(--c-danger); }
+.shell .frac-row { position: fixed; z-index: 30;   /* top / left (or right in Hebrew) / max-width set from the box (common.tsx) */
+  display: flex; flex-wrap: nowrap; gap: 6px; padding: 6px; width: max-content; max-width: calc(100vw - 16px);
+  background: var(--c-surface); border: 1px solid var(--c-border-strong); border-radius: var(--r-sm); box-shadow: 0 4px 14px rgb(0 0 0 / 0.14); }
+.shell .frac { min-width: 44px; min-height: 44px; padding-inline: 6px; border: 1.5px solid var(--c-border-strong); border-radius: var(--r-sm);
+  background: var(--c-surface-2); color: var(--c-text); font: inherit; font-size: var(--fs-body); font-variant-numeric: tabular-nums; user-select: none; touch-action: manipulation; }
+.shell .frac-row.grid { display: grid; }
+/* while a box's chips are open its row aligns to the top, so the layer under the box never covers the row's own
+   "Copy to same size" (the row's other cells sit above the layer) */
+.shell .mtable tr:has(.inch-field.open) > td { vertical-align: top; padding-block-start: 8px; }
+.shell .frac-row.grid .frac { padding-inline: 2px; }
+.shell .frac-more { background: var(--c-surface); border-style: dashed; }
+.shell .frac-more[aria-pressed="true"] { border-style: solid; border-color: var(--c-primary); background: var(--c-primary-soft); }

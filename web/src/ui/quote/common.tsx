@@ -1,24 +1,27 @@
 // @NATIVE_MIGRATION navigation: window resize + ResizeObserver + requestAnimationFrame + scrollLeft keep the open quote step in view in the scrolling step bar, window.matchMedia tells a phone width (short titles); native: ScrollView.scrollTo on layout, useWindowDimensions.
+// @NATIVE_MIGRATION layout: window scroll / resize + getBoundingClientRect place the inch box's fraction chips under the box (fixed, so a scrolling table never clips them); native: a keyboard accessory view (InputAccessoryView) or onLayout + Modal.
 // Shared pieces of the quote screens: the job's quote hook, money / size formatting, number field, segmented
 // control, the quote flow bar (carpenter screens only, never on the customer's estimate) and the action bar.
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import { useStore } from 'zustand';
 import { AlertTriangle, Coins, DoorOpen, LayoutTemplate, PenLine, Ruler } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import {
-  flowSteps, jobFronts, kindOf, localizeJobQuote, localizeSettings, type Currency, type DefaultTexts, type FrontLabel, type QuoteKind, type QuoteStep,
+  flowSteps, jobFronts, kindOf, localizeJobQuote, quoteUnits, localizeSettings, type Currency, type DefaultTexts, type FrontLabel, type QuoteKind, type QuoteStep,
   type TaxDisplay, taxRateOf, type TaxRateInput, type JobQuote, type SaveState, type SaveFailReason,
   CODE_ROWS,
 } from '../../core/quoteFlow';
 import { ROW_TYPES, type RowGuess, type RowType } from '../../core/openings';
-import type { TaxMode } from '../../core/pricing';
+import { rateBoxText, rateToSave, shownArea, shownRate, type AreaUnit, type TaxMode } from '../../core/pricing';
 import { quoteStore } from './deps';
 import { shellStore } from '../shell/deps';
 import { formatDateTime, formatDay, localeOf } from '../../core/dates';
 import { countryOfLang, type Country } from '../../core/locale';
-import { formatMm } from '../../core/numbers';
+import {
+  formatMm, formatSize, FRACTIONS_16, FRACTIONS_8, sizeBoxText, sizeText, sizeToSave, syncSizeBox, withFraction, type Units,
+} from '../../core/numbers';
 
 export function defaultTexts(t: TFunction): DefaultTexts {
   return {
@@ -53,7 +56,9 @@ export function useJobQuote(job: string) {
   const mine = st.job === job;
   const settings = useLocalSettings(st.settings);
   const q = useMemo(() => (mine && st.quote ? localizeJobQuote(st.quote, d.all, d.cur) : null), [mine, st.quote, d]);
-  const fronts = useMemo(() => (q ? jobFronts(st.maps, q.scales) : null), [q, st.maps]);
+  // T-020: the fronts' sizes follow the quote's units (no snapping on an inch quote); the screens get the settings with
+  // the area in the quote's unit (QuoteRoute, core withQuoteUnits)
+  const fronts = useMemo(() => (q ? jobFronts(st.maps, q.scales, quoteUnits(q)) : null), [q, st.maps]);
   return {
     s: settings, q, title: mine ? st.title : '', maps: mine ? st.maps : [], photos: mine ? st.photos : [], fronts,
     loading: st.loading || !q || !settings, error: st.error, codesError: mine ? st.codesError : null,
@@ -98,7 +103,7 @@ export function useCountry(): Country {
 const PHONE = '(max-width: 599px)';
 /** Phone width (the shell's phone breakpoint), for texts that need a shorter form there. */
 export function usePhone(): boolean {
-  const [on, setOn] = useState(() => window.matchMedia(PHONE).matches);
+  const [on, setOn] = useState(() => typeof window !== 'undefined' && window.matchMedia(PHONE).matches);   // no window: markup tests
   useEffect(() => {
     const m = window.matchMedia(PHONE);
     const f = () => setOn(m.matches);
@@ -120,14 +125,22 @@ export function useFmt(quoteCountry?: Country) {
     const n2 = new Intl.NumberFormat(locale(lang), { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const n0 = new Intl.NumberFormat(locale(lang), { maximumFractionDigits: 0 });
     const n1 = new Intl.NumberFormat(locale(lang), { minimumFractionDigits: 1, maximumFractionDigits: 2 });
+    const d2 = new Intl.NumberFormat(locale(lang), { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const r2 = new Intl.NumberFormat(locale(lang), { minimumFractionDigits: 0, maximumFractionDigits: 2 });
     // the sign comes from Intl (no literal currency sign in the repo: the privacy scan treats one as cost-sheet text)
     const sign = (c: Currency) => new Intl.NumberFormat(locale(lang), { style: 'currency', currency: c, currencyDisplay: 'narrowSymbol' })
       .formatToParts(0).find((x) => x.type === 'currency')?.value ?? c;
     return {
       money: (v: number, c?: Currency) => `${c ? sign(c) : ''}${n2.format(v)}`.replace(/^(.)-/, '-$1'),
       whole: (v: number, c?: Currency) => `${c ? sign(c) : ''}${n0.format(v)}`,
-      area: (v: number) => n1.format(v),
+      /** An area, sq ft or m², to 2 decimals – the number the material line multiplies (T-020 r2, CTO A). */
+      area: (v: number) => d2.format(shownArea(v)),
+      /** A ratio with 1–2 decimals (the scale's mm per pixel / px per inch), as before. */
+      ratio: (v: number) => n1.format(v),
       mm: (v: number) => formatMm(v, lang),   // the shared size formatter (core/numbers.ts)
+      /** T-020: an area rate (stored per m²) as shown: per m² (whole as before, cents if it has them), per sq ft with cents. */
+      // r2 (CTO A): the rate the line multiplies, to the cent (per m²: a whole rate reads as before, "500")
+      rate: (ratePerM2: number, unit: AreaUnit, c?: Currency) => `${c ? sign(c) : ''}${(unit === 'm2' ? r2 : n2).format(shownRate(ratePerM2, unit))}`,
       pct: (v: number) => `${v > 0 ? '+' : ''}${n1.format(Math.round(v * 10) / 10)}%`,
       sign,
       // one date format for every screen and the PDF (core/dates.ts, F16), by the ACCOUNT'S COUNTRY (T-018), not the
@@ -137,6 +150,135 @@ export function useFmt(quoteCountry?: Country) {
       day: (d: Date) => formatDay(d, country),
     };
   }, [lang, country]);
+}
+
+/** T-020 (D-161): sizes in a quote's units. `sizeText` is the shared formatter (core/numbers.ts) bound to the units
+ * (whole mm, or inches to 1/16 with ″); `size` one size; `word` the unit word after a size (mm only: an inch size
+ * carries its ″); `head` the unit for column headers and labels ("in" / «אינץ'»; nothing for mm, as before). */
+export function useSizes(units: Units) {
+  const { t } = useTranslation();
+  return useMemo(() => ({
+    units,
+    sizeText: (w: number, h: number, lang: string, approx = false) => sizeText(w, h, lang, approx, units),
+    size: (mm: number, lang: string) => formatSize(mm, units, lang),
+    word: units === 'in' ? '' : t('quote.mm'),
+    head: units === 'in' ? t('quote.inch') : '',
+  }), [units, t]);
+}
+
+/** "Real width (in)": a header or label with the inch unit; unchanged for mm. */
+export const withHead = (label: string, head: string, t: TFunction) => (head ? t('quote.withUnit', { label, unit: head }) : label);
+
+/**
+ * T-020: a size box in inches (US quotes). The keyboard is the numeric pad (whole inches and decimals); while the box
+ * has focus a layer of fraction chips (1/8 … 7/8, and "1/16" for the odd sixteenths) sits under it: one tap sets the
+ * fraction. Takes 23 5/8, 23-5/8, 23.625 and 600mm (core parseSize). Writes only on a real edit (core sizeToSave), so a
+ * stored 600 mm shown as 23 5/8 never becomes 600.08 by being opened and left. r2 (owner-eye 5): a bare number – the
+ * unit is in the header or the label. r2 (owner-eye 2): the chips are one row on a tablet and a 2-row grid on a phone,
+ * and the box keeps the layer's height free under itself, so the content below moves down and stays reachable.
+ */
+export function InchField({ value, onChange, label, width = 80 }:
+  { value: number | null | undefined; onChange: (mm: number | null) => void; label: string; width?: number }) {
+  const { t } = useTranslation();
+  const phone = usePhone();
+  const [text, setText] = useState(() => sizeBoxText(value, 'in'));
+  const [open, setOpen] = useState(false);
+  const [odd, setOdd] = useState(false);
+  const [bad, setBad] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const layer = useRef<HTMLSpanElement>(null);
+  // the chips sit under the box in a fixed layer (a table that scrolls sideways would clip them), kept under the box
+  // while the page scrolls, inside the screen; in Hebrew they line up with the box's right edge
+  const [at, setAt] = useState<{ top: number; left?: number; right?: number } | null>(null);
+  const [room, setRoom] = useState(0);
+  const place = () => {
+    const el = input.current?.parentElement;
+    if (!el) return;
+    const r = el.getBoundingClientRect(), vw = window.innerWidth;
+    const lw = layer.current?.offsetWidth ?? 0;
+    const rtl = getComputedStyle(el).direction === 'rtl';
+    setAt(rtl ? { top: r.bottom + 4, right: Math.max(8, Math.min(vw - r.right, vw - 8 - lw)) }
+      : { top: r.bottom + 4, left: Math.max(8, Math.min(r.left, vw - 8 - lw)) });
+  };
+  useEffect(() => {
+    if (!open) return;
+    place();
+    window.addEventListener('scroll', place, true);
+    window.addEventListener('resize', place);
+    return () => { window.removeEventListener('scroll', place, true); window.removeEventListener('resize', place); };
+  }, [open]);
+  // the room under the box = the layer's height (measured once it is drawn), then placed again with its real width
+  useLayoutEffect(() => {
+    const h = open && layer.current ? layer.current.offsetHeight + 8 : 0;
+    if (h !== room) setRoom(h);
+    if (open && layer.current) place();
+  }, [open, odd, phone, at === null]);
+  useEffect(() => {
+    // Vera 5: a change from outside replaces the box's text, also while that text is not a size (core syncSizeBox)
+    const next = syncSizeBox(value, text, 'in');
+    if (next !== text) { setText(next); setBad(false); }
+  }, [value]);
+  const apply = (next: string) => {
+    setText(next);
+    const r = sizeToSave(value, next, 'in');
+    setBad(!r.write && r.invalid);
+    if (r.write) onChange(r.mm);
+  };
+  const fr = odd ? FRACTIONS_16 : FRACTIONS_8;
+  return (
+    <span className={`inch-field${open ? ' open' : ''}`} style={room ? { paddingBlockEnd: room } : undefined}
+      onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) { setOpen(false); setOdd(false); setAt(null); } }}>
+      <span className="unit-input">
+        <input ref={input} aria-label={label} inputMode="decimal" dir="ltr" value={text} style={{ width }} aria-invalid={bad || undefined}
+          onFocus={() => setOpen(true)} onChange={(e) => apply(e.target.value)} />
+      </span>
+      {open && (
+        <span ref={layer} className={`frac-row${phone ? ' grid' : ''}`} role="group" aria-label={t('quote.fractions')} dir="ltr"
+          style={{ ...(at ?? { top: -9999, left: 0 }), ...(phone ? { gridTemplateColumns: `repeat(${Math.ceil((fr.length + 1) / 2)}, 1fr)` } : {}) }}>
+          {fr.map((x) => (
+            <button key={x} type="button" className="frac" tabIndex={-1} onPointerDown={(e) => e.preventDefault()}
+              onClick={() => { apply(withFraction(text, x)); input.current?.focus(); }}>{x}</button>
+          ))}
+          <button type="button" className="frac frac-more" tabIndex={-1} aria-pressed={odd} onPointerDown={(e) => e.preventDefault()}
+            onClick={() => { setOdd(!odd); input.current?.focus(); }}>{odd ? t('quote.fractionsEighths') : t('quote.fractionsSixteenths')}</button>
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** T-020: a material's rate box. Per m² it is the plain number box (as before); per sq ft it shows cents and stores per
+ * m², unrounded, only on a real edit (core rateToSave), so a stored rate never drifts by being shown. r2 (Vera 6): an
+ * ambiguous comma ("12,5") or a non-number is not saved and the box says why; the settings chip says "Not saved". */
+export function RateField({ value, onChange, unit, label, unitText, field, width = 72 }:
+  { value: number; onChange: (ratePerM2: number) => void; unit: AreaUnit; label: string; unitText: string; field: string; width?: number }) {
+  const { t } = useTranslation();
+  const [text, setText] = useState(() => rateBoxText(value, unit));
+  const [err, setErr] = useState<'RATE_COMMA' | 'RATE_INVALID' | null>(null);
+  useEffect(() => { if (unit !== 'm2') quoteStore.getState().setFieldInvalid(field, !!err); }, [field, err, unit]);
+  useEffect(() => () => quoteStore.getState().setFieldInvalid(field, false), [field]);
+  useEffect(() => {
+    const r = rateToSave(value, text, unit);
+    if (r.write || r.error) { setText(rateBoxText(value, unit)); setErr(null); }
+  }, [value, unit]);   // follow outside changes, keep what is being typed
+  if (unit === 'm2') return <NumField label={label} unit={unitText} width={width} value={value || null} onChange={(v) => onChange(v ?? 0)} />;
+  // the box and, when refused, its message on its own line of the material's row (.mat-err spans the row)
+  return (
+    <>
+      <span className="unit-input">
+        <input aria-label={label} inputMode="decimal" value={text} style={{ width }} aria-invalid={err ? true : undefined}
+          onChange={(e) => {
+            const v = e.target.value.replace(/[^\d.,]/g, '');
+            setText(v);
+            const r = rateToSave(value, v, unit);
+            setErr(r.write ? null : r.error ?? null);
+            if (r.write) onChange(r.ratePerM2);
+          }} />
+        <span className="u"><CurText text={unitText} /></span>
+      </span>
+      {err && <span className="field-err mat-err" role="alert" data-error={err}>{t(`quote.settings.rateErr.${err}`)}</span>}
+    </>
+  );
 }
 
 /** T-019 r10 (D-163): the customer's "Tax not included" line right under the total, while the rate is not set (core

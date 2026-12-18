@@ -115,11 +115,11 @@ class TestBuildPdf(unittest.TestCase):
         order = order_sizes(A, {f["id"]: f for f in self.m["fronts"]}, scales, "F1")
         self.assertEqual(sorted(caps), sorted(f"{o[0]}×{o[1]}" for o in order.values()))
         self.assertEqual(texts[texts.index("W1") + 1].split("×")[0], "600")     # F1 = W1, the measured front: exact
-        measured = [t for t in texts if t.startswith("measured ")]
+        measured = [t for t in texts if t.startswith("from photo ")]   # T-020 r5: one label for photo sizes (was "measured")
         self.assertTrue(measured)                                    # the photo size beside a snapped one
         for o in order.values():
             if o[:2] != o[2:]:
-                self.assertIn(f"measured {o[2]}×{o[3]}", texts)
+                self.assertIn(f"from photo {o[2]}×{o[3]}", texts)
         self.assertFalse([t for t in texts if "rounded to 5 mm –" in t])
 
     def test_bad_scale(self):
@@ -508,6 +508,50 @@ class TestElevationPdfApi(ApiCase):
         self.assertIn("elevation-mm-en.pdf", r.headers["content-disposition"])
         self.assertTrue(any(MM.search(t) for t in pdf_strings(r.content)))
 
+    def test_us_sheet_in_inches(self):
+        """T-020: a quote stamped in inches gets its ordering sheet in inches (1/16"), no mm anywhere, still an estimate."""
+        r = self.a.post(self.url + "/pdf-mm", json={"lang": "en", "final_quote_signed": True, "country": "US", "units": "in",
+                                                     "scale": {"front_id": "F1", "width_mm": 600.08}})
+        self.assertEqual(r.status_code, 200, r.content)
+        shown = pdf_strings(r.content)
+        self.assertFalse([t for t in shown if MM.search(t)], shown)
+        # the embedded font's subset codes: the no-break space and × do not decode as themselves here
+        self.assertTrue(any(re.fullmatch(r'Measured front W1 = 23\s5/8"', t) for t in shown), shown)
+        self.assertTrue(any(re.match(r'23\s5/8" \S 29\s3/4"$', t) for t in shown), shown)
+        self.assertTrue(any("are estimates" in t for t in shown))
+
+    def test_units_from_the_quote_stamp_not_the_country(self):
+        """T-020 r2 (Vera 1–2): the sheet's units are the quote's stamp. A US account's quote without a stamp (made before
+        T-020) gets the metric sheet with its snapping; an 'in' stamp gets inches whatever the account's country."""
+        ask = {"lang": "en", "final_quote_signed": True, "scale": {"front_id": "F1", "width_mm": 600}}
+        old_us = pdf_strings(self.a.post(self.url + "/pdf-mm", json={**ask, "country": "US"}).content)
+        self.assertTrue(any(MM.search(t) for t in old_us))
+        self.assertFalse([t for t in old_us if '"' in t])
+        il = pdf_strings(self.a.post(self.url + "/pdf-mm", json={**ask, "country": "IL"}).content)
+        body = lambda ts: " ".join(t for t in ts if "Date" not in t)               # the date and the paper follow the country
+        self.assertEqual(body(old_us), body(il))                                       # the same metric sheet
+        stamped = pdf_strings(self.a.post(self.url + "/pdf-mm", json={**ask, "country": "IL", "units": "in"}).content)
+        self.assertFalse([t for t in stamped if MM.search(t)], stamped)
+        self.assertTrue(any(re.fullmatch(r'Measured front W1 = 23\s5/8"', t) for t in stamped), stamped)
+        r = self.a.post(self.url + "/pdf-mm", json={**ask, "units": "cm"})
+        self.assertEqual(r.status_code, 422)
+
+    def test_typed_sizes_are_the_order_sizes(self):
+        """T-020 r2 (owner-eye 6): a front the quote has typed sizes for orders exactly those, not the photo's; the
+        photo's size stays small beside it ("from photo")."""
+        ask = {"lang": "en", "final_quote_signed": True, "scale": {"front_id": "F1", "width_mm": 600.08}, "units": "in",
+               "measures": {"F1": {"w_mm": 762, "h_mm": 755.65}}}
+        shown = pdf_strings(self.a.post(self.url + "/pdf-mm", json=ask).content)
+        self.assertTrue(any(re.match(r'30" \S 29\s3/4"$', t) for t in shown), shown)   # typed 30" × 29 3/4"
+        self.assertTrue(any(re.match(r'from photo 23\s5/8" \S 29\s3/4"$', t) for t in shown), shown)
+        self.assertTrue(any("typed on the measuring sheet" in t for t in shown))
+        mm = pdf_strings(self.a.post(self.url + "/pdf-mm", json={**ask, "units": "mm",
+                                                                  "measures": {"F1": {"w_mm": 612.4, "h_mm": 700}}}).content)
+        self.assertTrue(any(re.fullmatch(r"612\S700", t) for t in mm), mm)            # typed mm: whole, not snapped
+        self.assertTrue(any("typed on the measuring sheet" in t for t in mm))
+        r = self.a.post(self.url + "/pdf-mm", json={**ask, "measures": {"F1": {"w_mm": 5, "h_mm": 700}}})
+        self.assertEqual(r.status_code, 422)
+
     def test_hebrew_without_font_is_refused(self):
         self.make(elevation_font_path=None, elevation_font_bold_path=None)
         ph = self.photo()
@@ -619,7 +663,7 @@ class TestOpenings(TestLayout):
             self.assertIn("13", table)
             self.assertIn("6", table)
             # F3: the measured size keeps width × height order in Hebrew too (the wide drawer B2: width first, larger)
-            word = tx(lang, "measured" if lang == "en" else "מדוד")
+            word = tx(lang, "from photo" if lang == "en" else "מהתמונה")   # T-020 r5: was "measured" / «מדוד»
             meas = [re.fullmatch(r"(\d+)×(\d+)", t.replace(word, "").strip()) for t in texts if word in t]
             self.assertTrue(any(m_ and int(m_[1]) > 2 * int(m_[2]) for m_ in meas), (lang, meas))
             # F10: the measured front is its own text call, never inside the Hebrew sentence

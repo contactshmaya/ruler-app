@@ -1,7 +1,7 @@
 // Client for the cloud engine API v1 (server/openapi/v1.json). No DOM: the HTTP function and the login token come
 // from adapters. Every refusal becomes an EngineError with the server's reason code (D-13); the UI shows its own text.
 import type { HttpResponse } from './api';
-import type { ElevationWallIn } from './quoteFlow';
+import type { ElevationWallIn, OrderSheetAsk } from './quoteFlow';
 import type { Country } from './locale';
 
 export interface CloudHttpInit { method?: string; headers?: Record<string, string>; body?: string | Uint8Array }
@@ -62,6 +62,10 @@ export interface CloudClient {
   /** `country`: the account's (T-018): the PDF's date format and paper size follow it; else the engine uses the stored
    * one. */
   elevationPdf(photoId: string, lang: 'he' | 'en', country?: Country | null): { path: string; body: string };
+  /** T-020 r2: the ordering sheet with sizes (the engine keeps it off until a signed-final-quote record exists, D-113):
+   * the quote's signed state, scale, units stamp and typed sizes (core orderSheetAsk, only when it is ok – sizes out of
+   * range are never sent); `country` sets only the date and the paper. */
+  elevationMmPdf(photoId: string, lang: 'he' | 'en', ask: OrderSheetAsk, country?: Country | null): { path: string; body: string };
   /** Paths of the owner-only images (they need the login header: the image adapter fetches them). */
   photoImagePath(photoId: string): string;
   jobImagePath(jobId: string): string;
@@ -134,6 +138,9 @@ export function createCloudClient(o: CloudClientOptions): CloudClient {
     elevation: (photoId) => call(`/photos/${enc(photoId)}/elevation`, json('POST', {})),
     elevationPdf: (photoId, lang, country) => ({ path: `${o.root}/photos/${enc(photoId)}/elevation/pdf`,
       body: JSON.stringify({ lang, ...(country ? { country } : {}) }) }),
+    elevationMmPdf: (photoId, lang, ask, country) => ({ path: `${o.root}/photos/${enc(photoId)}/elevation/pdf-mm`,
+      body: JSON.stringify({ lang, final_quote_signed: ask.final_quote_signed, scale: ask.scale, units: ask.units, measures: ask.measures,
+        ...(country ? { country } : {}) }) }),
     photoImagePath: (photoId) => `${o.root}/photos/${enc(photoId)}/image`,
     jobImagePath: (jobId) => `${o.root}/jobs/${enc(jobId)}/image`,
     authHeaders: headers,

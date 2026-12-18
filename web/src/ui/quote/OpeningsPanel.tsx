@@ -13,7 +13,8 @@ import {
   cupsOf, handleOf, handlesNotSet, hingeCount, isHinged, isSet, needsOpening, OPENING_GRID, openingAllowed, PLANNED,
   rowOfFront, similarFronts, type HandlePlace, type HandleType, type Opening, type SizeMm,
 } from '../../core/openings';
-import { sizeText } from '../../core/numbers';
+import { formatInches, sizeBoxText, sizeToSave, type Units } from '../../core/numbers';
+import { useSizes } from './common';
 
 const HANDLE_TYPES: readonly HandleType[] = ['none', 'knob', 'bar', 'profile', 'push'];
 const PLACES: readonly HandlePlace[] = ['top', 'middle', 'bottom'];
@@ -54,12 +55,15 @@ export interface OpeningsPanelProps {
   /** mm per photo px from the job's scale (D-111), null without one: "similar" then compares shares of the size. */
   mmPerPx: number | null;
   sizeOf: (f: Front) => ShownSize;
+  /** T-020: the quote's units – hinge cup distances and sizes in inches on a US quote. */
+  units: Units;
   /** "Use this handle on N fronts without one": the screen asks first, naming the count. */
   onHandleForAll: (n: number) => void;
 }
 
-export default function OpeningsPanel({ s, label, mmPerPx, sizeOf, onHandleForAll }: OpeningsPanelProps) {
+export default function OpeningsPanel({ s, label, mmPerPx, sizeOf, onHandleForAll, units }: OpeningsPanelProps) {
   const { t, i18n } = useTranslation();
+  const { sizeText } = useSizes(units);   // T-020: whole mm, or inches to 1/16
   const [cupEdit, setCupEdit] = useState<{ i: number; text: string } | null>(null);
   const map = s.map;
   const front = map?.fronts.find((f) => f.id === s.selectedFront) ?? null;
@@ -88,13 +92,19 @@ export default function OpeningsPanel({ s, label, mmPerPx, sizeOf, onHandleForAl
   const handle = handleOf(map, front, row);
   const without = front.handle ? handlesNotSet(map).filter((x) => x !== front.id).length : 0;
   const set = isSet(front);
-  const mm = t('openings.hinges.mm');
+  const mm = units === 'in' ? '' : t('openings.hinges.mm');   // T-020: an inch size carries its ″, no unit word
   // one text run in the page's direction: Hebrew reads «100 מ״מ» with the unit after the number (owner's eye F3)
-  const withUnit = (v: number | string) => <span dir={i18n.dir()} className="mmv">{`${v} ${mm}`}</span>;
+  const withUnit = (v: number | string) => <span dir={i18n.dir()} className="mmv">{units === 'in' ? (typeof v === 'number' ? `\u2066${formatInches(v, i18n.language)}\u2069` : v) : `${v} ${mm}`}</span>;
   const cupKey = { top: 'openings.hinges.cupTop', bottom: 'openings.hinges.cupBottom', left: 'openings.hinges.cupLeft', right: 'openings.hinges.cupRight' } as const;
 
   const saveCup = () => {
     if (!cupEdit) return;
+    if (units === 'in') {   // T-020: inches (23 5/8, 2-1/2, 3.5, 70mm); written only when the value changed
+      const r = sizeToSave(cups[cupEdit.i]?.mm, cupEdit.text, 'in');
+      if (r.write && r.mm !== null) s.setCup(cupEdit.i, r.mm, size);
+      setCupEdit(null);
+      return;
+    }
     const v = Number(cupEdit.text.replace(',', '.'));
     if (cupEdit.text.trim() && Number.isFinite(v)) s.setCup(cupEdit.i, v, size);
     setCupEdit(null);
@@ -153,7 +163,7 @@ export default function OpeningsPanel({ s, label, mmPerPx, sizeOf, onHandleForAl
                   aria-label={t(cupKey[c.edge], { n: i + 1 })} />
               ) : (
                 <button type="button" className="btn op-cupv" disabled={c.mm === null && cups.some((x, j) => j !== i && x.mm === null)}
-                  onClick={() => setCupEdit({ i, text: c.mm === null ? '' : String(c.mm) })}>{withUnit(c.mm === null ? '–' : c.mm)}</button>
+                  onClick={() => setCupEdit({ i, text: c.mm === null ? '' : units === 'in' ? sizeBoxText(c.mm, 'in') : String(c.mm) })}>{withUnit(c.mm === null ? '–' : c.mm)}</button>
               )}
             </div>
           ))}

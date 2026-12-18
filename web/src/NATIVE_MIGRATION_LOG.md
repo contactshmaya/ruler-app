@@ -26,6 +26,7 @@
 | `ui/EditorCanvas.tsx` | canvas: HTML canvas + Pointer Events + ResizeObserver + devicePixelRatio; native: Skia canvas + react-native-gesture-handler. |
 | `ui/i18n.ts` | navigation: sets <html dir/lang> for RTL; native: I18nManager.forceRTL + app restart. |
 | `ui/quote/common.tsx` | navigation: window resize + ResizeObserver + requestAnimationFrame + scrollLeft keep the open quote step in view in the scrolling step bar, window.matchMedia tells a phone width (short titles); native: ScrollView.scrollTo on layout, useWindowDimensions. |
+| `ui/quote/common.tsx` | layout: window scroll / resize + getBoundingClientRect place the inch box's fraction chips under the box (fixed, so a scrolling table never clips them); native: a keyboard accessory view (InputAccessoryView) or onLayout + Modal. |
 | `ui/quote/Estimate.tsx` | photo: Pointer Events + getBoundingClientRect on the signature pad; native: react-native-gesture-handler Pan + react-native-svg. |
 | `ui/quote/lock.ts` | navigation: window pointerdown + setTimeout for the price screen's idle lock; native: AppState + a touch responder on the screen root. |
 | `ui/quote/measurer.ts` | storage: the measurer lock lives in localStorage through the storage adapter (deviceKv) and follows other tabs by the window 'storage' event; native: AsyncStorage / MMKV through the same adapter, re-read on AppState 'active'. |
