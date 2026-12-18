@@ -8,12 +8,12 @@ import { useStore } from 'zustand';
 import { Check, Plus, X } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import { MAX_MATERIALS, type PricingSettings, type TaxMode } from '../../core/pricing';
-import { FRONTS_PER_DAY, MAX_PAYMENTS, MIN_PAYMENTS, paymentsTotal, saveChip, type GateMode, type QuoteKind, type QuoteSettings } from '../../core/quoteFlow';
+import { FRONTS_PER_DAY, MAX_PAYMENTS, MIN_PAYMENTS, paymentsTotal, saveChip, taxDisplay, type GateMode, type QuoteKind, type QuoteSettings } from '../../core/quoteFlow';
 import { COUNTRIES, localeFor, type Country } from '../../core/locale';
 import { TAX_FIELD } from '../../core/quoteStore';
 import { shellStore } from '../shell/deps';
 import { ReasonBanner, TopBar } from '../shell/parts';
-import { CurText, defaultTexts, NumField, Seg, useCountry, useFmt, useLocalSettings, usePhone, TaxRateField } from './common';
+import { CurText, defaultTexts, NumField, Seg, SetTaxRateNote, useCountry, useFmt, useLocalSettings, usePhone, TaxRateField } from './common';
 import { quoteBackend, quoteStore } from './deps';
 import Gate from './Gate';
 import { lockPrice, unlockPrice, usePriceLock } from './lock';
@@ -178,11 +178,13 @@ function SettingsBody() {
             <Frow label={t('quote.settings.rounding')}><span className="chip"><CurText text={t('quote.settings.roundFixed', { n: f.whole(s.roundTo, s.currency) })} /></span></Frow>
           </div>
 
-          <h3 className="section-h">{t('quote.settings.taxPay')}</h3>
+          <h3 className="section-h">{t(localeFor(country).tax.kind === 'sales' ? 'quote.settings.taxPaySales' : 'quote.settings.taxPay')}</h3>
           <div className="list-card">
             <Frow label={t('quote.settings.taxName')}>
               <input className="input narrow" aria-label={t('quote.settings.taxLabel')} value={s.tax.label} onChange={(e) => save({ tax: { ...s.tax, label: e.target.value } })} />
               <TaxRateField field={TAX_FIELD.settings} label={t('quote.settings.taxRate')} value={s.tax.ratePct} onChange={(v) => save({ tax: { ...s.tax, ratePct: v } })} />
+              {/* T-019 r5: a blank box = not set; the same soft note as the quote screens (warns only) */}
+              <SetTaxRateNote d={taxDisplay(s.tax, country)} tax={s.tax.label} />
             </Frow>
             <Frow label={t('quote.settings.taxMode')}>
               <Seg<TaxMode> label={t('quote.settings.taxMode')} value={s.tax.mode} onChange={(m) => save({ tax: { ...s.tax, mode: m } })}

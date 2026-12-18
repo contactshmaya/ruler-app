@@ -9,7 +9,7 @@ import type { ExtraLine, PricingSettings } from '../../core/pricing';
 import {
   calcQuote, frontLabels, oneNumberCheck, quoteCountry, quoteCurrency, suggestedDays, taxDisplay, tileCheck, type JobFront, type JobQuote, type PhotoMap, type QuoteSettings,
 } from '../../core/quoteFlow';
-import { ActionBar, beforeTaxText, ErrorList, labelText, NumField, Seg, SetTaxRateNote, useFmt } from './common';
+import { ActionBar, beforeTaxText, ErrorList, labelText, NumField, Seg, SetTaxRateNote, taxRowText, useFmt } from './common';
 import { lockPrice } from './lock';
 
 type Mode = 'detailed' | 'oneNumber' | 'simple';
@@ -67,7 +67,7 @@ export default function Price({ job, s, q, fronts, maps, update }:
                   <span className="bigin"><span className="u">{f.sign(cur)}</span>
                     <BigNum value={q.calc.oneNumber ?? null} label={t('quote.price.yourPrice')} onChange={(v) => setCalc({ oneNumber: v ?? undefined })} /></span>
                   <span className="chip">{td.subtotal ? t('quote.price.subtotal') : t('quote.price.beforeTax', { tax })}</span>
-                  <SetTaxRateNote d={td} />
+                  <SetTaxRateNote d={td} tax={tax} />
                 </div>
               </section>
             )}
@@ -203,10 +203,10 @@ export default function Price({ job, s, q, fronts, maps, update }:
                   {ledger.discount > 0 && <Row k={q.calc.discount?.kind === 'percent' ? t('quote.price.l.discountPct', { pct: q.calc.discount.value }) : t('quote.price.l.discount')} v={f.money(-ledger.discount)} />}
                   {extras.length > 0 && <Row k={t('quote.price.l.extras', { n: extras.length })} v={f.money(ledger.extras)} />}
                   <Row cls="sub" k={beforeTaxText(t, td, tax)} v={f.money(cust.beforeTax)} />
-                  {cust.tax.mode !== 'none' && <Row k={cust.tax.mode === 'included' ? t('quote.price.l.taxIncl', { tax, pct: cust.tax.ratePct }) : t('quote.price.l.tax', { tax, pct: cust.tax.ratePct })} v={f.money(cust.tax.amount)} />}
+                  {cust.tax.mode !== 'none' && <Row k={taxRowText(t, cust.tax, tax)} v={f.money(cust.tax.amount)} />}
                   <Row cls="sub" k={t('quote.price.l.total')} v={f.money(cust.total, cur)} />
                 </tbody></table>
-                <SetTaxRateNote d={td} />
+                <SetTaxRateNote d={td} tax={tax} />
                 {ledger.warnings.includes('belowMinProfit') && <div className="banner banner-warn" role="status"><AlertTriangle size={20} /><div className="banner-text">
                   <b>{t('quote.price.belowFloor')}</b> {t('quote.price.belowFloorText', { p: f.whole(ledger.profitAfterDiscount, cur), f: f.whole(ps.minProfit, cur) })}</div></div>}
                 {ledger.warnings.includes('belowCost') && <div className="banner banner-err" role="status"><AlertTriangle size={20} /><div className="banner-text"><b>{t('quote.price.belowCost')}</b></div></div>}
@@ -218,7 +218,9 @@ export default function Price({ job, s, q, fronts, maps, update }:
                 <h2>{t('quote.price.inEstimate')}</h2>
                 <table className="ledger"><tbody>
                   <Row k={t('quote.estimate.oneLine')} v={f.money(cust.beforeTax)} />
-                  {cust.tax.mode !== 'none' && <Row k={t('quote.price.l.tax', { tax, pct: cust.tax.ratePct })} v={f.money(cust.tax.amount)} />}
+                  {/* T-019 r6 (Vera #2): the preview shows exactly the customer's rows (core taxDisplay, as the estimate) */}
+                  {taxDisplay(cust.tax, qc).customerSubtotal && <Row cls="sub" k={beforeTaxText(t, taxDisplay(cust.tax, qc), tax)} v={f.money(cust.beforeTax)} />}
+                  {taxDisplay(cust.tax, qc).customerRow && <Row k={taxRowText(t, cust.tax, tax)} v={f.money(cust.tax.amount)} />}
                   <Row cls="sub" k={t('quote.simple.total')} v={f.money(cust.total, cur)} />
                   {cust.payments.map((p, i) => <Row key={i} k={`${p.label} ${p.pct}%`} v={f.money(p.amount)} />)}
                 </tbody></table>

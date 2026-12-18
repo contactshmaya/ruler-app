@@ -108,7 +108,7 @@
   "locale": {
     "$comment": "T-018: the account country's locale (schema/locales.json). derive, dates and lang_fallback run in both suites (web/src/core/locale.test.ts, server/tests/test_locale.py); guess (the browser's languages → the first-sign-in default) is the app's only. Dates follow the country, never the app language: a US account in Hebrew still gets 12/18/2026.",
     "derive": [
-      { "country": "US", "currency": "USD", "paper": "letter", "units": "mm", "tax_kind": "sales", "tax_rate_pct": 0 },
+      { "country": "US", "currency": "USD", "paper": "letter", "units": "mm", "tax_kind": "sales", "tax_rate_pct": null },
       { "country": "IL", "currency": "ILS", "paper": "a4", "units": "mm", "tax_kind": "vat", "tax_rate_pct": 18 }
     ],
     "dates": [

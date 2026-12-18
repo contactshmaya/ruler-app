@@ -38,7 +38,9 @@ export type InstallRule =
 export interface HardwareRule { hingesPerDoor: number | null; handlePerFront: number | null }
 
 export type TaxMode = 'add' | 'included' | 'none';
-export interface TaxRule { label: string; ratePct: number; mode: TaxMode }
+/** `ratePct` null = not set yet (T-019 r5, CTO 12-18): the totals count it as 0 and the carpenter's screens warn
+ * (core taxDisplay); 0 is a real, set rate. */
+export interface TaxRule { label: string; ratePct: number | null; mode: TaxMode }
 export interface Milestone { label: string; pct: number }
 
 export type QuoteMethodId = 'area' | 'perUnit';
@@ -220,7 +222,7 @@ export interface CustomerView {
   mode: 'detailed' | 'oneNumber';
   lines: CustomerLine[];
   beforeTax: number;
-  tax: { label: string; ratePct: number; mode: TaxMode; amount: number };
+  tax: { label: string; ratePct: number | null; mode: TaxMode; amount: number };
   total: number;
   payments: { label: string; pct: number; amount: number }[];
   allowancePct: number;        // D-112: the estimate binds while the final total stays within this
@@ -249,7 +251,7 @@ const pct = (x: number, p: number) => money((x * p) / 100);
 function checkSettings(s: PricingSettings, p: ProjectQuote): string[] {
   const e: string[] = [];
   const nonNeg: [string, number][] = [
-    ['BUFFER_PCT', s.bufferPct], ['PROFIT_PCT', s.profitPct], ['MIN_PROFIT', s.minProfit], ['TAX_RATE', s.tax.ratePct],
+    ['BUFFER_PCT', s.bufferPct], ['PROFIT_PCT', s.profitPct], ['MIN_PROFIT', s.minProfit], ['TAX_RATE', s.tax.ratePct ?? 0],   // not set = 0 (T-019 r5)
     ['ALLOWANCE_PCT', s.allowancePct], ['ROUND_TO', s.roundTo],
     ['DELIVERY', s.delivery.mode === 'flat' ? s.delivery.amount : s.delivery.pct],
     ...(s.install.mode === 'daily'
@@ -350,8 +352,9 @@ export function computeQuote(defaults: PricingSettings, fronts: QuotedFront[], p
 /** Tax by mode (add / included / none) and the payment schedule as % of the total; the last payment takes the cents. */
 export function taxAndPayments(beforeTax: number, t: TaxRule, ms: Milestone[]): { tax: number; total: number; payments: CustomerView['payments'] } {
   let tax = 0, total: number;
-  if (t.mode === 'add') { tax = pct(beforeTax, t.ratePct); total = money(beforeTax + tax); }
-  else if (t.mode === 'included') { tax = money(beforeTax - beforeTax / (1 + t.ratePct / 100)); total = beforeTax; }
+  const rate = t.ratePct ?? 0;   // T-019 r5: a rate not set yet counts as 0
+  if (t.mode === 'add') { tax = pct(beforeTax, rate); total = money(beforeTax + tax); }
+  else if (t.mode === 'included') { tax = money(beforeTax - beforeTax / (1 + rate / 100)); total = beforeTax; }
   else total = beforeTax;
   const payments = ms.map((m) => ({ label: m.label, pct: m.pct, amount: pct(total, m.pct) }));
   const last = payments[payments.length - 1];
