@@ -15,6 +15,12 @@ RULES_PATH = Path(os.environ.get("SIZE_RULES_PATH", Path(__file__).resolve().par
 RULES = json.loads(RULES_PATH.read_text(encoding="utf-8"))
 
 
+def whole_mm(v: float) -> str:
+    """A size in whole mm for the PDF (T-009d r3): never a fraction (633.333… → "633"), halves up as the app's
+    web/src/core/numbers.ts `formatMm` (Math.round); no thousands sign, as the PDF's other figures."""
+    return str(int(math.floor(v + 0.5)))
+
+
 def snap_mm(raw: float, axis: str, r: dict = RULES) -> tuple[float, float | None]:
     """→ (size, standard it snapped to or None). Same as sizes.ts `snapMm`."""
     if not (isinstance(raw, (int, float)) and math.isfinite(raw) and raw > 0):

@@ -146,6 +146,7 @@ class _Doc:
         self.zone = "page"                           # zone of the text being drawn
         self.zones: dict[str, tuple[float, float, float, float]] = {}
         self.boxes: list[tuple[str, tuple[float, float, float, float], str]] = []
+        self.chains: list[tuple[float, float, float]] = []   # height chains drawn: (x, y bottom, y top) in points
         self.fronts: dict[str, dict] = {}            # elevation (b): map fronts by id (opening, hinges, handle)
         self.open = False                            # the map carries openings: fills and symbols are drawn
         self.kitchen_handle: dict | None = None      # the map's handle_default
@@ -166,6 +167,19 @@ class _Doc:
         x0 = x if how == "drawString" else x - w if how == "drawRightString" else x - w / 2
         asc, desc = pdfmetrics.getAscentDescent(font, size)
         self.boxes.append((self.zone, (x0, y + desc, x0 + w, y + asc), s))
+
+    def text_up(self, x: float, y: float, s: str, font: str, size: float) -> None:
+        """Text turned 90° (reading upwards), centred on (x, y) with its baseline at x; its real page box is kept for
+        the layout checks (T-009d r3: the height chain's numbers)."""
+        self.c.saveState()
+        self.c.translate(x, y); self.c.rotate(90)
+        self.c.setFont(font, size)
+        self.c.drawCentredString(0, 0, s)
+        self.c.restoreState()
+        self.texts.append(s)
+        w = pdfmetrics.stringWidth(s, font, size)
+        asc, desc = pdfmetrics.getAscentDescent(font, size)
+        self.boxes.append((self.zone, (x - asc, y - w / 2, x - desc, y + w / 2), s))
 
     def backed(self, how: str, x: float, y: float, s: str, font: str, size: float, pad: float = 1.2) -> None:
         """Text on a small white backing, so a dashed symbol line never runs through it (owner's eye F7)."""
@@ -458,10 +472,13 @@ def draw_wall(d: _Doc, w, X, Y, S, fs_max=12):
     c.line(X + xs[0] * S, yy2, X + xs[-1] * S, yy2)
     for x in (xs[0], xs[-1]):
         c.line(X + x * S, yy2 - 3, X + x * S, yy2 + 3)
-    xr = X + (max(xs) + 0.06) * S
-    c.line(xr, Y - ys[0] * S, xr, Y - ys[-1] * S)
+    # ours (T-009d r3, owner's eye): the height chain stands left of the drawing, clear of the countertop / toe-kick
+    # labels on the right (they ran through "Countertop" in English)
+    xl = height_chain_x(w, X, S)
+    c.line(xl, Y - ys[0] * S, xl, Y - ys[-1] * S)
+    d.chains.append((xl, Y - ys[-1] * S, Y - ys[0] * S))
     for y in ys:
-        c.line(xr - 3, Y - y * S, xr + 3, Y - y * S)
+        c.line(xl - 3, Y - y * S, xl + 3, Y - y * S)
     c.setStrokeGray(0)
     if d.k:
         c.setFillGray(0.25)
@@ -469,7 +486,34 @@ def draw_wall(d: _Doc, w, X, Y, S, fs_max=12):
             if (b - a) * S > 16 and d.mm(b - a) > 0:
                 d.text("drawCentredString", X + (a + b) / 2 * S, yy + 2, str(d.mm(b - a)), d.R, 5.5)
         d.text("drawCentredString", X + (xs[0] + xs[-1]) / 2 * S, yy2 + 2, d.with_unit(d.mm(xs[-1] - xs[0])), d.R, 6.5)
+        # heights: the height the fronts of that band show (their order size), else the band in whole mm – never
+        # the 5 mm chain rounding beside a front labelled 633 (owner's eye r2 #7)
+        for a, b, txt in height_marks(d, w):
+            if (b - a) * S > 12:
+                d.text_up(xl - 2.5, Y - (a + b) / 2 * S, txt, d.R, 5.5)
         c.setFillGray(0)
+
+
+CHAIN_PT = 8                 # the height chain: points left of the leftmost front
+LEAD_PT = 18                 # points kept free left of each wall for the chain and its numbers (layout)
+
+
+def height_chain_x(w, X: float, S: float) -> float:
+    """x (points) of the height chain: left of the drawing (T-009d r3)."""
+    return X + min(b[0] for b in w["boxes"].values()) * S - CHAIN_PT
+
+
+def height_marks(d, w) -> list[tuple[float, float, str]]:
+    """The height chain's numbers (mm version): (top, bottom, text) per band between the chain's ticks. A band that
+    is exactly a front's height shows that front's order height (as written on the front); any other band (a gap)
+    its height in whole mm (`sizes.whole_mm`)."""
+    ys = sorted(set(round(v, 4) for b in w["boxes"].values() for v in (b[1], b[3])))
+    out = []
+    for a, b in zip(ys, ys[1:]):
+        h = next((d.order[k][1] for k, bb in w["boxes"].items()
+                  if k in d.order and abs(round(bb[1], 4) - a) < 1e-6 and abs(round(bb[3], 4) - b) < 1e-6), None)
+        out.append((a, b, SZ.whole_mm(h) if h is not None else SZ.whole_mm((b - a) * d.k)))
+    return out
 
 
 def wall_extent(w):
@@ -737,10 +781,11 @@ def page_drawing(d: _Doc, A, pw, ph, name, date_text, note, item=None):
         tw0 = sum(e[2] - e[0] for e in ext0) + 0.18 * (len(walls) - 1)
         th0 = max(e[3] - e[1] for e in ext0)
         leg_bottom = d.zones["legend"][1] - GAP
-        side_s = min((u_hi - u_lo) / tw0, (y_hi - y_lo - 30) / th0)
-        wide_s = min((pw - 2 * M) / tw0, (leg_bottom - y_lo - 30) / th0)
+        lead0 = LEAD_PT * len(walls)                             # T-009d r3: the height chains left of the walls
+        side_s = min((u_hi - u_lo - lead0) / tw0, (y_hi - y_lo - 30) / th0)
+        wide_s = min((pw - 2 * M - lead0) / tw0, (leg_bottom - y_lo - 30) / th0)
         side0 = max(pdfmetrics.stringWidth(d.s(T[k]), d.R, 6.5) for k in ("ct", "pl")) + 4
-        sym_s = min((pw - 2 * (M + lw + 12) - side0) / tw0, side_s)
+        sym_s = min((pw - 2 * (M + lw + 12) - side0 - lead0) / tw0, side_s)
         if max(wide_s, sym_s) >= 0.9 * side_s:
             if wide_s >= sym_s:
                 u_hi, y_hi = pw - M, leg_bottom
@@ -754,7 +799,8 @@ def page_drawing(d: _Doc, A, pw, ph, name, date_text, note, item=None):
     totw = sum(e[2] - e[0] for e in ext) + gap * (len(walls) - 1)
     toth = max(e[3] - e[1] for e in ext)
     side = max(pdfmetrics.stringWidth(d.s(T[k]), d.R, 6.5) for k in ("ct", "pl")) + 4   # labels right of the counter
-    S = min((x_hi - x_lo - side) / totw, (y_hi - y_lo - 30) / toth)
+    lead = LEAD_PT * len(walls)                                 # T-009d r3: room for each wall's height chain
+    S = min((x_hi - x_lo - side - lead) / totw, (y_hi - y_lo - 30) / toth)
     no_sc = {}
     for w, e in zip(walls, ext):
         wi = A["walls"].index(w)
@@ -765,10 +811,11 @@ def page_drawing(d: _Doc, A, pw, ph, name, date_text, note, item=None):
     top = yl - 9 - max(0, extra - 1) * 8
     S = min(S, (top - 18 - y_lo - 2) / toth)
     # the drawing itself centred in its room, the countertop / toe-kick labels at its end in the room left (S1)
-    x = x_lo + min((x_hi - x_lo - totw * S) / 2, x_hi - x_lo - side - totw * S)
+    x = x_lo + min((x_hi - x_lo - totw * S - lead) / 2, x_hi - x_lo - side - totw * S - lead)
     for w, e in zip(walls, ext):                # walls stay in photo order (left → right) in both languages
         wi = A["walls"].index(w)
         d.k = d.scales.get(wi)
+        x += LEAD_PT
         X = x - e[0] * S; Y = top - 14 + e[1] * S
         if len(A["walls"]) > 1:
             lbl = f"{T['wall']} {wall_name(T, wi)}"
@@ -874,7 +921,7 @@ def render_pdf(A, fronts: list[dict], lang: str, *, title: str, date_text: str, 
     page_drawing(d, A, pw, ph, title, date_text, note, item)
     d.check_time()
     if layout is not None:
-        layout.update(zones=dict(d.zones), boxes=list(d.boxes), page=(pw, ph))
+        layout.update(zones=dict(d.zones), boxes=list(d.boxes), page=(pw, ph), chains=list(d.chains))
     c.showPage(); c.save()
     return buf.getvalue(), d.texts
 

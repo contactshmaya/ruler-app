@@ -14,12 +14,18 @@ export const quoteStore = createQuoteStore({ client, backend: quoteBackend });
 
 /** T-009d r2: one editor store per photo for the Openings tab and the Drawing tab's W / B (core/editorRegistry.ts).
  * The engine's openings gate follows the core one: signed = the Openings tab opened this store's openings mode. */
+const editorApis = new Map<string, ReturnType<typeof createCloudEditorApi>>();
 export const quoteEditors = createEditorRegistry((photo) => {
   let st: EditorStore | null = null;
   const api = createCloudEditorApi({ client, photoUrl: () => '', feedback: saveFeedback, openingsSigned: () => !!st?.getState().openingsBy });
   api.photos.push(photo);
+  editorApis.set(photo, api);
   st = createEditorStore(api);
   return st;
+}, async (photo) => {
+  // T-009d r3: the engine still has the version this store saved or loaded – keep it (and its undo) as it is
+  const known = editorApis.get(photo)?.version(photo) ?? null;
+  return known !== null && (await client.getMap(photo))?.version === known;
 });
 
 /** The logout button: this login's job quotes and signatures leave the device first (settings + code hash stay,
@@ -30,6 +36,7 @@ export async function signOutAndForget(): Promise<boolean> {
   clearMeasurerAtLogin();   // no lock is on here (checked above); a new login starts in carpenter mode (T-016c)
   await quoteStore.getState().forget();
   quoteEditors.clear();
+  editorApis.clear();
   await auth.signOut();
   return true;
 }

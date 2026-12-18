@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowLeft, Check, CircleCheck, Copy, PenLine } from 'lucide-react';
 import { go } from '../../adapters/nav';
+import { sizeText } from '../../core/numbers';
 import {
   copyToIdentical, identicalGroups, isMeasured, kindOf, openingCounts, sheetFronts, variance, type JobFront, type JobQuote, type Measure as M,
   type PhotoMap, type QuoteSettings,
@@ -14,7 +15,7 @@ import { ActionBar, labelText, NumField, OpeningsWarn, quoteWord, useFmt } from 
 export default function Measure({ job, s, q, fronts, maps, update, measurer = false }:
   { job: string; s: QuoteSettings; q: JobQuote; fronts: JobFront[]; maps: PhotoMap[]; update: (f: (q: JobQuote) => JobQuote) => Promise<void>;
     measurer?: boolean }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const f = useFmt();
   const [toast, setToast] = useState<{ text: string; before: Record<string, M> } | null>(null);
   useEffect(() => { if (!toast) return; const id = setTimeout(() => setToast(null), 6000); return () => clearTimeout(id); }, [toast]);
@@ -77,7 +78,7 @@ export default function Measure({ job, s, q, fronts, maps, update, measurer = fa
                         <tr key={x.key}>
                           <td><span className="hstack"><span className={`kind k-${x.label?.kind ?? 'other'}`}>{t(`quote.kindShort.${x.label?.kind ?? 'other'}`)}</span>{l}
                             {lead && <span className="same">{t('quote.measure.same', { list: g.map((k) => lab(byKey.get(k))).join(', ') })}</span>}</span></td>
-                          <td data-h={t('quote.measure.fromPhoto')}><span className="estv" dir="ltr">≈ {f.mm(x.snapWidthMm)} × {f.mm(x.snapHeightMm)}</span></td>
+                          <td data-h={t('quote.measure.fromPhoto')}><span className="estv wh" dir={i18n.dir()}>{sizeText(x.snapWidthMm, x.snapHeightMm, i18n.language, true)}</span></td>
                           <td data-h={t('quote.measure.realW')}><MmInput label={t('quote.measure.widthOf', { label: l })} value={m?.w} copied={!!m?.from} onChange={(w) => setM(x.key, { w })} /></td>
                           <td data-h={t('quote.measure.realH')}><MmInput label={t('quote.measure.heightOf', { label: l })} value={m?.h} copied={!!m?.from} onChange={(h) => setM(x.key, { h })} /></td>
                           <td>{lead ? <button type="button" className="btn" disabled={!isMeasured(m)} onClick={() => copy(x.key)}><Copy size={18} />{t('quote.measure.copy')}</button>

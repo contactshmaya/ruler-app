@@ -57,6 +57,29 @@ describe('editor registry (one store per photo for the quote tabs)', () => {
     expect(db.map).toMatchObject({ no_plinth: true, row_override: 'B' });
   });
 
+  it('r3 (Vera): a tab change keeps the store and its undo when the engine has no newer version; W / B can be undone', async () => {
+    const { db, api } = engine();
+    let ext = false;                                       // a save made somewhere else (the map editor)
+    const reg = createEditorRegistry(() => createEditorStore(api), async () => !ext);
+    const dr = await reg.open('p1');                       // the Drawing tab's tap
+    dr.getState().setRowType('B');
+    await whenSaved(dr);
+    const reads = db.reads;
+    const op = await reg.open('p1');                       // over to Openings: nothing newer, nothing read again
+    expect(db.reads).toBe(reads);
+    expect(op.getState().past).toHaveLength(1);
+    op.getState().undo();
+    await whenSaved(op);
+    expect(op.getState().map!.row_override).toBeUndefined();
+    expect(db.map.row_override).toBeUndefined();
+    op.getState().setRowType('B');
+    await whenSaved(op);
+    ext = true; db.map = { ...db.map, no_plinth: true };   // newer on the engine: read again (undo starts afresh)
+    const again = await reg.open('p1');
+    expect(db.reads).toBeGreaterThan(reads);
+    expect(again.getState().map).toMatchObject({ no_plinth: true, row_override: 'B' });
+  });
+
   it('a map that does not load is not kept; logout drops every store', async () => {
     const { api } = engine();
     let fail = true;

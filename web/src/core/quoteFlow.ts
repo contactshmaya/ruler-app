@@ -64,13 +64,18 @@ function swapDefault(text: string, all: DefaultTexts[], cur: DefaultTexts, pick:
 const taxOf = (d: DefaultTexts) => [d.taxLabel];
 const payOf = (d: DefaultTexts) => d.payments;
 const exOf = (d: DefaultTexts) => d.exclusions;
+/** Earlier default texts that are still the app's default (T-009d r3: «שיש» everywhere for the countertop, it was
+ * «משטח עבודה»): kept settings and job quotes with the old default show the current one, like any default. */
+const LEGACY_EXCLUSIONS: Record<string, number> = { 'משטח עבודה': 0 };
+const swapEx = (x: string, all: DefaultTexts[], cur: DefaultTexts): string =>
+  LEGACY_EXCLUSIONS[x] !== undefined && cur.exclusions[LEGACY_EXCLUSIONS[x]!] !== undefined ? cur.exclusions[LEGACY_EXCLUSIONS[x]!]! : swapDefault(x, all, cur, exOf);
 
 export function localizeSettings(s: QuoteSettings, all: DefaultTexts[], cur: DefaultTexts): QuoteSettings {
   return {
     ...s,
     tax: { ...s.tax, label: swapDefault(s.tax.label, all, cur, taxOf) },
     payments: s.payments.map((m) => ({ ...m, label: swapDefault(m.label, all, cur, payOf) })),
-    exclusions: s.exclusions.map((x) => swapDefault(x, all, cur, exOf)),
+    exclusions: s.exclusions.map((x) => swapEx(x, all, cur)),
   };
 }
 
@@ -79,7 +84,7 @@ export function localizeSettings(s: QuoteSettings, all: DefaultTexts[], cur: Def
 export function localizeJobQuote(q: JobQuote, all: DefaultTexts[], cur: DefaultTexts): JobQuote {
   return {
     ...q,
-    exclusions: q.exclusions?.map((x) => swapDefault(x, all, cur, exOf)),
+    exclusions: q.exclusions?.map((x) => swapEx(x, all, cur)),
     simple: q.simple.tax ? { ...q.simple, tax: { ...q.simple.tax, label: swapDefault(q.simple.tax.label, all, cur, taxOf) } } : q.simple,
   };
 }

@@ -302,6 +302,40 @@ class TestLayout(unittest.TestCase):
         self.assertGreaterEqual(foot[0][1][1], 18 - 2.1, what)       # L3: baseline ≥ 18 pt from the paper edge
         return foot[0]
 
+    def test_height_chain_numbers_clear_of_countertop(self):
+        """T-009d r3 (owner's eye r2 #7, #8): the mm version writes the height on the height chain – the height the
+        fronts show (633, never the 5 mm 635) – and the chain stands left of the drawing, clear of the "Countertop" /
+        toe-kick labels on the right; the customer copy keeps it empty. Every text stays in its zone (L5)."""
+        Hl = lambda y: [[0, y], [1800, y]]                                # noqa: E731
+        Vl = lambda x: [[x, 0], [x, 1200]]                                # noqa: E731
+        m = {"lines": {"T": Hl(520), "B": Hl(900), "X0": Vl(360), "X1": Vl(720), "X2": Vl(1080), "X3": Vl(1440)},
+             "fronts": [{"id": f"F{i}", "type": "front", "kind": "door", "sides": ["T", f"X{i + 1}", "B", f"X{i}"]}
+                        for i in range(3)], "row_override": "B"}
+        A = analyse_map(m, 1800, 1200)
+        for lang in ("en", "he"):
+            for scale in ({"front_id": "F1", "width_mm": 600}, None):
+                texts, lay = self.render(lang, A=A, fronts=m["fronts"], scale=scale)
+                what = (lang, bool(scale))
+                self.check(lay, what)
+                self.assertEqual(len(lay["chains"]), 1, what)
+                x, y0, y1 = lay["chains"][0]
+                fronts = [b for b in lay["boxes"] if b[2] in ("B1", "B2", "B3")]
+                self.assertLess(x, min(b[1][0] for b in fronts), what)           # left of every front
+                ct = [b for b in lay["boxes"] if b[2] == visual(TXT[lang]["ct"]) or b[2] == TXT[lang]["ct"]]
+                self.assertEqual(len(ct), 1, what)
+                self.assertGreater(ct[0][1][0], x, what)                        # the label never meets the chain
+                up = [b for b in lay["boxes"] if b[1][2] <= x + 0.01 and y0 - 1 <= b[1][1] and b[1][3] <= y1 + 1]
+                if scale:
+                    self.assertEqual([b[2] for b in up], ["633"], what)          # the fronts' height, not 635
+                    self.assertNotIn("635", texts, what)
+                    for o in lay["boxes"]:                                      # the number meets no other text
+                        if o is up[0]:
+                            continue
+                        a, b = up[0][1], o[1]
+                        self.assertFalse(min(a[2], b[2]) > max(a[0], b[0]) and min(a[3], b[3]) > max(a[1], b[1]), (what, o))
+                else:
+                    self.assertEqual(up, [], what)                              # customer copy: empty chain (D-91)
+
     def test_zones_and_footer_en_he(self):
         for lang in ("en", "he"):
             for scale in (None, {"front_id": "F1", "width_mm": 600}):

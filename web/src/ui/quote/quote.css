@@ -64,6 +64,8 @@
 .shell .chip-tap.on { border-color: var(--c-primary); background: var(--c-primary-soft); color: var(--c-on-primary-soft); }
 .shell .chip.sm { min-height: 20px; font-size: 11px; padding: 0 6px; }
 .shell .estv { color: var(--c-estimate); font-variant-numeric: tabular-nums; direction: ltr; unicode-bidi: isolate; display: inline-block; }
+/* T-009d r3: width × height runs in the page's direction (numbers isolated by core/numbers.ts sizeText): width read first in Hebrew too */
+.shell .estv.wh { direction: inherit; }
 .shell .tabs { margin-block-end: var(--s-3); }
 
 /* list rows */

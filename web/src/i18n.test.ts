@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import he from '../messages/he.json';
 import en from '../messages/en.json';
+import pdfHe from '../../server/cloud/messages/pdf/he.json';
 
 const flat = (o: object, p = ''): string[] =>
   Object.entries(o).flatMap(([k, v]) => (v && typeof v === 'object' ? flat(v, `${p}${k}.`) : [`${p}${k}`]));
@@ -35,6 +36,15 @@ describe('i18n', () => {
     expect(note(he)).toBe('שורה משוערת – בדקו עליון/תחתון');
     expect(note(he)).not.toMatch(/[A-Za-z]/);
     expect(note(en)).toBe('Row guessed – check W/B');
+  });
+
+  it('T-009d r3 (owner\'s eye): the countertop is «שיש» on screen and in the PDFs, never «משטח»', () => {
+    const q = (he as unknown as { quote: { fill: { counter: string }; defaults: { ex1: string } } }).quote;
+    expect(q.fill.counter).toBe('שיש');
+    expect(q.defaults.ex1).toBe('שיש');
+    expect((pdfHe as { ct: string }).ct).toBe('שיש');
+    expect(JSON.stringify(he)).not.toContain('משטח');
+    expect(JSON.stringify(pdfHe)).not.toContain('משטח');
   });
 
   it('numbers stay readable inside Hebrew text (placeholder kept)', () => {
