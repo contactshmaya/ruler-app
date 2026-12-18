@@ -14,6 +14,7 @@ import {
 import { ROW_TYPES, type RowGuess, type RowType } from '../../core/openings';
 import { quoteStore } from './deps';
 import { formatDateTime, formatDay, localeOf } from '../../core/dates';
+import { formatMm } from '../../core/numbers';
 
 export function defaultTexts(t: TFunction): DefaultTexts {
   return {
@@ -87,7 +88,7 @@ export function useFmt() {
       money: (v: number, c?: Currency) => `${c ? sign(c) : ''}${n2.format(v)}`.replace(/^(.)-/, '-$1'),
       whole: (v: number, c?: Currency) => `${c ? sign(c) : ''}${n0.format(v)}`,
       area: (v: number) => n1.format(v),
-      mm: (v: number) => n0.format(Math.round(v)),
+      mm: (v: number) => formatMm(v, lang),   // the shared size formatter (core/numbers.ts)
       pct: (v: number) => `${v > 0 ? '+' : ''}${n1.format(Math.round(v * 10) / 10)}%`,
       sign,
       // one date format for every screen and the PDF (core/dates.ts, F16): en-US 12/16/2026, 4:22 PM; he-IL 16.12.2026, 16:22

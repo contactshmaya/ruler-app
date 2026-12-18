@@ -374,4 +374,11 @@ describe('owner-eye 12-17 fixes (T-013f r2)', () => {
     expect(e).toMatch(/t\('quote\.estimate\.for', \{ name: `\\u2068\$\{title\}\\u2069` \}\)/);
     expect(e).toMatch(/<bdi style=\{i === xs\.length - 1 \? \{ whiteSpace: 'nowrap' \} : undefined\}>\{x\}<\/bdi>/);
   });
+  it('T-009d r2 (owner\'s eye FIX 2): the Openings sizes go through the shared formatter, width first in the page\'s direction', () => {
+    const p = code('OpeningsPanel.tsx');
+    expect(p).toMatch(/<span dir=\{i18n\.dir\(\)\} className="op-wh">\{sizeText\(size\.w, size\.h, i18n\.language, !size\.measured\)\} \{mm\}<\/span>/);
+    expect(p).not.toMatch(/<bdi dir="ltr">/);                  // an LTR box read the height first in Hebrew
+    expect(code('Openings.tsx')).toMatch(/sizeText\(z\.w, z\.h, lang, !z\.measured\)/);
+    expect(code('Openings.tsx')).not.toMatch(/\$\{z\.w\} × \$\{z\.h\}/);
+  });
 });

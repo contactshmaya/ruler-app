@@ -76,7 +76,16 @@ export type Seam = z.infer<typeof SeamSchema>;
 export type MapSpec = z.infer<typeof MapSchema>;
 
 /** Parse + check that every side names an existing line. Returns errors as codes (UI translates them). */
-export function parseMap(data: unknown): { ok: true; map: MapSpec } | { ok: false; errors: string[] } {
+export function parseMap(data: unknown): { ok: true; map: MapSpec; warnings?: string[] } | { ok: false; errors: string[] } {
+  // T-009d r2 (Vera): a bad row_override (not W / B) is dropped with a warning; the map itself is kept (the engine does
+  // the same, cloud/mapdoc.py validate_map): the row then shows its guess again
+  const warnings: string[] = [];
+  if (data && typeof data === 'object' && 'row_override' in data
+    && !(ROW_OVERRIDES as readonly unknown[]).includes((data as { row_override?: unknown }).row_override)) {
+    data = { ...(data as object) };
+    delete (data as { row_override?: unknown }).row_override;
+    warnings.push('ROW_OVERRIDE_DROPPED');
+  }
   const r = MapSchema.safeParse(data);
   if (!r.success) return { ok: false, errors: r.error.issues.map((i) => `SCHEMA:${i.path.join('.')}`) };
   const errors: string[] = [];
@@ -87,7 +96,7 @@ export function parseMap(data: unknown): { ok: true; map: MapSpec } | { ok: fals
     for (const s of f.sides) if (!(s in r.data.lines)) errors.push(`MISSING_LINE:${f.id}:${s}`);
     errors.push(...openingErrors(f));
   }
-  return errors.length ? { ok: false, errors } : { ok: true, map: r.data };
+  return errors.length ? { ok: false, errors } : { ok: true, map: r.data, ...(warnings.length ? { warnings } : {}) };
 }
 
 const HINGED_OPENINGS: readonly string[] = ['hinge_left', 'hinge_right', 'lift_up'];

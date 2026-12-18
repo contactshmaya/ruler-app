@@ -30,6 +30,13 @@ describe('i18n', () => {
       'save.saved', 'save.saving', 'save.error', 'hint.add', 'hint.join']) expect(keys.has(p), p).toBe(true);
   });
 
+  it('T-009d: the guessed-row note says the row in words in Hebrew (no Latin letters), W/B in English', () => {
+    const note = (m: object) => (m as { quote: { rowGuess: { note: string } } }).quote.rowGuess.note;
+    expect(note(he)).toBe('שורה משוערת – בדקו עליון/תחתון');
+    expect(note(he)).not.toMatch(/[A-Za-z]/);
+    expect(note(en)).toBe('Row guessed – check W/B');
+  });
+
   it('numbers stay readable inside Hebrew text (placeholder kept)', () => {
     expect((he as { top: { edits: string } }).top.edits).toContain('{{n}}');
   });

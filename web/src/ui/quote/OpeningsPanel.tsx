@@ -13,6 +13,7 @@ import {
   cupsOf, handleOf, handlesNotSet, hingeCount, isHinged, isSet, needsOpening, OPENING_GRID, openingAllowed, PLANNED,
   rowOfFront, similarFronts, type HandlePlace, type HandleType, type Opening, type SizeMm,
 } from '../../core/openings';
+import { sizeText } from '../../core/numbers';
 
 const HANDLE_TYPES: readonly HandleType[] = ['none', 'knob', 'bar', 'profile', 'push'];
 const PLACES: readonly HandlePlace[] = ['top', 'middle', 'bottom'];
@@ -108,7 +109,7 @@ export default function OpeningsPanel({ s, label, mmPerPx, sizeOf, onHandleForAl
         <span className="help op-size">
           {t(`openings.row.${row}`)}
           {size.w !== null && size.h !== null ? (
-            <> · <span dir={i18n.dir()}><bdi dir="ltr">{size.measured ? '' : '≈ '}{size.w} × {size.h}</bdi> {mm}</span>
+            <> · <span dir={i18n.dir()} className="op-wh">{sizeText(size.w, size.h, i18n.language, !size.measured)} {mm}</span>
               {' · '}{size.measured ? t('openings.measured') : t('openings.estimate')}</>
           ) : null}
         </span>

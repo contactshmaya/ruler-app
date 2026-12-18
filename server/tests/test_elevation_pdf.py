@@ -820,8 +820,18 @@ class TestSharedRules(unittest.TestCase):
             self.assertIn(word, texts, over)                              # the legend follows the override
             self.assertNotIn(other, texts, over)
             self.assertIn(f"{code}1", texts, over)                        # and the codes on the drawing
-        with self.assertRaises(MapInvalid):
-            validate_map({**copy.deepcopy(m), "row_override": "T"})
+        # r2 (Vera): a bad value is dropped with a warning and the map is kept (the row shows its guess again)
+        for bad in ("T", "b", 1, None):
+            d = {**copy.deepcopy(m), "row_override": bad}
+            with self.assertLogs("ruler.engine.mapdoc", level="WARNING"):
+                out = validate_map(d)
+            self.assertNotIn("row_override", out)
+            self.assertEqual(out["fronts"], m["fronts"])
+            labels = sorted(v for w in analyse_map({**copy.deepcopy(m), "row_override": bad}, 1800, 1200)["walls"]
+                            for v in w["label"].values())
+            self.assertEqual(labels, ["W1", "W2", "W3"])                  # the engine ignores it when drawing too
+        with self.assertRaises(MapInvalid):                               # the rest of the map is still checked
+            validate_map({**copy.deepcopy(m), "row_override": "T", "fronts": "x"})
 
     def test_backsplash_is_never_an_oven(self):
         """Owner's eye T-009c: the synthetic kitchen's gap between the wall row and the worktop is the backsplash. Even
