@@ -4,7 +4,7 @@ import { useEffect, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Settings as Gear } from 'lucide-react';
 import { go } from '../../adapters/nav';
-import { openingCounts, quoteChrome, type QuoteStep } from '../../core/quoteFlow';
+import { openingCounts, quoteChrome, quoteCountry, type QuoteStep } from '../../core/quoteFlow';
 import { ReasonBanner, Stepper, TopBar } from '../shell/parts';
 import { QuoteFlow, quoteWord, useJobQuote } from './common';
 import Elevation from './Elevation';
@@ -54,7 +54,7 @@ export default function QuoteRoute({ job, step: asked }: { job: string; step: Qu
     } else if (step === 'estimate') body = <Estimate {...p} title={jq.title} kind={jq.kind} firstPhoto={firstPhoto} />;
     else if (step === 'measure') body = <Measure {...p} measurer={measurer} />;
     else if (step === 'openings') body = <Openings job={job} q={jq.q} maps={jq.maps} kind={jq.kind} measurer={measurer} update={jq.update} />;
-    else body = <Elevation job={job} maps={jq.maps} kind={jq.kind} measurer={measurer} />;
+    else body = <Elevation job={job} maps={jq.maps} kind={jq.kind} measurer={measurer} country={quoteCountry(jq.q)} />;
   }
 
   return (

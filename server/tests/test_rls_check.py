@@ -103,6 +103,63 @@ class TestCatchesEachHole(RlsCheckCase):
     def test_delete_file(self):
         self.hole("delete", "deleted A's photos object")
 
+    def test_cross_country_write(self):                               # T-018
+        self.hole("country:other", "set A's country")
+        self.assertIn("set B's country", self.text)                   # both directions
+        self.assertIn("A's country changed after B's attempt", self.text)
+
+    def test_own_country_refused_is_a_failure(self):                  # T-018: migration missing → said, not passed
+        self.hole("country:none", "can't set its own country")
+
+
+class TestCountryMigrationText(unittest.TestCase):
+    """T-018: what supabase/migrations/20261218000001_account_country.sql grants, read from the file (the SQL itself
+    first runs when the owner applies it to the dev project; rls_check.py then proves it live)."""
+
+    @classmethod
+    def setUpClass(cls):
+        import re
+        p = os.path.join(os.path.dirname(SERVER), "supabase", "migrations", "20261218000001_account_country.sql")
+        with open(p, encoding="utf-8") as f:
+            cls.sql = re.sub(r"--[^\n]*", "", f.read())                  # statements only, not the comments
+        cls.norm = " ".join(cls.sql.split()).lower()
+
+    def test_column_and_check(self):
+        self.assertIn("alter table public.profiles add column if not exists country text;", self.norm)
+        self.assertIn("alter table public.profiles add constraint profiles_country_known check (country in ('us', 'il'));",
+                      self.norm)
+        self.assertNotIn("not null", self.norm)                     # null = not chosen yet
+
+    def test_update_own_row_only(self):
+        self.assertIn("create policy profiles_update_own_country on public.profiles for update to authenticated "
+                      "using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));", self.norm)
+
+    def test_safe_to_run_twice(self):                                 # T-019 (Vera): every step guarded or idempotent
+        n = self.norm
+        self.assertIn("add column if not exists country", n)
+        self.assertIn("if not exists (select 1 from pg_constraint where conname = 'profiles_country_known' "
+                      "and conrelid = 'public.profiles'::regclass) then alter table public.profiles add constraint "
+                      "profiles_country_known", n)
+        self.assertIn("if not exists (select 1 from pg_policies where schemaname = 'public' and tablename = 'profiles' "
+                      "and policyname = 'profiles_update_own_country') then create policy profiles_update_own_country", n)
+        self.assertEqual(n.count("add constraint"), 1)
+        self.assertEqual(n.count("create policy"), 1)
+
+    def test_only_the_country_column_and_nothing_else(self):
+        self.assertIn("grant update (country) on public.profiles to authenticated;", self.norm)
+        self.assertEqual(self.norm.count("grant "), 1)
+        self.assertEqual(self.norm.count("create policy"), 1)
+        for bad in ("anon", "insert", "delete", "for all", "disable row level security", "drop ", "service" + "_role",
+                    "security definer", "grant all"):
+            self.assertNotIn(bad, self.norm, bad)
+
+    def test_rls_stays_on_for_profiles(self):
+        with open(os.path.join(os.path.dirname(SERVER), "supabase", "migrations", "20261214000001_engine_core.sql"),
+                  encoding="utf-8") as f:
+            core = " ".join(f.read().split()).lower()
+        self.assertIn("alter table public.profiles enable row level security;", core)
+        self.assertIn("create policy profiles_read_own on public.profiles for select to authenticated", core)
+
 
 class TestNoFalsePass(RlsCheckCase):
     def test_broken_token_is_inconclusive_not_a_pass(self):           # finding 2

@@ -122,7 +122,7 @@ class SupabaseRepo:
 
     @staticmethod
     def _profile(r):
-        return Profile(r["user_id"], r["tz"], r["lang"])
+        return Profile(r["user_id"], r["tz"], r["lang"], r.get("country"))
 
     @staticmethod
     def _project(r):
@@ -159,9 +159,10 @@ class SupabaseRepo:
         return self._one("profiles", {"user_id": eq(user_id)}, self._profile)
 
     def put_profile(self, p):
-        self.c.insert("profiles", {"user_id": p.user_id, "tz": p.tz, "lang": p.lang,
-                                   "updated_at": datetime.now(timezone.utc).isoformat()},
-                      on_conflict="user_id", resolution="merge-duplicates")
+        row = {"user_id": p.user_id, "tz": p.tz, "lang": p.lang, "updated_at": datetime.now(timezone.utc).isoformat()}
+        if p.country is not None:          # T-018 (migration 20261218000001): only sent once chosen, so a database
+            row["country"] = p.country     # without the column yet still takes a first login
+        self.c.insert("profiles", row, on_conflict="user_id", resolution="merge-duplicates")
 
     def add_project(self, p):
         """One call: the next per-account job number (profiles.jobs_created, never reused) + the row (migration

@@ -101,6 +101,22 @@
       "ElevationMmPdfIn": {
         "additionalProperties": false,
         "properties": {
+          "country": {
+            "anyOf": [
+              {
+                "enum": [
+                  "US",
+                  "IL"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "As in ElevationPdfIn",
+            "title": "Country"
+          },
           "final_quote_signed": {
             "default": false,
             "description": "The customer signed the final quote (D-113); else 403. Not trusted alone: the route is off (501 ELEVATION_MM_OFF) until the server keeps a signed-final-quote record",
@@ -193,6 +209,22 @@
       "ElevationPdfIn": {
         "additionalProperties": false,
         "properties": {
+          "country": {
+            "anyOf": [
+              {
+                "enum": [
+                  "US",
+                  "IL"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Date format and paper size (T-018). Default: the account's stored country, else the language's home country",
+            "title": "Country"
+          },
           "lang": {
             "anyOf": [
               {
@@ -678,6 +710,22 @@
       },
       "Me": {
         "properties": {
+          "country": {
+            "anyOf": [
+              {
+                "enum": [
+                  "US",
+                  "IL"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The account's country (dates, currency of new quotes, PDF paper); null until the carpenter chose it (first sign-in)",
+            "title": "Country"
+          },
           "lang": {
             "enum": [
               "he",
@@ -709,6 +757,22 @@
       },
       "MeUpdate": {
         "properties": {
+          "country": {
+            "anyOf": [
+              {
+                "enum": [
+                  "US",
+                  "IL"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The account's country. Display only: no stored money changes; existing quotes keep their own currency",
+            "title": "Country"
+          },
           "lang": {
             "anyOf": [
               {
@@ -2190,7 +2254,7 @@
             "description": "Gateway Timeout"
           }
         },
-        "summary": "Set my time zone (quota resets at its midnight) and language",
+        "summary": "Set my time zone (quota resets at its midnight), language and country",
         "tags": [
           "account"
         ]

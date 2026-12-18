@@ -89,7 +89,7 @@ describe('quote store', () => {
     expect(s.maps.map((m) => m.photo)).toEqual(['p1', 'p2']);
     expect(s.maps[0]!.map.fronts.find((f) => f.id === 'A')!.quote).toBeUndefined();   // old appliance mark removed
     expect(s.settings!.tax.label).toBe('VAT');
-    expect(s.quote).toEqual({ scales: {}, calc: {}, simple: { lines: [] }, measures: {} });
+    expect(s.quote).toEqual({ scales: {}, calc: {}, simple: { lines: [] }, measures: {}, currency: 'ILS', country: 'IL' });   // T-018/T-019: stamped (no country = IL)
   });
 
   it('every change is saved at once and comes back when the job is opened again', async () => {

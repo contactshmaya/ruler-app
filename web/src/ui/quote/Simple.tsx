@@ -6,10 +6,11 @@ import { useTranslation } from 'react-i18next';
 import { ArrowLeft, Plus, SlidersHorizontal, PenLine, Trash2 } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import type { TaxMode } from '../../core/pricing';
+import { TAX_FIELD } from '../../core/quoteStore';
 import {
-  exclusionsOf, mapCounts, quotedArea, simpleQuote, type JobFront, type JobQuote, type PhotoMap, type QuoteSettings,
+  exclusionsOf, mapCounts, quoteCountry, quoteCurrency, quotedArea, simpleQuote, taxDisplay, type JobFront, type JobQuote, type PhotoMap, type QuoteSettings,
 } from '../../core/quoteFlow';
-import { ActionBar, ErrorList, NumField, Seg, useFmt } from './common';
+import { ActionBar, beforeTaxText, ErrorList, NumField, Seg, SetTaxRateNote, useFmt, TaxRateField } from './common';
 import Gate from './Gate';
 import { unlockPrice } from './lock';
 import { Row } from './Price';
@@ -18,8 +19,9 @@ export default function Simple({ job, s, q, fronts, maps, firstPhoto, update }:
   { job: string; s: QuoteSettings; q: JobQuote; fronts: JobFront[]; maps: PhotoMap[]; firstPhoto: string | null;
     update: (f: (q: JobQuote) => JobQuote) => Promise<void> }) {
   const { t } = useTranslation();
-  const f = useFmt();
-  const cur = s.currency;
+  const qc = quoteCountry(q);   // T-019: the quote's own locale
+  const f = useFmt(qc);
+  const cur = quoteCurrency(q);   // T-018: the currency the quote was made in, not the account's current one
   const [gate, setGate] = useState(false);
   const sq = q.simple;
   const tax = sq.tax ?? s.tax;
@@ -72,8 +74,8 @@ export default function Simple({ job, s, q, fronts, maps, firstPhoto, update }:
                 <span className="t lbl">{tax.label}</span>
                 <Seg<TaxMode> label={tax.label} value={tax.mode} onChange={(m) => setSimple({ tax: { ...tax, mode: m } })}
                   options={[{ id: 'add', label: t('quote.simple.taxAdd') }, { id: 'included', label: t('quote.simple.taxIncluded') }, { id: 'none', label: t('quote.simple.taxNone') }]} />
-                <NumField label={t('quote.simple.taxRate', { tax: tax.label })} unit="%" width={56} value={tax.ratePct}
-                  onChange={(v) => setSimple({ tax: { ...tax, ratePct: v ?? 0 } })} />
+                <TaxRateField field={TAX_FIELD.job} label={t('quote.simple.taxRate', { tax: tax.label })} value={tax.ratePct}
+                  onChange={(v) => setSimple({ tax: { ...tax, ratePct: v } })} />
               </div>
               <div className="hstack">
                 <span className="t lbl">{t('quote.simple.payments')}</span>
@@ -100,10 +102,11 @@ export default function Simple({ job, s, q, fronts, maps, firstPhoto, update }:
                 <table className="ledger"><tbody>
                   <Row k={t('quote.simple.linesRow', { n: r.view.lines.filter((l) => l.kind === 'extra').length })} v={f.money(r.view.linesTotal)} />
                   <Row k={t('quote.price.discount')} v={r.view.discount ? f.money(-r.view.discount) : '—'} />
-                  <Row cls="sub" k={t('quote.price.l.beforeTax', { tax: tax.label })} v={f.money(r.view.beforeTax)} />
+                  <Row cls="sub" k={beforeTaxText(t, taxDisplay(tax, qc), tax.label)} v={f.money(r.view.beforeTax)} />
                   {tax.mode !== 'none' && <Row k={tax.mode === 'included' ? t('quote.price.l.taxIncl', { tax: tax.label, pct: tax.ratePct }) : t('quote.price.l.tax', { tax: tax.label, pct: tax.ratePct })} v={f.money(r.view.tax.amount)} />}
                   <Row cls="total-row" k={t('quote.simple.total')} v={f.money(r.view.total, cur)} />
                 </tbody></table>
+                <SetTaxRateNote d={taxDisplay(tax, qc)} />
                 <table className="ledger"><tbody>
                   {r.view.payments.map((p, i) => <Row key={i} k={`${p.label} · ${p.pct}%`} v={f.money(p.amount)} />)}
                 </tbody></table>

@@ -24,6 +24,7 @@ from .auth import FakeVerifier, Identity, SupabaseVerifier, Verifier
 from .config import ConfigError, Settings, resolve_tz
 from .elevation import ElevationError, elevation_json
 from .dates import format_day
+from .locale import COUNTRIES, pdf_pagesize, resolve_country
 from . import openings as OP
 from .elevation_pdf import MAX_MM, MIN_MM, ElevationTimeout, FontMissing, ScaleInvalid, TooManyFronts, build_pdf
 from .errors import ApiError, pick_lang
@@ -77,16 +78,24 @@ class Limit(BaseModel):
     paused_until: str | None = None
 
 
+# T-018: the account countries (schema/locales.json; US first). Adding one there adds it here.
+Country = Literal[COUNTRIES]  # type: ignore[valid-type]
+
+
 class Me(BaseModel):
     user_id: str
     tz: str
     lang: Literal["he", "en"]
+    country: Country | None = Field(None, description="The account's country (dates, currency of new quotes, PDF paper); "
+                                                      "null until the carpenter chose it (first sign-in)")
     limits: Limit
 
 
 class MeUpdate(BaseModel):
     tz: str | None = Field(None, max_length=64, description="IANA time zone; the daily map quota resets at its midnight")
     lang: Literal["he", "en"] | None = None
+    country: Country | None = Field(None, description="The account's country. Display only: no stored money changes; "
+                                                      "existing quotes keep their own currency")
 
 
 class ProjectIn(BaseModel):
@@ -154,6 +163,8 @@ class ElevationPdfIn(BaseModel):
     model_config = ConfigDict(extra="forbid")          # the customer copy takes no scale: no mm can slip in (D-91)
     map_version: int | None = None
     lang: Literal["he", "en"] | None = Field(None, description="Default: the caller's language")
+    country: Country | None = Field(None, description="Date format and paper size (T-018). Default: the account's "
+                                                      "stored country, else the language's home country")
 
 
 class ScaleIn(BaseModel):
@@ -165,6 +176,7 @@ class ElevationMmPdfIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     map_version: int | None = None
     lang: Literal["he", "en"] | None = None
+    country: Country | None = Field(None, description="As in ElevationPdfIn")
     final_quote_signed: bool = Field(False, description="The customer signed the final quote (D-113); else 403. "
                                      "Not trusted alone: the route is off (501 ELEVATION_MM_OFF) until the server "
                                      "keeps a signed-final-quote record")
@@ -372,10 +384,11 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
     @app.get("/api/v1/me", response_model=Me, responses=ERRORS, tags=["account"],
              summary="My profile and automatic maps left today")
     def get_me(p: Profile = Depends(current_user)):
-        return Me(user_id=p.user_id, tz=p.tz, lang=p.lang, limits=Limit(**guard_status(p.user_id, user_tz(p))))
+        return Me(user_id=p.user_id, tz=p.tz, lang=p.lang, country=p.country,
+                  limits=Limit(**guard_status(p.user_id, user_tz(p))))
 
     @app.put("/api/v1/me", response_model=Me, responses=ERRORS, tags=["account"],
-             summary="Set my time zone (quota resets at its midnight) and language")
+             summary="Set my time zone (quota resets at its midnight), language and country")
     def put_me(body: MeUpdate, p: Profile = Depends(current_user)):
         if body.tz is not None:
             try:                                   # a real IANA name only (fixed offsets are for tests / development)
@@ -385,6 +398,8 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             p.tz = body.tz
         if body.lang is not None:
             p.lang = body.lang
+        if body.country is not None:                 # T-018: display only (dates, paper, currency of NEW quotes)
+            p.country = body.country
         repo.put_profile(p)
         return get_me(p)
 
@@ -535,20 +550,22 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             raise ApiError("ELEVATION_TOO_FEW" if str(err) == "TOO_FEW_FRONTS" else "ELEVATION_FAILED")
         return ElevationOut(photo_id=ph.id, map_version=mv.version, **e)
 
-    def _elevation_pdf(request: Request, p: Profile, photo_id: str, map_version, lang, scale) -> Response:
+    def _elevation_pdf(request: Request, p: Profile, photo_id: str, map_version, lang, scale, country=None) -> Response:
         ph = own_photo(p, photo_id)
         mv = repo.get_map(p.user_id, ph.id, map_version) if map_version else repo.latest_map(p.user_id, ph.id)
         if mv is None:
             raise ApiError("NOT_FOUND")
         proj = repo.get_project(p.user_id, ph.project_id)
         lang = lang or request.state.lang
-        # F16: the date in the request's language (the app's), the same format the app shows (core/dates.ts)
-        date_text = format_day(clock().astimezone(user_tz(p)).date(), lang)
+        # F16 + T-018: the date and the paper follow the account's country (the request's, else the stored one, else the
+        # language's home country), the same format the app shows (core/dates.ts); the language only picks the words
+        where = resolve_country(country, p.country, lang)
+        date_text = format_day(clock().astimezone(user_tz(p)).date(), where)
         try:
             pdf, _ = build_pdf(mv.map, ph.width, ph.height, lang, title=proj.title if proj else "", date_text=date_text,
                                font_path=s.elevation_font_path, bold_path=s.elevation_font_bold_path, scale=scale,
                                max_fronts=s.elevation_max_fronts, timeout_s=s.elevation_timeout_s,
-                               customer_openings=s.elevation_customer_openings)
+                               customer_openings=s.elevation_customer_openings, pagesize=pdf_pagesize(where))
         except FontMissing:
             raise ApiError("ELEVATION_FONT_MISSING")
         except ScaleInvalid:
@@ -571,7 +588,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
     def elevation_pdf(request: Request, photo_id: str, body: ElevationPdfIn | None = None,
                       p: Profile = Depends(current_user)):
         body = body or ElevationPdfIn()
-        return _elevation_pdf(request, p, photo_id, body.map_version, body.lang, None)
+        return _elevation_pdf(request, p, photo_id, body.map_version, body.lang, None, body.country)
 
     @app.post("/api/v1/photos/{photo_id}/elevation/pdf-mm", responses=PDF_OK, response_class=Response,
               tags=["elevation"],
@@ -584,7 +601,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             raise ApiError("ELEVATION_MM_LOCKED")
         if body.scale is None:
             raise ApiError("ELEVATION_SCALE_REQUIRED")
-        return _elevation_pdf(request, p, photo_id, body.map_version, body.lang, body.scale.model_dump())
+        return _elevation_pdf(request, p, photo_id, body.map_version, body.lang, body.scale.model_dump(), body.country)
 
     def _job_out(j: Job, lang: str, maps_left=None, over=None) -> JobOut:
         err = None

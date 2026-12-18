@@ -2,6 +2,7 @@
 // from adapters. Every refusal becomes an EngineError with the server's reason code (D-13); the UI shows its own text.
 import type { HttpResponse } from './api';
 import type { ElevationWallIn } from './quoteFlow';
+import type { Country } from './locale';
 
 export interface CloudHttpInit { method?: string; headers?: Record<string, string>; body?: string | Uint8Array }
 export type CloudHttp = (url: string, init?: CloudHttpInit) => Promise<HttpResponse>;
@@ -9,7 +10,9 @@ export type CloudHttp = (url: string, init?: CloudHttpInit) => Promise<HttpRespo
 export interface ServiceState { available: boolean; reason?: string | null; paused_until?: string | null }
 export interface Health { ok: boolean; api: string; env: string; auto_map: ServiceState; render: ServiceState }
 export interface Limits { maps_left_today: number; maps_per_day: number; maps_reset_at: string; paused?: string | null; paused_until?: string | null }
-export interface Me { user_id: string; tz: string; lang: 'he' | 'en'; limits: Limits }
+/** `country`: the account's country (T-018); null until the carpenter chose it (first sign-in). */
+export interface Me { user_id: string; tz: string; lang: 'he' | 'en'; country?: Country | null; limits: Limits }
+export interface MeUpdate { tz?: string; lang?: 'he' | 'en'; country?: Country }
 export interface Photo { photo_id: string; project_id: string; width: number; height: number; small_override: boolean; created_at: string }
 /** `job_number`: per-account number from 1, never reused (engine); shown when the job has no name. */
 export interface Project { project_id: string; job_number: number; title: string; training_consent: boolean; created_at: string; photos: Photo[] }
@@ -37,6 +40,8 @@ export interface UploadOptions { requestId: string; allowSmall: boolean }
 export interface CloudClient {
   health(): Promise<Health>;
   me(): Promise<Me>;
+  /** Change my profile (T-018: the account's country; display only, never any stored money). */
+  updateMe(u: MeUpdate): Promise<Me>;
   projects(): Promise<Project[]>;
   project(id: string): Promise<Project>;
   createProject(title: string, trainingConsent: boolean): Promise<Project>;
@@ -54,7 +59,9 @@ export interface CloudClient {
   /** The numbered elevation of a photo's latest map, no mm ($0, computed on the server). */
   elevation(photoId: string): Promise<Elevation>;
   /** The customer PDF of that elevation (POST with this body; the download adapter fetches it with the login header). */
-  elevationPdf(photoId: string, lang: 'he' | 'en'): { path: string; body: string };
+  /** `country`: the account's (T-018): the PDF's date format and paper size follow it; else the engine uses the stored
+   * one. */
+  elevationPdf(photoId: string, lang: 'he' | 'en', country?: Country | null): { path: string; body: string };
   /** Paths of the owner-only images (they need the login header: the image adapter fetches them). */
   photoImagePath(photoId: string): string;
   jobImagePath(jobId: string): string;
@@ -102,6 +109,7 @@ export function createCloudClient(o: CloudClientOptions): CloudClient {
   return {
     health: () => call('/health', {}, false),
     me: () => call('/me'),
+    updateMe: (u) => call('/me', json('PUT', u)),
     projects: () => call('/projects'),
     project: (id) => call(`/projects/${enc(id)}`),
     createProject: (title, trainingConsent) => call('/projects', json('POST', { title, training_consent: trainingConsent })),
@@ -124,7 +132,8 @@ export function createCloudClient(o: CloudClientOptions): CloudClient {
       json('POST', { photo_id: photoId, request_id: requestId, color, ...(mapVersion ? { map_version: mapVersion } : {}) })),
     job: (id) => call(`/jobs/${enc(id)}`),
     elevation: (photoId) => call(`/photos/${enc(photoId)}/elevation`, json('POST', {})),
-    elevationPdf: (photoId, lang) => ({ path: `${o.root}/photos/${enc(photoId)}/elevation/pdf`, body: JSON.stringify({ lang }) }),
+    elevationPdf: (photoId, lang, country) => ({ path: `${o.root}/photos/${enc(photoId)}/elevation/pdf`,
+      body: JSON.stringify({ lang, ...(country ? { country } : {}) }) }),
     photoImagePath: (photoId) => `${o.root}/photos/${enc(photoId)}/image`,
     jobImagePath: (jobId) => `${o.root}/jobs/${enc(jobId)}/image`,
     authHeaders: headers,

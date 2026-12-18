@@ -928,8 +928,10 @@ def render_pdf(A, fronts: list[dict], lang: str, *, title: str, date_text: str, 
 
 def build_pdf(map_doc: dict, width: int, height: int, lang: str, *, title: str, date_text: str,
               font_path: str | None = None, bold_path: str | None = None, scale: dict | None = None,
-              max_fronts: int | None = None, timeout_s: float | None = None, customer_openings: bool = False):
-    """→ (pdf bytes, strings drawn in display order). No scale = customer copy, no mm (D-91).
+              max_fronts: int | None = None, timeout_s: float | None = None, customer_openings: bool = False,
+              pagesize=None):
+    """→ (pdf bytes, strings drawn in display order). No scale = customer copy, no mm (D-91). `pagesize`: the account
+    country's paper (T-018, cloud/locale.py pdf_pagesize: Letter or A4, landscape); default A4 landscape.
     Raises FontMissing, ElevationError, ScaleInvalid, TooManyFronts, ElevationTimeout."""
     if lang not in LANGS:
         raise ValueError(lang)
@@ -943,4 +945,4 @@ def build_pdf(map_doc: dict, width: int, height: int, lang: str, *, title: str, 
         raise ElevationTimeout()
     return render_pdf(A, fronts, lang, title=title, date_text=date_text, font_path=font_path, bold_path=bold_path,
                       scale=scale, deadline=deadline, handle_default=map_doc.get("handle_default"),
-                      customer_openings=customer_openings)
+                      customer_openings=customer_openings, pagesize=pagesize)

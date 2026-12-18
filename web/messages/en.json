@@ -387,6 +387,15 @@
     "PHOTO_LIMIT_short": "This job has as many photos as it can take. Start another job for more."
   },
   "shell": {
+    "country": {
+      "title": "Where do you work?",
+      "label": "Country",
+      "names": { "US": "United States", "IL": "Israel" },
+      "example": "Dates: {{d}} · Paper: {{paper}}",
+      "paper": { "letter": "Letter", "a4": "A4" },
+      "confirm": "Continue",
+      "saving": "Saving…"
+    },
     "back": "Back",
     "loading": "Loading…",
     "signOut": "Log out",
@@ -518,6 +527,7 @@
     },
     "defaults": {
       "taxLabel": "VAT",
+      "salesTax": "Sales tax",
       "pay1": "Deposit on signing",
       "pay2": "On material delivery",
       "pay3": "When installed",
@@ -526,6 +536,9 @@
       "ex3": "Cabinet interiors"
     },
     "settings": {
+      "country": "Country",
+      "countryNote": "New quotes in {{cur}}. Quotes already made keep their own currency.",
+      "currencyName": { "USD": "USD", "ILS": "ILS" },
       "open": "Pricing",
       "title": "Pricing and quotes",
       "sub": "Your defaults",
@@ -572,6 +585,8 @@
       "taxName": "Tax name and rate",
       "taxLabel": "Tax name",
       "taxRate": "Tax rate",
+      "saveState": {"saving": "Saving…", "invalid": "Not saved – fix the highlighted field", "failed": "Not saved on this device – change it again to retry"},
+      "taxRateErr": { "TAX_RATE_NEGATIVE": "The rate can't be negative.", "TAX_RATE_INVALID": "Type a number." },
       "taxMode": "How tax shows",
       "taxAdd": "Added to the price",
       "taxIncluded": "Included in the price",
@@ -702,6 +717,7 @@
         "discountPct": "Discount {{pct}}% on the package",
         "extras": "Extras ({{n}})",
         "beforeTax": "Before {{tax}}",
+        "subtotal": "Subtotal",
         "tax": "{{tax}} {{pct}}%",
         "taxIncl": "{{tax}} {{pct}}% (included)",
         "total": "Customer total"
@@ -715,6 +731,8 @@
       "oneTitle": "One price for the whole job",
       "yourPrice": "Your price",
       "beforeTax": "Before {{tax}}",
+      "subtotal": "Subtotal",
+      "setTaxRate": "Set your sales tax rate",
       "checkTitle": "Check",
       "baseBuffer": "Cost + buffer",
       "extrasAsIs": "Extras",

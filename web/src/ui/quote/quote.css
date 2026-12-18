@@ -203,12 +203,26 @@
   .shell .ledger tr.total-row td { font-size: var(--fs-body); }
 }
 
-/* the estimate as PDF through the print sheet: only the page itself */
+/* the estimate as PDF through the print sheet: only the page itself. T-019 r3: the selectors start at html body so
+   they beat the screen rules whatever order the style sheets load in (shell.css loaded after this file used to win and
+   the app bar, the language button and Feedback printed: mixed languages on a customer page) */
 @media print {
-  .shell { height: auto; overflow: visible; background: #fff; }
-  .shell .topbar, .shell .actionbar, .shell .stepper, .shell .qflow, .shell .sigpad + .hstack { display: none; }
-  .shell .content { overflow: visible; }
-  .shell .card { box-shadow: none; }
+  /* the app's screen frame (100dvh, overflow hidden, flex columns) would clip the page after the first sheet: in print
+     it flows, so a long estimate goes on to page 2 */
+  html:root, html body, html body #root { height: auto; overflow: visible; }
+  html body .shell, html body .shell .quote-screen { display: block; height: auto; overflow: visible; background: #fff; }
+  html body .shell .qgrid.doc { display: block; }
+  html body .shell .qgrid.doc > * + * { margin-block-start: var(--s-4); }
+  html body .shell .topbar, html body .shell .actionbar, html body .shell .stepper, html body .shell .qflow,
+  html body .shell .sigpad + .hstack, html body .shell .scrim, html body .shell .toast, html body .shell .no-print { display: none; }
+  html body .shell .content { overflow: visible; }
+  html body .shell .card { box-shadow: none; }
+  /* a card is never cut across pages (Letter and A4): it moves whole to the next page */
+  html body .shell .card, html body .shell .pics figure, html body .shell .ledger tr, html body .shell .sigpad,
+  html body .shell .sig-done { break-inside: avoid; page-break-inside: avoid; }
+  /* the signature area prints as a box to sign on paper: the pad's frame and line, without the finger hint */
+  html body .shell .sigpad { border-style: solid; }
+  html body .shell .sigpad .hint { display: none; }
 }
 
 /* the currency sign at label size: a readable glyph and size (owner's eye 12-17, the UI font's shekel sign is tiny there) */

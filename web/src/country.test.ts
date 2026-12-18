@@ -1,0 +1,137 @@
+// T-018 screens (source checks, as shell.test.ts / quote.test.ts do): the first-sign-in country pick, the settings row,
+// money screens in the quote's own currency, dates by country, and no money on the country screen or in measurer mode.
+// @ts-expect-error -- no Node types in this web project; vitest runs in Node (CSS imports are empty there)
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import he from '../messages/he.json';
+import en from '../messages/en.json';
+
+const ui = import.meta.glob(['./ui/**/*.tsx', './ui/**/*.ts'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+const src = (f: string) => ui[f]!;
+
+describe('account country (T-018)', () => {
+  it('the shell reads the account first and asks for a missing country once', () => {
+    const shell = src('./ui/shell/Shell.tsx');
+    expect(shell).toMatch(/account === 'idle' \? <div className="content muted">\{t\('shell\.loading'\)\}<\/div>/);
+    expect(shell).toMatch(/account === 'ready' && !country \? <CountryPick \/>/);
+    expect(shell.indexOf('<CountryPick />')).toBeLessThan(shell.indexOf('<CodeSetup'));
+    expect(shell).toMatch(/country: null, account: 'idle'/);                     // logout: nothing of that login stays
+  });
+
+  it('the pick defaults from the browser and confirms with one tap; it shows no money (D-146)', () => {
+    const pick = src('./ui/shell/CountryPick.tsx');
+    expect(pick).toMatch(/useState<Country>\(\(\) => guessCountry\(deviceLocales\(\)\)\)/);
+    expect(pick).toMatch(/onClick=\{\(\) => void confirm\(\)\}/);
+    expect(pick).toMatch(/setCountry\(c\)/);
+    expect(pick).not.toMatch(/shell\.country\.sub/);                          // T-019 owner-eye 1: question + choices only
+    for (const m of [he, en]) expect('sub' in m.shell.country).toBe(false);
+    for (const bad of ['currency', 'sign(', 'money', 'USD', 'ILS']) expect(pick.includes(bad), bad).toBe(false);
+  });
+
+  it('settings change the country through the engine; new quotes take the currency', () => {
+    const s = src('./ui/quote/Settings.tsx');
+    expect(s).toMatch(/shellStore\.getState\(\)\.setCountry\(c\)/);
+    expect(s).toMatch(/save\(\{ currency: localeFor\(c\)\.currency \}\)/);
+    expect(s).toMatch(/t\('quote\.settings\.countryNote'/);
+    // T-019 owner-eye 3: the currency's name in the screen's language, no Latin code inside Hebrew
+    expect(s).toMatch(/quote\.settings\.currencyName\.\$\{s\.currency\}/);
+    expect(he.quote.settings.currencyName).toEqual({ USD: 'דולרים', ILS: 'שקלים' });
+    expect(he.quote.settings.countryNote.replace('{{cur}}', '')).not.toMatch(/[A-Za-z]/);
+  });
+
+  it('money screens show the quote\'s own currency, never the account\'s current one', () => {
+    for (const f of ['./ui/quote/Estimate.tsx', './ui/quote/Price.tsx', './ui/quote/Simple.tsx']) {
+      expect(src(f), f).toMatch(/const cur = quoteCurrency\(q\);/);
+      expect(src(f), f).not.toMatch(/s\.currency/);
+    }
+  });
+
+  it('dates follow the account country on every screen and in the PDF request', () => {
+    const c = src('./ui/quote/common.tsx');
+    expect(c).toMatch(/date: \(iso: string\) => `\\u2066\$\{formatDateTime\(iso, country\)\}\\u2069`/);   // T-019: LTR isolate in RTL
+    expect(c).toMatch(/day: \(d: Date\) => formatDay\(d, country\)/);
+    expect(src('./ui/shell/Jobs.tsx')).toMatch(/formatDay\(new Date\(iso\), country\)/);
+    expect(src('./ui/quote/Elevation.tsx')).toMatch(/client\.elevationPdf\(pm\.photo, lang, country \?\? shellStore\.getState\(\)\.country\)/);
+    expect(src('./ui/quote/QuoteRoute.tsx')).toMatch(/<Elevation [^>]*country=\{quoteCountry\(jq\.q\)\}/);
+  });
+
+  it('T-019 tax display: core decides; the customer estimate hides a 0 % row, carpenter screens show the note', () => {
+    const est = src('./ui/quote/Estimate.tsx');
+    expect(est).toMatch(/\{taxDisplay\(view\.tax, qc\)\.customerRow && <Row/);
+    expect(est).toMatch(/beforeTaxText\(t, taxDisplay\(view\.tax, qc\), tax\)/);
+    expect(est).not.toMatch(/SetTaxRateNote/);                                  // never on the customer's page
+    expect(est).toMatch(/@page \{ size: \$\{localeFor\(qc\)\.paper === 'letter' \? 'letter' : 'A4'\}; \}/);
+    for (const f of ['./ui/quote/Price.tsx', './ui/quote/Simple.tsx']) {
+      expect(src(f), f).toMatch(/<SetTaxRateNote d=\{/);
+      expect(src(f), f).toMatch(/beforeTaxText\(t, /);
+      expect(src(f), f).toMatch(/useFmt\(qc\)/);
+    }
+    expect(src('./ui/quote/Measure.tsx')).toMatch(/useFmt\(quoteCountry\(q\)\)/);
+    for (const m of [he, en] as { quote: { price: { subtotal: string; setTaxRate: string; l: { subtotal: string } } } }[]) {
+      expect(m.quote.price.l.subtotal.length * m.quote.price.subtotal.length * m.quote.price.setTaxRate.length).toBeGreaterThan(0);
+    }
+    expect(en.quote.price.l.subtotal).toBe('Subtotal');
+  });
+
+  it('measurer screens still show no currency', () => {
+    for (const f of ['./ui/quote/Measure.tsx', './ui/quote/Openings.tsx', './ui/quote/OpeningsPanel.tsx']) {
+      expect(/currency|quoteCurrency|\.sign\(/.test(src(f)), f).toBe(false);
+    }
+  });
+
+  it('country names and texts in both languages; the US sales-tax default', () => {
+    for (const m of [he, en] as { shell: { country: { names: Record<string, string>; title: string } }; quote: { defaults: { salesTax: string } } }[]) {
+      expect(Object.keys(m.shell.country.names)).toEqual(['US', 'IL']);
+      expect(m.shell.country.title.length).toBeGreaterThan(0);
+      expect(m.quote.defaults.salesTax.length).toBeGreaterThan(0);
+    }
+  });
+});
+
+const css = (f: string): string => readFileSync(new URL(f, import.meta.url), 'utf8');
+
+describe('printed quote and the tax-rate field (T-019 r3)', () => {
+  it('print hides the app chrome whatever order the sheets load in, keeps cards whole and prints the signature box', () => {
+    const q = css('./ui/quote/quote.css');
+    const print = q.slice(q.indexOf('@media print'));
+    for (const c of ['.topbar', '.actionbar', '.stepper', '.qflow', '.scrim', '.toast', '.no-print'])
+      expect(print).toContain(`html body .shell ${c}`);
+    expect(print).toMatch(/html body \.shell \.card,[^{]*\{ break-inside: avoid; page-break-inside: avoid; \}/);
+    expect(print).toMatch(/html body \.shell \.sigpad \.hint \{ display: none; \}/);
+    const est = src('./ui/quote/Estimate.tsx');
+    expect(est).toMatch(/className="card elev-link no-print"/);                   // the screen-only link
+    expect(est).toMatch(/btn-block no-print"[^>]*onClick=\{sign\}/);             // the sign button; the pad itself prints
+    expect(est).toMatch(/<SignaturePad /);
+    // the language button and Feedback live only in the top bar, which print hides
+    const parts = src('./ui/shell/parts.tsx');
+    expect(parts).toMatch(/<header className=\{`topbar /);
+  });
+
+  it('both tax-rate boxes go through the checked field; its messages exist in both languages', () => {
+    for (const f of ['./ui/quote/Settings.tsx', './ui/quote/Simple.tsx']) {
+      expect(src(f)).toMatch(/<TaxRateField /);
+      expect(src(f)).not.toMatch(/<NumField label=\{t\('quote\.(settings|simple)\.taxRate'/);
+    }
+    const common = src('./ui/quote/common.tsx');
+    expect(common).toMatch(/const r = taxRateOf\(v\);/);
+    expect(common).toMatch(/if \(r\.ok\) onChange\(r\.ratePct\);/);           // a negative rate is never passed on
+    expect(common).toMatch(/role="alert" data-error=\{err\}/);
+    for (const m of [en, he]) {
+      expect(m.quote.settings.taxRateErr.TAX_RATE_NEGATIVE).toBeTruthy();
+      expect(m.quote.settings.taxRateErr.TAX_RATE_INVALID).toBeTruthy();
+    }
+  });
+});
+
+describe('settings save chip (T-019 r4)', () => {
+  it('shows the store\'s real state, never a fixed "Saved"', () => {
+    const set = src('./ui/quote/Settings.tsx');
+    expect(set).toMatch(/const chip = useStore\(quoteStore, \(x\) => saveChip\(x\.saveState, x\.invalidFields\)\);/);
+    expect(set).toMatch(/\{chip === 'saved' && <span className="chip chip-ok/);
+    expect(set).not.toMatch(/^\s*<span className="chip chip-ok[^>]*><Check size=\{16\} \/>\{t\('quote\.settings\.saved'\)\}/m);
+    for (const k of ['saving', 'invalid', 'failed']) expect(set).toContain(`t('quote.settings.saveState.${k}')`);
+    expect(set).toMatch(/<TaxRateField field=\{TAX_FIELD\.settings\}/);
+    expect(src('./ui/quote/Simple.tsx')).toMatch(/<TaxRateField field=\{TAX_FIELD\.job\}/);
+    expect(src('./ui/quote/common.tsx')).toMatch(/setFieldInvalid\(field, !!err\)/);
+  });
+});

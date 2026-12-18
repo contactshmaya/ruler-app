@@ -9,16 +9,20 @@ import { Coins, DoorOpen, LayoutTemplate, PenLine, Ruler } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import {
   flowSteps, jobFronts, kindOf, localizeJobQuote, localizeSettings, type Currency, type DefaultTexts, type FrontLabel, type QuoteKind, type QuoteStep,
+  type TaxDisplay, taxRateOf, type TaxRateInput,
   CODE_ROWS,
 } from '../../core/quoteFlow';
 import { ROW_TYPES, type RowGuess, type RowType } from '../../core/openings';
 import { quoteStore } from './deps';
+import { shellStore } from '../shell/deps';
 import { formatDateTime, formatDay, localeOf } from '../../core/dates';
+import { countryOfLang, type Country } from '../../core/locale';
 import { formatMm } from '../../core/numbers';
 
 export function defaultTexts(t: TFunction): DefaultTexts {
   return {
     taxLabel: t('quote.defaults.taxLabel'),
+    salesTaxLabel: t('quote.defaults.salesTax'),
     payments: [t('quote.defaults.pay1'), t('quote.defaults.pay2'), t('quote.defaults.pay3')],
     exclusions: [t('quote.defaults.ex1'), t('quote.defaults.ex2'), t('quote.defaults.ex3')],
   };
@@ -57,7 +61,13 @@ export function useJobQuote(job: string) {
   };
 }
 
-const locale = localeOf;   // core/dates.ts: en → en-US, he → he-IL
+const locale = localeOf;   // core/dates.ts: numbers by app language, en → en-US, he → he-IL
+
+/** T-018: the account's country (GET /me). Not read (engine unreachable): the app language's home country. */
+export function useCountry(): Country {
+  const { i18n } = useTranslation();
+  return useStore(shellStore, (x) => x.country) ?? countryOfLang(i18n.language);
+}
 
 /** Money with 2 decimals; `sym` adds the currency sign (totals). Figures are estimates: screens label them so. */
 const PHONE = '(max-width: 599px)';
@@ -74,9 +84,13 @@ export function usePhone(): boolean {
 }
 
 
-export function useFmt() {
+/** `quoteCountry`: dates in a job quote's own locale (T-019: an old dollar quote keeps US dates after the account's
+ * country changes); without it, the account's country. */
+export function useFmt(quoteCountry?: Country) {
   const { i18n } = useTranslation();
   const lang = i18n.language;
+  const account = useCountry();
+  const country = quoteCountry ?? account;
   return useMemo(() => {
     const n2 = new Intl.NumberFormat(locale(lang), { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const n0 = new Intl.NumberFormat(locale(lang), { maximumFractionDigits: 0 });
@@ -91,11 +105,24 @@ export function useFmt() {
       mm: (v: number) => formatMm(v, lang),   // the shared size formatter (core/numbers.ts)
       pct: (v: number) => `${v > 0 ? '+' : ''}${n1.format(Math.round(v * 10) / 10)}%`,
       sign,
-      // one date format for every screen and the PDF (core/dates.ts, F16): en-US 12/16/2026, 4:22 PM; he-IL 16.12.2026, 16:22
-      date: (iso: string) => formatDateTime(iso, lang),
-      day: (d: Date) => formatDay(d, lang),
+      // one date format for every screen and the PDF (core/dates.ts, F16), by the ACCOUNT'S COUNTRY (T-018), not the
+      // app language: US 12/16/2026, 4:22 PM; IL 16.12.2026, 16:22
+      // isolated left-to-right (LRI … PDI, written as escapes): a US time ("4:22 PM") in a Hebrew line keeps its order
+      date: (iso: string) => `\u2066${formatDateTime(iso, country)}\u2069`,
+      day: (d: Date) => formatDay(d, country),
     };
-  }, [lang]);
+  }, [lang, country]);
+}
+
+/** The row before the tax: "Subtotal" in a sales-tax country (US), else "Before <tax>" (core taxDisplay, T-019). */
+export const beforeTaxText = (t: TFunction, d: TaxDisplay, tax: string) =>
+  (d.subtotal ? t('quote.price.l.subtotal') : t('quote.price.l.beforeTax', { tax }));
+
+/** T-019 (tentative): the carpenter's soft note while a US sales tax rate is 0. Warns only, never blocks. */
+export function SetTaxRateNote({ d }: { d: TaxDisplay }) {
+  const { t } = useTranslation();
+  if (!d.setRateNote) return null;
+  return <span className="chip chip-warn" role="status" data-note="set-tax-rate">{t('quote.price.setTaxRate')}</span>;
 }
 
 /** A front's name on every screen: the PDF's code (W1, B1 …; F17), Latin in both languages. */
@@ -161,6 +188,39 @@ export function NumField({ value, onChange, unit, label, width = 88, step }:
           onChange(v.trim() === '' || !Number.isFinite(n) ? null : n);
         }} />
       {unit && <span className="u"><CurText text={unit} /></span>}
+    </span>
+  );
+}
+
+/** T-019 r3: the tax-rate box. A blank box is 0; a negative or unreadable rate is not passed on (never saved) and the
+ * field says why under the box. */
+export function TaxRateField({ value, onChange, label, field }:
+  { value: number; onChange: (ratePct: number) => void; label: string; field: string }) {
+  const { t } = useTranslation();
+  const [text, setText] = useState(String(value));
+  const [err, setErr] = useState<Extract<TaxRateInput, { ok: false }>['error'] | null>(null);
+  // T-019 r4: the store knows a field holds an unsaved, invalid value (the settings chip says "Not saved"); leaving the
+  // screen drops the typed text, so the mark goes with it
+  useEffect(() => { quoteStore.getState().setFieldInvalid(field, !!err); }, [field, err]);
+  useEffect(() => () => quoteStore.getState().setFieldInvalid(field, false), [field]);
+  useEffect(() => {
+    const r = taxRateOf(text);
+    if (!(r.ok && r.ratePct === value)) { setText(String(value)); setErr(null); }
+  }, [value]);   // follow outside changes, keep what is being typed
+  return (
+    <span className="vstack tax-rate" style={{ gap: 2 }}>
+      <span className="unit-input">
+        <input aria-label={label} inputMode="decimal" value={text} style={{ width: 56 }} aria-invalid={err ? true : undefined}
+          onChange={(e) => {
+            const v = e.target.value.replace(/[^\d.,-]/g, '');
+            setText(v);
+            const r = taxRateOf(v);
+            setErr(r.ok ? null : r.error);
+            if (r.ok) onChange(r.ratePct);
+          }} />
+        <span className="u">%</span>
+      </span>
+      {err && <span className="field-err" role="alert" data-error={err}>{t(`quote.settings.taxRateErr.${err}`)}</span>}
     </span>
   );
 }
