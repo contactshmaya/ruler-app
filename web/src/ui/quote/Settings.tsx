@@ -8,8 +8,9 @@ import { useStore } from 'zustand';
 import { Check, Plus, X } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import { MAX_MATERIALS, type PricingSettings, type TaxMode } from '../../core/pricing';
-import { FRONTS_PER_DAY, MAX_PAYMENTS, MIN_PAYMENTS, paymentsTotal, type GateMode, type QuoteKind, type QuoteSettings } from '../../core/quoteFlow';
+import { FRONTS_PER_DAY, MAX_PAYMENTS, MIN_PAYMENTS, paymentsTotal, saveChip, type GateMode, type QuoteKind, type QuoteSettings } from '../../core/quoteFlow';
 import { COUNTRIES, localeFor, type Country } from '../../core/locale';
+import { TAX_FIELD } from '../../core/quoteStore';
 import { shellStore } from '../shell/deps';
 import { ReasonBanner, TopBar } from '../shell/parts';
 import { CurText, defaultTexts, NumField, Seg, useCountry, useFmt, useLocalSettings, usePhone, TaxRateField } from './common';
@@ -38,10 +39,12 @@ function SettingsBody() {
   const [newPin, setNewPin] = useState(false);
   const [gateTo, setGateTo] = useState<GateMode | null>(null);   // a gate change waiting for the current code
   const country = useCountry();
+  const chip = useStore(quoteStore, (x) => saveChip(x.saveState, x.invalidFields));
   const [countryErr, setCountryErr] = useState<string | null>(null);
   useEffect(() => { void quoteStore.getState().loadSettings(defaultTexts(t)); }, []);   // the texts only seed new settings
   if (!s) return <div className="content muted">{t('shell.loading')}</div>;
-  const save = (p: Partial<QuoteSettings>) => void quoteStore.getState().saveSettings({ ...s, ...p });
+  // a failed save shows on the chip (store saveState), so the error is not thrown on further here
+  const save = (p: Partial<QuoteSettings>) => void quoteStore.getState().saveSettings({ ...s, ...p }).catch(() => {});
   const cur = f.sign(s.currency);
   const unit = t(`quote.unit.${s.areaUnit}`);
   const free = Array.from({ length: MAX_MATERIALS * 2 }, (_, i) => `m${i + 1}`).filter((id) => !s.materials.some((m) => m.id === id));
@@ -68,7 +71,11 @@ function SettingsBody() {
   return (
     <div className="quote-screen">
       <TopBar title={phone ? t('quote.settings.titleShort') : t('quote.settings.title')} screen="quote-settings" onBack={() => go({ name: 'jobs' })}>
-        <span className="chip chip-ok hide-phone"><Check size={16} />{t('quote.settings.saved')}</span>
+        {/* T-019 r4: the real save state from the store (core saveChip), never a fixed "Saved" */}
+        {chip === 'saved' && <span className="chip chip-ok hide-phone" data-save="saved"><Check size={16} />{t('quote.settings.saved')}</span>}
+        {chip === 'saving' && <span className="chip hide-phone" data-save="saving">{t('quote.settings.saveState.saving')}</span>}
+        {chip === 'invalid' && <span className="chip chip-warn" role="status" data-save="invalid">{t('quote.settings.saveState.invalid')}</span>}
+        {chip === 'failed' && <span className="chip chip-err" role="alert" data-save="failed">{t('quote.settings.saveState.failed')}</span>}
       </TopBar>
       <div className="content">
         <div className="set">
@@ -175,7 +182,7 @@ function SettingsBody() {
           <div className="list-card">
             <Frow label={t('quote.settings.taxName')}>
               <input className="input narrow" aria-label={t('quote.settings.taxLabel')} value={s.tax.label} onChange={(e) => save({ tax: { ...s.tax, label: e.target.value } })} />
-              <TaxRateField label={t('quote.settings.taxRate')} value={s.tax.ratePct} onChange={(v) => save({ tax: { ...s.tax, ratePct: v } })} />
+              <TaxRateField field={TAX_FIELD.settings} label={t('quote.settings.taxRate')} value={s.tax.ratePct} onChange={(v) => save({ tax: { ...s.tax, ratePct: v } })} />
             </Frow>
             <Frow label={t('quote.settings.taxMode')}>
               <Seg<TaxMode> label={t('quote.settings.taxMode')} value={s.tax.mode} onChange={(m) => save({ tax: { ...s.tax, mode: m } })}

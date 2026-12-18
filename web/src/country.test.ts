@@ -122,3 +122,16 @@ describe('printed quote and the tax-rate field (T-019 r3)', () => {
     }
   });
 });
+
+describe('settings save chip (T-019 r4)', () => {
+  it('shows the store\'s real state, never a fixed "Saved"', () => {
+    const set = src('./ui/quote/Settings.tsx');
+    expect(set).toMatch(/const chip = useStore\(quoteStore, \(x\) => saveChip\(x\.saveState, x\.invalidFields\)\);/);
+    expect(set).toMatch(/\{chip === 'saved' && <span className="chip chip-ok/);
+    expect(set).not.toMatch(/^\s*<span className="chip chip-ok[^>]*><Check size=\{16\} \/>\{t\('quote\.settings\.saved'\)\}/m);
+    for (const k of ['saving', 'invalid', 'failed']) expect(set).toContain(`t('quote.settings.saveState.${k}')`);
+    expect(set).toMatch(/<TaxRateField field=\{TAX_FIELD\.settings\}/);
+    expect(src('./ui/quote/Simple.tsx')).toMatch(/<TaxRateField field=\{TAX_FIELD\.job\}/);
+    expect(src('./ui/quote/common.tsx')).toMatch(/setFieldInvalid\(field, !!err\)/);
+  });
+});

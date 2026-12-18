@@ -7,7 +7,7 @@ import { migrateMap } from './classes';
 import { parseMap, type MapSpec } from './schema';
 import { photoOrder } from './shell';
 import {
-  emptySettings, LEGACY_COUNTRY, openedQuote, settingsForCountry, taxRateOk, type DefaultTexts, type JobQuote, type PhotoMap,
+  emptySettings, LEGACY_COUNTRY, openedQuote, settingsForCountry, fixTaxRate, taxRateOk, type DefaultTexts, type SaveState, type JobQuote, type PhotoMap,
   type PinCheck, type QuoteSettings,
 } from './quoteFlow';
 import type { Country } from './locale';
@@ -40,6 +40,10 @@ export interface QuoteState {
   /** Vera T-009c: why the engine's front codes are missing for some photo (a reason code, shown with its text and
    * "codes worked out on this device"); null when every photo has them or has too few fronts to draw. */
   codesError: string | null;
+  /** T-019 r4: how the last save went (settings or the job's quote); the settings chip shows it (core saveChip). */
+  saveState: SaveState;
+  /** Fields whose typed value is invalid and therefore not saved (e.g. 'settings.tax.ratePct'); the other fields save. */
+  invalidFields: string[];
 }
 
 export interface QuoteActions {
@@ -53,7 +57,12 @@ export interface QuoteActions {
   /** D-159: a photo's map changed on the Openings or Drawing tab (saved by its editor store): the other tabs see it at
    * once. A changed row_override (T-009d) drops that photo's engine codes, so the codes shown follow it. */
   setMap(photo: string, map: MapSpec): void;
+  /** A field reports that what is typed in it is invalid (not saved) or valid again. */
+  setFieldInvalid(field: string, invalid: boolean): void;
 }
+
+/** The field ids of the tax-rate boxes (T-019 r4). */
+export const TAX_FIELD = { settings: 'settings.tax.ratePct', job: 'job.simple.tax.ratePct' } as const;
 
 export type QuoteStore = ReturnType<typeof createQuoteStore>;
 
@@ -65,14 +74,32 @@ export const withDefaults = (s: Partial<QuoteSettings>, t: DefaultTexts, country
 /** `country`: the account's country (the shell's GET /me); none = the pre-T-018 Israeli defaults. */
 export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend; country?: () => Country | null }) {
   const country = () => d.country?.() ?? LEGACY_COUNTRY;
-  return createStore<QuoteState & QuoteActions>()((set, get) => ({
+  return createStore<QuoteState & QuoteActions>()((set, get) => {
+  // T-019 r4: the save chip follows the real result; only the latest of several quick saves sets it. A failure is
+  // shown ("Not saved") and still thrown to the caller, as before.
+  let seq = 0;
+  async function saving(run: () => Promise<void>) {
+    const n = ++seq;
+    set({ saveState: 'saving' });
+    try {
+      await run();
+      if (n === seq) set({ saveState: 'saved' });
+    } catch (e) {
+      if (n === seq) set({ saveState: 'failed' });
+      throw e;
+    }
+  }
+  return {
     settings: null, job: null, title: '', quote: null, photos: [], maps: [], loading: false, error: null, codesError: null,
+    saveState: 'idle', invalidFields: [],
 
     async loadSettings(t) {
       // always from the backend: another login on this device must never see the previous carpenter's prices
       // the currency of new quotes follows the account's country (shown, not saved: the carpenter's numbers stay)
+      set({ saveState: 'idle' });   // T-019 r4: nothing changed yet on this screen
       const saved = await d.backend.loadSettings();
-      const s = settingsForCountry(withDefaults(saved ?? {}, t, country()), country());
+      const s0 = settingsForCountry(withDefaults(saved ?? {}, t, country()), country());
+      const s = { ...s0, tax: fixTaxRate(s0.tax) };   // T-019 r4: an old negative rate loads as 0 (the next edit saves)
       set({ settings: s });
       // T-018: the first defaults are kept at once, so a later country change can't swap the tax under quotes already
       // priced with them (only the currency of new quotes follows the country)
@@ -80,10 +107,16 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
       return s;
     },
 
-    async saveSettings(s) {
-      if (!taxRateOk(s.tax.ratePct)) return;   // T-019 r3: a negative rate is never saved (the field shows why)
+    async saveSettings(next) {
+      // T-019 r3/r4: a negative rate is never saved, but nothing else is dropped: the other fields save, the rate keeps
+      // its last good value and the field is marked invalid (the chip says "Not saved – fix the highlighted field")
+      const bad = !taxRateOk(next.tax.ratePct);
+      const prev = get().settings?.tax.ratePct ?? 0;
+      const s = bad ? { ...next, tax: { ...next.tax, ratePct: taxRateOk(prev) ? prev : 0 } } : next;
+      // the mark is set by a bad rate and cleared by a new good one; an edit of another field leaves it as it is
+      if (bad || next.tax.ratePct !== prev) get().setFieldInvalid(TAX_FIELD.settings, bad);
       set({ settings: s });
-      await d.backend.saveSettings(s);
+      await saving(() => d.backend.saveSettings(s));
     },
 
     async openJob(job, t) {
@@ -122,10 +155,23 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
     async update(f) {
       const { job, quote } = get();
       if (!job || !quote) return;
-      const next = f(quote);
-      if (next.simple?.tax && !taxRateOk(next.simple.tax.ratePct)) return;   // T-019 r3: a negative rate is never saved
+      let next = f(quote);
+      // T-019 r3/r4: as saveSettings – a negative rate is not saved (last good value kept, field marked), the rest is
+      const bad = !!next.simple?.tax && !taxRateOk(next.simple.tax.ratePct);
+      const prev = quote.simple?.tax?.ratePct ?? 0;
+      const changed = next.simple?.tax?.ratePct !== quote.simple?.tax?.ratePct;
+      if (bad && next.simple.tax) {
+        next = { ...next, simple: { ...next.simple, tax: { ...next.simple.tax, ratePct: taxRateOk(prev) ? prev : 0 } } };
+      }
+      if (bad || changed) get().setFieldInvalid(TAX_FIELD.job, bad);
       set({ quote: next });
-      await d.backend.saveJob(job, next);
+      await saving(() => d.backend.saveJob(job, next));
+    },
+
+    setFieldInvalid(field, invalid) {
+      const has = get().invalidFields.includes(field);
+      if (invalid && !has) set({ invalidFields: [...get().invalidFields, field] });
+      if (!invalid && has) set({ invalidFields: get().invalidFields.filter((x) => x !== field) });
     },
 
     setMap(photo, map) {
@@ -141,8 +187,9 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
     },
 
     async forget() {
-      set({ settings: null, job: null, title: '', quote: null, photos: [], maps: [], error: null });
+      set({ settings: null, job: null, title: '', quote: null, photos: [], maps: [], error: null, saveState: 'idle', invalidFields: [] });
       await d.backend.forgetJobs();
     },
-  }));
+  };
+  });
 }

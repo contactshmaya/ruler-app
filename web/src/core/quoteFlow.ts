@@ -172,7 +172,8 @@ export const quoteCurrency = (q: JobQuote): Currency => q.currency ?? localeFor(
 export function openedQuote(saved: JobQuote | null, accountCountry: Country): JobQuote {
   if (!saved) return { ...emptyJobQuote(), country: accountCountry, currency: localeFor(accountCountry).currency };
   const country = quoteCountry(saved);
-  return { ...emptyJobQuote(), ...saved, country, currency: saved.currency ?? localeFor(country).currency };
+  const simple = saved.simple?.tax ? { ...saved.simple, tax: fixTaxRate(saved.simple.tax) } : saved.simple;   // T-019 r4
+  return { ...emptyJobQuote(), ...saved, ...(simple ? { simple } : {}), country, currency: saved.currency ?? localeFor(country).currency };
 }
 
 // ---------------------------------------------------------------- how the tax shows (T-019, TENTATIVE: the CTO may
@@ -215,6 +216,16 @@ export function taxRateOf(text: string): TaxRateInput {
 }
 /** A tax rate that may be saved: a finite number, 0 or more. */
 export const taxRateOk = (ratePct: number): boolean => Number.isFinite(ratePct) && ratePct >= 0;
+/** T-019 r4: data saved before the check (a negative or unreadable rate) loads as 0: the customer sees no tax row, the
+ * carpenter gets the set-rate note, and the next edit saves normally. */
+export const fixTaxRate = <T extends { ratePct: number }>(tax: T): T => (taxRateOk(tax.ratePct) ? tax : { ...tax, ratePct: 0 });
+
+/** T-019 r4: the settings screen's save chip, from the store's real state. `idle` = nothing changed since opening. */
+export type SaveState = 'idle' | 'saving' | 'saved' | 'failed';
+export type SaveChip = SaveState | 'invalid';
+/** A failed save wins (a change may be lost), then a field still invalid (its value was not saved), then the last save. */
+export const saveChip = (save: SaveState, invalid: readonly string[]): SaveChip =>
+  (save === 'failed' ? 'failed' : invalid.length ? 'invalid' : save);
 
 export const kindOf = (s: QuoteSettings, q: JobQuote): QuoteKind => q.kind ?? s.defaultKind;
 export const exclusionsOf = (s: QuoteSettings, q: JobQuote): string[] => q.exclusions ?? s.exclusions;

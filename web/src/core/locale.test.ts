@@ -7,11 +7,11 @@ import { EngineError, type CloudClient, type Me, type Photo, type Project } from
 import { formatDateTime, formatDay } from './dates';
 import { COUNTRIES, countryOfLang, DEFAULT_COUNTRY, guessCountry, isCountry, localeFor, type Country } from './locale';
 import {
-  emptySettings, HIDE_ZERO_TAX_FOR_CUSTOMER, LEGACY_CURRENCY, localizeSettings, openedQuote, quoteCountry, quoteCurrency,
-  settingsForCountry, simpleQuote, taxDisplay, taxRateOf, taxRateOk,
+  emptyJobQuote, emptySettings, HIDE_ZERO_TAX_FOR_CUSTOMER, LEGACY_CURRENCY, localizeSettings, openedQuote, quoteCountry, quoteCurrency,
+  settingsForCountry, simpleQuote, taxDisplay, taxRateOf, taxRateOk, saveChip, fixTaxRate,
   type DefaultTexts, type JobQuote, type QuoteSettings,
 } from './quoteFlow';
-import { createQuoteStore, type QuoteBackend } from './quoteStore';
+import { createQuoteStore, TAX_FIELD, type QuoteBackend } from './quoteStore';
 import { createShellStore } from './shellStore';
 
 const L = cases.locale;
@@ -268,5 +268,119 @@ describe('tax rate input (T-019 r3, Vera 4): negative is invalid and never saved
     await store.getState().update((q) => ({ ...q, simple: { ...q.simple, tax: { label: 'VAT', ratePct: -2, mode: 'add' } } }));
     expect(store.getState().quote!.simple.tax!.ratePct).toBe(17);
     expect((data.get('j') as JobQuote).simple.tax!.ratePct).toBe(17);
+  });
+});
+
+// T-019 r4 (Vera on 049ed6f): the settings chip follows the real save; old negative rates load as 0; nothing is dropped
+function chipSetup() {
+  const client = {
+    project: async (id: string) => ({ project_id: id, job_number: 1, title: '', training_consent: false, created_at: '', photos: [photo(`${id}p`)] }),
+    getMap: async (id: string) => ({ photo_id: id, version: 1, source: 'auto', saved_at: '', map: MAP }),
+    elevation: async () => { throw new EngineError('ELEVATION_TOO_FEW', 422); },
+  } as unknown as CloudClient;
+  const data = new Map<string, unknown>();
+  const io = { fail: false };
+  const backend: QuoteBackend = {
+    loadSettings: async () => (data.get('s') as QuoteSettings) ?? null,
+    saveSettings: async (s) => { if (io.fail) throw new Error('STORAGE_FULL'); data.set('s', s); },
+    loadJob: async (j) => (data.get(j) as JobQuote) ?? null,
+    saveJob: async (j, q) => { if (io.fail) throw new Error('STORAGE_FULL'); data.set(j, q); },
+    hasPin: async () => false, setPin: async () => {}, checkPin: async () => ({ ok: true }), pinWait: async () => 0,
+    clearPin: async () => {}, forgetJobs: async () => {},
+  };
+  return { store: createQuoteStore({ client, backend, country: () => 'US' }), data, io };
+}
+const chipOf = (st: { saveState: Parameters<typeof saveChip>[0]; invalidFields: string[] }) => saveChip(st.saveState, st.invalidFields);
+
+describe('save chip from the real save state (T-019 r4)', () => {
+  it('the rule: a failed save wins, then an invalid field, then the last save', () => {
+    expect(saveChip('idle', [])).toBe('idle');
+    expect(saveChip('saved', [])).toBe('saved');
+    expect(saveChip('saving', [])).toBe('saving');
+    expect(saveChip('saved', [TAX_FIELD.settings])).toBe('invalid');
+    expect(saveChip('failed', [TAX_FIELD.settings])).toBe('failed');
+    expect(saveChip('failed', [])).toBe('failed');
+  });
+
+  it('valid save → saved; opening the screen → idle (no "Saved" before anything was saved)', async () => {
+    const { store, data } = chipSetup();
+    await store.getState().loadSettings(EN);
+    expect(chipOf(store.getState())).toBe('idle');
+    const s = store.getState().settings!;
+    const p = store.getState().saveSettings({ ...s, business: 'Synthetic Cabinets' });
+    expect(chipOf(store.getState())).toBe('saving');
+    await p;
+    expect(chipOf(store.getState())).toBe('saved');
+    expect((data.get('s') as QuoteSettings).business).toBe('Synthetic Cabinets');
+  });
+
+  it('invalid field → "not saved"; the other edits still save; a valid rate clears it', async () => {
+    const { store, data } = chipSetup();
+    await store.getState().loadSettings(EN);
+    store.getState().setFieldInvalid(TAX_FIELD.settings, true);           // the box holds -3 (never passed on)
+    expect(chipOf(store.getState())).toBe('invalid');
+    await store.getState().saveSettings({ ...store.getState().settings!, business: 'Other edit' });
+    expect((data.get('s') as QuoteSettings).business).toBe('Other edit');
+    expect(chipOf(store.getState())).toBe('invalid');                     // the rate itself is still not saved
+    store.getState().setFieldInvalid(TAX_FIELD.settings, false);
+    expect(chipOf(store.getState())).toBe('saved');
+    // a negative rate reaching the store: the rest saves, the rate keeps its last good value, the field is marked
+    await store.getState().saveSettings({ ...store.getState().settings!, business: 'Third', tax: { ...store.getState().settings!.tax, ratePct: -4 } });
+    expect(data.get('s')).toMatchObject({ business: 'Third', tax: { ratePct: 0 } });
+    expect(store.getState().invalidFields).toEqual([TAX_FIELD.settings]);
+    await store.getState().saveSettings({ ...store.getState().settings!, tax: { ...store.getState().settings!.tax, ratePct: 7.25 } });
+    expect(chipOf(store.getState())).toBe('saved');
+    expect((data.get('s') as QuoteSettings).tax.ratePct).toBe(7.25);
+  });
+
+  it('failed save → "not saved" (and the caller still hears it); the next good save → saved', async () => {
+    const { store, io } = chipSetup();
+    await store.getState().loadSettings(EN);
+    io.fail = true;
+    await expect(store.getState().saveSettings({ ...store.getState().settings!, business: 'x' })).rejects.toThrow('STORAGE_FULL');
+    expect(chipOf(store.getState())).toBe('failed');
+    io.fail = false;
+    await store.getState().saveSettings({ ...store.getState().settings!, business: 'y' });
+    expect(chipOf(store.getState())).toBe('saved');
+  });
+
+  it('a job save that fails shows too', async () => {
+    const { store, io } = chipSetup();
+    await store.getState().openJob('j', EN);
+    io.fail = true;
+    await expect(store.getState().update((q) => ({ ...q, simple: { lines: [{ label: 'a', amount: 1 }] } }))).rejects.toThrow('STORAGE_FULL');
+    expect(chipOf(store.getState())).toBe('failed');
+  });
+});
+
+describe('old data with a negative tax rate (T-019 r4): loads as 0, every later edit saves', () => {
+  it('core: fixTaxRate', () => {
+    expect(fixTaxRate({ label: 'x', ratePct: -5, mode: 'add' as const })).toEqual({ label: 'x', ratePct: 0, mode: 'add' });
+    expect(fixTaxRate({ label: 'x', ratePct: Number.NaN, mode: 'add' as const }).ratePct).toBe(0);
+    const ok = { label: 'x', ratePct: 7.25, mode: 'add' as const };
+    expect(fixTaxRate(ok)).toBe(ok);
+  });
+
+  it('settings saved with -5: load as 0 (set-rate note), then another field saves with the rate at 0', async () => {
+    const { store, data } = chipSetup();
+    const old = emptySettings(EN, 'US');
+    data.set('s', { ...old, tax: { ...old.tax, ratePct: -5 } });
+    const s = await store.getState().loadSettings(EN);
+    expect(s.tax.ratePct).toBe(0);
+    expect(taxDisplay(s.tax, 'US')).toMatchObject({ customerRow: false, setRateNote: true });
+    await store.getState().saveSettings({ ...s, business: 'After the fix' });
+    expect(data.get('s')).toMatchObject({ business: 'After the fix', tax: { ratePct: 0 } });
+    expect(chipOf(store.getState())).toBe('saved');
+    expect(store.getState().invalidFields).toEqual([]);
+  });
+
+  it('a job saved with its own tax at -3: opens as 0, then a line edit saves', async () => {
+    const { store, data } = chipSetup();
+    data.set('j', { ...emptyJobQuote(), country: 'US', currency: 'USD', simple: { lines: [], tax: { label: 'Sales tax', ratePct: -3, mode: 'add' } } });
+    await store.getState().openJob('j', EN);
+    expect(store.getState().quote!.simple.tax!.ratePct).toBe(0);
+    await store.getState().update((q) => ({ ...q, simple: { ...q.simple, lines: [{ label: 'Fronts', amount: 1000 }] } }));
+    expect(data.get('j')).toMatchObject({ simple: { lines: [{ label: 'Fronts', amount: 1000 }], tax: { ratePct: 0 } } });
+    expect(chipOf(store.getState())).toBe('saved');
   });
 });

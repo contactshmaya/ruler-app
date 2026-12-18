@@ -585,6 +585,7 @@
       "taxName": "Tax name and rate",
       "taxLabel": "Tax name",
       "taxRate": "Tax rate",
+      "saveState": {"saving": "Saving…", "invalid": "Not saved – fix the highlighted field", "failed": "Not saved on this device – change it again to retry"},
       "taxRateErr": { "TAX_RATE_NEGATIVE": "The rate can't be negative.", "TAX_RATE_INVALID": "Type a number." },
       "taxMode": "How tax shows",
       "taxAdd": "Added to the price",

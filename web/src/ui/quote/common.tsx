@@ -194,10 +194,15 @@ export function NumField({ value, onChange, unit, label, width = 88, step }:
 
 /** T-019 r3: the tax-rate box. A blank box is 0; a negative or unreadable rate is not passed on (never saved) and the
  * field says why under the box. */
-export function TaxRateField({ value, onChange, label }: { value: number; onChange: (ratePct: number) => void; label: string }) {
+export function TaxRateField({ value, onChange, label, field }:
+  { value: number; onChange: (ratePct: number) => void; label: string; field: string }) {
   const { t } = useTranslation();
   const [text, setText] = useState(String(value));
   const [err, setErr] = useState<Extract<TaxRateInput, { ok: false }>['error'] | null>(null);
+  // T-019 r4: the store knows a field holds an unsaved, invalid value (the settings chip says "Not saved"); leaving the
+  // screen drops the typed text, so the mark goes with it
+  useEffect(() => { quoteStore.getState().setFieldInvalid(field, !!err); }, [field, err]);
+  useEffect(() => () => quoteStore.getState().setFieldInvalid(field, false), [field]);
   useEffect(() => {
     const r = taxRateOf(text);
     if (!(r.ok && r.ratePct === value)) { setText(String(value)); setErr(null); }

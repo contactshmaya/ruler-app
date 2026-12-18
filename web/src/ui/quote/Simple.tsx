@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { ArrowLeft, Plus, SlidersHorizontal, PenLine, Trash2 } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import type { TaxMode } from '../../core/pricing';
+import { TAX_FIELD } from '../../core/quoteStore';
 import {
   exclusionsOf, mapCounts, quoteCountry, quoteCurrency, quotedArea, simpleQuote, taxDisplay, type JobFront, type JobQuote, type PhotoMap, type QuoteSettings,
 } from '../../core/quoteFlow';
@@ -73,7 +74,7 @@ export default function Simple({ job, s, q, fronts, maps, firstPhoto, update }:
                 <span className="t lbl">{tax.label}</span>
                 <Seg<TaxMode> label={tax.label} value={tax.mode} onChange={(m) => setSimple({ tax: { ...tax, mode: m } })}
                   options={[{ id: 'add', label: t('quote.simple.taxAdd') }, { id: 'included', label: t('quote.simple.taxIncluded') }, { id: 'none', label: t('quote.simple.taxNone') }]} />
-                <TaxRateField label={t('quote.simple.taxRate', { tax: tax.label })} value={tax.ratePct}
+                <TaxRateField field={TAX_FIELD.job} label={t('quote.simple.taxRate', { tax: tax.label })} value={tax.ratePct}
                   onChange={(v) => setSimple({ tax: { ...tax, ratePct: v } })} />
               </div>
               <div className="hstack">
