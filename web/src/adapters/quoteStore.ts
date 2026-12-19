@@ -46,6 +46,7 @@ export function createDeviceQuoteBackend(user: () => Promise<string | null>): Qu
     },
     pinWait: async () => pinBlockedMs(read<PinTries>(await key('pinTries')) ?? NO_TRIES, Date.now()),
     clearPin: async () => deviceKv.set(await key('pin'), ''),
+    forgetJob: async (job) => deviceKv.del(await key(`job.${job}`)),   // T-025: a deleted job's quote
     async forgetJobs() {
       const prefix = await key('job.');
       try {

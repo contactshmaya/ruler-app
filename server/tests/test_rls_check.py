@@ -111,6 +111,32 @@ class TestCatchesEachHole(RlsCheckCase):
     def test_own_country_refused_is_a_failure(self):                  # T-018: migration missing → said, not passed
         self.hole("country:none", "can't set its own country")
 
+    def test_owner_deletes_own_file_from_the_browser(self):           # T-025: deletes go through the engine only
+        self.hole("delete:own", "deleted its own photos object from the browser")
+        self.assertIn("deleted its own training object from the browser", self.text)
+        self.assertNotIn("deleted A's photos object", self.text)       # the other user's files stay refused
+
+    def test_retention_columns_writable(self):                        # T-025
+        self.hole("retention", "set closed_at of A's job")
+        self.assertIn("set photos_purged_at of B's job", self.text)
+        self.assertIn("A's job closed / purged after B's attempts", self.text)
+
+
+class TestEnginePaths(RlsCheckCase):
+    def test_objects_at_the_engines_real_paths(self):                # T-025: the paths the engine really writes
+        from cloud.jobs import photo_path, render_path
+        from cloud.training import training_path
+        self.assertEqual(self.run_check(), 0, self.text)
+        u = rls_check.User("A")
+        u.id = "11111111-1111-1111-1111-111111111111"
+        self.assertEqual(u.key("photos"), f"{u.id}/{photo_path(u.project, u.photo)}")
+        self.assertEqual(u.key("renders"), f"{u.id}/{render_path(u.project, u.photo, u.job)}")
+        self.assertEqual(u.key("training"), f"{u.id}/{training_path(u.project, u.photo)}")
+        deletes = [p for r, m, p in self.fake.calls if r == "authenticated" and m == "DELETE" and "/object/" in p]
+        self.assertGreaterEqual(len(deletes), 2 * 3 * 2)              # other's + own, 3 buckets, A and B
+        sets = [p for r, m, p in self.fake.calls if m == "PATCH" and p == "/rest/v1/projects"]
+        self.assertGreaterEqual(len(sets), 2 * 2 * 2 + 2)             # own + other's, 2 columns, A and B; anon
+
 
 class TestCountryMigrationText(unittest.TestCase):
     """T-018: what supabase/migrations/20261218000001_account_country.sql grants, read from the file (the SQL itself

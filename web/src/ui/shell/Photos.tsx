@@ -4,12 +4,15 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from 'zustand';
-import { Camera, ChevronRight } from 'lucide-react';
+import { Archive, ArchiveRestore, Camera, ChevronRight, Info, Trash2 } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import { toWorkImage, type WorkImage } from '../../adapters/photo';
+import { formatDay } from '../../core/dates';
 import { MIN_LONG_SIDE, photoCount } from '../../core/shell';
+import { useCountry } from '../quote/common';
+import { forgetJobHere, forgetPhotoHere } from '../quote/deps';
 import { client, shellStore } from './deps';
-import { EngineImage, ReasonBanner, Stepper, TopBar } from './parts';
+import { ConfirmDialog, EngineImage, ReasonBanner, Stepper, TopBar } from './parts';
 
 export default function Photos({ job }: { job: string }) {
   const { t } = useTranslation();
@@ -18,6 +21,10 @@ export default function Photos({ job }: { job: string }) {
   const [small, setSmall] = useState<WorkImage[]>([]);           // waiting for "use it anyway" / skip
   const [working, setWorking] = useState(0);
   const [bad, setBad] = useState(false);
+  // T-025: the delete asked about (a photo by its number, or the whole job), waiting for "Delete" / "Cancel"
+  const [ask, setAsk] = useState<{ photo: string; n: number } | 'job' | null>(null);
+  const country = useCountry();
+  const day = (iso: string) => formatDay(new Date(iso), country);
 
   useEffect(() => { void shellStore.getState().openProject(job); }, [job]);
   const p = s.project?.project_id === job ? s.project : null;
@@ -40,6 +47,19 @@ export default function Photos({ job }: { job: string }) {
       setWorking((n) => n - 1);
     }
     if (input.current) input.current.value = '';
+  }
+
+  async function confirmDelete() {
+    const st = shellStore.getState();
+    if (ask === 'job') {
+      const photoIds = await st.deleteProject(job);
+      setAsk(null);
+      if (photoIds) { await forgetJobHere(job, photoIds); go({ name: 'jobs' }); }
+    } else if (ask) {
+      const ok = await st.deletePhoto(ask.photo);
+      if (ok) forgetPhotoHere(ask.photo);
+      setAsk(null);
+    }
   }
 
   async function useAnyway(w: WorkImage) {
@@ -67,6 +87,14 @@ export default function Photos({ job }: { job: string }) {
             {t('shell.photos.consent')}</label>
           {s.refusal?.at === 'upload' && <ReasonBanner r={s.refusal} />}
           {s.refusal?.at === 'project' && <ReasonBanner r={s.refusal} />}
+          {s.refusal?.at === 'delete' && <ReasonBanner r={s.refusal} />}
+          {/* T-025: a closed job says when its photos go (or that they went, or that they are kept) */}
+          {p?.photos_deleted_at ? <div className="banner banner-info" role="status"><Info size={20} />
+            <div className="banner-text">{t('jobData.close.deleted', { date: day(p.photos_deleted_at) })}</div></div>
+            : p?.closed_at && <div className="banner banner-info" role="status"><Info size={20} />
+              <div className="banner-text">{p.photos_delete_at
+                ? t('jobData.close.closed', { date: day(p.closed_at), deleteDate: day(p.photos_delete_at) })
+                : t('jobData.close.closedKept', { date: day(p.closed_at) })}</div></div>}
           {bad && <ReasonBanner r={{ reason: 'PHOTO_TYPE' }} />}
           {small.map((w, i) => (
             <ReasonBanner key={i} r={{ reason: 'PHOTO_TOO_SMALL' }} extra={{ long_side: w.longSide }}>
@@ -81,6 +109,8 @@ export default function Photos({ job }: { job: string }) {
               <div key={ph.photo_id} className="ph">
                 <EngineImage path={client.photoImagePath(ph.photo_id)} alt={t('shell.photo', { n: i + 1 })} />
                 <span className="no num">{i + 1}</span>
+                <button type="button" className="btn del" disabled={s.busy} aria-label={t('jobData.photo.delete', { n: i + 1 })}
+                  onClick={() => setAsk({ photo: ph.photo_id, n: i + 1 })}><Trash2 size={20} /></button>
               </div>
             ))}
             {working > 0 && <div className="ph" style={{ display: 'grid', placeItems: 'center' }}><span className="spin" aria-label={t('shell.loading')} /></div>}
@@ -92,6 +122,23 @@ export default function Photos({ job }: { job: string }) {
           </div>
           <input ref={input} type="file" accept="image/jpeg,image/png,image/heic,image/heif" multiple hidden
             onChange={(e) => void add(e.target.files)} />
+          {/* T-025: close the job (its photos are deleted later unless photo use is ticked) or delete it now */}
+          {p && <div className="job-data">
+            <button type="button" className="btn btn-outline" disabled={s.busy}
+              onClick={() => void shellStore.getState().setClosed(!p.closed_at)}>
+              {p.closed_at ? <><ArchiveRestore size={20} />{t('jobData.close.reopen')}</> : <><Archive size={20} />{t('jobData.close.close')}</>}</button>
+            <span className="spacer" />
+            <button type="button" className="btn btn-danger-outline" disabled={s.busy} onClick={() => setAsk('job')}>
+              <Trash2 size={20} />{t('jobData.job.delete')}</button>
+          </div>}
+          {/* owner-eye r1 #3: the title names the job (as typed, isolated for RTL); no name → the general question */}
+          {ask === 'job' && <ConfirmDialog id="delete-job" title={p?.title.trim()
+            ? t('jobData.job.confirmTitle', { name: `\u2068${p.title.trim()}\u2069` }) : t('jobData.job.confirmTitleNoName')}
+            text={t('jobData.job.confirmText', { n: photos.length })} yes={t('jobData.job.delete')} busy={s.busy}
+            onYes={() => void confirmDelete()} onNo={() => setAsk(null)} />}
+          {ask && ask !== 'job' && <ConfirmDialog id="delete-photo" title={t('jobData.photo.confirmTitle', { n: ask.n })}
+            text={t('jobData.photo.confirmText')} yes={t('jobData.photo.yes')} busy={s.busy}
+            onYes={() => void confirmDelete()} onNo={() => setAsk(null)} />}
         </div>
       </div>
     </>

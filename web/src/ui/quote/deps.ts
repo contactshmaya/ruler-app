@@ -32,6 +32,17 @@ export const quoteEditors = createEditorRegistry((photo) => {
   return known !== null && (await client.getMap(photo))?.version === known;
 });
 
+/** T-025: after the engine deleted a photo / a job, the copies on this device go too: the photo's editor store (its
+ * map in memory) and, for a job, its quote and signature (the shell store already dropped request ids and state). */
+export function forgetPhotoHere(photo: string): void {
+  quoteEditors.drop(photo);
+  editorApis.delete(photo);
+}
+export async function forgetJobHere(job: string, photos: string[]): Promise<void> {
+  photos.forEach(forgetPhotoHere);
+  await quoteStore.getState().forgetJob(job);
+}
+
 /** The logout button: this login's job quotes and signatures leave the device first (settings + code hash stay,
  * scoped to the login). An expired login (engine refusal) does not wipe them: the same carpenter logs in again. */
 export async function signOutAndForget(): Promise<boolean> {

@@ -39,6 +39,8 @@ class Project:
     training_consent: bool
     created_at: datetime
     number: int = 0               # per-account job number, set by the repo on add_project; never reused
+    closed_at: datetime | None = None         # T-025: closed by the carpenter or by inactivity (cloud/retention.py)
+    photos_purged_at: datetime | None = None  # T-025: when the retention purge deleted its photos (rows stay)
 
 
 @dataclass
@@ -104,6 +106,22 @@ class Repo(Protocol):
         """Every automatic-map job of this photo (any status), for the D-151 grace rule."""
         ...
     def delete_user(self, user_id: str) -> None: ...
+    # T-025: delete a photo / a job (rows only; the API deletes the files first). False = not this user's / not found.
+    def delete_photo(self, user_id: str, photo_id: str) -> bool: ...
+    def delete_project(self, user_id: str, project_id: str) -> bool: ...
+    # T-025: close and retention (cloud/retention.py). The three "every user" calls are engine-only (the purge).
+    def set_closed(self, user_id: str, project_id: str, when: datetime | None,
+                   only_if_open: bool = False, reset_purge: bool = False) -> Project | None:
+        """reset_purge: an opened-again job that was purged becomes a candidate again (its new photos get the same
+        retention); only sent when the job WAS purged, so a database without the column still opens jobs."""
+        ...
+    def open_projects_created_before(self, before: datetime) -> list[Project]: ...
+    def purge_candidates(self, closed_before: datetime) -> list[Project]: ...
+    def mark_photos_purged(self, user_id: str, project_id: str, when: datetime, closed_at: datetime) -> bool:
+        """Conditional (QA M1): only while the job is still closed with this closed_at and not yet marked. True =
+        marked."""
+        ...
+    def last_activity(self, user_id: str, project_id: str) -> datetime | None: ...
 
 
 class MapConflict(Exception):
@@ -227,6 +245,74 @@ class InMemoryRepo:
         with self._lock:
             if job.id in self._jobs and self._jobs[job.id].user_id == job.user_id:
                 self._jobs[job.id] = copy.deepcopy(job)
+
+    def _drop_photos(self, ids):
+        for pid in ids:
+            self._photos.pop(pid, None)
+            self._maps.pop(pid, None)
+        for k in [k for k, j in self._jobs.items() if j.photo_id in ids]:
+            del self._jobs[k]
+
+    def delete_photo(self, user_id, photo_id):
+        with self._lock:
+            ph = self._photos.get(photo_id)
+            if ph is None or ph.user_id != user_id:
+                return False
+            self._drop_photos({photo_id})
+            return True
+
+    def delete_project(self, user_id, project_id):
+        with self._lock:
+            pr = self._projects.get(project_id)
+            if pr is None or pr.user_id != user_id:
+                return False
+            self._drop_photos({k for k, p in self._photos.items() if p.project_id == project_id})
+            del self._projects[project_id]
+            return True
+
+    def set_closed(self, user_id, project_id, when, only_if_open=False, reset_purge=False):
+        with self._lock:
+            pr = self._projects.get(project_id)
+            if pr is None or pr.user_id != user_id or (only_if_open and pr.closed_at is not None):
+                return None
+            pr.closed_at = when
+            if reset_purge:
+                pr.photos_purged_at = None
+            return copy.deepcopy(pr)
+
+    def open_projects_created_before(self, before):
+        with self._lock:
+            return sorted((copy.deepcopy(p) for p in self._projects.values()
+                           if p.closed_at is None and p.created_at < before), key=lambda p: p.created_at)
+
+    def purge_candidates(self, closed_before):
+        with self._lock:
+            return sorted((copy.deepcopy(p) for p in self._projects.values()
+                           if p.closed_at is not None and p.closed_at <= closed_before and not p.training_consent
+                           and p.photos_purged_at is None), key=lambda p: p.closed_at)
+
+    def mark_photos_purged(self, user_id, project_id, when, closed_at):
+        with self._lock:
+            pr = self._projects.get(project_id)
+            if (pr is None or pr.user_id != user_id or pr.closed_at is None or pr.closed_at != closed_at
+                    or pr.photos_purged_at is not None or pr.training_consent):
+                return False
+            pr.photos_purged_at = when
+            return True
+
+    def last_activity(self, user_id, project_id):
+        with self._lock:
+            pr = self._projects.get(project_id)
+            if pr is None or pr.user_id != user_id:
+                return None
+            times = [pr.created_at]
+            for ph in (p for p in self._photos.values() if p.project_id == project_id):
+                times.append(ph.created_at)
+                times += [v.saved_at for v in self._maps.get(ph.id, [])]
+                for j in self._jobs.values():
+                    if j.photo_id == ph.id:
+                        times += [j.created_at, j.finished_at]
+            return max(t for t in times if t is not None)
 
     def delete_user(self, user_id):
         with self._lock:

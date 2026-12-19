@@ -8,7 +8,9 @@ closed. The secret key acts as the engine (bypasses all of it) and may use the a
 
 `leaks` switches single holes on, so a test can prove the check catches each one, e.g. {"read:projects", "insert",
 "insert_400", "rpc", "rpc_404", "sign", "list", "download", "upload", "delete", "bad_token:B", "admin_delete_fails",
-"country:other" (any user's country), "country:none" (no update policy: own country refused too)}.
+"country:other" (any user's country), "country:none" (no update policy: own country refused too),
+"delete:own" (T-025: the owner may delete its own objects), "retention" (T-025: anyone may set closed_at /
+photos_purged_at)}.
 """
 import json
 import re
@@ -150,6 +152,12 @@ class FakeSupabaseRls:
             for r in hit:
                 r["country"] = body["country"]
             return self._j(200, [dict(r) for r in hit])
+        if (m == "PATCH" and role != "service" and table == "projects" and "retention" in self.leaks
+                and set(body or {}) <= {"closed_at", "photos_purged_at"}):
+            hit = [r for r in rows if self._match(r, q)]
+            for r in hit:
+                r.update(body)
+            return self._j(200, [dict(r) for r in hit])
         if role != "service":
             if m == "POST" and "insert_400" in self.leaks:
                 return self._j(400, {"code": "23502", "message": "null value"})
@@ -227,7 +235,8 @@ class FakeSupabaseRls:
         if m == "DELETE":
             done = []
             for k in body["prefixes"]:
-                if (bucket, k) in self.objects and (role == "service" or "delete" in self.leaks):
+                own = role == "authenticated" and k.split("/")[0] == uid and "delete:own" in self.leaks
+                if (bucket, k) in self.objects and (role == "service" or "delete" in self.leaks or own):
                     self.objects.pop((bucket, k)); done.append({"name": k})
             return self._j(200, done)
         return self._j(405, {})

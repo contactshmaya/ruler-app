@@ -35,7 +35,8 @@ from .providers import make_map_provider, make_render_engine
 from .repo import InMemoryRepo, Job, Photo, Profile, Project, MapConflict, new_id, now_utc
 from .spend import InMemorySpendGuard, Limits
 from .storage import LocalDiskStorage
-from .training import withdraw as withdraw_training
+from .training import delete_copy as delete_training_copy, withdraw as withdraw_training
+from . import retention
 from .supabase import SupabaseClient, SupabaseError, SupabaseRepo, SupabaseSpendGuard, SupabaseStorage, SupabaseUnavailable
 
 API_VERSION = "1.0.0"
@@ -105,8 +106,11 @@ class ProjectIn(BaseModel):
 
 class ProjectUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    training_consent: bool = Field(description="The carpenter's per-job tick on the photo-upload screen (D-156, opt-in). "
-                                               "false deletes every training copy of this job")
+    training_consent: bool | None = Field(None, description="The carpenter's per-job tick on the photo-upload screen "
+                                          "(D-156, opt-in). false deletes every training copy of this job")
+    closed: bool | None = Field(None, description="T-025: close the job (true) or open it again (false). A closed job "
+                                "without the training tick has its photos and renders deleted "
+                                f"{retention.PHOTO_RETENTION_DAYS} days after closing (D-17). At least one field is needed")
 
 
 class PhotoOut(BaseModel):
@@ -124,6 +128,12 @@ class ProjectOut(BaseModel):
     title: str
     training_consent: bool
     created_at: str
+    closed_at: str | None = Field(None, description="T-025: when the job was closed (by the carpenter, or "
+                                  f"{retention.INACTIVE_CLOSE_MONTHS} months after its last activity); null = open")
+    photos_delete_at: str | None = Field(None, description="T-025: when the retention purge will delete this job's "
+                                         "photos and renders; null = not planned (open, training tick, or done)")
+    photos_deleted_at: str | None = Field(None, description="T-025: when the retention purge deleted them (the job, "
+                                          "maps and photo sizes stay)")
     photos: list[PhotoOut] = []
 
 
@@ -424,7 +434,21 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
 
     def _project_out(pr: Project, photos=()) -> ProjectOut:
         return ProjectOut(project_id=pr.id, job_number=pr.number, title=pr.title, training_consent=pr.training_consent,
-                          created_at=_iso(pr.created_at), photos=[_photo_out(x) for x in photos])
+                          created_at=_iso(pr.created_at), closed_at=_iso(pr.closed_at),
+                          photos_delete_at=_iso(retention.photos_delete_at(pr.closed_at, pr.training_consent,
+                                                                           pr.photos_purged_at)),
+                          photos_deleted_at=_iso(pr.photos_purged_at), photos=[_photo_out(x) for x in photos])
+
+    def reopen_on_work(p: Profile, project_id: str) -> None:
+        """New work on a closed job (photo, map save, map / preview job) opens it again: its photos are in use, so
+        the retention clock stops (it starts again at the next close)."""
+        pr = repo.get_project(p.user_id, project_id)
+        if pr is not None and pr.closed_at is not None:
+            now_open = repo.set_closed(p.user_id, project_id, None, reset_purge=pr.photos_purged_at is not None)
+            if now_open is not None and now_open.photos_purged_at is not None:
+                # QA M1: the purge marked it between our read and our write: an open job is never left marked
+                repo.set_closed(p.user_id, project_id, None, reset_purge=True)
+            log.info("project %s opened again by new work", project_id)
 
     def _photo_out(ph: Photo) -> PhotoOut:
         return PhotoOut(photo_id=ph.id, project_id=ph.project_id, width=ph.width, height=ph.height,
@@ -449,10 +473,24 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
         return _project_out(pr, repo.list_photos(p.user_id, pr.id))
 
     @app.patch("/api/v1/projects/{project_id}", response_model=ProjectOut, responses=ERRORS, tags=["projects"],
-               summary="Set the job's photo-use tick (internal quality control; un-ticking deletes its training copies)")
+               summary="Set the job's photo-use tick (un-ticking deletes its training copies) and / or close or open it again "
+                       "(a closed job's photos are deleted later unless ticked, D-17)")
     def update_project(project_id: str, body: ProjectUpdate, p: Profile = Depends(current_user)):
-        if repo.get_project(p.user_id, project_id) is None:
+        if body.training_consent is None and body.closed is None:
+            raise ApiError("REQUEST_INVALID", detail="body")
+        pr = repo.get_project(p.user_id, project_id)
+        if pr is None:
             raise ApiError("NOT_FOUND")
+        if body.closed is not None and (pr.closed_at is not None) != body.closed:
+            pr = repo.set_closed(p.user_id, project_id, clock() if body.closed else None,
+                                 reset_purge=not body.closed and pr.photos_purged_at is not None)
+            if pr is not None and not body.closed and pr.photos_purged_at is not None:
+                pr = repo.set_closed(p.user_id, project_id, None, reset_purge=True)   # QA M1, as reopen_on_work
+            if pr is None:
+                raise ApiError("NOT_FOUND")
+            log.info("project %s %s", pr.id, "closed" if body.closed else "opened again")
+        if body.training_consent is None:
+            return _project_out(pr, repo.list_photos(p.user_id, pr.id))
         pr = repo.set_training_consent(p.user_id, project_id, body.training_consent)
         if pr is None:
             raise ApiError("NOT_FOUND")
@@ -466,6 +504,22 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
                 raise ApiError("SERVER_ERROR")
             log.info("project %s training consent off, %d training copies deleted", pr.id, n)
         return _project_out(pr, repo.list_photos(p.user_id, pr.id))
+
+    @app.delete("/api/v1/projects/{project_id}", status_code=204, responses=ERRORS, tags=["projects"],
+                summary="Delete a job: its photos, renders, training copies, maps and map / preview jobs (owner only)")
+    def delete_project(project_id: str, p: Profile = Depends(current_user)):
+        pr = repo.get_project(p.user_id, project_id)
+        if pr is None:
+            raise ApiError("NOT_FOUND")
+        # files first: if a delete fails nothing is gone from the job list and the carpenter can try again
+        try:
+            n = sum(storage.delete_prefix(b, p.user_id, pr.id) for b in ("photos", "renders", "training"))
+        except Exception as e:                     # noqa: BLE001 – ids and the error type only in the log
+            log.error("project %s delete: files failed: %s", pr.id, type(e).__name__)
+            raise ApiError("SERVER_ERROR")
+        repo.delete_project(p.user_id, pr.id)
+        log.info("project %s deleted, %d objects", pr.id, n)
+        return Response(status_code=204)
 
     @app.post("/api/v1/projects/{project_id}/photos", response_model=PhotoOut, status_code=201, responses=ERRORS,
               tags=["photos"], summary="Upload the work image (raw JPEG / PNG / HEIC body); cleaned on the server",
@@ -498,14 +552,49 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             chunks.append(chunk)
         jpeg, w, h, small = await run_in_threadpool(clean_photo, b"".join(chunks), allow_small, s.max_upload_mb)
         ph = Photo(new_id(), p.user_id, pr.id, w, h, small, rid, clock())
+        reopen_on_work(p, pr.id)
         await run_in_threadpool(storage.put, "photos", p.user_id, photo_path(pr.id, ph.id), jpeg)
-        repo.add_photo(ph)
+        try:
+            repo.add_photo(ph)
+        except Exception:
+            # QA L4: the job was deleted while this upload ran (Supabase refuses the row: no job): no file may stay
+            drop_upload(p, ph)
+            if repo.get_project(p.user_id, pr.id) is None:
+                raise ApiError("NOT_FOUND")
+            raise
+        if repo.get_project(p.user_id, pr.id) is None:          # deleted meanwhile (the in-memory repo takes the row)
+            drop_upload(p, ph)
+            raise ApiError("NOT_FOUND")
         log.info("photo %s stored %dx%d small_override=%s", ph.id, w, h, small)
         return _photo_out(ph)
+
+    def drop_upload(p: Profile, ph: Photo) -> None:
+        """QA L4: an upload that overlapped deleting its job: its file (and row, if one went in) go."""
+        try:
+            storage.delete_prefix("photos", p.user_id, f"{ph.project_id}/{ph.id}")
+            repo.delete_photo(p.user_id, ph.id)
+        except Exception as e:                     # noqa: BLE001 – ids and the error type only in the log
+            log.error("photo %s upload after its job was deleted: cleanup failed: %s", ph.id, type(e).__name__)
+        log.info("photo %s upload dropped: its job was deleted meanwhile", ph.id)
 
     @app.get("/api/v1/photos/{photo_id}", response_model=PhotoOut, responses=ERRORS, tags=["photos"])
     def get_photo(photo_id: str, p: Profile = Depends(current_user)):
         return _photo_out(own_photo(p, photo_id))
+
+    @app.delete("/api/v1/photos/{photo_id}", status_code=204, responses=ERRORS, tags=["photos"],
+                summary="Delete a photo: the work image, its renders, its training copy, maps and jobs (owner only)")
+    def delete_photo(photo_id: str, p: Profile = Depends(current_user)):
+        ph = own_photo(p, photo_id)
+        prefix = f"{ph.project_id}/{ph.id}"
+        try:
+            n = storage.delete_prefix("photos", p.user_id, prefix) + storage.delete_prefix("renders", p.user_id, prefix)
+            n += delete_training_copy(storage, p.user_id, ph.project_id, ph.id)
+        except Exception as e:                     # noqa: BLE001 – ids and the error type only in the log
+            log.error("photo %s delete: files failed: %s", ph.id, type(e).__name__)
+            raise ApiError("SERVER_ERROR")
+        repo.delete_photo(p.user_id, ph.id)
+        log.info("photo %s deleted, %d objects", ph.id, n)
+        return Response(status_code=204)
 
     @app.get("/api/v1/photos/{photo_id}/image", responses={**ERRORS, 200: {"content": {"image/jpeg": {}}}},
              response_class=Response, tags=["photos"],
@@ -546,6 +635,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             mv = repo.save_map(p.user_id, ph.id, "edit", doc, body.base_version)
         except MapConflict as e:
             raise ApiError("MAP_CONFLICT", current=e.current)
+        reopen_on_work(p, ph.project_id)
         return _map_out(mv, with_map=False)
 
     @app.post("/api/v1/photos/{photo_id}/elevation", response_model=ElevationOut, responses=ERRORS,
@@ -698,6 +788,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
                        **({"grace": True} if over else {})},           # D-151: a grace try (counts against the cap)
                       ledger_id=res.ledger_id, created_at=clock())
             job, _ = repo.add_job_or_existing(job)
+        reopen_on_work(p, ph.project_id)
         runner.submit(job)
         return _job_out(job, request.state.lang, res.maps_left_today, over)
 
@@ -722,6 +813,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             job = Job(new_id(), p.user_id, "render", rid, f"{ph.id}|{color}|{body.map_version}", ph.id,
                       {"color": color, "map_version": mv.version}, created_at=clock())
             job, _ = repo.add_job_or_existing(job)
+        reopen_on_work(p, ph.project_id)
         runner.submit(job)
         return _job_out(job, request.state.lang)
 

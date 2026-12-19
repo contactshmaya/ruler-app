@@ -126,7 +126,10 @@ class SupabaseRepo:
 
     @staticmethod
     def _project(r):
-        return Project(r["id"], r["user_id"], r["title"], r["training_consent"], _ts(r["created_at"]), r["job_number"])
+        # closed_at: engine_core; photos_purged_at: migration 20261219000001 (read with .get: a database without it
+        # yet still lists jobs)
+        return Project(r["id"], r["user_id"], r["title"], r["training_consent"], _ts(r["created_at"]), r["job_number"],
+                       _ts(r.get("closed_at")), _ts(r.get("photos_purged_at")))
 
     @staticmethod
     def _photo(r):
@@ -242,6 +245,62 @@ class SupabaseRepo:
             row.pop(k)
         self.c.update("jobs", {"id": eq(job.id), "user_id": eq(job.user_id)}, row)
 
+    # -- T-025: delete a photo / a job (rows; the API deletes the files first)
+    def delete_photo(self, user_id, photo_id):
+        if self.get_photo(user_id, photo_id) is None:
+            return False
+        self.c.delete("photos", {"id": eq(photo_id), "user_id": eq(user_id)})        # cascades to map versions, jobs
+        return True
+
+    def delete_project(self, user_id, project_id):
+        if self.get_project(user_id, project_id) is None:
+            return False
+        self.c.delete("projects", {"id": eq(project_id), "user_id": eq(user_id)})    # cascades to photos, maps, jobs
+        return True
+
+    # -- T-025: close / retention (cloud/retention.py)
+    def set_closed(self, user_id, project_id, when, only_if_open=False, reset_purge=False):
+        params = {"id": eq(project_id), "user_id": eq(user_id)}
+        if only_if_open:
+            params["closed_at"] = "is.null"
+        values = {"closed_at": _iso(when), **({"photos_purged_at": None} if reset_purge else {})}
+        rows = self.c.update("projects", params, values)
+        return self._project(rows[0]) if rows else None
+
+    def open_projects_created_before(self, before):
+        """Engine-only, every user: open jobs older than `before` (inactivity candidates)."""
+        return [self._project(r) for r in self.c.select("projects", {
+            "closed_at": "is.null", "created_at": f"lt.{_iso(before)}", "order": "created_at.asc"})]
+
+    def purge_candidates(self, closed_before):
+        """Engine-only, every user: closed on or before `closed_before`, no training tick, photos not yet purged."""
+        return [self._project(r) for r in self.c.select("projects", {
+            "closed_at": f"lte.{_iso(closed_before)}", "training_consent": "eq.false", "photos_purged_at": "is.null",
+            "order": "closed_at.asc"})]
+
+    def mark_photos_purged(self, user_id, project_id, when, closed_at):
+        """One conditional PATCH (QA M1): matches only while still closed with this closed_at, un-ticked, unmarked."""
+        rows = self.c.update("projects", {"id": eq(project_id), "user_id": eq(user_id), "closed_at": eq(_iso(closed_at)),
+                                          "training_consent": "eq.false", "photos_purged_at": "is.null"},
+                             {"photos_purged_at": _iso(when)})
+        return bool(rows)
+
+    def last_activity(self, user_id, project_id):
+        """The newest of: the job's creation, its photos, their map versions and their background jobs."""
+        pr = self.get_project(user_id, project_id)
+        if pr is None:
+            return None
+        times = [pr.created_at]
+        for ph in self.list_photos(user_id, project_id):
+            times.append(ph.created_at)
+            mv = self.latest_map(user_id, ph.id)
+            if mv:
+                times.append(mv.saved_at)
+            for r in self.c.select("jobs", {"user_id": eq(user_id), "photo_id": eq(ph.id), "order": "created_at.desc",
+                                            "limit": "1"}):
+                times += [_ts(r.get("created_at")), _ts(r.get("finished_at"))]
+        return max(t for t in times if t is not None)
+
     def delete_user(self, user_id):
         self.c.delete("projects", {"user_id": eq(user_id)})          # cascades to photos, map versions, jobs
         self.c.delete("profiles", {"user_id": eq(user_id)})
@@ -305,6 +364,14 @@ class SupabaseStorage:
             if r.status_code != 200:
                 self.c._fail(r)
         return len(names)
+
+    def delete(self, bucket, owner, path) -> int:
+        """Delete one object (e.g. one photo's training copy). Returns how many Storage says it deleted (0 or 1)."""
+        r = self.c._send("DELETE", f"/storage/v1/object/{bucket}", json={"prefixes": [self._key(bucket, owner, path)]})
+        if r.status_code != 200:
+            self.c._fail(r)
+        body = r.json() if r.content else []
+        return len(body) if isinstance(body, list) else 0
 
     def delete_prefix(self, bucket, owner, prefix) -> int:
         """Delete every object under `<owner>/<prefix>/` in one bucket (e.g. one job's training copies)."""

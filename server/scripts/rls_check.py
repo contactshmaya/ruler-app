@@ -17,7 +17,11 @@ What it does (T-006, rewritten after the qa-auditor FAIL of 2026-12-14, findings
        the check itself is broken → failure);
      - schema `billing` is unreachable;
      - the other user's objects: no download, no signed URL, nothing in a folder list, no overwrite, no delete;
-       nobody (not even the owner) can write to a bucket or read `training`; no public URLs.
+       nobody (not even the owner) can write to a bucket or read `training`; no public URLs;
+     - T-025: objects sit at the engine's real paths (photos `<uid>/<job>/<photo>/work.jpg`, renders
+       `.../render-<job id>.jpg`, training `<uid>/<job>/<photo>.jpg`); the owner can't delete even its OWN objects
+       (deleting a photo or a job goes through the engine API, which checks the owner); nobody can set a job's
+       `closed_at` / `photos_purged_at` (the retention clock, migration 20261219000001), own or other's.
   4. Deletes the test rows, files and users (also after a failure). Anything it could not delete is named by id.
 
 Environment (names only; the owner sets the values, the script never prints them):
@@ -83,7 +87,15 @@ class User:
         self.project, self.photo, self.job = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
 
     def key(self, bucket) -> str:
-        return f"{self.id}/{self.project}/{self.photo}/rls-check-{bucket}.jpg"
+        """The engine's real object paths (cloud/jobs.py photo_path / render_path, cloud/training.py)."""
+        return {"photos": f"{self.id}/{self.project}/{self.photo}/work.jpg",
+                "renders": f"{self.id}/{self.project}/{self.photo}/render-{self.job}.jpg",
+                "training": f"{self.id}/{self.project}/{self.photo}.jpg"}[bucket]
+
+    def own_delete_key(self, bucket) -> str:
+        """A second object of the owner (T-025): the owner tries to delete it from the browser."""
+        return f"{self.id}/{self.project}/{self.photo}/render-rls-check-own-delete.jpg" if bucket != "training" \
+            else f"{self.id}/{self.project}/rls-check-own-delete.jpg"
 
 
 class RlsCheck:
@@ -167,10 +179,12 @@ class RlsCheck:
             if r.status_code not in (200, 201):
                 raise Refused(f"could not seed {t} for user {u.name} (HTTP {r.status_code}) – migrations applied?")
         for b in BUCKETS:
-            r = self.admin.post(f"/storage/v1/object/{b}/{quote(u.key(b))}", content=OBJ_BYTES,
-                                headers={"Content-Type": "image/jpeg", "x-upsert": "true"})
-            if r.status_code not in (200, 201):
-                raise Refused(f"could not upload to bucket {b} for user {u.name} (HTTP {r.status_code}) – buckets made?")
+            for key in (u.key(b), u.own_delete_key(b)):
+                r = self.admin.post(f"/storage/v1/object/{b}/{quote(key)}", content=OBJ_BYTES,
+                                    headers={"Content-Type": "image/jpeg", "x-upsert": "true"})
+                if r.status_code not in (200, 201):
+                    raise Refused(f"could not upload to bucket {b} for user {u.name} (HTTP {r.status_code}) – "
+                                  f"buckets made?")
 
     # ------------------------------------------------------------ 1. the tokens work (positive control)
     def prove_tokens(self):
@@ -222,6 +236,21 @@ class RlsCheck:
         for t in ("ledger", "limits", "alerts"):
             r = c.get(f"/rest/v1/{t}", params={"select": "*"}, headers={"Accept-Profile": "billing"})
             self.expect(r.status_code >= 400, f"{who} reached billing.{t} (HTTP {r.status_code})")
+
+    def check_retention(self, who: str, c: httpx.Client, me: User | None, other: User):
+        """T-025: the retention clock is the engine's: nobody closes / re-opens a job or marks its photos purged from
+        the browser (own job or the other's). The secret-key read proves the other's job did not change."""
+        for owner in ([me] if me else []) + [other]:
+            for col, val in (("closed_at", "2000-01-01T00:00:00+00:00"), ("photos_purged_at", "2000-01-01T00:00:00+00:00")):
+                r = c.patch("/rest/v1/projects", params={"id": f"eq.{owner.project}"}, json={col: val},
+                            headers={"Prefer": "return=representation"})
+                self._denied(r, f"{who} set {col} of {owner.name}'s job")
+        r = self.admin.get("/rest/v1/projects", params={"select": "closed_at,photos_purged_at", "id": f"eq.{other.project}"})
+        rows = self._rows(r) or []
+        self.expect(r.status_code == 200 and len(rows) == 1 and rows[0].get("closed_at") is None
+                    and rows[0].get("photos_purged_at") is None,
+                    f"{other.name}'s job closed / purged after {who}'s attempts (HTTP {r.status_code}) – migration "
+                    f"20261219000001 applied?")
 
     def check_country(self, who: str, c: httpx.Client, me: User | None, other: User):
         """T-018: the owner sets its own profile's country (positive: the update policy and column grant exist);
@@ -298,6 +327,14 @@ class RlsCheck:
                 if b not in BROWSER_BUCKETS:
                     r = c.get(f"/storage/v1/object/authenticated/{b}/{quote(me.key(b))}")
                     self.expect(r.status_code != 200, f"{who} read its own {b} object (no browser access allowed)")
+                # T-025: no delete policy, not even on the owner's own files (the engine deletes, after its checks)
+                own = me.own_delete_key(b)
+                r = c.request("DELETE", f"/storage/v1/object/{b}", json={"prefixes": [own]})
+                self.expect(not (r.status_code == 200 and bool(self._rows(r))),
+                            f"{who} deleted its own {b} object from the browser (no delete policy allowed)")
+                r = self.admin.get(f"/storage/v1/object/{b}/{quote(own)}")
+                self.expect(r.status_code == 200 and r.content == OBJ_BYTES,
+                            f"{who}'s own {b} object vanished after its browser delete attempt")
 
     # ------------------------------------------------------------ run + cleanup
     def run(self) -> int:
@@ -308,10 +345,12 @@ class RlsCheck:
             for me, other in ((self.b, self.a), (self.a, self.b)):          # both directions
                 self.check_tables(me.name, me.http, me, other)
                 self.check_country(me.name, me.http, me, other)
+                self.check_retention(me.name, me.http, me, other)
                 self.check_functions(me.name, me.http, other)
                 self.check_storage(me.name, me.http, me, other)
             self.check_tables("anon", self.nobody, None, self.a)
             self.check_country("anon", self.nobody, None, self.a)
+            self.check_retention("anon", self.nobody, None, self.a)
             self.check_functions("anon", self.nobody, self.a)
             self.check_storage("anon", self.nobody, None, self.a)
             code = 1 if self.fails else 0
@@ -339,7 +378,8 @@ class RlsCheck:
         for u in (self.a, self.b):
             if u.id is None:
                 continue
-            keys = {(b, u.key(b)) for b in BUCKETS} | {k for k in self.extra_keys if k[1].startswith(u.id + "/")}
+            keys = {(b, u.key(b)) for b in BUCKETS} | {(b, u.own_delete_key(b)) for b in BUCKETS} | \
+                {k for k in self.extra_keys if k[1].startswith(u.id + "/")}
             for b in BUCKETS:
                 names = sorted(k for (bb, k) in keys if bb == b)
                 try:

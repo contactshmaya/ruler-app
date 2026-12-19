@@ -1,6 +1,6 @@
 """A fake Supabase for tests: answers the HTTP calls the engine's adapters make (PostgREST, Storage, engine_* RPC).
 
-Not a database: just enough of PostgREST's contract (eq filters, order, limit, on_conflict + resolution, unique keys,
+Not a database: just enough of PostgREST's contract (eq / lt / lte / is.null filters, order, limit, on_conflict + resolution, unique keys,
 cascading deletes) to run the whole API test suite through SupabaseRepo / SupabaseStorage / SupabaseSpendGuard.
 The engine_* functions follow the SQL contract (supabase/migrations/…02_billing_spend_guard.sql) by delegating to the
 tested InMemorySpendGuard. Every request is recorded, so tests can check that user tables are always filtered by user.
@@ -8,6 +8,7 @@ tested InMemorySpendGuard. Every request is recorded, so tests can check that us
 import copy
 import json
 import re
+from datetime import datetime
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 import httpx
@@ -38,12 +39,37 @@ class FakeSupabase:
     def _json(status, body):
         return httpx.Response(status, json=body)
 
+    @staticmethod
+    def _when(v):
+        return datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+
     def _match(self, row, filters):
         for k, v in filters.items():
-            if not v.startswith("eq."):
+            cur = row.get(k)
+            if v == "is.null":
+                if cur is not None:
+                    return False
+            elif v.startswith(("lt.", "lte.")):                  # T-025: timestamps only
+                op, _, ref = v.partition(".")
+                if cur is None:
+                    return False
+                a, b = self._when(cur), self._when(ref)
+                if not (a < b if op == "lt" else a <= b):
+                    return False
+            elif v.startswith("eq."):
+                want = v[3:]
+                if isinstance(cur, bool):
+                    if want not in ("true", "false"):
+                        raise AssertionError(f"boolean filter {k}={v}")
+                    if cur != (want == "true"):
+                        return False
+                elif k.endswith("_at") and cur is not None and "T" in want:     # timestamps: same instant
+                    if self._when(cur) != self._when(want):
+                        return False
+                elif str(cur) != want:
+                    return False
+            else:
                 raise AssertionError(f"unsupported filter {k}={v}")
-            if str(row.get(k)) != v[3:]:
-                return False
         return True
 
     def _filters(self, q):
@@ -199,8 +225,7 @@ class FakeSupabase:
             if (bucket, key) not in self.objects:
                 return self._json(400, {"statusCode": "404", "error": "not_found", "message": "Object not found"})
             return httpx.Response(200, content=self.objects[(bucket, key)])
-        if m == "DELETE":
-            for k in body["prefixes"]:
-                self.objects.pop((bucket, k), None)
-            return self._json(200, [])
+        if m == "DELETE":                                  # answers with the objects it deleted (as Storage does)
+            done = [{"name": k} for k in body["prefixes"] if self.objects.pop((bucket, k), None) is not None]
+            return self._json(200, done)
         return self._json(405, {})
