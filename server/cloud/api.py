@@ -862,6 +862,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
                       {"color": color, "map_version": mv.version, "mode": "straighten",
                        **({"paint_included_glass": True} if body.paint_included_glass else {})}, created_at=clock())
             job, _ = repo.add_job_or_existing(job)
+        reopen_on_work(p, ph.project_id)   # T-028: as the render route
         runner.submit(job)
         return _job_out(job, request.state.lang)
 

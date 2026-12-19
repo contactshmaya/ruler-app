@@ -180,6 +180,122 @@ class TestStraightenPreview(ApiCase):
         self.assertTrue((img == 128).all())                                   # input untouched
 
 
+class TestStraightenReopens(ApiCase):
+    """T-028 (Vera QA join F1 on T-023): an Align fronts job on a closed job opens it again, exactly like the render
+    route (T-025 reopen_on_work): same place in the flow, the purge mark cleared, refusals leave it closed."""
+    ROUTES = ("/api/v1/jobs/render", "/api/v1/jobs/straighten")
+
+    def checked_photo(self):
+        self.make(straighten_preview="stub")
+        ph, _ = self.mapped_photo()
+        cur = self.a.get(f"/api/v1/photos/{ph['photo_id']}/map").json()
+        r = self.a.put(f"/api/v1/photos/{ph['photo_id']}/map",
+                       json={"map": {**cur["map"], "owner_checked": "2026-12-19T10:00:00Z"}, "base_version": cur["version"]})
+        self.assertEqual(r.status_code, 200, r.content)
+        return ph
+
+    def job(self, route, ph, c=None, color="#3b536b"):
+        return (c or self.a).post(route, json={"photo_id": ph["photo_id"], "request_id": rid(), "color": color})
+
+    def state(self, ph):
+        got = self.a.get(f"/api/v1/projects/{ph['project_id']}").json()
+        return got["closed_at"], got["photos_deleted_at"]
+
+    def close(self, ph):
+        r = self.a.request("PATCH", f"/api/v1/projects/{ph['project_id']}", json={"closed": True})
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertIsNotNone(self.state(ph)[0])
+
+    def test_closed_job_opened_again_by_each_job_route(self):
+        ph = self.checked_photo()
+        for route in self.ROUTES:
+            with self.subTest(route=route):
+                self.close(ph)
+                r = self.job(route, ph)
+                self.assertEqual(r.status_code, 202, r.content)
+                self.assertEqual(self.state(ph), (None, None))       # open again at submit, before the job runs
+                self.drain()
+                self.assertEqual(self.a.get(f"/api/v1/jobs/{r.json()['job_id']}").json()["status"], "done")
+                self.assertEqual(self.state(ph), (None, None))
+
+    def test_open_job_unchanged(self):
+        ph = self.checked_photo()
+        repo = self.app.state.repo
+        before = repo.get_project(self.A, ph["project_id"])
+        calls = []
+        real = repo.set_closed
+        repo.set_closed = lambda *a, **kw: calls.append((a, kw)) or real(*a, **kw)
+        r = self.job("/api/v1/jobs/straighten", ph)
+        self.drain()
+        repo.set_closed = real
+        self.assertEqual(r.status_code, 202, r.content)
+        self.assertEqual(calls, [])                                   # no write at all for an open job
+        after = repo.get_project(self.A, ph["project_id"])
+        self.assertEqual((after.closed_at, after.photos_purged_at, after.training_consent),
+                         (before.closed_at, before.photos_purged_at, before.training_consent))
+
+    def test_refused_jobs_leave_it_closed(self):
+        ph = self.checked_photo()
+        self.close(ph)
+        closed = self.state(ph)
+        for route in self.ROUTES:
+            with self.subTest(route=route):
+                r = self.job(route, ph, c=self.b)                     # another user's job: refused, A's stays closed
+                self.assertEqual((r.status_code, r.json()["reason"]), (404, "NOT_FOUND"))
+                self.assertEqual(self.job(route, ph, color="blue").json()["reason"], "COLOR_INVALID")
+                self.assertEqual(self.state(ph), closed)
+        # an unchecked map is refused before any work, so it stays closed too (check cleared by a save that reopens)
+        cur = self.a.get(f"/api/v1/photos/{ph['photo_id']}/map").json()
+        m = {k: v for k, v in cur["map"].items() if k != "owner_checked"}
+        self.assertEqual(self.a.put(f"/api/v1/photos/{ph['photo_id']}/map",
+                                    json={"map": m, "base_version": cur["version"]}).status_code, 200)
+        self.close(ph)
+        closed = self.state(ph)
+        r = self.job("/api/v1/jobs/straighten", ph)
+        self.assertEqual((r.status_code, r.json()["reason"]), (409, "MAP_NOT_CHECKED"))
+        self.assertEqual(self.state(ph), closed)
+
+    def test_purge_mark_cleared_like_the_render_route(self):
+        from datetime import timedelta
+        from cloud import retention
+        ph = self.checked_photo()
+        for route in self.ROUTES:
+            with self.subTest(route=route):
+                self.close(ph)
+                self.clock.t += timedelta(days=91)
+                self.assertEqual(retention.run(self.app.state.repo, self.app.state.storage, self.clock()).purged,
+                                 [ph["project_id"]])
+                self.assertIsNotNone(self.state(ph)[1])
+                r = self.job(route, ph)
+                self.assertEqual(r.status_code, 202, r.content)
+                self.drain()                                          # the file is gone: the job itself may fail
+                self.assertEqual(self.state(ph), (None, None))       # open and not marked
+
+    def test_reopen_clears_a_mark_the_purge_set_between_its_read_and_write(self):    # as T-025 QA M1
+        ph = self.checked_photo()
+        repo = self.app.state.repo
+        for route in self.ROUTES:
+            with self.subTest(route=route):
+                self.close(ph)
+                closed = repo.get_project(self.A, ph["project_id"]).closed_at
+                real = repo.set_closed
+
+                def purge_slips_in(user_id, project_id, when, **kw):
+                    if when is None and not kw.get("reset_purge"):
+                        self.assertTrue(repo.mark_photos_purged(user_id, project_id, self.clock(), closed_at=closed))
+                    return real(user_id, project_id, when, **kw)
+                repo.set_closed = purge_slips_in
+                r = self.job(route, ph)
+                repo.set_closed = real
+                self.assertEqual(r.status_code, 202, r.content)
+                self.drain()
+                self.assertEqual(self.state(ph), (None, None))
+
+
+class TestStraightenReopensSupabase(TestStraightenReopens):
+    SUPABASE = True
+
+
 class TestStraightenEngine(ApiCase):
     """The real engine call (engine/straighten.py, Ruler t10-straighten 5f7706e) on the synthetic kitchen only."""
 
