@@ -218,6 +218,13 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
         delete next.owner_checked;
         patch = { message: { code: 'info.uncheckedByEdit' }, ...patch };
       }
+      if (next.carpenter_checked) {
+        // D-177 (T-023 r2): the carpenter's "finish" is stored on the map; any edit clears it (finish again). The
+        // session's `finished` flag is left as it was (reopen still works); the screen shows "finished" only while
+        // the map carries the mark (finishedNow).
+        next = { ...next };
+        delete next.carpenter_checked;
+      }
       // owner 12-12: a plinth is always behind the fronts and appliances over it
       const pb = plinthsBehind(next);
       if (pb.added.length) { next = pb.map; extra = { ...extra, detail: { ...(extra.detail ?? {}), plinth_behind: pb.added } }; }
@@ -338,7 +345,7 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
           set({
             agentMap,
             kitchen: k, base, fromEdit: edited, map, past, future: [], edits: 0, selectedFront: null,
-            selectedLine: null, lastMove: null, busy: false, tool: 'select', finished: false, inspect: null, openingsBy: null, bulkSet: null,
+            selectedLine: null, lastMove: null, busy: false, tool: 'select', finished: !!map.carpenter_checked, inspect: null, openingsBy: null, bulkSet: null,
             precise: preciseFor(base), edgeOnly: preciseFor(base),
             message: joined ? { code: 'info.joined', params: { n: joined } } : null,
           });
@@ -610,8 +617,11 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
         if (!map) return [];
         const open = partsToCheck(map, photo);
         if (open.length && !force) return open;
-        set({ finished: true });
-        queueSave(null, event('finish', { detail: { unchecked: open.map((x) => x.id), forced: open.length > 0 } }));
+        // D-177 (T-023 r2): the finish mark is stored on the map (ISO time), so the engine knows the carpenter checked
+        // it; not an undo step (an undo is an edit and clears it anyway)
+        const next: MapSpec = { ...map, carpenter_checked: new Date(now()).toISOString() };
+        set({ finished: true, map: next });
+        queueSave(next, event('finish', { detail: { unchecked: open.map((x) => x.id), forced: open.length > 0 } }));
         return open;
       },
 
@@ -698,7 +708,15 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
       },
 
       reopen() {
+        const { map } = get();
         if (!get().finished) return;
+        if (map?.carpenter_checked) {
+          const next: MapSpec = { ...map };
+          delete next.carpenter_checked;
+          set({ finished: false, map: next });
+          queueSave(next, event('reopen', {}));
+          return;
+        }
         set({ finished: false });
         queueSave(null, event('reopen', {}));
       },
@@ -831,3 +849,7 @@ export function whenSaved(st: EditorStore): Promise<boolean> {
     const un = st.subscribe((s) => { if (done(s)) { un(); res(s.saveState === 'saved'); } });
   });
 }
+
+/** D-177 (T-023 r2): the kitchen counts as finished (carpenter-checked) only while the map carries the mark: an edit
+ * after "finish" clears it, so the carpenter finishes again. */
+export const finishedNow = (s: Pick<EditorState, 'finished' | 'map'>): boolean => s.finished && !!s.map?.carpenter_checked;

@@ -69,6 +69,7 @@
     "no_plinth": { "type": "boolean", "description": "the carpenter says this kitchen has no plinth to map (rule I11)" },
     "quote_moved_out": { "type": "array", "items": { "type": "string" }, "description": "D-119: ids of appliance / other parts (frame, recess) that had quote true in an older map; the migration removed the mark (they are never quoted) and lists them here so the carpenter adds that work as extra lines (D-89). Kept as data; not shown in the editor (D-139)" },
     "owner_checked": { "type": "string", "description": "ISO time the owner marked this map as checked and right (D-70, D-77); cleared by any later edit; only checked maps count as reference" },
+    "carpenter_checked": { "type": "string", "description": "ISO time the carpenter pressed \"finish\" on this map (D-177, T-023 r2); cleared by any later edit. Owner- or carpenter-checked maps may be aligned (\"align fronts\", D-176); it does not make a map a reference (D-70)" },
     "tile_plinth": { "type": "boolean", "description": "the plinth is cut in line with the floor tiles: a tile plinth, not replaced and not mapped (rule I12)" },
     "seams": {
       "type": "array",

@@ -375,6 +375,8 @@
     "MAP_INVALID": "This map couldn't be saved. Your last saved map is kept.",
     "MAP_CONFLICT": "This map was changed on another device. Reload it and make your change again.",
     "OPENINGS_LOCKED": "Openings, hinges and handles can be set once the customer has signed. The map's shape can still be edited.",
+    "STRAIGHTEN_OFF": "Aligning the fronts isn't available yet. The color preview as it is still works.",
+    "MAP_NOT_CHECKED": "Fronts are aligned only on a checked map. Check the map first; the color preview as it is still works.",
     "COLOR_INVALID": "This color can't be used. Choose one of the colors shown.",
     "TZ_INVALID": "Unknown time zone. Choose one from the list.",
     "SERVER_ERROR": "Something went wrong on the server. Your work is saved. We've been notified.",
@@ -885,5 +887,24 @@
   },
   "lang": {
     "other": "עברית"
+  },
+  "preview": {
+    "straighten": {
+      "make": "Align fronts",
+      "running": "Aligning the fronts…",
+      "needPreview": "Make the color preview first",
+      "needCheck": "Check the map first",
+      "view": "Show",
+      "asIs": "As is",
+      "aligned": "Aligned",
+      "notShown": {
+        "not_checked": "Fronts weren't aligned: the map isn't checked. Check the map first; the color preview as it is still works.",
+        "wide_lens": "Fronts weren't aligned: the photo was taken with the wide-angle (0.5×) lens. Take it again with the normal lens; the color preview as it is still works.",
+        "no_fronts": "Fronts weren't aligned: this map has no fronts to paint. The color preview as it is still works.",
+        "weak_vp": "Fronts weren't aligned: the map has too few upright edges to find the photo's perspective. Photograph the run from the front with more cabinets in view; the color preview as it is still works.",
+        "qa_failed": "Fronts weren't aligned: the result failed our quality check, so it isn't shown. Check the edges of the fronts on the map; the color preview as it is still works.",
+        "other": "Fronts weren't aligned on this photo. The color preview as it is still works."
+      }
+    }
   }
 }

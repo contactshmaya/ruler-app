@@ -32,6 +32,7 @@ from .jobs import JobRunner, photo_path, render_path
 from .mapdoc import MapInvalid, validate_map
 from .photos import clean_photo
 from .providers import make_map_provider, make_render_engine
+from .straighten import make_straightener
 from .repo import InMemoryRepo, Job, Photo, Profile, Project, MapConflict, new_id, now_utc
 from .spend import InMemorySpendGuard, Limits
 from .storage import LocalDiskStorage
@@ -68,6 +69,8 @@ class Health(BaseModel):
     env: str
     auto_map: ServiceState
     render: ServiceState
+    straighten: ServiceState | None = Field(None, description="T-023: the \"align fronts\" preview step (D-176); "
+                                            "off unless STRAIGHTEN_PREVIEW is set and, for the engine, the pack has it on")
 
 
 class Limit(BaseModel):
@@ -269,7 +272,7 @@ def _uuid_or(reason: str, s: str) -> str:
 
 
 def create_app(settings: Settings | None = None, *, repo=None, storage=None, spend=None, map_provider=None,
-               render_engine=None, verifier: Verifier | None = None, clock=None, sleep=time.sleep,
+               render_engine=None, verifier: Verifier | None = None, clock=None, sleep=time.sleep, straightener=None,
                supabase_transport=None, jwk_client=None) -> FastAPI:
     s = settings or Settings.from_env()
     clock = clock or (lambda: datetime.now(timezone.utc))
@@ -285,11 +288,12 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             Limits(s.kill_switch, s.cap_user_daily_maps, s.cap_daily_usd, s.cap_monthly_usd), resolve_tz(s.app_tz))
     map_provider = map_provider or make_map_provider(s.auto_map_provider, s)
     render_engine = render_engine or make_render_engine(s.render_engine, s.render_timeout_s)
+    straightener = straightener or make_straightener(s.straighten_preview)      # T-023 (off | stub | engine)
     if verifier is None:
         verifier = (SupabaseVerifier(s.supabase_url, s.supabase_jwt_secret, jwk_client=jwk_client)
                     if s.auth_mode == "supabase" else FakeVerifier())
     runner = JobRunner(repo=repo, storage=storage, spend=spend, map_provider=map_provider,
-                       render_engine=render_engine, settings=s, clock=clock, sleep=sleep)
+                       render_engine=render_engine, settings=s, clock=clock, sleep=sleep, straightener=straightener)
     submit_lock = threading.Lock()
 
     app = FastAPI(title="Ruler engine API", version=API_VERSION,
@@ -391,7 +395,11 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
         else:
             am = ServiceState(available=True)
         rd = ServiceState(available=render_engine.ready, reason=None if render_engine.ready else "RENDER_OFF")
-        return Health(ok=guard_ok, api=API_VERSION, env=s.env, auto_map=am, render=rd)
+        if not straightener.ready:
+            sr = ServiceState(available=False, reason="STRAIGHTEN_OFF")
+        else:
+            sr = ServiceState(available=render_engine.ready, reason=None if render_engine.ready else "RENDER_OFF")
+        return Health(ok=guard_ok, api=API_VERSION, env=s.env, auto_map=am, render=rd, straighten=sr)
 
     @app.get("/api/v1/me", response_model=Me, responses=ERRORS, tags=["account"],
              summary="My profile and automatic maps left today")
@@ -721,6 +729,40 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
                 raise ApiError("NOT_FOUND")
             job = Job(new_id(), p.user_id, "render", rid, f"{ph.id}|{color}|{body.map_version}", ph.id,
                       {"color": color, "map_version": mv.version}, created_at=clock())
+            job, _ = repo.add_job_or_existing(job)
+        runner.submit(job)
+        return _job_out(job, request.state.lang)
+
+    @app.post("/api/v1/jobs/straighten", response_model=JobOut, status_code=202, responses=ERRORS, tags=["jobs"],
+              summary="Start an \"align fronts\" preview (D-176 step 2; checked maps only, D-177): a render job with "
+                      "result.mode 'straighten', result.shown and, when not shown, result.reason_code (the image is "
+                      "then the as-is render)")
+    def submit_straighten(request: Request, response: Response, body: RenderIn, p: Profile = Depends(current_user)):
+        # T-023: one route; the engine's contract (Ruler t10-straighten RESULT.md) is mirrored in cloud/straighten.py and
+        # web/src/core/straighten.ts only. Kind stays "render" (the jobs table allows auto_map | render; no migration).
+        if not straightener.ready:
+            raise ApiError("STRAIGHTEN_OFF")
+        rid = _uuid_or("REQUEST_ID_INVALID", body.request_id)
+        if not COLOR.match(body.color):
+            raise ApiError("COLOR_INVALID")
+        ph = own_photo(p, body.photo_id)
+        color = body.color.upper()
+        fp = f"straighten|{ph.id}|{color}|{body.map_version}"
+        with submit_lock:
+            j = _existing(p, "render", rid, fp)
+            if j is not None:
+                response.status_code = 200
+                return _job_out(j, request.state.lang)
+            if not render_engine.ready:
+                raise ApiError("RENDER_OFF")
+            mv = repo.get_map(p.user_id, ph.id, body.map_version) if body.map_version else repo.latest_map(p.user_id, ph.id)
+            if mv is None:
+                raise ApiError("NOT_FOUND")
+            m = mv.map or {}
+            if not (m.get("owner_checked") or m.get("carpenter_checked")):   # D-177: owner- or carpenter-checked only
+                raise ApiError("MAP_NOT_CHECKED")
+            job = Job(new_id(), p.user_id, "render", rid, fp, ph.id,
+                      {"color": color, "map_version": mv.version, "mode": "straighten"}, created_at=clock())
             job, _ = repo.add_job_or_existing(job)
         runner.submit(job)
         return _job_out(job, request.state.lang)

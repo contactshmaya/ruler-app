@@ -2,6 +2,7 @@ import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { buildAuthMode } from './src/core/auth.ts';
+import { buildFlags } from './src/core/flags.ts';
 
 // Build-time app settings (not secrets; app-CLAUDE §2: only VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY carry VITE_).
 //   AUTH_MODE    fake (default for dev and local builds, D-105) | supabase. A production build (`npm run build`)
@@ -9,6 +10,8 @@ import { buildAuthMode } from './src/core/auth.ts';
 //                (__FAKE_LOGIN__ false: the code is removed, `npm run check:prodbundle` proves it).
 //                Local build with the test login: `npm run build:local`.
 //   ENGINE_ROOT  cloud engine API v1 root as the browser sees it (default: the dev proxy below)
+//   RULER_FLAGS  feature flags for dev / local builds (comma list; core/flags.ts). Production: all off. The local test
+//                build (mode localtest) has `straighten` on (T-023).
 const engineRoot = process.env.ENGINE_ROOT || '/cloud/api/v1';
 
 // Local dev mode only: everything on 127.0.0.1.
@@ -38,6 +41,7 @@ export default defineConfig(({ command, mode }) => {
     // the fake login is only in dev and local builds; false here makes it dead code the bundler removes
     __FAKE_LOGIN__: JSON.stringify(!auth.production),
     __ENGINE_ROOT__: JSON.stringify(engineRoot),
+    __FLAGS__: JSON.stringify(buildFlags({ production: auth.production, mode, list: process.env.RULER_FLAGS })),
   },
   server: {
     host: '127.0.0.1',

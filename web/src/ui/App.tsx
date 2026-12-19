@@ -13,7 +13,7 @@ import {
   PaintBucket, Ruler, Scaling, SlidersHorizontal, Split, SquarePlus, Trash2, Undo2, X, ZoomIn,
 } from 'lucide-react';
 import { createApi, MAP_SOURCES, type Api, type MapSource } from '../core/api';
-import { createEditorStore, type EditorStore, type Tool } from '../core/store';
+import { createEditorStore, finishedNow, type EditorStore, type Tool } from '../core/store';
 import { frontKind, SETTABLE_KINDS } from '../core/ops';
 import { inQuote, neverQuoted, partsToCheck, sizeSettled } from '../core/quote';
 import { classChoices, quoteClass } from '../core/classes';
@@ -167,7 +167,7 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
 
   function finish() {
     // owner 2026-12-05: "after approving a kitchen, I can't go back" – a second press reopens it
-    if (s.finished) { s.reopen(); store.setState({ message: { code: 'info.reopened' } }); return; }
+    if (finishedNow(s)) { s.reopen(); store.setState({ message: { code: 'info.reopened' } }); return; }
     const open = s.finish(false);
     if (!open.length) { store.setState({ message: { code: 'info.finished' } }); return; }
     if (!confirmReset(t('confirm.finish', { n: open.length, ids: open.map((x) => idOf(x.id)).join(', ') }))) return;
@@ -223,7 +223,7 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
           <Btn disabled={!s.future.length} onClick={s.redo} label={t('tool.redo')}><Redo2 size={18} /></Btn>
           {s.map && (
             <>
-              <Btn on={s.finished} onClick={finish} label={t(s.finished ? 'finish.reopen' : 'finish.button')}><Flag size={18} /></Btn>
+              <Btn on={finishedNow(s)} onClick={finish} label={t(finishedNow(s) ? 'finish.reopen' : 'finish.button')}><Flag size={18} /></Btn>
               {feat.ownerCheck && <Btn on={!!s.map.owner_checked} onClick={() => s.setOwnerChecked(!s.map?.owner_checked)}
                 label={t(s.map.owner_checked ? 'ownerCheck.on' : 'ownerCheck.off')}><CircleCheck size={18} /></Btn>}
             </>

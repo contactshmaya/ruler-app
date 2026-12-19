@@ -8,7 +8,8 @@ export interface CloudHttpInit { method?: string; headers?: Record<string, strin
 export type CloudHttp = (url: string, init?: CloudHttpInit) => Promise<HttpResponse>;
 
 export interface ServiceState { available: boolean; reason?: string | null; paused_until?: string | null }
-export interface Health { ok: boolean; api: string; env: string; auto_map: ServiceState; render: ServiceState }
+/** `straighten`: the "align fronts" preview step (T-023, D-176); missing on an engine without it. */
+export interface Health { ok: boolean; api: string; env: string; auto_map: ServiceState; render: ServiceState; straighten?: ServiceState | null }
 export interface Limits { maps_left_today: number; maps_per_day: number; maps_reset_at: string; paused?: string | null; paused_until?: string | null }
 /** `country`: the account's country (T-018); null until the carpenter chose it (first sign-in). */
 export interface Me { user_id: string; tz: string; lang: 'he' | 'en'; country?: Country | null; limits: Limits }
@@ -55,6 +56,9 @@ export interface CloudClient {
   putMap(photoId: string, map: unknown, baseVersion: number | null, openingsSigned?: boolean): Promise<MapVersion>;
   autoMap(photoId: string, requestId: string): Promise<Job>;
   render(photoId: string, requestId: string, color: string, mapVersion?: number): Promise<Job>;
+  /** T-023 (D-176 step 2, D-177 checked maps only): the "align fronts" preview of one map version. The engine's
+   * contract is mirrored HERE only (today: POST /jobs/straighten, a render job whose result has mode 'straighten'). */
+  straighten(photoId: string, requestId: string, color: string, mapVersion: number): Promise<Job>;
   job(id: string): Promise<Job>;
   /** The numbered elevation of a photo's latest map, no mm ($0, computed on the server). */
   elevation(photoId: string): Promise<Elevation>;
@@ -134,6 +138,8 @@ export function createCloudClient(o: CloudClientOptions): CloudClient {
     autoMap: (photoId, requestId) => call('/jobs/auto-map', json('POST', { photo_id: photoId, request_id: requestId })),
     render: (photoId, requestId, color, mapVersion) => call('/jobs/render',
       json('POST', { photo_id: photoId, request_id: requestId, color, ...(mapVersion ? { map_version: mapVersion } : {}) })),
+    straighten: (photoId, requestId, color, mapVersion) => call('/jobs/straighten',
+      json('POST', { photo_id: photoId, request_id: requestId, color, map_version: mapVersion })),
     job: (id) => call(`/jobs/${enc(id)}`),
     elevation: (photoId) => call(`/photos/${enc(photoId)}/elevation`, json('POST', {})),
     elevationPdf: (photoId, lang, country) => ({ path: `${o.root}/photos/${enc(photoId)}/elevation/pdf`,
