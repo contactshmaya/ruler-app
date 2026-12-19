@@ -34,10 +34,11 @@
         "properties": {
           "id": { "type": "string", "minLength": 1 },
           "type": { "type": "string", "description": "front | panel | glass | plinth | opening | appliance | frame | recess | filler" },
-          "kind": { "type": "string", "description": "door | drawer | panel | glass | ..." },
+          "kind": { "type": "string", "description": "door | drawer | panel | glass | ... D-178 (T-024): type or kind glass = a glass front, not painted and not quoted unless quote is true (the carpenter's Include)" },
           "group": { "type": "string" },
           "sides": { "type": "array", "minItems": 4, "maxItems": 4, "items": { "type": "string" }, "description": "[top, right, bottom, left] line names" },
-          "quote": { "type": "boolean", "description": "in the quote; missing = in the quote if it is a door, drawer or panel (owner 2026-12-05, I6)" },
+          "quote": { "type": "boolean", "description": "in the quote; missing = in the quote if it is a door, drawer or panel (owner 2026-12-05, I6). D-178 (T-024): on glass (type or kind glass), true = the carpenter included it (painted and quoted); missing = out" },
+          "glass_hint": { "type": "object", "required": ["glass", "score"], "properties": { "glass": { "type": "boolean" }, "score": { "type": "number", "minimum": 0, "maximum": 1 }, "why": { "type": "object" } }, "description": "T-024: the engine's glass suggestion for this front, the shape of engine.glass suggest_glass (Ruler T10 RESULT.md) minus the id: glass = the engine thinks it is glass, score 0..1, why = the engine's measurements (free form). Read-only for the app: glass true is shown as a hint, applied only by the carpenter's tap (it sets type glass), never automatically" },
           "not_quoted": { "type": "string", "enum": ["paint_only", "not_replaced"], "description": "D-96, with quote false on a door, drawer or panel: paint_only = a real front that can't be quoted from this photo (painted, not quoted); not_replaced = the client keeps it (not painted, not quoted). Missing with quote false = not_replaced (maps from before D-96). Not a front (appliance etc.) is the type, never this field" },
           "behind": { "type": "array", "items": { "type": "string" }, "description": "ids of fronts standing in front of this one: the covered part is estimated and never painted (I8)" },
           "checked": { "type": "boolean", "description": "the carpenter confirmed a part not fully seen in the photo (outside it or behind another front) (I9)" },

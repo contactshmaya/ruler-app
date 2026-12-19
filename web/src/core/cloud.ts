@@ -3,6 +3,7 @@
 import type { HttpResponse } from './api';
 import type { ElevationWallIn, OrderSheetAsk } from './quoteFlow';
 import type { Country } from './locale';
+import { glassOn } from './glass';
 
 export interface CloudHttpInit { method?: string; headers?: Record<string, string>; body?: string | Uint8Array }
 export type CloudHttp = (url: string, init?: CloudHttpInit) => Promise<HttpResponse>;
@@ -146,8 +147,10 @@ export function createCloudClient(o: CloudClientOptions): CloudClient {
     putMap: (photoId, map, baseVersion, openingsSigned) => call(`/photos/${enc(photoId)}/map`,
       json('PUT', { map, base_version: baseVersion, ...(openingsSigned ? { openings_signed: true } : {}) })),
     autoMap: (photoId, requestId) => call('/jobs/auto-map', json('POST', { photo_id: photoId, request_id: requestId })),
+    // T-024 (D-178): with the glass flag on, the engine paints glass the carpenter included (quote: true)
     render: (photoId, requestId, color, mapVersion) => call('/jobs/render',
-      json('POST', { photo_id: photoId, request_id: requestId, color, ...(mapVersion ? { map_version: mapVersion } : {}) })),
+      json('POST', { photo_id: photoId, request_id: requestId, color, ...(mapVersion ? { map_version: mapVersion } : {}),
+        ...(glassOn() ? { paint_included_glass: true } : {}) })),
     job: (id) => call(`/jobs/${enc(id)}`),
     elevation: (photoId) => call(`/photos/${enc(photoId)}/elevation`, json('POST', {})),
     elevationPdf: (photoId, lang, country) => ({ path: `${o.root}/photos/${enc(photoId)}/elevation/pdf`,

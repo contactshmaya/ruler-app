@@ -17,6 +17,7 @@ import { createEditorStore, type EditorStore, type Tool } from '../core/store';
 import { frontKind, SETTABLE_KINDS } from '../core/ops';
 import { inQuote, neverQuoted, partsToCheck, sizeSettled } from '../core/quote';
 import { classChoices, quoteClass } from '../core/classes';
+import { glassHintOpen, glassHints, glassIncluded, glassOn, glassToggleFor, isGlass, kindKey, shownKind } from '../core/glass';
 import { editionFrom, featuresOf, messageFor, type Edition } from '../core/edition';
 import { appliancesOver, floorHints, isPlinth, missingAppliances, pairOf, sizePairs, towerGaps } from '../core/rules';
 import { canSplitSeam, nudgeAxis, seamGap, seamOf, splittableSeams } from '../core/seams';
@@ -152,6 +153,10 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
   const appliances = useMemo(() => (s.map ? missingAppliances(s.map, s.agentMap).length : 0), [s.map, s.agentMap]);
   const undecided = !!front && front.quote === undefined && frontKind(front) === 'opening';
   const cls = front ? quoteClass(front) : null;
+  // T-024 (D-178), feature flag `glass`: off = none of the glass controls below
+  const glassUi = glassOn();
+  const frontGlass = glassUi && !!front && isGlass(front);
+  const hints = useMemo(() => (glassUi && s.map ? glassHints(s.map) : []), [glassUi, s.map]);
   const pair = useMemo(() => (s.map && front ? pairOf(sizePairs(s.map, true), front.id) : null), [s.map, front]);
   const hasPlinth = !!s.map?.fronts.some(isPlinth);
   const floorHint = useMemo(() => (s.map && front ? floorHints(s.map, s.photo).find((x) => x.id === front.id) ?? null : null), [s.map, s.photo, front]);
@@ -372,11 +377,12 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
             <section className="flex flex-col gap-1.5 rounded-lg bg-slate-800 p-2">
               <div className="flex items-center gap-2 text-base font-semibold">
                 <span className="inline-block h-4 w-4 rounded border border-slate-400" style={{ background: KIND_TINT[frontKind(front)].replace(/[\d.]+\)$/, '0.8)') }} />
-                {t('front.selected', { id: idOf(front.id) })} · {t(`kind.${frontKind(front)}`)}
+                {t('front.selected', { id: idOf(front.id) })} · {t(kindKey(front))}
                 <button type="button" className="ms-auto min-h-11 min-w-11" onClick={() => s.selectFront(null)} aria-label={t('front.deselect')}><X size={18} /></button>
               </div>
               <div className={`text-xs ${undecided ? 'text-amber-300' : inQuote(front) ? 'text-emerald-300' : 'text-slate-400'}`}>
-                {undecided ? t(isPlinth(front) ? 'check.plinth' : 'check.opening') : inQuote(front) ? t('front.isInQuote')
+                {frontGlass ? t(glassIncluded(front) ? 'glass.isIncluded' : cls === 'paintOnly' ? 'front.isPaintOnly' : 'glass.isOut')
+                  : undecided ? t(isPlinth(front) ? 'check.plinth' : 'check.opening') : inQuote(front) ? t('front.isInQuote')
                   : cls === 'paintOnly' ? t('front.isPaintOnly') : cls === 'notReplaced' && classChoices(front).length ? t('front.isNotReplaced') : t('front.isOutOfQuote')}
               </div>
               {(estimated || front.checked || front.size_like) && (
@@ -418,8 +424,10 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
               )}
               {/* compact: the inspector must fit the tablet screen without scrolling (D-80; owner 12-12) */}
               <div className="grid grid-cols-4 gap-1">
-                {SETTABLE_KINDS.map((k) => (
-                  <Btn small key={k} on={frontKind(front) === k} onClick={() => s.setKind(k)} label={t(`kind.${k}`)} />
+                {/* T-024 flag on (owner-eye r3 #2): no Glass in the kind row; a glass front keeps its kind lit */}
+                {SETTABLE_KINDS.filter((k) => !(glassUi && k === 'glass')).map((k) => (
+                  <Btn small key={k} on={(glassUi ? shownKind(front) : frontKind(front)) === k} onClick={() => s.setKind(k)}
+                    label={t(k === 'glass' && glassIncluded(front) ? 'glass.kindIncluded' : `kind.${k}`)} />
                 ))}
               </div>
               <div className="flex flex-wrap gap-1.5">
@@ -435,7 +443,7 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
                     <Btn onClick={() => s.setKind('door')} label={t('opening.paint')} />
                     <Btn on={front.quote === false} onClick={() => s.setQuote(false)} label={t('opening.leave')} />
                   </>
-                ) : classChoices(front).length ? null : neverQuoted(front) ? (
+                ) : frontGlass || classChoices(front).length ? null : neverQuoted(front) ? (
                   <p className="text-xs text-slate-400">{t('front.neverQuoted')}</p>
                 ) : (
                   <Btn on={inQuote(front)} onClick={() => s.setQuote(!inQuote(front))} label={t('front.inQuote')} />
@@ -451,6 +459,24 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
                     ))}
                   </div>
                   <p className="text-xs text-slate-400">{t('quoteClass.hint')}</p>
+                </div>
+              )}
+              {/* T-024 (D-178): glass is left as it is and out of the quote; the carpenter includes it by hand */}
+              {glassUi && glassToggleFor(front) && (
+                <div className="flex flex-col gap-1 rounded border border-cyan-700/60 p-1.5" role="group" aria-label={t('glass.title')}>
+                  {glassHintOpen(front) && (
+                    <div className="flex flex-col gap-1 rounded bg-cyan-900/50 p-1.5 text-xs">
+                      <span>{t('glass.hint', { id: idOf(front.id) })}</span>
+                      <Btn small onClick={() => s.acceptGlassHint(front.id)} label={t('glass.accept')} />
+                    </div>
+                  )}
+                  {/* owner-eye r3 #2: one glass control – with an open hint the hint box's "Mark as glass" is it */}
+                  {!glassHintOpen(front) && (
+                    <div className="grid grid-cols-2 gap-1">
+                      <Btn small on={frontGlass} onClick={() => s.setGlass(!frontGlass)} label={t('glass.toggle')} />
+                      {frontGlass && <Btn small on={front.quote === true} onClick={() => s.setGlassInclude(front.quote !== true)} label={t('glass.include')} />}
+                    </div>
+                  )}
                 </div>
               )}
               {isPlinth(front) && <p className="text-xs text-slate-400">{t('plinth.hint')}</p>}
@@ -480,6 +506,19 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
                   {x.id && <><span dir="ltr">{idOf(x.id)}</span>: </>}{x.reasons.map((r) => t(`check.${r}`, { n: x.outside })).join(' · ')}
                 </button>
               ))}
+              {hints.length > 0 && (
+                <div className="flex flex-col gap-1 rounded bg-cyan-900/40 p-1.5" role="group" aria-label={t('glass.hintsTitle', { n: hints.length })}>
+                  <div className="font-medium">{t('glass.hintsTitle', { n: hints.length })}</div>
+                  {hints.map((id) => (
+                    <div key={id} className="flex items-center gap-1.5">
+                      <button type="button" onClick={() => s.selectFront(id)} className="min-h-11 flex-1 rounded bg-slate-700 px-2 text-start">
+                        {t('glass.hint', { id: idOf(id) })}
+                      </button>
+                      <Btn small onClick={() => s.acceptGlassHint(id)} label={t('glass.accept')} />
+                    </div>
+                  ))}
+                </div>
+              )}
               {!hasPlinth && <Btn small on={!!s.map.no_plinth} onClick={() => s.setNoPlinth(!s.map?.no_plinth)} label={t('plinth.none')} />}
               {!hasPlinth && <Btn small on={!!s.map.tile_plinth} onClick={() => s.setTilePlinth(!s.map?.tile_plinth)} label={t('plinth.tile')} />}
               {gaps > 0 && <Btn small onClick={s.closeGaps} label={gaps === 1 ? t('tower.closeGap') : t('tower.closeGaps', { n: gaps })} />}

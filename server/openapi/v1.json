@@ -1047,6 +1047,12 @@
             "description": "Default: the latest map",
             "title": "Map Version"
           },
+          "paint_included_glass": {
+            "default": false,
+            "description": "T-024 (D-178), the app's `glass` flag: a glass front the carpenter included (quote true, or quote false + not_quoted paint_only) is painted like a solid front. False (default): glass is never painted",
+            "title": "Paint Included Glass",
+            "type": "boolean"
+          },
           "photo_id": {
             "title": "Photo Id",
             "type": "string"

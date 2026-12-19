@@ -12,6 +12,7 @@
 import type { Front, MapSpec } from './schema';
 import { frontKind, isPainted } from './ops';
 import { inQuote, neverQuoted } from './quote';
+import { glassOn, glassPainted, isGlass } from './glass';
 
 export type QuoteClass = 'quoted' | 'paintOnly' | 'notReplaced' | 'notFront';
 export type NotQuoted = 'paint_only' | 'not_replaced';
@@ -23,15 +24,22 @@ export function quoteClass(f: Front): QuoteClass {
   if (k === 'appliance' || k === 'other') return 'notFront';                 // D-119: whatever the mark
   if (k === 'opening' && f.quote === undefined) return 'notFront';
   if (inQuote(f)) return 'quoted';
-  return isPainted(f) && f.not_quoted === 'paint_only' ? 'paintOnly' : 'notReplaced';
+  // T-024 (flag on, engine contract 12-19): glass with quote false + paint_only is "paint, don't quote" too
+  return (isPainted(f) || (glassOn() && isGlass(f))) && f.not_quoted === 'paint_only' ? 'paintOnly' : 'notReplaced';
 }
 
 /** Painted in the preview and the render: a door, drawer or panel that is quoted or "paint, don't quote". */
-export const paintsFront = (f: Front): boolean => isPainted(f) && (inQuote(f) || f.not_quoted === 'paint_only');
+// T-024 (flag on, D-178, engine contract RESULT.md 12-19): glass is painted only with quote true or quote false +
+// paint_only (core/glass.ts glassPainted), as a whole solid front, like the render (server
+// providers.included_glass_painted); with no quote or not_replaced it is never painted.
+// Eddie's frame-only glass paint (pane mask) will replace the whole-front paint of included glass.
+export const paintsFront = (f: Front): boolean =>
+  glassPainted(f) || (isPainted(f) && !(glassOn() && isGlass(f)) && (inQuote(f) || f.not_quoted === 'paint_only'));
 
 /** Classes the carpenter can pick for this front ('notFront' turns it into an appliance, D-74). */
 export function classChoices(f: Front): QuoteClass[] {
-  return isPainted(f) ? ['quoted', 'paintOnly', 'notReplaced', 'notFront'] : [];
+  // T-024 (flag on): glass has its own Glass / Include controls instead
+  return isPainted(f) && !(glassOn() && isGlass(f)) ? ['quoted', 'paintOnly', 'notReplaced', 'notFront'] : [];
 }
 
 /** Put a door / drawer / panel in a class (quoted, paintOnly, notReplaced). 'notFront' is a kind change (setFrontKind). */
@@ -70,7 +78,9 @@ export function migrateMap(map: MapSpec): { map: MapSpec; changed: string[] } {
     const out: Front = { ...f };
     if (isPainted(f) && out.quote === false) {
       if (!out.not_quoted || !NOT_QUOTED.includes(out.not_quoted)) out.not_quoted = 'not_replaced';
-    } else delete out.not_quoted;
+    } else if (!(isGlass(f) && out.quote === false && out.not_quoted && NOT_QUOTED.includes(out.not_quoted))) {
+      delete out.not_quoted;   // T-024 (engine contract 12-19): a valid class on glass with quote false is kept
+    }
     if (neverQuoted(f) && out.quote === true) {
       delete out.quote;
       moved.push(f.id);

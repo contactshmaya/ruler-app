@@ -6,6 +6,7 @@ import { frontKind, type FrontKind } from '../core/ops';
 import { toScreen, type View } from '../core/view';
 import { inQuote, type PhotoSize } from '../core/quote';
 import { paintsFront } from '../core/classes';
+import { glassHintOpen, glassOn, glassPainted, isGlass } from '../core/glass';
 
 export const KIND_TINT: Record<FrontKind, string> = {
   door: 'rgba(59,130,246,0.16)',
@@ -97,6 +98,17 @@ export function draw(ctx: CanvasRenderingContext2D, w: number, h: number, dpr: n
       ctx.fillStyle = inQuote(f) || paintsFront(f) ? KIND_TINT[frontKind(f)] : 'rgba(100,116,139,0.10)';
       ctx.fill();
       if (!inQuote(f)) hatch(ctx, q.map((p) => toScreen(v, p)));
+      // T-024 (flag `glass`): glass drawn apart – cyan cross-hatch and outline (dashed: left as it is; solid: included)
+      if (glassOn() && isGlass(f)) {
+        const sq = q.map((p) => toScreen(v, p));
+        hatch(ctx, sq, 'rgba(103,232,249,0.55)', -1);
+        path(q);
+        if (!glassPainted(f)) ctx.setLineDash([8, 5]);
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#67e8f9';
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
       if (f.behind?.length) {
         path(q);
         ctx.setLineDash([3, 4]);
@@ -212,6 +224,20 @@ export function draw(ctx: CanvasRenderingContext2D, w: number, h: number, dpr: n
     ctx.fillText(tag, tx + 5, ty);
   }
 
+  // T-024 engine hint (never applied by itself): a dashed cyan outline, no fill, over the lines (owner-eye r3 #6)
+  if (glassOn() && !d.preview) {
+    for (const f of map.fronts) {
+      const q = qs.get(f.id);
+      if (!q || !glassHintOpen(f) || (d.focus && f.id !== d.focus)) continue;
+      path(q);
+      ctx.setLineDash([8, 6]);
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = '#22d3ee';
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+
   // selected front outline + corners
   if (d.selectedFront && qs.get(d.selectedFront)) {
     const q = qs.get(d.selectedFront)!;
@@ -244,7 +270,7 @@ export function draw(ctx: CanvasRenderingContext2D, w: number, h: number, dpr: n
       ctx.fillRect(s[0] - tw / 2, s[1] - 9, tw, 18);
       ctx.fillStyle = inQuote(f) ? '#fff' : '#cbd5e1';
       ctx.fillText(text, s[0], s[1]);
-      if (!inQuote(f)) {   // left out of the quote: crossed out
+      if (!inQuote(f) && !(glassOn() && isGlass(f))) {   // left out of the quote: crossed out (glass: plain text, owner-eye r3 #5)
         ctx.fillRect(s[0] - tw / 2 + 3, s[1], tw - 6, 1.5);
       }
     }
@@ -284,7 +310,7 @@ export function draw(ctx: CanvasRenderingContext2D, w: number, h: number, dpr: n
 }
 
 /** Diagonal hatching inside a polygon (screen px): marks a part left out of the quote. */
-function hatch(ctx: CanvasRenderingContext2D, q: Pt[]) {
+function hatch(ctx: CanvasRenderingContext2D, q: Pt[], color = 'rgba(203,213,225,0.45)', dir: 1 | -1 = 1) {
   ctx.save();
   ctx.beginPath();
   q.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
@@ -292,12 +318,17 @@ function hatch(ctx: CanvasRenderingContext2D, q: Pt[]) {
   ctx.clip();
   const xs = q.map((p) => p[0]), ys = q.map((p) => p[1]);
   const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
-  ctx.strokeStyle = 'rgba(203,213,225,0.45)';
+  ctx.strokeStyle = color;
   ctx.lineWidth = 1;
   ctx.beginPath();
   for (let x = x0 - (y1 - y0); x < x1; x += 10) {
-    ctx.moveTo(x, y1);
-    ctx.lineTo(x + (y1 - y0), y0);
+    if (dir === 1) {
+      ctx.moveTo(x, y1);
+      ctx.lineTo(x + (y1 - y0), y0);
+    } else {
+      ctx.moveTo(x, y0);
+      ctx.lineTo(x + (y1 - y0), y1);
+    }
   }
   ctx.stroke();
   ctx.restore();

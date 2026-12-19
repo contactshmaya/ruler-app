@@ -6,6 +6,10 @@ import './index.css';
 import './ui/i18n';
 import App from './ui/App';
 import { isShellPage } from './adapters/nav';
+import { appConfig } from './adapters/config';
+import { setGlassFlag } from './core/glass';
+
+setGlassFlag(appConfig().glass);   // T-024 feature flag (build config)
 
 const Shell = lazy(() => import('./ui/shell/Shell'));
 
