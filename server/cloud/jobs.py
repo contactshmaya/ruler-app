@@ -207,6 +207,11 @@ class JobRunner:
             raise JobFailed(ApiError("JOB_FAILED", attempts=1))
         self._retry(self.storage.put, "renders", job.user_id, render_path(photo.project_id, photo.id, job.id),
                     buf.tobytes())
+        if self.repo.get_photo(job.user_id, photo.id) is None:
+            # T-025: the photo (or its job) was deleted while this render ran: no file may outlive it
+            self._retry(self.storage.delete, "renders", job.user_id, render_path(photo.project_id, photo.id, job.id))
+            log.info("job %s render dropped: photo deleted meanwhile", job.id)
+            raise JobFailed(ApiError("NOT_FOUND"))
         return {"map_version": mv.version, "color": job.params["color"], "painted_px": int(mask.sum()),
                 "bleed_pct": 0.0}
 

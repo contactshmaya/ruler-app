@@ -899,5 +899,31 @@
   },
   "lang": {
     "other": "עברית"
+  },
+  "jobData": {
+    "cancel": "Cancel",
+    "deleting": "Deleting…",
+    "photo": {
+      "delete": "Delete photo {{n}}",
+      "yes": "Delete photo",
+      "confirmTitle": "Delete photo {{n}}?",
+      "confirmText": "The photo, its map and its previews are deleted from the cloud and from this device. They can't be brought back."
+    },
+    "job": {
+      "delete": "Delete job",
+      "confirmTitle": "Delete job \"{{name}}\"?",
+      "confirmTitleNoName": "Delete this job?",
+      "confirmText": "The job, its {{n}} photos, their maps and previews, and its quote are deleted from the cloud and from this device. They can't be brought back."
+    },
+    "close": {
+      "close": "Close job",
+      "reopen": "Open job again",
+      "closed": "Job closed on {{date}}. Its photos will be deleted on {{deleteDate}} unless you open it again.",
+      "closedKept": "Job closed on {{date}}. Its photos are kept, because photo use is ticked.",
+      "deleted": "This job's photos were deleted on {{date}}, after it had been closed. The job and its maps are kept."
+    },
+    "jobs": {
+      "archived": "Closed"
+    }
   }
 }

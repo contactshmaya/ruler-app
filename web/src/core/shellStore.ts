@@ -6,6 +6,9 @@ import { EngineError, type CloudClient, type Health, type Job, type Limits, type
 import { isCountry, type Country } from './locale';
 import { jobOpen, limitAckKey, limitDay, limitWarning, overLimitAckKey, photoCount, photoOrder, pollJob, type ReasonLike } from './shell';
 
+/** T-025: what the shell keeps on the device for a photo (request ids of its map and preview). */
+export const photoDeviceKeys = (photoId: string) => [requestKey('auto_map', photoId), requestKey('render', photoId)];
+
 /** Small key–value store on the device (adapters/storage.ts). */
 export interface Kv { get(k: string): string | null; set(k: string, v: string): void; del(k: string): void }
 
@@ -18,7 +21,7 @@ export interface ShellDeps {
   now?: () => Date;
 }
 
-export interface Refusal extends ReasonLike { at: 'jobs' | 'project' | 'upload' | 'map' | 'preview' | 'health'; photo?: string; extra?: Record<string, number> }
+export interface Refusal extends ReasonLike { at: 'jobs' | 'project' | 'upload' | 'map' | 'preview' | 'health' | 'delete'; photo?: string; extra?: Record<string, number> }
 
 export interface PreviewState { color: string; job: Job | null; error: Refusal | null }
 
@@ -58,6 +61,13 @@ export interface ShellActions {
    * copies). On a refusal the job keeps its old value. */
   setTrainingConsent(consent: boolean): Promise<boolean>;
   openProject(id: string): Promise<void>;
+  /** T-025: close the open job or open it again (stored by the engine). On a refusal nothing changes. */
+  setClosed(closed: boolean): Promise<boolean>;
+  /** T-025: delete one photo of the open job on the engine, then its copies here (request ids, state). */
+  deletePhoto(photoId: string): Promise<boolean>;
+  /** T-025: delete a job on the engine, then its copies here (its photos' request ids, the notice ack, state).
+   * Returns the deleted job's photo ids (for the other device stores), or null on a refusal. */
+  deleteProject(projectId: string): Promise<string[] | null>;
   /** Upload one reduced work image; `allowSmall` = the carpenter chose "use it anyway" (D-37). */
   upload(bytes: Uint8Array, contentType: string, o: { allowSmall: boolean; longSide: number }): Promise<boolean>;
   loadHealth(): Promise<void>;
@@ -211,6 +221,68 @@ export function createShellStore(d: ShellDeps) {
           set({ project: { ...p, photos: photoOrder(p.photos) }, maps: { ...get().maps, ...maps }, refusal: null });
           counted(p);
         } catch (e) { set({ refusal: refusal(e, 'project') }); }
+      },
+
+      async setClosed(closed) {
+        const p = get().project;
+        if (!p) return false;
+        set({ busy: true });
+        try {
+          const r = await d.client.setClosed(p.project_id, closed);
+          const cur = get().project;
+          const keep = { closed_at: r.closed_at ?? null, photos_delete_at: r.photos_delete_at ?? null,
+            photos_deleted_at: r.photos_deleted_at ?? null, training_consent: r.training_consent };
+          set({ busy: false, refusal: null, project: cur?.project_id === p.project_id ? { ...cur, ...keep } : cur,
+            projects: get().projects?.map((x) => (x.project_id === p.project_id ? { ...x, ...keep } : x)) ?? null });
+          return true;
+        } catch (e) {
+          set({ busy: false, refusal: refusal(e, 'project') });
+          return false;
+        }
+      },
+
+      async deletePhoto(photoId) {
+        set({ busy: true });
+        try {
+          await d.client.deletePhoto(photoId);
+        } catch (e) {
+          // NOT_FOUND: already gone on the engine (another device, a retry): the copies here go too
+          if (!(e instanceof EngineError && e.reason === 'NOT_FOUND')) {
+            set({ busy: false, refusal: refusal(e, 'delete', photoId) });
+            return false;
+          }
+        }
+        photoDeviceKeys(photoId).forEach((k) => d.kv.del(k));
+        const drop = <T,>(r: Record<string, T>) => { const { [photoId]: _gone, ...rest } = r; return rest; };
+        const cur = get().project;
+        const project = cur ? { ...cur, photos: cur.photos.filter((x) => x.photo_id !== photoId) } : cur;
+        set({ busy: false, refusal: null, project, maps: drop(get().maps), jobs: drop(get().jobs), previews: drop(get().previews) });
+        if (project) counted(project);
+        return true;
+      },
+
+      async deleteProject(projectId) {
+        set({ busy: true });
+        // its photos: from the open job, else read now (a failed read still deletes on the engine; ids unknown here)
+        const open = get().project?.project_id === projectId ? get().project : null;
+        const photos = (open ?? await d.client.project(projectId).catch(() => null))?.photos.map((x) => x.photo_id) ?? [];
+        try {
+          await d.client.deleteProject(projectId);
+        } catch (e) {
+          if (!(e instanceof EngineError && e.reason === 'NOT_FOUND')) {
+            set({ busy: false, refusal: refusal(e, 'delete') });
+            return null;
+          }
+        }
+        photos.forEach((ph) => photoDeviceKeys(ph).forEach((k) => d.kv.del(k)));
+        const uid = get().userId;
+        if (uid) d.kv.del(overLimitAckKey(uid, projectId));
+        const { [projectId]: _gone, ...photoCounts } = get().photoCounts;
+        set({ busy: false, refusal: null, photoCounts,
+          projects: get().projects?.filter((x) => x.project_id !== projectId) ?? null,
+          ...(open ? { project: null, maps: {}, jobs: {}, previews: {} } : {}),
+          overLimit: get().overLimit?.job === projectId ? null : get().overLimit });
+        return photos;
       },
 
       async upload(bytes, contentType, o) {

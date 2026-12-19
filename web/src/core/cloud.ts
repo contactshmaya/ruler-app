@@ -15,8 +15,13 @@ export interface Limits { maps_left_today: number; maps_per_day: number; maps_re
 export interface Me { user_id: string; tz: string; lang: 'he' | 'en'; country?: Country | null; limits: Limits }
 export interface MeUpdate { tz?: string; lang?: 'he' | 'en'; country?: Country }
 export interface Photo { photo_id: string; project_id: string; width: number; height: number; small_override: boolean; created_at: string }
-/** `job_number`: per-account number from 1, never reused (engine); shown when the job has no name. */
-export interface Project { project_id: string; job_number: number; title: string; training_consent: boolean; created_at: string; photos: Photo[] }
+/** `job_number`: per-account number from 1, never reused (engine); shown when the job has no name.
+ * T-025: `closed_at` (null = open), `photos_delete_at` (when the engine's retention deletes the photos; null = not
+ * planned) and `photos_deleted_at` (done; the job and its maps stay). Optional: an older engine leaves them out. */
+export interface Project {
+  project_id: string; job_number: number; title: string; training_consent: boolean; created_at: string; photos: Photo[];
+  closed_at?: string | null; photos_delete_at?: string | null; photos_deleted_at?: string | null;
+}
 export interface MapVersion { photo_id: string; version: number; source: 'auto' | 'edit'; saved_at: string; map?: unknown }
 export interface JobError { reason: string; message: string; resets_at?: string | null; params?: Record<string, unknown> | null }
 export interface Job {
@@ -49,6 +54,12 @@ export interface CloudClient {
   /** D-156: the job's photo-use tick (internal quality control, opt-in). false deletes the job's training copies. */
   setTrainingConsent(projectId: string, consent: boolean): Promise<Project>;
   uploadPhoto(projectId: string, bytes: Uint8Array, contentType: string, o: UploadOptions): Promise<Photo>;
+  /** T-025: close the job (its photos are deleted after the retention time unless photo use is ticked) or open it
+   * again. */
+  setClosed(projectId: string, closed: boolean): Promise<Project>;
+  /** T-025: delete a photo (work image, renders, training copy, maps) / a whole job, on the engine. */
+  deletePhoto(photoId: string): Promise<void>;
+  deleteProject(projectId: string): Promise<void>;
   /** The latest map, or null when the photo has none yet. */
   getMap(photoId: string): Promise<MapVersion | null>;
   /** `openingsSigned`: the job's customer signed (D-159 core gate open), so the save may set openings and handles;
@@ -119,6 +130,9 @@ export function createCloudClient(o: CloudClientOptions): CloudClient {
     project: (id) => call(`/projects/${enc(id)}`),
     createProject: (title, trainingConsent) => call('/projects', json('POST', { title, training_consent: trainingConsent })),
     setTrainingConsent: (projectId, consent) => call(`/projects/${enc(projectId)}`, json('PATCH', { training_consent: consent })),
+    setClosed: (projectId, closed) => call(`/projects/${enc(projectId)}`, json('PATCH', { closed })),
+    deletePhoto: (photoId) => call(`/photos/${enc(photoId)}`, { method: 'DELETE' }),
+    deleteProject: (projectId) => call(`/projects/${enc(projectId)}`, { method: 'DELETE' }),
     uploadPhoto: (projectId, bytes, contentType, u) => call(
       `/projects/${enc(projectId)}/photos?request_id=${enc(u.requestId)}&allow_small=${u.allowSmall}`,
       { method: 'POST', body: bytes, headers: { 'Content-Type': contentType } }),
