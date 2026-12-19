@@ -31,3 +31,11 @@ __pycache__/
 coverage/
 *.log
 .DS_Store
+
+# Yuval renderer assets (colour library, Formex scrape, textures): never in git; loaded from RENDER_ASSETS_DIR (T-010)
+server/vendor/yuval/agent/colors/
+server/vendor/yuval/agent/materials/
+*.npy
+
+# G-017: local DB backups before destructive migrations (never committed)
+backups/
