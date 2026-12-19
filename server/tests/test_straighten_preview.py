@@ -67,6 +67,9 @@ class TestStraightenPreview(ApiCase):
         self.assertEqual((j["kind"], j["status"]), ("render", "done"), j.get("error"))
         self.assertEqual((j["result"]["mode"], j["result"]["stub"], j["result"]["map_version"], j["result"]["color"]),
                          ("straighten", True, v, "#3B536B"))
+        # D-176: the step-2 image is not held to the step-1 bleed rule, so no 0.0 is claimed for it (T-023 r3)
+        self.assertEqual((j["result"]["bleed_pct"], j["result"]["step1_bleed_pct"]), (None, 0.0))
+        self.assertEqual(self.a.get(f"/api/v1/jobs/{asis.json()['job_id']}").json()["result"]["bleed_pct"], 0.0)
         a = self.a.get(f"/api/v1/jobs/{asis.json()['job_id']}/image")
         b = self.a.get(f"/api/v1/jobs/{j['job_id']}/image")
         self.assertEqual((b.status_code, b.headers["content-type"]), (200, "image/jpeg"))
@@ -142,7 +145,7 @@ class TestStraightenPreview(ApiCase):
 
 
 class TestStraightenEngine(ApiCase):
-    """The real engine call (engine/straighten.py, Ruler t10-straighten 8813125) on the synthetic kitchen only."""
+    """The real engine call (engine/straighten.py, Ruler t10-straighten 5f7706e) on the synthetic kitchen only."""
 
     def make(self, straightener=None, **kw):
         if straightener is None:

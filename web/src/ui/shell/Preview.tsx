@@ -94,7 +94,7 @@ export default function Preview({ job, photo }: { job: string; photo: string }) 
             {running && <span className="muted"><span className="spin" /> {t('shell.preview.running')}</span>}
             <button type="button" className="btn btn-primary btn-lg" disabled={running || (rd ? !rd.available : false)}
               onClick={() => void s.preview(photo, color)}><Palette size={20} />{t('shell.preview.make')}</button>
-            {sv.show && (
+            {sv.button && (
               <div className="straighten-step">
                 {sv.running && <span className="muted"><span className="spin" /> {t('preview.straighten.running')}</span>}
                 <button type="button" className="btn btn-outline btn-lg" disabled={!sv.enabled} data-straighten="make"

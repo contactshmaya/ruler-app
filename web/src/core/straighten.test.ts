@@ -64,7 +64,8 @@ describe('enable / disable rules', () => {
 describe('toggle and cache', () => {
   const done = { job: render({ job_id: 'a1', result: { map_version: 3, color: '#4F7A6A', mode: 'straighten' } }), error: null };
   it('made: the toggle shows, aligned first; As is switches back', () => {
-    expect(straightenScreen({ ...on, aligned: done })).toMatchObject({ toggle: true, shown: 'aligned' });
+    expect(straightenScreen({ ...on, aligned: done })).toMatchObject({ toggle: true, shown: 'aligned', button: false });
+    expect(straightenScreen(on)).toMatchObject({ button: true });                 // owner-eye r3: the toggle replaces it
     expect(straightenScreen({ ...on, aligned: done, view: 'asIs' })).toMatchObject({ toggle: true, shown: 'asIs' });
     expect(straightenScreen({ ...on, aligned: done, view: 'aligned' })).toMatchObject({ shown: 'aligned' });
   });
@@ -191,6 +192,11 @@ describe('i18n (HE + EN), own key group', () => {
       expect(m.preview.straighten.make).not.toBe(m.tool.straighten);
     }
     expect((en as unknown as M).preview.straighten.make).toBe('Align fronts');
+    // owner-eye r3: the reason uses the preview button's own words; the HE toggle is «רגיל | מיושר»
+    type S = { preview: { straighten: Record<string, string> }; shell: { preview: { make: string } } };
+    expect((en as unknown as S).preview.straighten.needPreview).toBe('Show the preview first');
+    expect((he as unknown as S).preview.straighten.needPreview).toBe('קודם הציגו את ההדמיה');
+    expect([(he as unknown as S).preview.straighten.asIs, (he as unknown as S).preview.straighten.aligned]).toEqual(['רגיל', 'מיושר']);
     expect((he as unknown as M).preview.straighten.make).toBe('יישור חזיתות');
   });
 });
@@ -200,7 +206,7 @@ describe('engine says no (T-023 r3, contract RESULT.md: shown false + reason)', 
     shown: false, reason_code: code } }), error: null });
   it('not shown: no toggle, the as-is image, its reason; the button waits for a new map version', () => {
     expect(straightenScreen({ ...on, aligned: notShown('weak_vp') }))
-      .toMatchObject({ toggle: false, shown: 'asIs', notShown: 'weak_vp', enabled: false, error: null });
+      .toMatchObject({ toggle: false, shown: 'asIs', notShown: 'weak_vp', enabled: false, error: null, button: true });
     expect(straightenScreen({ ...on, aligned: notShown('something new') }).notShown).toBe('other');
     expect(notShownCode(undefined)).toBe('other');
   });

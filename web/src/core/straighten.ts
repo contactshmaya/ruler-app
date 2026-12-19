@@ -58,7 +58,9 @@ export interface ScreenIn {
 }
 
 export interface ScreenOut {
-  show: boolean;               // the button is on the screen at all (flag)
+  show: boolean;               // the step is on the screen at all (flag)
+  button: boolean;             // the "align fronts" button is shown (hidden while the aligned image exists: the
+                               // toggle replaces it, owner-eye r3 fix 1)
   enabled: boolean;
   why: GateWhy | null;         // the visible reason when disabled by the rules
   serverReason: string | null; // the engine's reason code when the step is switched off there
@@ -70,7 +72,7 @@ export interface ScreenOut {
 }
 
 export function straightenScreen(i: ScreenIn): ScreenOut {
-  const off: ScreenOut = { show: false, enabled: false, why: null, serverReason: null, running: false, toggle: false,
+  const off: ScreenOut = { show: false, button: false, enabled: false, why: null, serverReason: null, running: false, toggle: false,
     shown: 'asIs', error: null, notShown: null };
   if (!i.flag) return off;
   const running = !!i.aligned && (jobOpen(i.aligned.job ?? undefined) || (!i.aligned.job && !i.aligned.error));
@@ -83,6 +85,7 @@ export function straightenScreen(i: ScreenIn): ScreenOut {
   const toggle = done && !notShown && !!i.asIs;
   return {
     show: true,
+    button: !toggle,
     enabled: !why && !serverReason && !!i.server?.available && !running && !done && i.map?.version != null,
     why, serverReason: why ? null : serverReason, running, toggle, notShown,
     shown: toggle && (i.view ?? 'aligned') === 'aligned' ? 'aligned' : 'asIs',

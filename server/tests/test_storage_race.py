@@ -19,7 +19,9 @@ from cloud.storage import LocalDiskStorage  # noqa: E402
 
 class TestLocalStorageRace(unittest.TestCase):
     def test_paths_are_built_without_asking_the_disk(self):
-        st = LocalDiskStorage(tempfile.mkdtemp(prefix="ruler-race-"))
+        tmp = tempfile.TemporaryDirectory(prefix="ruler-race-")
+        self.addCleanup(tmp.cleanup)
+        st = LocalDiskStorage(tmp.name)
         owner = str(uuid.uuid4())
         with mock.patch.object(Path, "resolve", side_effect=AssertionError("resolve called")):
             st.put("renders", owner, "p1/ph1/render-a.jpg", b"x")
@@ -30,8 +32,10 @@ class TestLocalStorageRace(unittest.TestCase):
 
     def test_two_threads_write_into_a_new_folder(self):
         errors = []
-        for _ in range(150):
-            st = LocalDiskStorage(tempfile.mkdtemp(prefix="ruler-race-"))
+        tmp = tempfile.TemporaryDirectory(prefix="ruler-race-")      # one folder, removed after the test
+        self.addCleanup(tmp.cleanup)
+        for i in range(150):
+            st = LocalDiskStorage(os.path.join(tmp.name, str(i)))
             owner, a, b = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
             bar = threading.Barrier(2)
 

@@ -213,10 +213,13 @@ class JobRunner:
             raise JobFailed(ApiError("JOB_FAILED", attempts=1))
         self._retry(self.storage.put, "renders", job.user_id, render_path(photo.project_id, photo.id, job.id),
                     buf.tobytes())
-        return {"map_version": mv.version, "color": job.params["color"], "painted_px": int(mask.sum()),
-                "bleed_pct": 0.0,
-                **({"mode": "straighten", "shown": bool(info.get("shown")), "reason_code": info.get("reason_code"),
-                    **({"stub": True} if info.get("stub") else {})} if straighten else {})}
+        res = {"map_version": mv.version, "color": job.params["color"], "painted_px": int(mask.sum()), "bleed_pct": 0.0}
+        if straighten:
+            # D-176: step 2 may change pixels outside the fronts, so the 0.00 % bleed rule (and its number) is not
+            # claimed for this image. The step-1 image it started from passed the bleed assert above.
+            res.update({"bleed_pct": None, "step1_bleed_pct": 0.0, "mode": "straighten", "shown": bool(info.get("shown")),
+                        "reason_code": info.get("reason_code"), **({"stub": True} if info.get("stub") else {})})
+        return res
 
 
 def _err(e: ApiError) -> dict:

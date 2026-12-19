@@ -12,12 +12,14 @@ them `8a57d01`). Only the modules the map editor's photo snap needs. `__version_
 
 ## T-023 (2026-12-19): "Align fronts" engine (D-176 / D-177)
 
-Copied 2026-12-19 from the Ruler engine repo, branch `t10-straighten`, commit `8813125a51b6b75ffa8378e45b2416f11e1cff30`
-(read with `git show 8813125:<path>`; nothing in Ruler was checked out or changed). Contract: Ruler
+Copied 2026-12-19 from the Ruler engine repo, branch `t10-straighten`, commit `5f7706e15b204111fff332c102f6f5d3033b0085`
+(read with `git show 5f7706e:<path>`; nothing in Ruler was checked out or changed). Contract: Ruler
 `output/T10_straighten_20261219/RESULT.md` "Engine API": `image, qa = straighten(photo, map, asis_render, pack)`;
 `qa["shown"]` False → the image is the step-1 image unchanged and `qa["reason"]` says why. The server calls it only from
 `cloud/straighten.py` (STRAIGHTEN_PREVIEW=engine, and only while the pack has `straighten.enabled`, which is off).
 SHA-256 = of the file as stored in that commit (LF).
+Correction (T-023 r3, QA F1): the first version of this note named commit `8813125`, which no longer exists in Ruler
+(the branch was rewritten); every source hash below was re-checked against `5f7706e` (read only) and matches.
 
 | File here | Source | Source SHA-256 at copy | Changes in this copy |
 |---|---|---|---|
@@ -26,5 +28,5 @@ SHA-256 = of the file as stored in that commit (LF).
 | `renderer.py` | `Ruler/engine/renderer.py` (T1) | `646710e04efbec0bb91243787bd872636b06b4fee4538fcf32159718539ba71a` | none. Only `to_lab` is used by the app (the app passes the step-1 image, so the engine's own `render` is not called); `render` comes along because `straighten.py` imports it |
 | `rulepack.py` | `Ruler/engine/rulepack.py` (T3) | `cbb22b1c3eee2f5b691d7d4f817451926ce21800a9a8df9166e38852f1110b00` | none (`PACKS` from the app's `harness.py`; `load_hook` is not called, the pack's `hook.py` is not copied) |
 | `../packs/kitchens/rules.json` | `Ruler/packs/kitchens/rules.json` (pack T10) | `a600943b751b16654ef142bfe6ea5e98049138a4141c8ccb71d7b7a041bc0f40` | one word: a customer's surname in the `dimensions._doc` note is replaced by "reference kitchen" (privacy: no names in the repo; the privacy check found it). Copy SHA-256 `8ad5a2cd…26c552`. `straighten.enabled` is false (owner review of the T10 sheets first). Its `ai` block (agent / SAM settings) is not read by the app; `hook.py` not copied |
-| `vp_correct.py` | (already here, T7) | – | not re-copied: the 8813125 file is the same apart from line endings (checked 2026-12-19) |
+| `vp_correct.py` | (already here, T7) | – | not re-copied: the 5f7706e file is the same apart from line endings (checked 2026-12-19) |
 | `harness.py` | **not a copy**: the app's own bridge in place of Ruler's `engine/harness.py` (which puts Yuval's baseline `code/` on the path) | – | exports only `quads` (= `engine/quads.py`), `handle_mask` (= our copy of Yuval's agent `vendor/yuval/agent/geom.py`) and `PACKS` (= `server/packs`). Difference from Ruler's runs: Yuval's agent `handle_mask` is his baseline function plus one later rule (an arched / bow pull standing beside the door's side edge is kept as a handle, 16 lines); everything else in the function is the same (compared 2026-12-19). Copy SHA-256 `00006a80…ff6`. |

@@ -2,7 +2,7 @@
 
   off     the route refuses with STRAIGHTEN_OFF (default; production too until the owner reviews the sheets)
   stub    the as-is render with a dashed frame (tests, smoke, screenshots; never in production)
-  engine  the real engine call (server/engine/straighten.py, copied from Ruler t10-straighten 8813125, SOURCES.md):
+  engine  the real engine call (server/engine/straighten.py, copied from Ruler t10-straighten 5f7706e, SOURCES.md):
               image, qa = straighten(photo, map, asis_render, pack)
           Ready only when the kitchens pack has straighten.enabled (off in the pack until the owner reviews the T10
           sheets), so switching this on changes nothing until the pack does.
