@@ -2,7 +2,8 @@
 
 Automatic map
 - `AgentMapProvider` (in `ai_provider.py`, T-011): the Claude agent maps of `Ruler/tests/run_t7_agent_maps.py`
-  (our copy of Yuval's agent in `vendor/yuval/agent/`). Not ready (→ AUTO_MAP_OFF) until ANTHROPIC_API_KEY is set.
+  (our copy of Yuval's agent in `vendor/yuval/agent/`). Not ready (→ AUTO_MAP_OFF) until RULER_RELAY (the D-172
+  budget relay; then no key is read) or ANTHROPIC_API_KEY is set.
 - `FakeMapProvider` – $0, development / tests / staging only (refused in production): finds light rectangles in the
   photo (works on the synthetic kitchen) and returns them as a map. A recorded-response stand-in, not an engine.
 

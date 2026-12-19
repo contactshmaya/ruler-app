@@ -19,6 +19,12 @@ or `ProviderError.cost_usd` after it, on every path. Inside one map this module 
   once the stream is open counts as accepted. Only a request the API REJECTED before any response costs $0: a
   connection error (not a timeout) or an HTTP error status (4xx / 5xx). Of those, connection errors and 408/429/5xx/529 are retried at most `turn_retries` times
   (default 1); nothing else is ever retried.
+- Budget relay (D-172, `product-governance/vault/INTERFACE.md`): when RULER_RELAY is set, the client talks to
+  `RULER_RELAY/anthropic` with the header `x-ruler-task` (RULER_TASK, else "ruler-app-auto-map") and no key of ours
+  (the relay puts in its own; this module then reads no key at all). The relay's refusal is HTTP 402 with
+  `error.type == "ruler_relay"`: a budget stop – never retried, the map stops with ProviderError
+  "agent stopped: relay_budget", and that turn costs $0 here (the relay did not send it on). The relay's message text
+  is never logged. A 402 of any other type is an ordinary rejection, as before. Without RULER_RELAY: the key path.
 - Hard deadline (T-011 QA 3): each request gets the time left as its read timeout, and the stream is read event by
   event and closed as soon as the provider's deadline (MAP_TIMEOUT_S − 5 s) passes, so no turn runs on unseen
   after the job's own timeout.
@@ -26,7 +32,8 @@ or `ProviderError.cost_usd` after it, on every path. Inside one map this module 
 `turn_guard` (optional, development only): an object with `before(est_usd)` / `after(usd)` called around every
 turn – the dev check script passes the gatekeeper budget guard here (D-93).
 
-Secrets: the key is read only from the environment variable named by `api_key_env` (ANTHROPIC_API_KEY); errors and
+Secrets: the key is read only from the environment variable named by `api_key_env` (ANTHROPIC_API_KEY), and only
+when RULER_RELAY is not set; errors and
 logs name the variable, never its value, and never carry the API's error text, the photo or the map.
 """
 import json
@@ -38,6 +45,9 @@ from .providers import MapResult, NotConfigured, ProviderError
 log = logging.getLogger("ruler.engine.ai")
 
 KEY_ENV = "ANTHROPIC_API_KEY"
+RELAY_ENV = "RULER_RELAY"            # D-172 budget relay base URL (no key of ours goes through it)
+TASK_ENV = "RULER_TASK"              # the relay's x-ruler-task; when unset: TASK
+TASK = "ruler-app-auto-map"
 MODEL = "claude-opus-5-5"            # T7 config (run_t7_agent_maps.py)
 MAX_TURNS = 45
 MAX_OUTPUT_TOKENS = 12_000           # cap on the agent's 32,000 (T7 max per turn 9,040)
@@ -54,9 +64,24 @@ class AgentStop(Exception):
         self.what = what
 
 
+def _relay_refusal(e) -> bool:
+    """HTTP 402 whose JSON body has error.type == "ruler_relay": the budget relay said no (only the type is read)."""
+    if getattr(e, "status_code", None) != 402:
+        return False
+    body = getattr(e, "body", None)
+    if not isinstance(body, dict):
+        try:
+            body = e.response.json()
+        except Exception:                                  # noqa: BLE001 – no JSON body: not the relay's
+            return False
+    err = body.get("error") if isinstance(body, dict) else None
+    return isinstance(err, dict) and err.get("type") == "ruler_relay"
+
+
 def _classify(e: Exception) -> str:
-    """'retry' / 'rejected' = the API refused the request before any work ($0); 'charged' = anything else (the
-    request may have been accepted and worked on: fail closed)."""
+    """'retry' / 'rejected' = the API refused the request before any work ($0); 'relay_budget' = the budget relay
+    refused it ($0, never retried); 'charged' = anything else (the request may have been accepted and worked on:
+    fail closed)."""
     try:
         import anthropic
     except ImportError:                                    # pragma: no cover – package is pinned (D-95)
@@ -68,6 +93,8 @@ def _classify(e: Exception) -> str:
     if isinstance(e, anthropic.APIStatusError):
         code = getattr(e, "status_code", None)
         if isinstance(code, int) and 400 <= code < 600:    # an HTTP error reply; a mid-stream error event is 200
+            if _relay_refusal(e):
+                return "relay_budget"
             return "retry" if code in RETRY_STATUS else "rejected"
     return "charged"
 
@@ -172,6 +199,8 @@ class _Turn:
                 raise
             except Exception as e:                                    # noqa: BLE001
                 kind = "charged" if self.accepted else _classify(e)
+                if kind == "relay_budget":                            # the relay's budget stop: $0, no retry
+                    raise AgentStop("relay_budget") from None
                 if kind == "charged":
                     m.charge(worst)                                   # accepted, then failed: fail closed
                     raise AgentStop("turn_failed") from None
@@ -220,13 +249,21 @@ class _GuardedClient:
         self.messages = _Messages()
 
 
-def _default_client(api_key: str):
+def _default_client(api_key: str | None, *, relay: str | None = None, task: str | None = None):
+    """The Anthropic client; retries are ours (bounded, see above). With `relay` (RULER_RELAY): the budget relay,
+    `api_key` unused (the relay puts in its own key). Without: the key path, as before."""
     import anthropic
-    return anthropic.Anthropic(api_key=api_key, max_retries=0)       # retries are ours (bounded, see above)
+    if relay:
+        return anthropic.Anthropic(base_url=relay.rstrip("/") + "/anthropic", api_key="relay",
+                                   default_headers={"x-ruler-task": task or TASK}, max_retries=0)
+    return anthropic.Anthropic(api_key=api_key, max_retries=0)
 
 
 class AgentMapProvider:
-    """AUTO_MAP_PROVIDER=agent. `ready` = the key variable is set and the `anthropic` package loads."""
+    """AUTO_MAP_PROVIDER=agent. `ready` = RULER_RELAY or the key variable is set, and the `anthropic` package loads.
+
+    `client_factory(key)` builds the client on the key path; with RULER_RELAY it is called as
+    `client_factory(None, relay=<RULER_RELAY>, task=<x-ruler-task>)` and no key is read."""
     name, service = "agent", "anthropic_opus"
 
     def __init__(self, *, env=None, api_key_env: str = KEY_ENV, model: str = MODEL, max_turns: int = MAX_TURNS,
@@ -249,7 +286,7 @@ class AgentMapProvider:
 
     @property
     def ready(self) -> bool:
-        if not self.env.get(self.api_key_env):
+        if not self.env.get(RELAY_ENV) and not self.env.get(self.api_key_env):    # relay first: then no key read
             return False
         if self.client_factory is not None:
             return True
@@ -260,8 +297,9 @@ class AgentMapProvider:
         return True
 
     def auto_map(self, image_bgr) -> MapResult:
-        key = self.env.get(self.api_key_env)
-        if not key:
+        relay = self.env.get(RELAY_ENV)
+        key = None if relay else self.env.get(self.api_key_env)      # with the relay, no key is read
+        if not relay and not key:
             raise NotConfigured(f"{self.api_key_env} is not set")
         from vendor.yuval.agent import agent as A
         model = A.SHORT.get(self.model, self.model)
@@ -269,7 +307,8 @@ class AgentMapProvider:
                        timeout_s=self.timeout_s, turn_retries=self.turn_retries, turn_guard=self.turn_guard,
                        sleep=self.sleep, clock=self.clock)
         try:
-            client = (self.client_factory or _default_client)(key)
+            factory = self.client_factory or _default_client
+            client = (factory(None, relay=relay, task=self.env.get(TASK_ENV) or TASK) if relay else factory(key))
         except Exception as e:                                        # noqa: BLE001
             raise ProviderError(f"client: {type(e).__name__}", 0.0) from None
         del key
