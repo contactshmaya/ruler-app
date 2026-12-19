@@ -10,7 +10,8 @@ closed. The secret key acts as the engine (bypasses all of it) and may use the a
 "insert_400", "rpc", "rpc_404", "sign", "list", "download", "upload", "delete", "bad_token:B", "admin_delete_fails",
 "country:other" (any user's country), "country:none" (no update policy: own country refused too),
 "delete:own" (T-025: the owner may delete its own objects), "retention" (T-025: anyone may set closed_at /
-photos_purged_at)}.
+photos_purged_at), "public:<bucket>" (T-027: that bucket's public flag set), "bench_open" (T-027: the browser may
+read the DEV-only `bench` bucket)}. `bench=True` makes the DEV-only `bench` bucket exist (T-027 audit fix 3).
 """
 import json
 import re
@@ -33,8 +34,10 @@ REQUIRED = {"profiles": {"user_id"}, "projects": {"id", "user_id"},
 
 
 class FakeSupabaseRls:
-    def __init__(self, anon="sb_publishable_test_only", secret="sb_secret_test_only", leaks=()):
+    def __init__(self, anon="sb_publishable_test_only", secret="sb_secret_test_only", leaks=(), bench=False):
         self.anon, self.secret, self.leaks = anon, secret, set(leaks)
+        names = ("photos", "renders", "training", *(("bench",) if bench else ()))
+        self.buckets = {b: f"public:{b}" in self.leaks for b in names}     # bucket -> public flag
         self.users: dict[str, dict] = {}                 # id -> {email, password}
         self.tokens: dict[str, str] = {}                 # token -> user id
         self.tables = {t: [] for t in TABLES}
@@ -198,10 +201,19 @@ class FakeSupabaseRls:
             return True
         if leak in self.leaks:
             return True
+        if bucket == "bench" and "bench_open" in self.leaks and role == "authenticated":
+            return True
         return role == "authenticated" and bucket in ("photos", "renders") and key.split("/")[0] == uid
 
     def storage(self, req, role, uid, path, body):
         m = req.method
+        if path.startswith("bucket/") and m == "GET":
+            if role != "service":
+                return self._j(400, {"statusCode": "404", "error": "Bucket not found"})
+            b = path[len("bucket/"):]
+            if b not in self.buckets:
+                return self._j(400, {"statusCode": "404", "error": "Bucket not found"})
+            return self._j(200, {"id": b, "name": b, "public": self.buckets[b]})
         if path.startswith("object/list/"):
             bucket = path[len("object/list/"):]
             prefix = body["prefix"]
@@ -227,6 +239,8 @@ class FakeSupabaseRls:
                 return httpx.Response(200, content=self.objects[(bucket, key)])
             return self._j(400, {"statusCode": "404", "error": "not_found"})
         if m == "POST":
+            if bucket not in self.buckets:
+                return self._j(400, {"statusCode": "404", "error": "Bucket not found"})
             if role != "service" and "upload" not in self.leaks:
                 return self._j(403, {"statusCode": "403", "error": "Unauthorized",
                                      "message": "new row violates row-level security policy"})

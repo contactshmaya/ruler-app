@@ -16,7 +16,7 @@ const engineRoot = process.env.ENGINE_ROOT || '/cloud/api/v1';
 
 // Local dev mode only: everything on 127.0.0.1.
 //   /api   → the local map editor's server (server/app.py, port 8765)
-//   /cloud → the cloud engine (server/cloud_app.py, AUTH_MODE=fake, port 8766), path without /cloud
+//   /cloud → the cloud engine (server/cloud_app.py, RULER_ENV=development, AUTH_MODE=fake, port 8766), path without /cloud
 export default defineConfig(({ command, mode }) => {
   // only whether the two public settings exist is read here; their values are never printed.
   // RULER_ENV_DIR (checks only): read env files from that folder instead of web/ (the production-bundle check points

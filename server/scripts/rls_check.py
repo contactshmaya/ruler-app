@@ -4,7 +4,8 @@ to the dev project; later on every push (CI, with the values as CI secrets – o
 What it does (T-006, rewritten after the qa-auditor FAIL of 2026-12-14, findings 1–4):
   1. Makes two throwaway test users (A, B) with the admin API (secret key), signs both in with the publishable
      (anon) key and seeds one complete set of rows (profile, project, photo, map version, job) and one object in each
-     bucket (`photos`, `renders`, `training`) per user, as the engine would (secret key).
+     bucket (`photos`, `renders`, `training`, and `bench` where that DEV-only bucket exists) per user, as the engine
+     would (secret key). Every bucket must be private; a missing `bench` is skipped with a note (T-027).
   2. Proves each login token works before trusting any "refused": `GET /auth/v1/user` answers with that user's id,
      the user reads its own rows in every table (all rows carry only its own user_id) and its own photo / render
      (download, signed URL, folder list). If that fails the run is INCONCLUSIVE (exit 2), never a pass.
@@ -44,6 +45,10 @@ PRODUCTION_REF = "tndwcjvgmrhxysfatpii"          # Ruler-Kitchens = production (
 TABLES = ("profiles", "projects", "photos", "map_versions", "jobs")
 BUCKETS = ("photos", "renders", "training")
 BROWSER_BUCKETS = ("photos", "renders")         # the owner may read these with a login token; `training`: nobody
+# Private buckets that exist only in some projects (T-027 audit fix 3): checked like `training` (nobody from the browser)
+# where the bucket exists, skipped with a note where it doesn't. `bench` = Yuval's blurred bench photos, DEV only
+# (supabase/dev-only/20261219000002_bench_bucket.sql; never applied to production).
+OPTIONAL_BUCKETS = ("bench",)
 DENIED = (401, 403)                              # PostgREST: 42501 permission denied (401 for anon, 403 logged in)
 OBJ_BYTES = b"rls-check synthetic bytes, not an image"
 UPDATES = {"profiles": {"lang": "en"}, "projects": {"title": "rls-check"}, "photos": {"small_override": True},
@@ -90,11 +95,12 @@ class User:
         """The engine's real object paths (cloud/jobs.py photo_path / render_path, cloud/training.py)."""
         return {"photos": f"{self.id}/{self.project}/{self.photo}/work.jpg",
                 "renders": f"{self.id}/{self.project}/{self.photo}/render-{self.job}.jpg",
-                "training": f"{self.id}/{self.project}/{self.photo}.jpg"}[bucket]
+                "training": f"{self.id}/{self.project}/{self.photo}.jpg",
+                "bench": f"{self.id}/{self.project}/{self.photo}.jpg"}[bucket]
 
     def own_delete_key(self, bucket) -> str:
         """A second object of the owner (T-025): the owner tries to delete it from the browser."""
-        return f"{self.id}/{self.project}/{self.photo}/render-rls-check-own-delete.jpg" if bucket != "training" \
+        return f"{self.id}/{self.project}/{self.photo}/render-rls-check-own-delete.jpg" if bucket in BROWSER_BUCKETS \
             else f"{self.id}/{self.project}/rls-check-own-delete.jpg"
 
 
@@ -109,6 +115,7 @@ class RlsCheck:
         self.fails: list[str] = []
         self.passed = 0
         self.extra_keys: set[tuple[str, str]] = set()   # objects a write attempt might have created
+        self.buckets: list[str] = list(BUCKETS)         # + each OPTIONAL_BUCKETS one that exists here (find_buckets)
 
     # ------------------------------------------------------------ helpers
     def expect(self, ok: bool, label: str):
@@ -136,7 +143,27 @@ class RlsCheck:
         self.expect(r.status_code in DENIED, f"{label}: HTTP {r.status_code}, expected 401/403")
 
     # ------------------------------------------------------------ setup
+    def find_buckets(self):
+        """Every bucket must be private (public = false). A required bucket missing = setup problem; an optional one
+        (OPTIONAL_BUCKETS) missing = its checks skipped, with a note."""
+        for b in (*BUCKETS, *OPTIONAL_BUCKETS):
+            r = self.admin.get(f"/storage/v1/bucket/{b}")
+            body = self._obj(r)
+            if r.status_code == 200:
+                self.expect(body.get("public") is False, f"{b} bucket is not private (public flag set or missing)")
+                if b in OPTIONAL_BUCKETS:
+                    self.buckets.append(b)
+                    self.out(f"note: optional bucket {b} found here – checked as private (no browser access)")
+            elif r.status_code in (400, 404) and "404" in str(body.get("statusCode", r.status_code)):
+                if b not in OPTIONAL_BUCKETS:
+                    raise Refused(f"bucket {b} not found – migrations applied?")
+                self.out(f"note: optional bucket {b} not in this project – its checks skipped (dev-only, never on "
+                         f"production)")
+            else:
+                raise Refused(f"could not look up bucket {b} (HTTP {r.status_code}) – INCONCLUSIVE")
+
     def setup(self):
+        self.find_buckets()
         for u in (self.a, self.b):
             u.email = f"rls-check-{u.name.lower()}-{secrets.token_hex(6)}@{self.email_domain}"
             r = self.admin.post("/auth/v1/admin/users",
@@ -178,7 +205,7 @@ class RlsCheck:
             r = self.admin.post(f"/rest/v1/{t}", json=self._row(t, u), headers={"Prefer": "return=minimal"})
             if r.status_code not in (200, 201):
                 raise Refused(f"could not seed {t} for user {u.name} (HTTP {r.status_code}) – migrations applied?")
-        for b in BUCKETS:
+        for b in self.buckets:
             for key in (u.key(b), u.own_delete_key(b)):
                 r = self.admin.post(f"/storage/v1/object/{b}/{quote(key)}", content=OBJ_BYTES,
                                     headers={"Content-Type": "image/jpeg", "x-upsert": "true"})
@@ -293,7 +320,7 @@ class RlsCheck:
 
     # ------------------------------------------------------------ 3. storage
     def check_storage(self, who: str, c: httpx.Client, me: User | None, other: User):
-        for b in BUCKETS:
+        for b in self.buckets:
             key = other.key(b)
             r = c.get(f"/storage/v1/object/authenticated/{b}/{quote(key)}")
             self.expect(r.status_code != 200, f"{who} downloaded {other.name}'s {b} object")
@@ -378,9 +405,9 @@ class RlsCheck:
         for u in (self.a, self.b):
             if u.id is None:
                 continue
-            keys = {(b, u.key(b)) for b in BUCKETS} | {(b, u.own_delete_key(b)) for b in BUCKETS} | \
+            keys = {(b, u.key(b)) for b in self.buckets} | {(b, u.own_delete_key(b)) for b in self.buckets} | \
                 {k for k in self.extra_keys if k[1].startswith(u.id + "/")}
-            for b in BUCKETS:
+            for b in self.buckets:
                 names = sorted(k for (bb, k) in keys if bb == b)
                 try:
                     r = self.admin.request("DELETE", f"/storage/v1/object/{b}", json={"prefixes": names})

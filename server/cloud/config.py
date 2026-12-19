@@ -2,13 +2,16 @@
 
 Only variable NAMES appear in code, logs and errors – never values. Production refuses to start with a fake or
 in-memory adapter (fail closed): those exist for local development, tests and staging demos only.
+RULER_ENV must be set explicitly (no default, T-027 audit fix 1): a missing, empty or unknown value refuses to start.
+The fake (test) login is allowed only with RULER_ENV=development or test, and never next to a real Supabase adapter.
 """
 import os
 from dataclasses import dataclass, field
 from datetime import timedelta, timezone, tzinfo
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-ENVS = ("development", "staging", "production")
+ENVS = ("development", "test", "staging", "production")
+FAKE_LOGIN_ENVS = ("development", "test")   # the only places AUTH_MODE=fake may start (T-027 audit fix 1)
 
 # Bundled elevation-PDF font (D-121): Noto Sans Hebrew 3.001, SIL OFL 1.1 (fonts/NotoSansHebrew/OFL.txt, docs/licences.md).
 FONT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "fonts", "NotoSansHebrew")
@@ -53,6 +56,15 @@ def _num(env, name, default, cast=float):
         raise ConfigError(f"{name} must be a number") from e
 
 
+def _required_env(env) -> str:
+    v = _get(env, "RULER_ENV")
+    if v is None:
+        raise ConfigError("RULER_ENV is not set: set it to one of " + ", ".join(ENVS) + " (no default; fail closed)")
+    if v not in ENVS:
+        raise ConfigError("RULER_ENV must be one of " + ", ".join(ENVS))
+    return v
+
+
 @dataclass
 class Settings:
     env: str = "development"
@@ -95,7 +107,7 @@ class Settings:
     def from_env(cls, env=None) -> "Settings":
         env = os.environ if env is None else env
         s = cls(
-            env=_choice(env, "RULER_ENV", ENVS, "development"),
+            env=_required_env(env),
             auth_mode=_choice(env, "AUTH_MODE", ("supabase", "fake"), "fake"),
             supabase_url=_get(env, "SUPABASE_URL"),
             supabase_jwt_secret=_get(env, "SUPABASE_JWT_SECRET"),
@@ -141,6 +153,19 @@ class Settings:
         if self.map_timeout_s is None:
             self.map_timeout_s = 300.0 if agent else 180.0
 
+    def check_login_mode(self) -> None:
+        """Fail closed on the fake (test) login: `Bearer fake:<any uuid>` lets anyone act as any user, so it may run
+        only where RULER_ENV says development or test, and never with a real Supabase adapter (T-027 audit fix 1)."""
+        if self.env not in ENVS:
+            raise ConfigError("RULER_ENV must be one of " + ", ".join(ENVS))
+        if self.auth_mode != "fake":
+            return
+        if self.env not in FAKE_LOGIN_ENVS:
+            raise ConfigError(f"AUTH_MODE=fake is not allowed when RULER_ENV={self.env} "
+                              f"(only with RULER_ENV={' or '.join(FAKE_LOGIN_ENVS)})")
+        if "supabase" in (self.data_mode, self.spend_mode, self.storage_mode):
+            raise ConfigError("AUTH_MODE=fake is not allowed with DATA_MODE / SPEND_MODE / STORAGE_MODE=supabase")
+
     def validate(self) -> None:
         if self.auth_mode == "supabase" and not (self.supabase_url or self.supabase_jwt_secret):
             raise ConfigError("AUTH_MODE=supabase needs SUPABASE_URL (signing keys) and/or SUPABASE_JWT_SECRET (HS256)")
@@ -149,6 +174,7 @@ class Settings:
         uses_db = "supabase" in (self.data_mode, self.spend_mode, self.storage_mode)
         if uses_db and not (self.supabase_url and self.supabase_secret_key):
             raise ConfigError("DATA_MODE / SPEND_MODE / STORAGE_MODE=supabase need SUPABASE_URL and SUPABASE_SECRET_KEY")
+        self.check_login_mode()
         if self.env == "production":
             for name, val, bad in (("AUTH_MODE", self.auth_mode, "fake"), ("DATA_MODE", self.data_mode, "memory"),
                                    ("SPEND_MODE", self.spend_mode, "memory"), ("STORAGE_MODE", self.storage_mode, "local"),

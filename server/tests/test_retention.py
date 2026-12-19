@@ -315,7 +315,7 @@ class TestMigrationText(unittest.TestCase):
 
 
 class TestScript(unittest.TestCase):
-    ENV = {"RULER_ENV": "development", "DATA_MODE": "supabase", "STORAGE_MODE": "supabase", "SPEND_MODE": "memory",
+    ENV = {"RULER_ENV": "development", "AUTH_MODE": "supabase", "DATA_MODE": "supabase", "STORAGE_MODE": "supabase", "SPEND_MODE": "memory",
            "SUPABASE_URL": "https://fake.supabase.test", "SUPABASE_SECRET_KEY": "sb_secret_test_only"}
 
     @classmethod

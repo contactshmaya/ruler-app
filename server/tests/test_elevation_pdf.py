@@ -406,10 +406,10 @@ class TestLayout(unittest.TestCase):
 
 class TestElevationSettings(unittest.TestCase):
     def test_mm_switch(self):
-        self.assertFalse(Settings.from_env({}).elevation_mm_enabled)
-        self.assertTrue(Settings.from_env({"ELEVATION_MM_ENABLED": "on"}).elevation_mm_enabled)
+        self.assertFalse(Settings.from_env({"RULER_ENV": "test"}).elevation_mm_enabled)
+        self.assertTrue(Settings.from_env({"RULER_ENV": "test", "ELEVATION_MM_ENABLED": "on"}).elevation_mm_enabled)
         with self.assertRaises(ConfigError):
-            Settings.from_env({"ELEVATION_MM_ENABLED": "yes"})
+            Settings.from_env({"RULER_ENV": "test", "ELEVATION_MM_ENABLED": "yes"})
         with self.assertRaises(ConfigError) as e:
             Settings(env="production", auth_mode="supabase", supabase_url="https://x.test", supabase_jwt_secret="s",
                      data_mode="supabase", spend_mode="supabase", storage_mode="supabase", supabase_secret_key="k",
@@ -418,12 +418,12 @@ class TestElevationSettings(unittest.TestCase):
 
     def test_font_path_must_exist(self):
         with self.assertRaises(ConfigError) as e:
-            Settings.from_env({"ELEVATION_FONT_PATH": os.path.join(os.path.dirname(__file__), "no-such-font.ttf")})
+            Settings.from_env({"RULER_ENV": "test", "ELEVATION_FONT_PATH": os.path.join(os.path.dirname(__file__), "no-such-font.ttf")})
         self.assertIn("ELEVATION_FONT_PATH", str(e.exception))
         self.assertNotIn("no-such-font", str(e.exception))         # names the variable, never its value
 
     def test_bundled_font_is_the_default(self):
-        s = Settings.from_env({})
+        s = Settings.from_env({"RULER_ENV": "test"})
         self.assertEqual((s.elevation_font_path, s.elevation_font_bold_path), (DEFAULT_FONT_PATH, DEFAULT_FONT_BOLD_PATH))
         self.assertEqual((Settings().elevation_font_path, Settings().elevation_font_bold_path),
                          (DEFAULT_FONT_PATH, DEFAULT_FONT_BOLD_PATH))
@@ -436,9 +436,9 @@ class TestElevationSettings(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(os.path.dirname(DEFAULT_FONT_PATH), "OFL.txt")))  # OFL: ship the licence
 
     def test_font_can_be_overridden(self):
-        s = Settings.from_env({"ELEVATION_FONT_PATH": DEFAULT_FONT_BOLD_PATH})
+        s = Settings.from_env({"RULER_ENV": "test", "ELEVATION_FONT_PATH": DEFAULT_FONT_BOLD_PATH})
         self.assertEqual((s.elevation_font_path, s.elevation_font_bold_path), (DEFAULT_FONT_BOLD_PATH, None))
-        s = Settings.from_env({"ELEVATION_FONT_PATH": DEFAULT_FONT_BOLD_PATH, "ELEVATION_FONT_BOLD_PATH": DEFAULT_FONT_PATH})
+        s = Settings.from_env({"RULER_ENV": "test", "ELEVATION_FONT_PATH": DEFAULT_FONT_BOLD_PATH, "ELEVATION_FONT_BOLD_PATH": DEFAULT_FONT_PATH})
         self.assertEqual((s.elevation_font_path, s.elevation_font_bold_path), (DEFAULT_FONT_BOLD_PATH, DEFAULT_FONT_PATH))
 
 class TestElevationPdfApi(ApiCase):
@@ -623,8 +623,8 @@ class TestOpenings(TestLayout):
         """D-160 (tentative): the one switch is on by default; off keeps openings and handles off the customer copy."""
         from cloud.config import Settings
         self.assertTrue(Settings().elevation_customer_openings)
-        self.assertTrue(Settings.from_env({"ELEVATION_CUSTOMER_OPENINGS": "on"}).elevation_customer_openings)
-        self.assertFalse(Settings.from_env({"ELEVATION_CUSTOMER_OPENINGS": "off"}).elevation_customer_openings)
+        self.assertTrue(Settings.from_env({"RULER_ENV": "test", "ELEVATION_CUSTOMER_OPENINGS": "on"}).elevation_customer_openings)
+        self.assertFalse(Settings.from_env({"RULER_ENV": "test", "ELEVATION_CUSTOMER_OPENINGS": "off"}).elevation_customer_openings)
         for lang in ("en", "he"):
             texts, lay = self.render(lang)
             self.check(lay, lang)

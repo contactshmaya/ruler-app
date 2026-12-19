@@ -329,11 +329,11 @@ class TestAgentProvider(unittest.TestCase):
         self.assertEqual((p.max_usd, p.timeout_s, p.service), (0.8, 195.0, "anthropic_opus"))
 
     def test_agent_defaults(self):
-        s = Settings.from_env({"AUTO_MAP_PROVIDER": "agent"})
+        s = Settings.from_env({"RULER_ENV": "test", "AUTO_MAP_PROVIDER": "agent"})
         self.assertEqual((s.map_timeout_s, s.auto_map_est_usd), (300.0, 1.5))
-        f = Settings.from_env({"AUTO_MAP_PROVIDER": "fake"})
+        f = Settings.from_env({"RULER_ENV": "test", "AUTO_MAP_PROVIDER": "fake"})
         self.assertEqual((f.map_timeout_s, f.auto_map_est_usd), (180.0, 1.0))
-        o = Settings.from_env({"AUTO_MAP_PROVIDER": "agent", "MAP_TIMEOUT_S": "240", "AUTO_MAP_EST_USD": "2"})
+        o = Settings.from_env({"RULER_ENV": "test", "AUTO_MAP_PROVIDER": "agent", "MAP_TIMEOUT_S": "240", "AUTO_MAP_EST_USD": "2"})
         self.assertEqual((o.map_timeout_s, o.auto_map_est_usd), (240.0, 2.0))
         p = make_map_provider("agent", s)
         self.assertEqual((p.max_usd, p.timeout_s), (1.5, 295.0))

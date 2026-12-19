@@ -4,15 +4,16 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite --host 127.0.0.1 --port 5173 --strictPort",
-    "build": "tsc -p tsconfig.json --noEmit && vite build && node ../scripts/privacy-check.mjs --dir dist --prod",
-    "build:local": "tsc -p tsconfig.json --noEmit && vite build --mode localtest && node ../scripts/privacy-check.mjs --dir dist",
-    "test": "vitest run",
+    "dev": "node scripts/deps-check.mjs && vite --host 127.0.0.1 --port 5173 --strictPort",
+    "build": "node scripts/deps-check.mjs && tsc -p tsconfig.json --noEmit && vite build && node ../scripts/privacy-check.mjs --dir dist --prod",
+    "build:local": "node scripts/deps-check.mjs && tsc -p tsconfig.json --noEmit && vite build --mode localtest && node ../scripts/privacy-check.mjs --dir dist",
+    "test": "node scripts/deps-check.mjs && vitest run",
     "check:core": "tsc -p tsconfig.core.json --noEmit",
-    "check": "node scripts/native-tags.mjs && npm run check:core && tsc -p tsconfig.json --noEmit && vitest run",
+    "check": "node scripts/deps-check.mjs && node scripts/native-tags.mjs && npm run check:core && tsc -p tsconfig.json --noEmit && vitest run",
     "check:native": "node scripts/native-tags.mjs",
-    "smoke": "node scripts/smoke.mjs",
-    "check:prodbundle": "node scripts/prod-bundle-check.mjs"
+    "check:deps": "node scripts/deps-check.mjs",
+    "smoke": "node scripts/deps-check.mjs && node scripts/smoke.mjs",
+    "check:prodbundle": "node scripts/deps-check.mjs && node scripts/prod-bundle-check.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.119.0",

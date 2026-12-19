@@ -13,6 +13,7 @@ SERVER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, SERVER)
 
 from cloud.auth import FakeVerifier, SupabaseHS256Verifier, make_hs256_token  # noqa: E402
+from cloud.api import create_app  # noqa: E402
 from cloud.config import ConfigError, Settings  # noqa: E402
 from cloud.errors import LANGS, REASONS, ApiError, _MESSAGES, pick_lang  # noqa: E402
 from cloud.spend import InMemorySpendGuard, Limits, next_midnight  # noqa: E402
@@ -180,33 +181,78 @@ class TestSettings(unittest.TestCase):
             Settings.from_env(env)
         self.assertIn("AUTH_MODE", str(e.exception))
 
+    def test_ruler_env_missing_or_empty_is_refused(self):           # T-027 audit fix 1: no default, fail closed
+        for env in ({"APP_TZ": "UTC", "DEFAULT_USER_TZ": "UTC"}, {"RULER_ENV": "", "APP_TZ": "UTC"},
+                    {"RULER_ENV": "", "AUTH_MODE": "supabase", "SUPABASE_URL": "https://x.supabase.test"}):
+            with self.assertRaises(ConfigError) as e:
+                Settings.from_env(env)
+            self.assertIn("RULER_ENV is not set", str(e.exception))
+
+    def test_ruler_env_unknown_is_refused_without_echoing_it(self):
+        for bad in ("prod", "Production", "dev", "local", "staging-2"):
+            with self.assertRaises(ConfigError) as e:
+                Settings.from_env({"RULER_ENV": bad, "AUTH_MODE": "fake"})
+            self.assertIn("RULER_ENV must be one of", str(e.exception))
+            self.assertNotIn(f"={bad}", str(e.exception))
+        with self.assertRaises(ConfigError):                                # settings built in code: create_app checks
+            create_app(Settings(env="prod", app_tz="UTC", default_user_tz="UTC"))
+
+    def test_fake_login_only_in_development_or_test(self):
+        for env in ("production", "staging"):
+            with self.assertRaises(ConfigError) as e:
+                Settings.from_env({"RULER_ENV": env, "AUTH_MODE": "fake", "APP_TZ": "UTC", "DEFAULT_USER_TZ": "UTC"})
+            self.assertIn("AUTH_MODE=fake is not allowed", str(e.exception))
+            with self.assertRaises(ConfigError):                            # create_app refuses it too
+                create_app(Settings(env=env, auth_mode="fake", app_tz="UTC", default_user_tz="UTC"))
+        for env in ("development", "test"):
+            s = Settings.from_env({"RULER_ENV": env, "AUTH_MODE": "fake", "APP_TZ": "UTC", "DEFAULT_USER_TZ": "UTC"})
+            self.assertEqual((s.env, s.auth_mode), (env, "fake"))
+        s = Settings.from_env({"RULER_ENV": "development", "APP_TZ": "UTC", "DEFAULT_USER_TZ": "UTC"})
+        self.assertEqual(s.auth_mode, "fake")                               # development's default stays the fake
+
+    def test_engine_entry_point_refuses_to_start_without_ruler_env(self):
+        env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "TEMP", "TMP") if k in os.environ}
+        r = subprocess.run([sys.executable, "-c", "import cloud_app"], cwd=SERVER, env={**env, "AUTH_MODE": "fake"},
+                           capture_output=True, text=True, timeout=120)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("RULER_ENV is not set", r.stderr)
+
+    def test_fake_login_never_with_a_supabase_adapter(self):
+        base = {"RULER_ENV": "development", "AUTH_MODE": "fake", "SUPABASE_URL": "https://x.supabase.test",
+                "SUPABASE_SECRET_KEY": "sb_secret_test_only", "APP_TZ": "UTC", "DEFAULT_USER_TZ": "UTC"}
+        for mode in ("DATA_MODE", "SPEND_MODE", "STORAGE_MODE"):
+            with self.assertRaises(ConfigError) as e:
+                Settings.from_env({**base, mode: "supabase"})
+            self.assertIn("AUTH_MODE=fake is not allowed with", str(e.exception))
+            self.assertNotIn("sb_secret_test_only", str(e.exception))
+
     def test_supabase_auth_needs_secret_and_never_echoes_values(self):
         with self.assertRaises(ConfigError) as e:
-            Settings.from_env({"AUTH_MODE": "supabase", "APP_TZ": "UTC", "DEFAULT_USER_TZ": "UTC"})
+            Settings.from_env({"RULER_ENV": "test", "AUTH_MODE": "supabase", "APP_TZ": "UTC", "DEFAULT_USER_TZ": "UTC"})
         self.assertIn("SUPABASE_JWT_SECRET", str(e.exception))
         with self.assertRaises(ConfigError) as e:                # HS256 checks the issuer: needs the URL too
-            Settings.from_env({"AUTH_MODE": "supabase", "SUPABASE_JWT_SECRET": "abc-secret-value",
+            Settings.from_env({"RULER_ENV": "test", "AUTH_MODE": "supabase", "SUPABASE_JWT_SECRET": "abc-secret-value",
                                "APP_TZ": "UTC", "DEFAULT_USER_TZ": "UTC"})
         self.assertIn("SUPABASE_URL", str(e.exception))
         self.assertNotIn("abc-secret-value", str(e.exception))
-        s = Settings.from_env({"AUTH_MODE": "supabase", "SUPABASE_JWT_SECRET": "abc-secret-value",
+        s = Settings.from_env({"RULER_ENV": "test", "AUTH_MODE": "supabase", "SUPABASE_JWT_SECRET": "abc-secret-value",
                                "SUPABASE_URL": "https://x.supabase.test", "APP_TZ": "UTC", "DEFAULT_USER_TZ": "UTC"})
         self.assertNotIn("abc-secret-value", repr(s))
 
     def test_defaults_are_d11(self):
-        s = Settings.from_env({"APP_TZ": "UTC", "DEFAULT_USER_TZ": "UTC"})
+        s = Settings.from_env({"RULER_ENV": "test", "APP_TZ": "UTC", "DEFAULT_USER_TZ": "UTC"})
         self.assertEqual((s.cap_daily_usd, s.cap_monthly_usd, s.cap_user_daily_maps), (15.0, 200.0, 20))
         self.assertEqual((s.auto_map_provider, s.render_engine), ("off", "off"))
 
     def test_photos_per_project_default_is_8(self):                     # D-98: 5-8 photos per job (D-140)
         self.assertEqual(Settings().max_photos_per_project, 8)
-        self.assertEqual(Settings.from_env({"APP_TZ": "UTC", "DEFAULT_USER_TZ": "UTC"}).max_photos_per_project, 8)
-        self.assertEqual(Settings.from_env({"APP_TZ": "UTC", "DEFAULT_USER_TZ": "UTC",
+        self.assertEqual(Settings.from_env({"RULER_ENV": "test", "APP_TZ": "UTC", "DEFAULT_USER_TZ": "UTC"}).max_photos_per_project, 8)
+        self.assertEqual(Settings.from_env({"RULER_ENV": "test", "APP_TZ": "UTC", "DEFAULT_USER_TZ": "UTC",
                                             "MAX_PHOTOS_PER_PROJECT": "5"}).max_photos_per_project, 5)
 
     def test_bad_numbers(self):
         with self.assertRaises(ConfigError):
-            Settings.from_env({"CAP_DAILY_USD": "ten", "APP_TZ": "UTC", "DEFAULT_USER_TZ": "UTC"})
+            Settings.from_env({"RULER_ENV": "test", "CAP_DAILY_USD": "ten", "APP_TZ": "UTC", "DEFAULT_USER_TZ": "UTC"})
 
 
 class TestLogin(unittest.TestCase):

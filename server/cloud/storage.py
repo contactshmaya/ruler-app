@@ -2,8 +2,7 @@
 
 Every object lives under `<bucket>/<user_id>/...`: the owner id is a separate argument and always the first folder,
 so one user's call can never name another user's file. Paths are checked (no `..`, no absolute paths).
-TODO(storage-supabase): `SupabaseStorage` (private buckets `photos/`, `training/`, signed URLs ≤ 10 min) needs an
-HTTP client package (httpx or supabase-py) – in the package list awaiting the owner.
+Supabase Storage (private buckets, signed URLs ≤ 10 min): `SupabaseStorage` in cloud/supabase.py, same interface.
 """
 import re
 import uuid

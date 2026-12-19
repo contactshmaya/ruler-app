@@ -22,13 +22,16 @@ Separate server from the local editor: `server/cloud_app.py` (FastAPI, `server/c
 Railway variable names: `product-governance/handover/2026-12-13_engine-api-v1.md`. OpenAPI file: `server/openapi/v1.json`
 (after any API change: `cd server; .\.venv\Scripts\python scripts\export_openapi.py`; a test fails if it is stale).
 Local run (fake login, fake map, fake render, UTC; tokens are `fake:<uuid>`):
-`cd server; $env:APP_TZ="UTC"; $env:DEFAULT_USER_TZ="UTC"; $env:AUTO_MAP_PROVIDER="fake"; $env:RENDER_ENGINE="fake"; .\.venv\Scripts\python -m uvicorn cloud_app:app --port 8790`
+`cd server; $env:RULER_ENV="development"; $env:APP_TZ="UTC"; $env:DEFAULT_USER_TZ="UTC"; $env:AUTO_MAP_PROVIDER="fake"; $env:RENDER_ENGINE="fake"; .\.venv\Scripts\python -m uvicorn cloud_app:app --port 8790`
+`RULER_ENV` has no default (T-027): missing, empty or unknown refuses to start; the fake login (`AUTH_MODE=fake`, the
+default) starts only with `RULER_ENV=development` or `test` and never with a `*_MODE=supabase` adapter.
 Docker (repo root): `docker build -f server/Dockerfile -t ruler-engine .` – Railway config `server/railway.json`.
-Supabase: migrations in `supabase/migrations/` (owner applies; production needs the owner's tap, C3); after applying,
+Supabase: migrations in `supabase/migrations/` (owner applies; production needs the owner's tap, C3); SQL for the DEV
+project only (never production) sits in `supabase/dev-only/` (see its README); after applying,
 `server/scripts/rls_check.py` checks from the browser side that no user reaches another user's rows or files.
 
 ## Cloud app shell (/app, T-013)
-Local work, $0, fake login: start the cloud engine on port 8766 with `AUTH_MODE=fake` (+ `AUTO_MAP_PROVIDER=fake`,
+Local work, $0, fake login: start the cloud engine on port 8766 with `RULER_ENV=development` and `AUTH_MODE=fake` (+ `AUTO_MAP_PROVIDER=fake`,
 `RENDER_ENGINE=fake`, `MAX_PHOTOS_PER_PROJECT=8` for D-98), then `cd web; npx vite` and open `http://127.0.0.1:5173/app`
 (`/cloud` is proxied to the engine; `RULER_CLOUD_PORT` changes the port). Any email and any 6 digits log in.
 Real login: build with `AUTH_MODE=supabase` and `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` (owner sets them; not
@@ -36,6 +39,9 @@ before Supabase is live, D-105). A production build (`npm run build`) never ship
 uses the real login and fails if the two settings are missing; `AUTH_MODE=fake` is refused. Local build with the test
 login: `npm run build:local`. `ENGINE_ROOT` sets the engine path the browser uses (default `/cloud/api/v1`).
 Smoke run against a real local engine: `cd web; $env:RULER_PYTHON="<server venv python>"; npm run smoke`.
+Packages: `npm ci` in `web/` (lockfile versions). Every build / test / smoke script first runs `npm run check:deps`,
+which fails if a locked package is missing from `web/node_modules`, has another version, or a direct dependency resolves
+from a parent folder's `node_modules` (T-027).
 
 ## Layout
 - `web/` Vite + React + TypeScript. `src/core/` pure TS (geometry, rows, drag, ops, view maths, store, API client;
