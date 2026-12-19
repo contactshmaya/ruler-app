@@ -36,3 +36,6 @@ coverage/
 server/vendor/yuval/agent/colors/
 server/vendor/yuval/agent/materials/
 *.npy
+
+# G-017: local DB backups before destructive migrations (never committed)
+backups/
