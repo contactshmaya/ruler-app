@@ -23,6 +23,7 @@ from .mapdoc import MapInvalid, validate_map
 from .providers import MapProvider, NotConfigured, ProviderError, RenderEngine, RenderTimeout, included_glass_painted
 from .repo import Job, Repo
 from .storage import Storage
+from .straighten import OffStraightener
 
 log = logging.getLogger("ruler.engine.jobs")
 
@@ -50,9 +51,10 @@ class JobFailed(Exception):
 
 class JobRunner:
     def __init__(self, *, repo: Repo, storage: Storage, spend, map_provider: MapProvider,
-                 render_engine: RenderEngine, settings, clock, sleep=time.sleep):
+                 render_engine: RenderEngine, settings, clock, sleep=time.sleep, straightener=None):
         self.repo, self.storage, self.spend = repo, storage, spend
         self.map_provider, self.render_engine, self.s = map_provider, render_engine, settings
+        self.straightener = straightener or OffStraightener()          # T-023 "align fronts" (cloud/straighten.py)
         self.clock, self.sleep = clock, sleep
         self._jobs = ThreadPoolExecutor(max_workers=max(1, settings.job_workers), thread_name_prefix="job")
         self._work = ThreadPoolExecutor(max_workers=max(2, 2 * settings.job_workers), thread_name_prefix="engine")
@@ -202,6 +204,13 @@ class JobRunner:
                 if i == n - 1:
                     raise JobFailed(ApiError("JOB_FAILED", attempts=n))
                 self.sleep(0.5 * 2 ** i)
+        straighten = job.params.get("mode") == "straighten"
+        info = {}
+        if straighten:
+            # T-023: after the step-1 bleed check (step 2 may change pixels outside the fronts, D-176). Not shown
+            # (a guard or a hard QA check said no): the image is the step-1 image and the reason code goes back.
+            # It gets the same map as step 1 (with included glass painted when the job asks, T-024).
+            out, info = self._timed(self.straightener.straighten, self.s.render_timeout_s, img, doc, out)
         ok, buf = cv2.imencode(".jpg", out, [cv2.IMWRITE_JPEG_QUALITY, 90])
         if not ok:
             raise JobFailed(ApiError("JOB_FAILED", attempts=1))
@@ -212,8 +221,13 @@ class JobRunner:
             self._retry(self.storage.delete, "renders", job.user_id, render_path(photo.project_id, photo.id, job.id))
             log.info("job %s render dropped: photo deleted meanwhile", job.id)
             raise JobFailed(ApiError("NOT_FOUND"))
-        return {"map_version": mv.version, "color": job.params["color"], "painted_px": int(mask.sum()),
-                "bleed_pct": 0.0}
+        res = {"map_version": mv.version, "color": job.params["color"], "painted_px": int(mask.sum()), "bleed_pct": 0.0}
+        if straighten:
+            # D-176: step 2 may change pixels outside the fronts, so the 0.00 % bleed rule (and its number) is not
+            # claimed for this image. The step-1 image it started from passed the bleed assert above.
+            res.update({"bleed_pct": None, "step1_bleed_pct": 0.0, "mode": "straighten", "shown": bool(info.get("shown")),
+                        "reason_code": info.get("reason_code"), **({"stub": True} if info.get("stub") else {})})
+        return res
 
 
 def _err(e: ApiError) -> dict:

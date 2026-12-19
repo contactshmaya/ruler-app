@@ -1,0 +1,62 @@
+{
+  "vertical": "kitchens",
+  "pack_version": "T10",
+  "hook": "hook.py",
+  "_doc": "Kitchen cabinet fronts. Equivalent to experiment/recolor.py v2 plus T1 scaled shrink + 1px interior AA.",
+  "paint_types": ["front"],
+  "handles": {"enabled": true},
+  "edges": {
+    "guided_r": 2, "guided_eps": 0.0001,
+    "erode_px": 2, "erode_ref_long_side": 2016, "erode_scale": true, "erode_min_px": 1, "erode_max_px": 4,
+    "aa_px": 1, "shrink_at_image_border": false,
+    "erode_mode": "screen_pt", "erode_screen_pt": 1.0, "view_long_pt": 1366,
+    "_erode_doc": "T2: shrink sized on screen (CLAUDE.md 4): floor(1 pt / (1366 / long side)). T1 used round(2 px x long/2016)."
+  },
+  "occluders": {"subtract": true, "classes": null, "dilate_px": 0},
+  "vegetation": {"enabled": false},
+  "bottom_cavity": {"enabled": false},
+  "handle_halo": {"enabled": true,
+    "_doc": "T3b (2026-11-24, user-approved): shrink the handle cut-out to the metal - reclaim door-like pixels and the cast shadow along the per-segment light direction (engine/masks.py:handle_halo). Refs, slate: halo px -54 %, visibility 145 -> 164 / 284 fronts, 0.00 % bleed (output/T3_handle_halo/)."},
+  "dimensions": {
+    "depth_scale_by_group": {"W": 1.145},
+    "_doc": "T3c (2026-11-24, user-approved): depth-plane factor ONLY for fronts explicitly marked as recessed / set-back wall cabinets (map front group 'W'). Their drawn width/height are multiplied by it before the per-wall scale, as in Yuval's accuracy.py ('x1.145', reference kitchen shot, f35 = 14 mm, ~1.73 m). Group 'U' (upper row - includes flush full-depth tall units) gets NO factor: T3b applied x1.145 to 'U' and broke hp03 / bs07 / bs05. The factor depends on camera distance and cabinet depth."
+  },
+
+  "plinth_rule": {"enabled": false,
+    "_doc": "T9 (2026-12-19, D-173 rule 4, owner 'Yes, start plinths'): engine/plinth.py adds plinth (toe-kick) parts under the floor-standing rows of a finished map - one per straight, continuous run, only where the photo shows the floor line (seam response, VP direction, height 0.07-0.32 of the base column). Off until the owner reviews output/T9_plinths_20261219/. Parameters: engine/plinth.py DEFAULTS."},
+
+  "bottom_snap": {"enabled": false,
+    "_doc": "T9 (2026-12-19, owner 'Fix the door bottoms first', D-175): engine/bottom_snap.py moves the outer bottom lines of floor-row fronts (groups B, T) onto the real door bottom in the photo (near edge of a gap, or the door's edge step), within +-12 % of the column height (4-40 px), closest strong edge wins, colour guard against rug / floor / plinth. Runs before plinth_rule. Off until the owner reviews output/T9b_bottom_snap_20261219/. Parameters: engine/bottom_snap.py DEFAULTS."},
+
+  "opt_in": {"enabled": true, "types": ["glass"],
+    "_doc": "T10 (2026-12-19, D-178): generic rule engine/masks.py:paints - parts whose type or kind is listed here are not painted (as-is render and Straighten) unless the carpenter opts them in: \"quote\": true or \"not_quoted\": \"paint_only\" (app D-96 classes). Glass-panel doors are specialised work."},
+
+  "straighten": {"enabled": false, "row_tol": 0.05, "centre_tol": 0.05, "equal_tol": 0.05, "col_overlap": 0.6,
+    "max_move_pt": 14.0, "max_fill_share": 0.08, "extend_px": 6, "occluder_max_share": 0.25,
+    "steep_vp_widths": 1.5, "min_vert_lines": 3, "col_gap_share": 0.15, "off_wall_share": 0.10, "min_focal_35mm": 20.0, "require_checked": true,
+    "_doc": "T10 (2026-12-19, D-176/D-177): engine/straighten.py, the 'Align fronts' preview (step 2). Checked maps only, fill B, photo's own gap, centre / equalise only within 5 %, corner move <= 14 pt (S4), walls with the horizontal VP within 1.5 photo widths of the centre are skipped, < 3 vertical lines = no straighten, 0.5x lenses (35 mm-equivalent focal < 20 mm) skipped. Off until the owner reviews output/T10_straighten_20261219/."},
+
+  "colors": {"sage": "#7A8B74", "slate": "#3B536B"},
+  "ai": {
+    "provider": "reference",
+    "_doc": "T2: provider 'sam3_haiku' = SAM 3 (fal) masks -> engine/mapfit quads + autosnap -> Claude Haiku audit. Prices are list prices used for the cost metric.",
+    "sam3_fal": {"endpoint": "fal-ai/sam-3/image", "prompts": ["cabinet door", "drawer"], "input_long_side": 2016,
+                 "max_masks": 32, "timeout_s": 60, "cache_dir": "output/_cache_sam3_2016", "cache_only": false,
+                 "pass2_prompt": "cabinet door", "price_per_request_usd": 0.005, "api_key_env": "FAL_KEY"},
+    "anthropic_vlm": {"model": "claude-haiku-5-5", "mode": "narrow", "missing_boxes": false, "effort": "low", "image_long_side": 1280,
+                      "price_in_per_mtok": 0.10, "price_out_per_mtok": 0.50, "api_key_env": "ANTHROPIC_API_KEY"},
+    "fit": {"min_area_px": 1500, "min_score": 0.30, "nms_iou": 0.6, "snap": true, "snap_radius": 6,
+            "quad_mask_iou_min": 0.85, "merge_px": 7, "merge_deg": 3.0, "snap_impl": "fast"},
+    "seam_split": {"enabled": true, "wide_ratio": 1.7, "tall_ratio": 1.7, "anchor_spread_frac": 0.1,
+                   "anchor_min_area_px": 40, "min_depth": 8.0, "anchor_min_depth": 4.0, "min_part_frac": 0.25,
+                   "max_splits": 3, "max_valley_width_frac": 0.06, "snap_r": 4},
+    "pass2": {"enabled": false, "row_gaps": true, "haiku_boxes": true, "min_gap_px": 12, "min_gap_frac": 0.35,
+              "crop_pad_frac": 0.15, "max_box_overlap_existing": 0.5, "min_mask_in_gap": 0.5},
+    "dark_boost": {"threshold": 80, "gamma": 0.6, "clip_limit": 3.0, "tile": 8, "soft": 20},
+    "_t2d_tuning": "Tuned on the 8 tune photos only (PLAN.md): r1 (pass 2 on) vs r2 (pass 2 off) - all 6 pass-2 additions on the tune set were extra fronts; r2 had more correct fronts (73 vs 71), half the extras, 1/4 of the outside paint and 9.3 s vs 13.7 s mean -> pass 2 and Haiku missing-boxes OFF for the holdout run.",
+    "_t2d_doc": "T2d (2026-11-23, user-specified): full-res pass 1 (2016 px), seam / handle splitting (hook.py), fast snap, narrow Haiku audit + boxes of uncovered fronts, pass 2 SAM 3 on dark-boosted crops only when row gaps or Haiku flag uncovered fronts. Thresholds are pre-tuning starting values; tuned on the 8 tune photos only (PLAN.md).",
+    "_t2c_doc": "T2c (2026-11-23, user-specified): T2b geometry + cached SAM 3 masks only (cache_only) + Haiku audit narrowed to front / glass / appliance / not_a_cabinet.",
+    "_t2b_doc": "T2b (2026-11-23, user-specified): quad-vs-mask IoU gate 0.85, shared-edge merging within 7 px before autosnap, Haiku audit off (T2-baseline had audit on and neither fix).",
+    "audit": true
+  }
+}

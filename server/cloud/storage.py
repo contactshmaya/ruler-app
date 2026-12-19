@@ -37,7 +37,11 @@ class LocalDiskStorage:
         self.root = Path(root).resolve()
 
     def _p(self, bucket, owner, path) -> Path:
-        p = self.root.joinpath(bucket, owner, *_check(bucket, owner, path)).resolve()
+        # No .resolve() here (T-023): `_check` allows plain name segments only (no "..", no separators, no drive), so
+        # the path is built without asking the disk. resolve() looked at the folders while another job was creating
+        # them and could return another spelling of the same path; that failed this check ("bad storage path",
+        # a ValueError, not retried) when two jobs wrote the first files of one photo at the same time.
+        p = self.root.joinpath(bucket, owner, *_check(bucket, owner, path))
         if self.root not in p.parents:
             raise ValueError("bad storage path")
         return p

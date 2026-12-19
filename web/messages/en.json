@@ -389,6 +389,8 @@
     "MAP_INVALID": "This map couldn't be saved. Your last saved map is kept.",
     "MAP_CONFLICT": "This map was changed on another device. Reload it and make your change again.",
     "OPENINGS_LOCKED": "Openings, hinges and handles can be set once the customer has signed. The map's shape can still be edited.",
+    "STRAIGHTEN_OFF": "Align fronts isn't available yet. The as-is preview still works.",
+    "MAP_NOT_CHECKED": "Check the map first. The as-is preview still works.",
     "COLOR_INVALID": "This color can't be used. Choose one of the colors shown.",
     "TZ_INVALID": "Unknown time zone. Choose one from the list.",
     "SERVER_ERROR": "Something went wrong on the server. Your work is saved. We've been notified.",
@@ -899,6 +901,25 @@
   },
   "lang": {
     "other": "עברית"
+  },
+  "preview": {
+    "straighten": {
+      "make": "Align fronts",
+      "running": "Aligning the fronts…",
+      "needPreview": "Show the preview first",
+      "needCheck": "Check the map first",
+      "view": "Show",
+      "asIs": "As is",
+      "aligned": "Aligned",
+      "notShown": {
+        "not_checked": "Not aligned: the map isn't checked. Check the map and try again. The as-is preview is shown.",
+        "wide_lens": "Not aligned: the photo was taken with the wide lens. Retake it with the normal lens. The as-is preview is shown.",
+        "no_fronts": "Not aligned: the map has no fronts. The as-is preview is shown.",
+        "weak_vp": "Not aligned: too few cabinets in the photo. Photograph the run from the front with more cabinets. The as-is preview is shown.",
+        "qa_failed": "Aligning didn't come out well on this photo. Check the front lines on the map and try again. The as-is preview is shown.",
+        "other": "Not aligned on this photo. The as-is preview is shown."
+      }
+    }
   },
   "jobData": {
     "cancel": "Cancel",

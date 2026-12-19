@@ -88,6 +88,8 @@ class Settings:
     elevation_customer_openings: bool = True  # T-009, D-160 (tentative): openings + handles on the customer copy; one switch
     elevation_max_fronts: int = 400         # a real kitchen has < 100; measured 12-15: 400 fronts ≈ 8 s per PDF, 2000 ≈ 37–48 s
     elevation_timeout_s: float = 20.0       # per PDF
+    straighten_preview: str = "off"         # T-023 (D-176/D-177): off | stub (as-is render, marked) | engine (ready only
+                                            # when the kitchens pack has straighten.enabled; cloud/straighten.py)
 
     @classmethod
     def from_env(cls, env=None) -> "Settings":
@@ -127,6 +129,7 @@ class Settings:
             elevation_customer_openings=_choice(env, "ELEVATION_CUSTOMER_OPENINGS", ("on", "off"), "on") == "on",
             elevation_max_fronts=_num(env, "ELEVATION_MAX_FRONTS", 400, int),
             elevation_timeout_s=_num(env, "ELEVATION_TIMEOUT_S", 20.0),
+            straighten_preview=_choice(env, "STRAIGHTEN_PREVIEW", ("off", "stub", "engine"), "off"),
         )
         s.validate()
         return s
@@ -166,6 +169,8 @@ class Settings:
         if self.env == "production" and self.elevation_mm_enabled:
             raise ConfigError("ELEVATION_MM_ENABLED=on is not allowed when RULER_ENV=production "
                               "(D-113: needs a server-side signed-final-quote record first)")
+        if self.env == "production" and self.straighten_preview == "stub":
+            raise ConfigError("STRAIGHTEN_PREVIEW=stub is not allowed when RULER_ENV=production")
         if self.elevation_max_fronts < 2 or self.elevation_timeout_s <= 0:
             raise ConfigError("ELEVATION_MAX_FRONTS must be >= 2 and ELEVATION_TIMEOUT_S > 0")
         if self.elevation_font_bold_path and not self.elevation_font_path:

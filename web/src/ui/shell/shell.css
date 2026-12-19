@@ -155,3 +155,12 @@
    error shows); the error takes a line of its own under them (a settings row puts it at the controls' end, quote.css) */
 .shell .tax-rate { display: contents; }
 .shell .tax-rate .field-err { flex-basis: 100%; order: 99; }
+/* T-023: "align fronts" step (flag straighten): its button with the visible reason under it, and the As is | Aligned
+   toggle on the image (logical sides, targets >= 44 pt, nothing on hover) */
+.shell .straighten-step { display: flex; flex-direction: column; align-items: flex-end; gap: var(--s-1); }
+.shell .straighten-why { max-inline-size: 26ch; text-align: end; }
+.shell .seg { display: inline-flex; background: var(--c-surface); border: 1.5px solid var(--c-border-strong); border-radius: var(--r-sm); overflow: hidden; }
+.shell .seg .btn { border-radius: 0; min-height: var(--t-min); background: var(--c-surface); border: 0; }
+.shell .seg .btn + .btn { border-inline-start: 1.5px solid var(--c-border-strong); }
+.shell .seg .btn[aria-pressed="true"] { background: var(--c-select); color: var(--c-on-select); }
+.shell .stage .seg-tag { position: absolute; inset-block-start: var(--s-2); inset-inline-end: var(--s-2); }

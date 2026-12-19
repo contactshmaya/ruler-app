@@ -74,6 +74,7 @@ export const MapSchema = z
     no_plinth: z.boolean().optional(),           // carpenter: this kitchen has no plinth to map (I11)
     tile_plinth: z.boolean().optional(),         // plinth cut in line with the floor tiles: not replaced, not mapped (I12)
     owner_checked: z.string().optional(),        // ISO time the owner marked this map as checked (D-70, D-77); any edit clears it
+    carpenter_checked: z.string().optional(),    // ISO time the carpenter pressed "finish" (D-177, T-023 r2); any edit clears it
     quote_moved_out: z.array(z.string()).optional(),   // D-119: appliance / other parts the migration took out of the quote
     handle_default: HandleSchema.optional(),     // elevation (b): one handle for the whole kitchen
     row_override: z.enum(ROW_OVERRIDES).optional(),   // T-009d: type of the row guessed with no floor cue (W / B)

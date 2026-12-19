@@ -159,6 +159,26 @@ describe('T-024 glass rule', () => {
     ]);
   });
 
+  it('T-023 join: the align-fronts request carries the glass option like the render request', async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const urls: string[] = [];
+    const http: CloudHttp = async (url, init) => {
+      urls.push(String(url));
+      bodies.push(JSON.parse(String(init?.body)));
+      return { ok: true, status: 202, json: async () => ({ job_id: 'j' }) } as never;
+    };
+    const c = createCloudClient({ http, root: '/r', token: async () => 'fake:x', lang: () => 'en' });
+    setGlassFlag(false);
+    await c.straighten('p', 'q', '#112233', 3);
+    setGlassFlag(true);
+    await c.straighten('p', 'q2', '#112233', 3);
+    expect(urls.every((u) => u.endsWith('/jobs/straighten'))).toBe(true);
+    expect(bodies).toEqual([
+      { photo_id: 'p', request_id: 'q', color: '#112233', map_version: 3 },
+      { photo_id: 'p', request_id: 'q2', color: '#112233', map_version: 3, paint_included_glass: true },
+    ]);
+  });
+
   it('r3 engine contract: glass painted with quote true or quote false + paint_only; not with no quote or not_replaced', () => {
     const g = by(MAP, 'G');
     const po: Front = { ...g, quote: false, not_quoted: 'paint_only' }, nr: Front = { ...g, quote: false, not_quoted: 'not_replaced' };

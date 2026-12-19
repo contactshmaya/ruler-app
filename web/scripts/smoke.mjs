@@ -40,6 +40,7 @@ const env = {
   RULER_ENV: 'development', AUTH_MODE: 'fake', DATA_MODE: 'memory', SPEND_MODE: 'memory', STORAGE_MODE: 'local',
   LOCAL_STORAGE_DIR: join(tmp, 'storage'), AUTO_MAP_PROVIDER: 'fake', RENDER_ENGINE: 'fake',
   MAX_PHOTOS_PER_PROJECT: '8', CAP_USER_DAILY_MAPS: cap, PYTHONIOENCODING: 'utf-8',
+  STRAIGHTEN_PREVIEW: 'stub',                                  // T-023: the "align fronts" step's stub, flag on
 };
 const eng = spawn(py, ['-m', 'uvicorn', 'cloud_app:app', '--host', '127.0.0.1', '--port', port, '--log-level', 'warning'],
   { cwd: server, env, stdio: ['ignore', 'inherit', 'inherit'] });
