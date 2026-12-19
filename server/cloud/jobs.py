@@ -20,7 +20,7 @@ from engine.qa import BleedError, assert_no_bleed
 
 from .errors import ApiError
 from .mapdoc import MapInvalid, validate_map
-from .providers import MapProvider, NotConfigured, ProviderError, RenderEngine, RenderTimeout
+from .providers import MapProvider, NotConfigured, ProviderError, RenderEngine, RenderTimeout, included_glass_painted
 from .repo import Job, Repo
 from .storage import Storage
 from .straighten import OffStraightener
@@ -184,10 +184,12 @@ class JobRunner:
         mv = (self.repo.get_map(job.user_id, photo.id, ver) if ver else self.repo.latest_map(job.user_id, photo.id))
         if mv is None:
             raise JobFailed(ApiError("NOT_FOUND"))
+        # T-024 (D-178): with the app's glass flag, glass the carpenter included is painted like a solid front
+        doc = included_glass_painted(mv.map) if job.params.get("paint_included_glass") else mv.map
         n = self.s.job_retries + 1
         for i in range(n):
             try:
-                out, mask, info = self._timed(self.render_engine.render, self.s.render_timeout_s, img, mv.map,
+                out, mask, info = self._timed(self.render_engine.render, self.s.render_timeout_s, img, doc,
                                               job.params["color"])
                 assert_no_bleed(img, out, mask)                              # hard refusal (app-CLAUDE §0)
                 break
@@ -207,12 +209,18 @@ class JobRunner:
         if straighten:
             # T-023: after the step-1 bleed check (step 2 may change pixels outside the fronts, D-176). Not shown
             # (a guard or a hard QA check said no): the image is the step-1 image and the reason code goes back.
-            out, info = self._timed(self.straightener.straighten, self.s.render_timeout_s, img, mv.map, out)
+            # It gets the same map as step 1 (with included glass painted when the job asks, T-024).
+            out, info = self._timed(self.straightener.straighten, self.s.render_timeout_s, img, doc, out)
         ok, buf = cv2.imencode(".jpg", out, [cv2.IMWRITE_JPEG_QUALITY, 90])
         if not ok:
             raise JobFailed(ApiError("JOB_FAILED", attempts=1))
         self._retry(self.storage.put, "renders", job.user_id, render_path(photo.project_id, photo.id, job.id),
                     buf.tobytes())
+        if self.repo.get_photo(job.user_id, photo.id) is None:
+            # T-025: the photo (or its job) was deleted while this render ran: no file may outlive it
+            self._retry(self.storage.delete, "renders", job.user_id, render_path(photo.project_id, photo.id, job.id))
+            log.info("job %s render dropped: photo deleted meanwhile", job.id)
+            raise JobFailed(ApiError("NOT_FOUND"))
         res = {"map_version": mv.version, "color": job.params["color"], "painted_px": int(mask.sum()), "bleed_pct": 0.0}
         if straighten:
             # D-176: step 2 may change pixels outside the fronts, so the 0.00 % bleed rule (and its number) is not

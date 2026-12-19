@@ -156,6 +156,12 @@ export function parseRoute(hash: string): Route {
   return { name: 'jobs' };
 }
 
+/** T-025 (owner-eye #5): the job list shows open jobs first, closed (archived) ones after; the order inside each group
+ * stays as given (newest first). */
+export function jobsOpenFirst<T extends { closed_at?: string | null }>(list: T[]): T[] {
+  return [...list.filter((p) => !p.closed_at), ...list.filter((p) => !!p.closed_at)];
+}
+
 export function routeHash(r: Route): string {
   switch (r.name) {
     case 'jobs': return '#/jobs';

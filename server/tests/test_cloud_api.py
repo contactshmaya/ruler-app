@@ -701,11 +701,9 @@ class TestTrainingConsent(ApiCase):
 class TestJobNumbers(ApiCase):
     """CTO 12-17: an unnamed job shows a per-account number from 1; unique, stable, never reused."""
 
-    def _drop_project(self, owner, project_id):          # no delete-job route yet: remove the row as a delete would
-        if self.SUPABASE:
-            self.fake.tables["projects"] = [r for r in self.fake.tables["projects"] if r["id"] != project_id]
-        else:
-            self.app.state.repo._projects.pop(project_id)
+    def _drop_project(self, owner, project_id):          # T-025: through the delete-job route
+        c = {self.A: self.a, self.B: self.b}[owner]
+        self.assertEqual(c.delete(f"/api/v1/projects/{project_id}").status_code, 204)
 
     def test_two_accounts_each_start_at_1(self):
         self.make()
@@ -750,6 +748,229 @@ class TestJobNumbers(ApiCase):
         self.assertFalse(self.a.get(f"/api/v1/projects/{pid}").json()["training_consent"])
 
 
+class TestDeleteAndClose(ApiCase):
+    """T-025 (D-181 item 3): delete a photo / a job (rows AND files: photo, renders, training copy); close a job."""
+
+    def _keys(self, bucket, owner):
+        if self.SUPABASE:
+            return sorted(k[len(owner) + 1:] for (b, k) in self.fake.objects if b == bucket and k.startswith(owner + "/"))
+        d = os.path.join(self.tmp, bucket, owner)
+        return sorted(os.path.relpath(os.path.join(r, f), d).replace(os.sep, "/")
+                      for r, _, fs in os.walk(d) for f in fs) if os.path.isdir(d) else []
+
+    def _job_with_two_photos(self, consent=True):
+        """One job: two mapped photos, a finished render of the first, training copies of both (tick on)."""
+        from cloud.training import put_training_copy
+        pid = self.project()
+        photos = []
+        for _ in range(2):
+            r = self.a.post(f"/api/v1/projects/{pid}/photos", content=jpeg(synthetic_kitchen()),
+                            params={"request_id": rid()}, headers={"content-type": "image/jpeg"})
+            self.assertEqual(r.status_code, 201, r.content)
+            photos.append(r.json()["photo_id"])
+            self.assertEqual(self.auto_map(photos[-1]).status_code, 202)
+        self.drain()
+        r = self.a.post("/api/v1/jobs/render", json={"photo_id": photos[0], "request_id": rid(), "color": "#112233"})
+        self.drain()
+        render_job = r.json()["job_id"]
+        self.assertEqual(self.a.get(f"/api/v1/jobs/{render_job}").json()["status"], "done")
+        if consent:
+            self.a.request("PATCH", f"/api/v1/projects/{pid}", json={"training_consent": True})
+            pr = self.app.state.repo.get_project(self.A, pid)
+            for ph in photos:
+                put_training_copy(self.app.state.storage, pr, ph, b"copy")
+        return pid, photos, render_job
+
+    def test_delete_photo_removes_rows_and_files_of_that_photo_only(self):
+        self.make()
+        pid, (gone, kept), render_job = self._job_with_two_photos()
+        other = self.photo()                                              # another job of A: untouched
+        self.assertEqual(len(self._keys("renders", self.A)), 1)
+        self.assertEqual(len(self._keys("training", self.A)), 2)
+        r = self.a.delete(f"/api/v1/photos/{gone}")
+        self.assertEqual(r.status_code, 204, r.content)
+        # rows: the photo, its maps and its jobs
+        for path in (f"/api/v1/photos/{gone}", f"/api/v1/photos/{gone}/map", f"/api/v1/photos/{gone}/image",
+                     f"/api/v1/jobs/{render_job}", f"/api/v1/jobs/{render_job}/image"):
+            self.assertEqual(self.a.get(path).status_code, 404, path)
+        self.assertEqual([x["photo_id"] for x in self.a.get(f"/api/v1/projects/{pid}").json()["photos"]], [kept])
+        # files: its work image, its render, its training copy; the other photo's and the other job's stay
+        self.assertEqual(self._keys("photos", self.A), sorted([f"{pid}/{kept}/work.jpg",
+                                                                f"{other['project_id']}/{other['photo_id']}/work.jpg"]))
+        self.assertEqual(self._keys("renders", self.A), [])
+        self.assertEqual(self._keys("training", self.A), [f"{pid}/{kept}.jpg"])
+        self.assertEqual(self.a.get(f"/api/v1/photos/{kept}/map").status_code, 200)
+        self.assertEqual(self.a.delete(f"/api/v1/photos/{gone}").status_code, 404)     # once
+        # the job can take a new photo in the freed place
+        r = self.a.post(f"/api/v1/projects/{pid}/photos", content=jpeg(synthetic_kitchen()),
+                        params={"request_id": rid()}, headers={"content-type": "image/jpeg"})
+        self.assertEqual(r.status_code, 201)
+
+    def test_delete_job_removes_everything_of_that_job_only(self):
+        self.make()
+        pid, photos, render_job = self._job_with_two_photos()
+        other = self.photo()
+        r = self.a.delete(f"/api/v1/projects/{pid}")
+        self.assertEqual(r.status_code, 204, r.content)
+        self.assertEqual(self.a.get(f"/api/v1/projects/{pid}").status_code, 404)
+        self.assertEqual([p["project_id"] for p in self.a.get("/api/v1/projects").json()], [other["project_id"]])
+        for ph in photos:
+            self.assertEqual(self.a.get(f"/api/v1/photos/{ph}").status_code, 404)
+        self.assertEqual(self.a.get(f"/api/v1/jobs/{render_job}").status_code, 404)
+        self.assertEqual(self._keys("photos", self.A), [f"{other['project_id']}/{other['photo_id']}/work.jpg"])
+        self.assertEqual(self._keys("renders", self.A), [])
+        self.assertEqual(self._keys("training", self.A), [])
+        self.assertEqual(self.a.delete(f"/api/v1/projects/{pid}").status_code, 404)
+        if self.SUPABASE:                                                 # no row of the job is left
+            for t in ("projects", "photos", "map_versions", "jobs"):
+                self.assertFalse([r for r in self.fake.tables[t] if r.get("project_id", r.get("id")) == pid
+                                  or r.get("photo_id") in photos], t)
+
+    def test_failed_file_delete_keeps_the_rows_and_says_so(self):
+        self.make()
+        ph = self.photo()
+        def broken(*a, **k):
+            raise OSError("storage down")
+        self.app.state.storage.delete_prefix = broken
+        for path in (f"/api/v1/photos/{ph['photo_id']}", f"/api/v1/projects/{ph['project_id']}"):
+            r = self.a.delete(path)
+            self.assertEqual((r.status_code, r.json()["reason"]), (500, "SERVER_ERROR"))
+        self.assertEqual(self.a.get(f"/api/v1/photos/{ph['photo_id']}").status_code, 200)    # nothing half-gone
+
+    def test_render_finishing_after_its_photo_was_deleted_leaves_no_file(self):
+        self.make()
+        ph, _ = self.mapped_photo()
+        repo = self.app.state.repo
+        real = repo.get_photo
+        calls = {"n": 0}
+        def vanishing(user_id, photo_id):                 # the photo is there when the render starts, gone after
+            calls["n"] += 1
+            return real(user_id, photo_id) if calls["n"] <= 2 else None
+        repo.get_photo = vanishing
+        r = self.a.post("/api/v1/jobs/render", json={"photo_id": ph["photo_id"], "request_id": rid(), "color": "#112233"})
+        self.assertEqual(r.status_code, 202, r.content)
+        self.drain()
+        repo.get_photo = real
+        self.assertEqual(self._keys("renders", self.A), [])
+        j = self.a.get(f"/api/v1/jobs/{r.json()['job_id']}").json()
+        self.assertEqual((j["status"], j["error"]["reason"]), ("failed", "NOT_FOUND"))
+
+    def test_close_and_open_again(self):
+        self.make()
+        ph = self.photo()
+        pid = ph["project_id"]
+        got = self.a.get(f"/api/v1/projects/{pid}").json()
+        self.assertEqual((got["closed_at"], got["photos_delete_at"], got["photos_deleted_at"]), (None, None, None))
+        r = self.a.request("PATCH", f"/api/v1/projects/{pid}", json={"closed": True})
+        self.assertEqual(r.status_code, 200, r.content)
+        closed = datetime.fromisoformat(r.json()["closed_at"])
+        self.assertEqual(closed, self.clock())
+        self.assertEqual(datetime.fromisoformat(r.json()["photos_delete_at"]), self.clock() + timedelta(days=90))
+        self.assertFalse(r.json()["training_consent"])                   # untouched
+        # closing again keeps the first date
+        self.clock.t += timedelta(days=3)
+        r = self.a.request("PATCH", f"/api/v1/projects/{pid}", json={"closed": True})
+        self.assertEqual(datetime.fromisoformat(r.json()["closed_at"]), closed)
+        # with the training tick nothing is planned for deletion
+        r = self.a.request("PATCH", f"/api/v1/projects/{pid}", json={"training_consent": True})
+        self.assertEqual((r.json()["closed_at"] is not None, r.json()["photos_delete_at"]), (True, None))
+        r = self.a.request("PATCH", f"/api/v1/projects/{pid}", json={"closed": False, "training_consent": False})
+        self.assertEqual((r.json()["closed_at"], r.json()["photos_delete_at"], r.json()["training_consent"]),
+                         (None, None, False))
+        listed = self.a.get("/api/v1/projects").json()[0]
+        self.assertIn("closed_at", listed)
+        # an empty body says what is wrong
+        r = self.a.request("PATCH", f"/api/v1/projects/{pid}", json={})
+        self.assertEqual((r.status_code, r.json()["reason"]), (422, "REQUEST_INVALID"))
+
+    def test_a_purged_job_opened_again_gets_the_same_retention_for_new_photos(self):
+        from cloud import retention
+        self.make()
+        ph = self.photo()
+        pid = ph["project_id"]
+        self.a.request("PATCH", f"/api/v1/projects/{pid}", json={"closed": True})
+        self.clock.t += timedelta(days=91)
+        rep = retention.run(self.app.state.repo, self.app.state.storage, self.clock())
+        self.assertEqual(rep.purged, [pid])
+        got = self.a.get(f"/api/v1/projects/{pid}").json()
+        self.assertEqual((got["photos_deleted_at"] is not None, got["photos_delete_at"]), (True, None))
+        self.assertEqual(self.a.get(f"/api/v1/photos/{ph['photo_id']}/image").status_code, 404)   # the file is gone
+        self.assertEqual(len(got["photos"]), 1)                                                   # the row stays
+        # a new photo opens it again and makes it a purge candidate again at its next close
+        r = self.a.post(f"/api/v1/projects/{pid}/photos", content=jpeg(synthetic_kitchen()),
+                        params={"request_id": rid()}, headers={"content-type": "image/jpeg"})
+        self.assertEqual(r.status_code, 201)
+        got = self.a.get(f"/api/v1/projects/{pid}").json()
+        self.assertEqual((got["closed_at"], got["photos_deleted_at"]), (None, None))
+        self.a.request("PATCH", f"/api/v1/projects/{pid}", json={"closed": True})
+        self.clock.t += timedelta(days=90)
+        self.assertEqual(retention.run(self.app.state.repo, self.app.state.storage, self.clock()).purged, [pid])
+        self.assertEqual(self.a.get(f"/api/v1/photos/{r.json()['photo_id']}/image").status_code, 404)
+
+    def test_reopen_clears_a_mark_the_purge_set_between_its_read_and_write(self):       # QA M1
+        self.make()
+        ph = self.photo()
+        pid = ph["project_id"]
+        self.a.request("PATCH", f"/api/v1/projects/{pid}", json={"closed": True})
+        repo = self.app.state.repo
+        closed = repo.get_project(self.A, pid).closed_at
+        real = repo.set_closed
+        def purge_slips_in(user_id, project_id, when, **kw):
+            if when is None and not kw.get("reset_purge"):        # the purge marks right before our write lands
+                self.assertTrue(repo.mark_photos_purged(user_id, project_id, self.clock(), closed_at=closed))
+            return real(user_id, project_id, when, **kw)
+        repo.set_closed = purge_slips_in
+        r = self.a.post(f"/api/v1/projects/{pid}/photos", content=jpeg(synthetic_kitchen()),
+                        params={"request_id": rid()}, headers={"content-type": "image/jpeg"})
+        repo.set_closed = real
+        self.assertEqual(r.status_code, 201)
+        got = self.a.get(f"/api/v1/projects/{pid}").json()
+        self.assertEqual((got["closed_at"], got["photos_deleted_at"]), (None, None))     # open, not marked
+
+    def test_upload_overlapping_its_job_delete_leaves_no_file(self):                   # QA L4
+        self.make()
+        pid = self.project()
+        st, repo = self.app.state.storage, self.app.state.repo
+        real = st.put
+        def job_deleted_meanwhile(bucket, owner, path, data):
+            real(bucket, owner, path, data)
+            self.assertEqual(self.a.delete(f"/api/v1/projects/{pid}").status_code, 204)   # the other tap lands now
+        st.put = job_deleted_meanwhile
+        r = self.a.post(f"/api/v1/projects/{pid}/photos", content=jpeg(synthetic_kitchen()),
+                        params={"request_id": rid()}, headers={"content-type": "image/jpeg"})
+        st.put = real
+        self.assertEqual((r.status_code, r.json()["reason"]), (404, "NOT_FOUND"))
+        self.assertEqual(self._keys("photos", self.A), [])
+        self.assertEqual(self.a.get("/api/v1/projects").json(), [])
+        if self.SUPABASE:
+            self.assertEqual(self.fake.tables["photos"], [])
+
+    def test_new_work_opens_a_closed_job_again(self):
+        self.make()
+        ph, _ = self.mapped_photo()
+        pid, phid = ph["project_id"], ph["photo_id"]
+        close = lambda: self.a.request("PATCH", f"/api/v1/projects/{pid}", json={"closed": True})
+        is_open = lambda: self.a.get(f"/api/v1/projects/{pid}").json()["closed_at"] is None
+        close()
+        self.assertFalse(is_open())
+        self.assertEqual(self.a.get(f"/api/v1/photos/{phid}/map").status_code, 200)   # reading keeps it closed
+        self.a.post(f"/api/v1/photos/{phid}/elevation")
+        self.assertFalse(is_open())
+        mv = self.a.get(f"/api/v1/photos/{phid}/map").json()
+        r = self.a.put(f"/api/v1/photos/{phid}/map", json={"map": mv["map"], "base_version": mv["version"]})
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertTrue(is_open())                                                    # a map save
+        close()
+        r = self.a.post("/api/v1/jobs/render", json={"photo_id": phid, "request_id": rid(), "color": "#445566"})
+        self.drain()
+        self.assertTrue(is_open())                                                    # a preview
+        close()
+        r = self.a.post(f"/api/v1/projects/{pid}/photos", content=jpeg(synthetic_kitchen()),
+                        params={"request_id": rid()}, headers={"content-type": "image/jpeg"})
+        self.assertEqual(r.status_code, 201)
+        self.assertTrue(is_open())                                                    # a new photo
+
+
 class TestCrossUser(ApiCase):
     """app-CLAUDE §4: user B tries to read / write user A's rows and files – every call must fail."""
 
@@ -778,6 +999,9 @@ class TestCrossUser(ApiCase):
             ("GET", f"/api/v1/jobs/{render_job}/image", None),
             ("POST", "/api/v1/jobs/auto-map", {"photo_id": phid, "request_id": rid()}),
             ("POST", "/api/v1/jobs/render", {"photo_id": phid, "request_id": rid(), "color": "#112233"}),
+            ("PATCH", f"/api/v1/projects/{pid}", {"closed": True}),              # T-025
+            ("DELETE", f"/api/v1/photos/{phid}", None),                         # T-025
+            ("DELETE", f"/api/v1/projects/{pid}", None),                        # T-025
         ]
         for method, path, body in calls:
             kw = {"json": body} if body is not None else {}
@@ -790,6 +1014,11 @@ class TestCrossUser(ApiCase):
         self.assertEqual(self.a.get(f"/api/v1/photos/{phid}/map").json()["version"], 1)   # A's map untouched
         self.assertFalse(self.a.get(f"/api/v1/projects/{pid}").json()["training_consent"])  # A's tick untouched
         self.assertEqual(self.provider.calls, 1)                                           # B started nothing
+        # T-025: B's deletes and close changed nothing of A's: the job, its photo, the image and the render are there
+        got = self.a.get(f"/api/v1/projects/{pid}").json()
+        self.assertEqual(([x["photo_id"] for x in got["photos"]], got["closed_at"]), ([phid], None))
+        self.assertEqual(self.a.get(f"/api/v1/photos/{phid}/image").status_code, 200)
+        self.assertEqual(self.a.get(f"/api/v1/jobs/{render_job}/image").status_code, 200)
 
     def test_storage_paths_are_per_user(self):
         from cloud.storage import LocalDiskStorage

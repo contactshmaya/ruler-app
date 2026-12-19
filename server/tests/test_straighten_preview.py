@@ -118,6 +118,42 @@ class TestStraightenPreview(ApiCase):
         self.assertEqual(saved["carpenter_checked"], "2026-12-19T10:00:00Z")
         self.assertEqual(self.straighten(ph).status_code, 202)
 
+    def test_glass_option_reaches_the_job_its_key_and_step_two(self):
+        """T-023 x T-024 join: paint_included_glass works on the straighten route as on the render route: it goes into
+        the job (step 1 paints included glass), into the request-id key, and step 2 gets the same glass-painted map."""
+        self.make(straighten_preview="stub")
+        ph, _ = self.mapped_photo()
+        cur = self.a.get(f"/api/v1/photos/{ph['photo_id']}/map").json()
+        m = dict(cur["map"])
+        door = next(f for f in m["fronts"] if f.get("type", "front") == "front" and f.get("kind") != "drawer")
+        door.update(type="glass", quote=True)                                 # included glass
+        m["owner_checked"] = "2026-12-19T10:00:00Z"
+        r = self.a.put(f"/api/v1/photos/{ph['photo_id']}/map", json={"map": m, "base_version": cur["version"]})
+        self.assertEqual(r.status_code, 200, r.content)
+        seen = []
+        real = straighten_stub
+
+        def spy(self_, photo, map_doc, asis):
+            seen.append(next(f for f in map_doc["fronts"] if f["id"] == door["id"])["type"])
+            return real(asis), {"shown": True, "reason_code": None, "reason": None, "stub": True}
+
+        def run(**extra):
+            body = {"photo_id": ph["photo_id"], "request_id": rid(), "color": "#3b536b", **extra}
+            r = self.a.post("/api/v1/jobs/straighten", json=body)
+            self.assertEqual(r.status_code, 202, r.content)
+            self.drain()
+            j = self.a.get(f"/api/v1/jobs/{r.json()['job_id']}").json()
+            self.assertEqual(j["status"], "done", j.get("error"))
+            return body, j["result"]["painted_px"]
+
+        with mock.patch("cloud.straighten.StubStraightener.straighten", spy):
+            body, off = run()
+            _, on = run(paint_included_glass=True)
+        self.assertLess(off, on)                                              # step 1 painted the included glass
+        self.assertEqual(seen, ["glass", "front"])                            # step 2 got the same map as step 1
+        again = self.a.post("/api/v1/jobs/straighten", json={**body, "paint_included_glass": True})
+        self.assertEqual((again.status_code, again.json()["reason"]), (409, "REQUEST_ID_REUSED"))
+
     def test_input_checks_and_cross_user(self):
         self.make(straighten_preview="stub")
         ph, _ = self.mapped_photo()

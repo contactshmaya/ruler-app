@@ -24,6 +24,11 @@ def put_training_copy(storage: Storage, project: Project, photo_id: str, data: b
     storage.put("training", project.user_id, training_path(project.id, photo_id), data)
 
 
+def delete_copy(storage: Storage, user_id: str, project_id: str, photo_id: str) -> int:
+    """T-025: one photo deleted → its training copy goes too (app-CLAUDE §3). Returns 0 or 1."""
+    return storage.delete("training", user_id, training_path(project_id, photo_id))
+
+
 def withdraw(storage: Storage, project: Project) -> int:
     """Delete every training copy of this job. Returns how many were deleted."""
     return storage.delete_prefix("training", project.user_id, project.id)

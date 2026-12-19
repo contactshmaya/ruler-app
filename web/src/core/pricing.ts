@@ -20,6 +20,7 @@ import { len, quad, sub } from './geom';
 import { frontKind } from './ops';
 import { quoteClass, type QuoteClass } from './classes';
 import { neverQuoted } from './quote';
+import { glassOn } from './glass';
 
 // ---------- settings ----------
 
@@ -152,7 +153,8 @@ export const defaultClass: (f: Front) => QuoteClass = quoteClass;
 function pricedKind(f: Front): PricedKind {
   const k = frontKind(f);
   if (k === 'drawer' || k === 'panel' || k === 'plinth') return k;
-  if (k === 'glass') return f.kind === 'drawer' ? 'drawer' : 'door';   // glass switched to a solid front
+  // glass switched to a solid front; T-024 (flag on, Vera r2): a glass panel is priced as a panel
+  if (k === 'glass') return f.kind === 'drawer' ? 'drawer' : glassOn() && f.kind === 'panel' ? 'panel' : 'door';
   return 'door';                                                         // door, opening filled with a front
 }
 

@@ -93,7 +93,8 @@ def front_kind(f: dict) -> str:
 def migrate_map(doc: dict) -> list[str]:
     """D-96 / D-119 migration of an older map, in place (same rules as web/src/core/classes.ts migrateMap):
     - a door / drawer / panel with quote false and no class gets not_quoted 'not_replaced' (what the old switch did:
-      not painted); not_quoted elsewhere is dropped;
+      not painted); not_quoted elsewhere is dropped, except a valid one on glass with quote false (T-024, engine
+      contract: glass + paint_only is painted);
     - D-119: quote true on an appliance / other part (frame, recess ...) is removed (never quoted) and its id added to
       the map's `quote_moved_out` note, so the carpenter adds that work as extra lines (D-89); quote false is kept.
     Returns the ids changed."""
@@ -103,8 +104,9 @@ def migrate_map(doc: dict) -> list[str]:
         if front_kind(f) in PAINTED_KINDS and f.get("quote") is False:
             if f.get("not_quoted") not in ("paint_only", "not_replaced"):
                 f["not_quoted"] = "not_replaced"
-        else:
-            f.pop("not_quoted", None)
+        elif not ("glass" in (f.get("type"), f.get("kind")) and f.get("quote") is False
+                  and f.get("not_quoted") in ("paint_only", "not_replaced")):
+            f.pop("not_quoted", None)      # T-024 (engine contract 12-19): a valid class on glass with quote false is kept
         if front_kind(f) in NEVER_QUOTED_KINDS and f.get("quote") is True:
             del f["quote"]
             moved.append(f.get("id"))

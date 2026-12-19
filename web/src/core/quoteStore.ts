@@ -27,6 +27,8 @@ export interface QuoteBackend {
   clearPin(): Promise<void>;
   /** Logout: removes this login's job quotes and signatures from the device (settings and the code hash stay). */
   forgetJobs(): Promise<void>;
+  /** T-025: the job was deleted: its quote and signature leave the device (optional: a backend without it keeps none). */
+  forgetJob?(job: string): Promise<void>;
 }
 
 export interface QuoteState {
@@ -58,6 +60,8 @@ export interface QuoteActions {
   update(f: (q: JobQuote) => JobQuote): Promise<void>;
   /** Logout: forget every job quote of this login, on the device and in memory. */
   forget(): Promise<void>;
+  /** T-025: a deleted job's quote leaves the device and memory. */
+  forgetJob(job: string): Promise<void>;
   /** D-159: a photo's map changed on the Openings or Drawing tab (saved by its editor store): the other tabs see it at
    * once. A changed row_override (T-009d) drops that photo's engine codes, so the codes shown follow it. */
   setMap(photo: string, map: MapSpec): void;
@@ -215,6 +219,14 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
           return { ...m, map };
         }),
       });
+    },
+
+    async forgetJob(job) {
+      if (get().job === job) {
+        set({ job: null, title: '', quote: null, photos: [], maps: [], error: null, invalidFields: [],
+          jobSave: { job: null, state: 'idle', reason: null } });
+      }
+      await d.backend.forgetJob?.(job);
     },
 
     async forget() {

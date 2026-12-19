@@ -42,6 +42,8 @@ export default defineConfig(({ command, mode }) => {
     __FAKE_LOGIN__: JSON.stringify(!auth.production),
     __ENGINE_ROOT__: JSON.stringify(engineRoot),
     __FLAGS__: JSON.stringify(buildFlags({ production: auth.production, mode, list: process.env.RULER_FLAGS })),
+    // T-024 feature flag `glass` (D-178 glass fronts): on everywhere (CTO 2026-12-19: D-178 is decided, D-179 no wait)
+    __GLASS_FLAG__: JSON.stringify(true),
   },
   server: {
     host: '127.0.0.1',

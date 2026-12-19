@@ -19,6 +19,7 @@ class Storage(Protocol):
     def get(self, bucket: str, owner: str, path: str) -> bytes | None: ...
     def delete_owner(self, owner: str) -> int: ...
     def delete_prefix(self, bucket: str, owner: str, prefix: str) -> int: ...
+    def delete(self, bucket: str, owner: str, path: str) -> int: ...
 
 
 def _check(bucket: str, owner: str, path: str) -> list[str]:
@@ -55,6 +56,14 @@ class LocalDiskStorage:
     def get(self, bucket, owner, path) -> bytes | None:
         p = self._p(bucket, owner, path)
         return p.read_bytes() if p.is_file() else None
+
+    def delete(self, bucket, owner, path) -> int:
+        """Delete one object (e.g. one photo's training copy). Returns 1 if it was there, else 0."""
+        p = self._p(bucket, owner, path)
+        if not p.is_file():
+            return 0
+        p.unlink()
+        return 1
 
     def delete_prefix(self, bucket, owner, prefix) -> int:
         """Delete every object under `<bucket>/<owner>/<prefix>/` (e.g. one job's training copies). Returns the count."""

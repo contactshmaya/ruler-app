@@ -8,6 +8,7 @@ import { lineUsers, quad, quads } from './geom';
 import { frontKind, isPainted, uniqueName } from './ops';
 import { round1 } from './rows';
 import { appliancesOver, isPlinth, plinthMissing } from './rules';
+import { glassOut } from './glass';
 
 export interface PhotoSize { w: number; h: number }
 
@@ -18,7 +19,8 @@ export const neverQuoted = (f: Front): boolean => ['appliance', 'other'].include
  * In the quote: the carpenter's mark, else every door, drawer and panel – and the plinth (owner 12-12: replacing it is
  * the default; a tile plinth is never mapped, I12). Never an appliance or other part, whatever its mark (D-119).
  */
-export const inQuote = (f: Front): boolean => !neverQuoted(f) && (f.quote ?? (isPainted(f) || isPlinth(f)));
+export const inQuote = (f: Front): boolean =>
+  !neverQuoted(f) && !glassOut(f) && (f.quote ?? (isPainted(f) || isPlinth(f)));   // T-024 (flag): glass only with quote: true
 
 /** Owner 12-12: a size the carpenter has settled – confirmed, or quoted the same as another front. */
 export const sizeSettled = (f: Front): boolean => !!f.checked || !!f.size_like;

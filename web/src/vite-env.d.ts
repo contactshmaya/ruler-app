@@ -9,3 +9,5 @@ declare const __PRODUCTION_BUILD__: boolean;
 declare const __FAKE_LOGIN__: boolean;
 /** Feature flags (core/flags.ts buildFlags): all off in a production build. */
 declare const __FLAGS__: import('./core/flags').Flags;
+/** T-024 feature flag `glass` (core/glass.ts): on in every build (CTO 2026-12-19, D-178/D-179). */
+declare const __GLASS_FLAG__: boolean;

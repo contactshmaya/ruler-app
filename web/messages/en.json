@@ -333,6 +333,20 @@
     "notFront": "Not a front",
     "hint": "Paint, don't quote: a real front this photo can't price (cut off, distorted, or priced from another photo). Client keeps it: not replaced, so not painted. Not a front: an appliance or other part – never painted or priced."
   },
+  "glass": {
+    "title": "Glass",
+    "toggle": "Glass",
+    "include": "Paint and quote",
+    "isOut": "Not painted, not in the quote",
+    "isIncluded": "In the quote",
+    "note": "Glass doors are specialised work: they stay as they are and out of the quote unless you include them.",
+    "hint": "Front {{id}} – maybe glass",
+    "accept": "Mark as glass",
+    "hintsTitle": "Maybe glass ({{n}})",
+    "kindIncluded": "Glass (included)",
+    "kindPaintOnly": "Glass (paint only)",
+    "hintTag": "glass?"
+  },
   "carpenter": {
     "engineDown": "The app can't reach its server right now, so kitchens can't be opened. Your saved work is safe; try again in a few minutes.",
     "save": "{{n}} changes are not saved yet: the app can't reach its server. Keep this page open – they are sent by themselves as soon as it answers, and you can keep editing.",
@@ -905,6 +919,32 @@
         "qa_failed": "Aligning didn't come out well on this photo. Check the front lines on the map and try again. The as-is preview is shown.",
         "other": "Not aligned on this photo. The as-is preview is shown."
       }
+    }
+  },
+  "jobData": {
+    "cancel": "Cancel",
+    "deleting": "Deleting…",
+    "photo": {
+      "delete": "Delete photo {{n}}",
+      "yes": "Delete photo",
+      "confirmTitle": "Delete photo {{n}}?",
+      "confirmText": "The photo, its map and its previews are deleted from the cloud and from this device. They can't be brought back."
+    },
+    "job": {
+      "delete": "Delete job",
+      "confirmTitle": "Delete job \"{{name}}\"?",
+      "confirmTitleNoName": "Delete this job?",
+      "confirmText": "The job, its {{n}} photos, their maps and previews, and its quote are deleted from the cloud and from this device. They can't be brought back."
+    },
+    "close": {
+      "close": "Close job",
+      "reopen": "Open job again",
+      "closed": "Job closed on {{date}}. Its photos will be deleted on {{deleteDate}} unless you open it again.",
+      "closedKept": "Job closed on {{date}}. Its photos are kept, because photo use is ticked.",
+      "deleted": "This job's photos were deleted on {{date}}, after it had been closed. The job and its maps are kept."
+    },
+    "jobs": {
+      "archived": "Closed"
     }
   }
 }

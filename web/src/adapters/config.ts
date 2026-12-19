@@ -8,6 +8,7 @@ export interface AppConfig {
   supabaseUrl: string | undefined;
   supabaseAnonKey: string | undefined;
   flags: Flags;                     // feature flags (core/flags.ts); all off in production
+  glass: boolean;                   // T-024 feature flag `glass` (core/glass.ts): on in every build (CTO 2026-12-19)
 }
 
 export function appConfig(): AppConfig {
@@ -18,5 +19,6 @@ export function appConfig(): AppConfig {
     supabaseUrl: import.meta.env.VITE_SUPABASE_URL as string | undefined,
     supabaseAnonKey: import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined,
     flags: __FLAGS__,
+    glass: __GLASS_FLAG__,
   };
 }

@@ -11,6 +11,8 @@ export interface EditorRegistry {
   open(photo: string): Promise<EditorStore>;
   /** Logout: every store is dropped (no map of this login stays in memory). */
   clear(): void;
+  /** T-025: a deleted photo's store is dropped (its map leaves memory). */
+  drop(photo: string): void;
 }
 
 /** isCurrent (optional): true when the engine's map is still the version this store last loaded or saved – then the
@@ -41,5 +43,6 @@ export function createEditorRegistry(make: (photo: string) => EditorStore,
       return next;
     },
     clear() { stores.clear(); chains.clear(); },
+    drop(photo) { stores.delete(photo); chains.delete(photo); },
   };
 }
