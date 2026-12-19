@@ -102,6 +102,26 @@ export function ReasonBanner({ r, extra, children }: { r: ReasonLike; extra?: Re
   );
 }
 
+/** T-025: "are you sure?" before something that can't be undone (delete a photo / a job). The safe button has the
+ * focus; the red one says what it does. */
+export function ConfirmDialog({ id, title, text, yes, busy, onYes, onNo }:
+  { id: string; title: string; text: string; yes: string; busy?: boolean; onYes: () => void; onNo: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <div className="scrim" role="alertdialog" aria-modal="true" aria-labelledby={`${id}-t`} aria-describedby={`${id}-d`} data-confirm={id}>
+      <div className="dialog">
+        <h2 id={`${id}-t`}>{title}</h2>
+        <p id={`${id}-d`}>{text}</p>
+        <div className="hstack" style={{ justifyContent: 'flex-end' }}>
+          <button type="button" className="btn btn-outline" autoFocus disabled={busy} onClick={onNo}>{t('jobData.cancel')}</button>
+          <button type="button" className="btn btn-danger" disabled={busy} onClick={onYes}>
+            {busy ? <><span className="spin" /> {t('jobData.deleting')}</> : yes}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** A one-time notice the carpenter acknowledges (technical, so the customer may see it). */
 function OnceNotice({ id, text, ok, onOk }: { id: string; text: string; ok: string; onOk: () => void }) {
   return (

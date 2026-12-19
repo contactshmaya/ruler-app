@@ -58,6 +58,10 @@ class SupabaseCrossUser(base.TestCrossUser):
     SUPABASE = True
 
 
+class SupabaseDeleteAndClose(base.TestDeleteAndClose):
+    SUPABASE = True
+
+
 class SupabaseElevationPdf(elevation_pdf.TestElevationPdfApi):
     SUPABASE = True
 
