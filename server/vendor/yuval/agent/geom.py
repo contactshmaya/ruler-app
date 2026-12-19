@@ -44,7 +44,8 @@ def apply_merge(spec):
 
 
 def load(path):
-    spec = json.load(open(path))
+    with open(path, encoding="utf-8") as fh:      # ruler-app 2026-12-19 (T-027 note 8): UTF-8, not the Windows code page
+        spec = json.load(fh)
     apply_merge(spec)
     lines = spec["lines"]
     for f in spec["fronts"]:

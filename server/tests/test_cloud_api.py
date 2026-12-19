@@ -975,7 +975,7 @@ class TestCrossUser(ApiCase):
     """app-CLAUDE §4: user B tries to read / write user A's rows and files – every call must fail."""
 
     def test_b_cannot_touch_a(self):
-        self.make()
+        self.make(straighten_preview="stub")                 # T-027 note 6: the straighten route is in the list too
         ph, map_job = self.mapped_photo()
         r = self.a.post("/api/v1/jobs/render", json={"photo_id": ph["photo_id"], "request_id": rid(), "color": "#112233"})
         self.drain()
@@ -999,6 +999,7 @@ class TestCrossUser(ApiCase):
             ("GET", f"/api/v1/jobs/{render_job}/image", None),
             ("POST", "/api/v1/jobs/auto-map", {"photo_id": phid, "request_id": rid()}),
             ("POST", "/api/v1/jobs/render", {"photo_id": phid, "request_id": rid(), "color": "#112233"}),
+            ("POST", "/api/v1/jobs/straighten", {"photo_id": phid, "request_id": rid(), "color": "#112233"}),  # T-023
             ("PATCH", f"/api/v1/projects/{pid}", {"closed": True}),              # T-025
             ("DELETE", f"/api/v1/photos/{phid}", None),                         # T-025
             ("DELETE", f"/api/v1/projects/{pid}", None),                        # T-025

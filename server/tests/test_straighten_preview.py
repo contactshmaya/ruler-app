@@ -169,8 +169,8 @@ class TestStraightenPreview(ApiCase):
                                "SUPABASE_URL": "https://x.test", "SUPABASE_SECRET_KEY": "placeholder",
                                "DATA_MODE": "supabase", "SPEND_MODE": "supabase", "STORAGE_MODE": "supabase",
                                "RENDER_ENGINE": "off", "AUTO_MAP_PROVIDER": "off"})
-        self.assertEqual(Settings.from_env({}).straighten_preview, "off")
-        self.assertEqual(Settings.from_env({"STRAIGHTEN_PREVIEW": "stub"}).straighten_preview, "stub")
+        self.assertEqual(Settings.from_env({"RULER_ENV": "test"}).straighten_preview, "off")
+        self.assertEqual(Settings.from_env({"RULER_ENV": "test", "STRAIGHTEN_PREVIEW": "stub"}).straighten_preview, "stub")
 
     def test_stub_frame_only_at_the_edge(self):
         img = np.full((300, 400, 3), 128, np.uint8)

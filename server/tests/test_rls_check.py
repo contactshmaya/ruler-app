@@ -22,8 +22,8 @@ ENV = {"RULER_ENV": "development", "SUPABASE_URL": "https://devproject.supabase.
 
 
 class RlsCheckCase(unittest.TestCase):
-    def run_check(self, leaks=(), env=None):
-        self.fake = FakeSupabaseRls(leaks=leaks)
+    def run_check(self, leaks=(), env=None, bench=False):
+        self.fake = FakeSupabaseRls(leaks=leaks, bench=bench)
         self.lines = []
         code = rls_check.main(env or ENV, transport=self.fake.transport(), out=self.lines.append)
         self.text = "\n".join(self.lines)
@@ -136,6 +136,54 @@ class TestEnginePaths(RlsCheckCase):
         self.assertGreaterEqual(len(deletes), 2 * 3 * 2)              # other's + own, 3 buckets, A and B
         sets = [p for r, m, p in self.fake.calls if m == "PATCH" and p == "/rest/v1/projects"]
         self.assertGreaterEqual(len(sets), 2 * 2 * 2 + 2)             # own + other's, 2 columns, A and B; anon
+
+
+class TestBenchBucket(RlsCheckCase):
+    """T-027 audit fix 3: the DEV-only `bench` bucket is checked as private where it exists, skipped with a note
+    where it doesn't (production never gets it)."""
+
+    def test_absent_is_skipped_with_a_note(self):
+        self.assertEqual(self.run_check(), 0, self.text)
+        self.assertIn("optional bucket bench not in this project – its checks skipped", self.text)
+        self.assertFalse(any("/object/" in p and "/bench" in p for _, _, p in self.fake.calls))
+        self.assert_clean()
+
+    def test_present_is_checked_and_cleaned_up(self):
+        self.assertEqual(self.run_check(bench=True), 0, self.text)
+        self.assertIn("optional bucket bench found here", self.text)
+        browser = [p for r, _, p in self.fake.calls if r in ("authenticated", "anon") and "/bench/" in p]
+        self.assertGreaterEqual(len(browser), 10)                     # download, sign, overwrite … for A, B and anon
+        self.assert_clean()
+
+    def test_present_and_readable_from_the_browser_fails(self):
+        self.assertEqual(self.run_check(leaks={"bench_open"}, bench=True), 1, self.text)
+        self.assertIn("downloaded A's bench object", self.text)
+        self.assertIn("read its own bench object", self.text)
+        self.assert_clean()
+
+    def test_public_flag_fails(self):
+        for b in ("bench", "photos", "training"):
+            self.assertEqual(self.run_check(leaks={f"public:{b}"}, bench=True), 1, f"{b}: {self.text}")
+            self.assertIn(f"{b} bucket is not private", self.text)
+            self.assert_clean()
+
+    def test_bench_sql_is_not_a_production_migration(self):
+        root = os.path.dirname(SERVER)
+        mig = os.path.join(root, "supabase", "migrations")
+        for name in os.listdir(mig):
+            with open(os.path.join(mig, name), encoding="utf-8") as f:
+                text = f.read().lower()
+            self.assertNotIn("'bench'", text, name)                   # "apply all migrations" never makes `bench`
+            self.assertNotIn("dev project only", text, name)
+        self.assertTrue(os.path.isfile(os.path.join(root, "supabase", "dev-only", "20261219000002_bench_bucket.sql")))
+
+    def test_required_bucket_missing_is_inconclusive(self):
+        self.fake = FakeSupabaseRls()
+        del self.fake.buckets["renders"]
+        self.lines = []
+        code = rls_check.main(ENV, transport=self.fake.transport(), out=self.lines.append)
+        self.assertEqual(code, 2)
+        self.assertIn("bucket renders not found", "\n".join(self.lines))
 
 
 class TestCountryMigrationText(unittest.TestCase):

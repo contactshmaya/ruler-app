@@ -1,7 +1,9 @@
 # Ruler cloud engine (Railway). Build context = the repo root (needs schema/):
 #   docker build -f server/Dockerfile -t ruler-engine .
 # Settings come from Railway variables (names in product-governance/handover/2026-12-13_engine-api-v1.md); no secret
-# is baked into the image. One process, one worker: jobs and the in-memory adapters live in that process.
+# is baked into the image. RULER_ENV is not set here on purpose: the engine refuses to start until Railway sets it
+# (T-027 audit fix 1, fail closed), and the fake login never starts with RULER_ENV=production or staging.
+# One process, one worker: jobs and the in-memory adapters live in that process.
 FROM python:3.13.1-slim-bookworm
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 \

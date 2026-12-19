@@ -288,6 +288,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
                render_engine=None, verifier: Verifier | None = None, clock=None, sleep=time.sleep, straightener=None,
                supabase_transport=None, jwk_client=None) -> FastAPI:
     s = settings or Settings.from_env()
+    s.check_login_mode()          # also for settings built in code: no fake login outside development / test (T-027)
     clock = clock or (lambda: datetime.now(timezone.utc))
     sb = None
     if "supabase" in (s.data_mode, s.spend_mode, s.storage_mode) and None in (repo, storage, spend):

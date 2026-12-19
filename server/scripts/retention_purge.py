@@ -8,7 +8,7 @@ Idempotent: running it twice the same day does nothing the second time. Prints i
 same run (inactive ≥ 6 months + 90 days). Before the first real run: a dry run on the target, list to the CTO.
 
 Needs the engine's variables (names only): DATA_MODE=supabase, STORAGE_MODE=supabase, SUPABASE_URL,
-SUPABASE_SECRET_KEY (+ RULER_ENV). Migration 20261219000001_photo_retention.sql must be applied first.
+SUPABASE_SECRET_KEY, RULER_ENV (required, T-027) and AUTH_MODE=supabase (the fake login is refused next to a Supabase adapter). Migration 20261219000001_photo_retention.sql must be applied first.
 Run from server/:   .venv/Scripts/python scripts/retention_purge.py [--dry-run]
 Exit: 0 = done · 1 = some job's delete failed (named; the next run tries again) · 2 = refused to run.
 

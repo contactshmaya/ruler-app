@@ -10,7 +10,8 @@ Refuses to run unless:
     any other URL is refused,
   * SUPABASE_SECRET_KEY is set (read from the environment only; never printed, logged or put in an error).
 
-Target: private bucket `bench` (migration supabase/migrations/20261219000002_bench_bucket.sql, applied to DEV only),
+Target: private bucket `bench` (supabase/dev-only/20261219000002_bench_bucket.sql – DEV only, applied there 2026-12-19
+as `bench_bucket`, never on production; see supabase/dev-only/README.md),
 object names `yuval-bench/<photo>.jpg`. No signed or public URL is ever made. Existing objects are never overwritten:
 an object already there with the same sha256 is recorded as done, a different one stops the run.
 

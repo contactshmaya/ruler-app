@@ -218,7 +218,7 @@ class TestJwksLogin(unittest.TestCase):
 
 
 class TestSupabaseSettings(unittest.TestCase):
-    ENV = {"APP_TZ": "UTC", "DEFAULT_USER_TZ": "UTC"}
+    ENV = {"RULER_ENV": "test", "APP_TZ": "UTC", "DEFAULT_USER_TZ": "UTC"}
 
     def test_db_modes_need_url_and_key(self):
         with self.assertRaises(ConfigError) as e:
