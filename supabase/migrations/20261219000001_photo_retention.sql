@@ -4,7 +4,7 @@
 -- server/cloud/retention.py (not in SQL). The purge itself is server/scripts/retention_purge.py (engine, secret key).
 --
 -- NOT APPLIED. Dev first after QA; production needs the owner's tap (rule C3). Not destructive: one nullable column
--- and one partial index; no row changes, no policy changes, no extension.
+-- and two partial indexes; no row changes, no policy changes, no extension.
 --
 -- RLS: no new table, no new policy. projects keeps RLS on and only projects_read_own (select own rows). The new column
 -- is readable by the owner like every other column and writable by nobody but the engine (the table-wide revoke of

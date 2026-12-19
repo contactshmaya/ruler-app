@@ -120,10 +120,23 @@ class TestPurge(RetentionCase):
         due, _ = self.job(created=NOW - timedelta(days=200), closed=NOW - timedelta(days=100))
         idle, _ = self.job(created=NOW - timedelta(days=400))
         rep = self.run_once(dry_run=True)
-        self.assertEqual((rep.purged, rep.auto_closed, rep.objects), ([due], [idle], 0))
+        # QA L1: the idle job would be closed (created + 6 months ≈ 218 days ago) AND purged in the same real run
+        self.assertEqual((rep.purged, rep.auto_closed, rep.objects), ([due, idle], [idle], 0))
         self.assertEqual(len(self.files(A, due)), 2)
+        self.assertEqual(len(self.files(A, idle)), 2)
         self.assertIsNone(self.repo.get_project(A, due).photos_purged_at)
         self.assertIsNone(self.repo.get_project(A, idle).closed_at)
+
+    def test_dry_run_lists_exactly_what_the_real_run_does(self):              # QA L1
+        self.job(created=NOW - timedelta(days=200), closed=NOW - timedelta(days=100))          # purged
+        self.job(created=NOW - timedelta(days=400), activity=NOW - timedelta(days=300))       # closed + purged
+        self.job(created=NOW - timedelta(days=400), activity=NOW - timedelta(days=200))       # closed, 90 days not yet
+        self.job(created=NOW - timedelta(days=500), activity=NOW - timedelta(days=400), consent=True)  # closed, kept
+        self.job(created=NOW - timedelta(days=400), activity=NOW - timedelta(days=20))        # open, kept
+        dry = self.run_once(dry_run=True)
+        real = self.run_once()
+        self.assertEqual((sorted(dry.auto_closed), sorted(dry.purged)), (sorted(real.auto_closed), sorted(real.purged)))
+        self.assertEqual((len(real.auto_closed), len(real.purged)), (3, 2))
 
     def test_a_failed_delete_is_left_for_the_next_run(self):
         due, _ = self.job(created=NOW - timedelta(days=200), closed=NOW - timedelta(days=100))
@@ -147,6 +160,67 @@ class TestPurge(RetentionCase):
         text = "\n".join(logs.output)
         self.assertNotIn("Cohen", text)
         self.assertNotIn("Herzl", text)
+
+
+class TestRaceWithNewWork(RetentionCase):
+    """QA M1: new work opens a job again at any moment, also in the middle of its purge. No new file may go, and an
+    open job is never marked purged (else its next close would never purge again)."""
+
+    def new_photo(self, pid):
+        ph = Photo(str(uuid.uuid4()), A, pid, 1800, 1200, False, str(uuid.uuid4()), NOW)
+        self.storage.put("photos", A, photo_path(pid, ph.id), b"synthetic new work image")
+        self.repo.add_photo(ph)
+        return ph.id
+
+    def test_opened_again_while_its_files_go(self):
+        due, (old,) = self.job(created=NOW - timedelta(days=200), closed=NOW - timedelta(days=100))
+        real = self.storage.delete_prefix
+        new = []
+        def reopen_midway(bucket, owner, prefix):
+            if not new:                               # the carpenter adds a photo while the purge is on this job
+                self.repo.set_closed(A, due, None)
+                new.append(self.new_photo(due))
+            return real(bucket, owner, prefix)
+        self.storage.delete_prefix = reopen_midway
+        rep = self.run_once()
+        self.storage.delete_prefix = real
+        self.assertEqual((rep.purged, rep.skipped), ([], [due]))
+        pr = self.repo.get_project(A, due)
+        self.assertEqual((pr.closed_at, pr.photos_purged_at), (None, None))     # open and NOT marked
+        self.assertEqual(self.files(A, due), [("photos", "work.jpg")] if not self.SUPABASE
+                         else [("photos", f"{A}/{photo_path(due, new[0])}")])    # the new photo's file is there
+        self.assertIn(new[0], [p.id for p in self.repo.list_photos(A, due)])
+        # closed again later: it is a candidate again and the new photo goes 90 days after that close
+        self.repo.set_closed(A, due, NOW)
+        later = retention.run(self.repo, self.storage, NOW + timedelta(days=90))
+        self.assertEqual(later.purged, [due])
+        self.assertEqual(self.files(A, due), [])
+
+    def test_opened_again_after_the_list_was_read(self):
+        due, _ = self.job(created=NOW - timedelta(days=200), closed=NOW - timedelta(days=100))
+        real = self.repo.purge_candidates
+        def then_reopen(cutoff):
+            out = real(cutoff)
+            self.repo.set_closed(A, due, None)                                  # new work before its turn
+            return out
+        self.repo.purge_candidates = then_reopen
+        rep = self.run_once()
+        self.assertEqual((rep.purged, rep.skipped, rep.objects), ([], [due], 0))
+        self.assertEqual(len(self.files(A, due)), 2)                            # nothing deleted
+        self.assertIsNone(self.repo.get_project(A, due).photos_purged_at)
+
+    def test_closed_again_with_another_date_is_not_marked_by_the_old_snapshot(self):
+        due, _ = self.job(created=NOW - timedelta(days=200), closed=NOW - timedelta(days=100))
+        snap = self.repo.get_project(A, due)
+        self.repo.set_closed(A, due, NOW - timedelta(days=1))                  # opened and closed again yesterday
+        self.assertFalse(self.repo.mark_photos_purged(A, due, NOW, closed_at=snap.closed_at))
+        self.assertIsNone(retention.purge_job(self.repo, self.storage, snap, NOW))
+        self.assertEqual(len(self.files(A, due)), 2)
+        self.assertIsNone(self.repo.get_project(A, due).photos_purged_at)
+
+
+class SupabaseRaceWithNewWork(TestRaceWithNewWork):
+    SUPABASE = True
 
 
 class TestInactivity(RetentionCase):
@@ -269,7 +343,11 @@ class TestScript(unittest.TestCase):
         fake.tables["projects"].append({"id": pid, "user_id": A, "title": "Mrs Cohen", "training_consent": False,
                                         "created_at": (NOW - timedelta(days=300)).isoformat(), "job_number": 1,
                                         "closed_at": (NOW - timedelta(days=95)).isoformat(), "photos_purged_at": None})
-        fake.objects[("photos", f"{A}/{pid}/p1/work.jpg")] = b"synthetic"
+        ph = str(uuid.uuid4())                              # the purge deletes the files of the job's photo rows
+        fake.tables["photos"].append({"id": ph, "user_id": A, "project_id": pid, "width": 1800, "height": 1200,
+                                      "small_override": False, "request_id": str(uuid.uuid4()),
+                                      "created_at": (NOW - timedelta(days=200)).isoformat()})
+        fake.objects[("photos", f"{A}/{pid}/{ph}/work.jpg")] = b"synthetic"
         code, text = self.run_script(self.ENV, ["--dry-run"], fake)
         self.assertEqual(code, 0, text)
         self.assertIn("dry run", text)

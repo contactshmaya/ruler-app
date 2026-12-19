@@ -4,6 +4,8 @@
     2. closed jobs without the training tick, closed PHOTO_RETENTION_DAYS ago or more, lose their photos, renders and
        any training copy (the job, maps and photo sizes stay; the job is marked photos_purged_at).
 Idempotent: running it twice the same day does nothing the second time. Prints ids and counts only.
+--dry-run writes nothing and lists what the real run would do now, also the jobs it would close AND purge in the
+same run (inactive ≥ 6 months + 90 days). Before the first real run: a dry run on the target, list to the CTO.
 
 Needs the engine's variables (names only): DATA_MODE=supabase, STORAGE_MODE=supabase, SUPABASE_URL,
 SUPABASE_SECRET_KEY (+ RULER_ENV). Migration 20261219000001_photo_retention.sql must be applied first.
@@ -47,9 +49,11 @@ def main(argv=None, env=None, *, transport=None, now=None, out=print) -> int:
     out(f"retention: {len(rep.auto_closed)} jobs closed by inactivity, {len(rep.purged)} jobs purged, "
         f"{rep.objects} objects deleted{dry}")
     for pid in rep.auto_closed:
-        out(f"  closed (inactive): {pid}")
+        out(f"  {'would close' if dry else 'closed'} (inactive): {pid}")
     for pid in rep.purged:
-        out(f"  purged: {pid}")
+        out(f"  {'would purge' if dry else 'purged'}: {pid}")
+    for pid in rep.skipped:
+        out(f"  skipped (opened again during the run, not marked): {pid}")
     if rep.failed:
         out("  failed (tried again next run): " + ", ".join(rep.failed))
         return 1

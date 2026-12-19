@@ -117,7 +117,10 @@ class Repo(Protocol):
         ...
     def open_projects_created_before(self, before: datetime) -> list[Project]: ...
     def purge_candidates(self, closed_before: datetime) -> list[Project]: ...
-    def mark_photos_purged(self, user_id: str, project_id: str, when: datetime) -> None: ...
+    def mark_photos_purged(self, user_id: str, project_id: str, when: datetime, closed_at: datetime) -> bool:
+        """Conditional (QA M1): only while the job is still closed with this closed_at and not yet marked. True =
+        marked."""
+        ...
     def last_activity(self, user_id: str, project_id: str) -> datetime | None: ...
 
 
@@ -288,11 +291,14 @@ class InMemoryRepo:
                            if p.closed_at is not None and p.closed_at <= closed_before and not p.training_consent
                            and p.photos_purged_at is None), key=lambda p: p.closed_at)
 
-    def mark_photos_purged(self, user_id, project_id, when):
+    def mark_photos_purged(self, user_id, project_id, when, closed_at):
         with self._lock:
             pr = self._projects.get(project_id)
-            if pr is not None and pr.user_id == user_id:
-                pr.photos_purged_at = when
+            if (pr is None or pr.user_id != user_id or pr.closed_at is None or pr.closed_at != closed_at
+                    or pr.photos_purged_at is not None or pr.training_consent):
+                return False
+            pr.photos_purged_at = when
+            return True
 
     def last_activity(self, user_id, project_id):
         with self._lock:

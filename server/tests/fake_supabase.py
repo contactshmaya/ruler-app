@@ -63,6 +63,9 @@ class FakeSupabase:
                         raise AssertionError(f"boolean filter {k}={v}")
                     if cur != (want == "true"):
                         return False
+                elif k.endswith("_at") and cur is not None and "T" in want:     # timestamps: same instant
+                    if self._when(cur) != self._when(want):
+                        return False
                 elif str(cur) != want:
                     return False
             else:

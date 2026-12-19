@@ -278,8 +278,12 @@ class SupabaseRepo:
             "closed_at": f"lte.{_iso(closed_before)}", "training_consent": "eq.false", "photos_purged_at": "is.null",
             "order": "closed_at.asc"})]
 
-    def mark_photos_purged(self, user_id, project_id, when):
-        self.c.update("projects", {"id": eq(project_id), "user_id": eq(user_id)}, {"photos_purged_at": _iso(when)})
+    def mark_photos_purged(self, user_id, project_id, when, closed_at):
+        """One conditional PATCH (QA M1): matches only while still closed with this closed_at, un-ticked, unmarked."""
+        rows = self.c.update("projects", {"id": eq(project_id), "user_id": eq(user_id), "closed_at": eq(_iso(closed_at)),
+                                          "training_consent": "eq.false", "photos_purged_at": "is.null"},
+                             {"photos_purged_at": _iso(when)})
+        return bool(rows)
 
     def last_activity(self, user_id, project_id):
         """The newest of: the job's creation, its photos, their map versions and their background jobs."""

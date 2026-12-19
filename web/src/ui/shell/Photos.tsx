@@ -131,7 +131,9 @@ export default function Photos({ job }: { job: string }) {
             <button type="button" className="btn btn-danger-outline" disabled={s.busy} onClick={() => setAsk('job')}>
               <Trash2 size={20} />{t('jobData.job.delete')}</button>
           </div>}
-          {ask === 'job' && <ConfirmDialog id="delete-job" title={t('jobData.job.confirmTitle')}
+          {/* owner-eye r1 #3: the title names the job (as typed, isolated for RTL); no name → the general question */}
+          {ask === 'job' && <ConfirmDialog id="delete-job" title={p?.title.trim()
+            ? t('jobData.job.confirmTitle', { name: `\u2068${p.title.trim()}\u2069` }) : t('jobData.job.confirmTitleNoName')}
             text={t('jobData.job.confirmText', { n: photos.length })} yes={t('jobData.job.delete')} busy={s.busy}
             onYes={() => void confirmDelete()} onNo={() => setAsk(null)} />}
           {ask && ask !== 'job' && <ConfirmDialog id="delete-photo" title={t('jobData.photo.confirmTitle', { n: ask.n })}

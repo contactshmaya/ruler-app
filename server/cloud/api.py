@@ -444,7 +444,10 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
         the retention clock stops (it starts again at the next close)."""
         pr = repo.get_project(p.user_id, project_id)
         if pr is not None and pr.closed_at is not None:
-            repo.set_closed(p.user_id, project_id, None, reset_purge=pr.photos_purged_at is not None)
+            now_open = repo.set_closed(p.user_id, project_id, None, reset_purge=pr.photos_purged_at is not None)
+            if now_open is not None and now_open.photos_purged_at is not None:
+                # QA M1: the purge marked it between our read and our write: an open job is never left marked
+                repo.set_closed(p.user_id, project_id, None, reset_purge=True)
             log.info("project %s opened again by new work", project_id)
 
     def _photo_out(ph: Photo) -> PhotoOut:
@@ -481,6 +484,8 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
         if body.closed is not None and (pr.closed_at is not None) != body.closed:
             pr = repo.set_closed(p.user_id, project_id, clock() if body.closed else None,
                                  reset_purge=not body.closed and pr.photos_purged_at is not None)
+            if pr is not None and not body.closed and pr.photos_purged_at is not None:
+                pr = repo.set_closed(p.user_id, project_id, None, reset_purge=True)   # QA M1, as reopen_on_work
             if pr is None:
                 raise ApiError("NOT_FOUND")
             log.info("project %s %s", pr.id, "closed" if body.closed else "opened again")
@@ -549,9 +554,28 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
         ph = Photo(new_id(), p.user_id, pr.id, w, h, small, rid, clock())
         reopen_on_work(p, pr.id)
         await run_in_threadpool(storage.put, "photos", p.user_id, photo_path(pr.id, ph.id), jpeg)
-        repo.add_photo(ph)
+        try:
+            repo.add_photo(ph)
+        except Exception:
+            # QA L4: the job was deleted while this upload ran (Supabase refuses the row: no job): no file may stay
+            drop_upload(p, ph)
+            if repo.get_project(p.user_id, pr.id) is None:
+                raise ApiError("NOT_FOUND")
+            raise
+        if repo.get_project(p.user_id, pr.id) is None:          # deleted meanwhile (the in-memory repo takes the row)
+            drop_upload(p, ph)
+            raise ApiError("NOT_FOUND")
         log.info("photo %s stored %dx%d small_override=%s", ph.id, w, h, small)
         return _photo_out(ph)
+
+    def drop_upload(p: Profile, ph: Photo) -> None:
+        """QA L4: an upload that overlapped deleting its job: its file (and row, if one went in) go."""
+        try:
+            storage.delete_prefix("photos", p.user_id, f"{ph.project_id}/{ph.id}")
+            repo.delete_photo(p.user_id, ph.id)
+        except Exception as e:                     # noqa: BLE001 – ids and the error type only in the log
+            log.error("photo %s upload after its job was deleted: cleanup failed: %s", ph.id, type(e).__name__)
+        log.info("photo %s upload dropped: its job was deleted meanwhile", ph.id)
 
     @app.get("/api/v1/photos/{photo_id}", response_model=PhotoOut, responses=ERRORS, tags=["photos"])
     def get_photo(photo_id: str, p: Profile = Depends(current_user)):

@@ -907,6 +907,44 @@ class TestDeleteAndClose(ApiCase):
         self.assertEqual(retention.run(self.app.state.repo, self.app.state.storage, self.clock()).purged, [pid])
         self.assertEqual(self.a.get(f"/api/v1/photos/{r.json()['photo_id']}/image").status_code, 404)
 
+    def test_reopen_clears_a_mark_the_purge_set_between_its_read_and_write(self):       # QA M1
+        self.make()
+        ph = self.photo()
+        pid = ph["project_id"]
+        self.a.request("PATCH", f"/api/v1/projects/{pid}", json={"closed": True})
+        repo = self.app.state.repo
+        closed = repo.get_project(self.A, pid).closed_at
+        real = repo.set_closed
+        def purge_slips_in(user_id, project_id, when, **kw):
+            if when is None and not kw.get("reset_purge"):        # the purge marks right before our write lands
+                self.assertTrue(repo.mark_photos_purged(user_id, project_id, self.clock(), closed_at=closed))
+            return real(user_id, project_id, when, **kw)
+        repo.set_closed = purge_slips_in
+        r = self.a.post(f"/api/v1/projects/{pid}/photos", content=jpeg(synthetic_kitchen()),
+                        params={"request_id": rid()}, headers={"content-type": "image/jpeg"})
+        repo.set_closed = real
+        self.assertEqual(r.status_code, 201)
+        got = self.a.get(f"/api/v1/projects/{pid}").json()
+        self.assertEqual((got["closed_at"], got["photos_deleted_at"]), (None, None))     # open, not marked
+
+    def test_upload_overlapping_its_job_delete_leaves_no_file(self):                   # QA L4
+        self.make()
+        pid = self.project()
+        st, repo = self.app.state.storage, self.app.state.repo
+        real = st.put
+        def job_deleted_meanwhile(bucket, owner, path, data):
+            real(bucket, owner, path, data)
+            self.assertEqual(self.a.delete(f"/api/v1/projects/{pid}").status_code, 204)   # the other tap lands now
+        st.put = job_deleted_meanwhile
+        r = self.a.post(f"/api/v1/projects/{pid}/photos", content=jpeg(synthetic_kitchen()),
+                        params={"request_id": rid()}, headers={"content-type": "image/jpeg"})
+        st.put = real
+        self.assertEqual((r.status_code, r.json()["reason"]), (404, "NOT_FOUND"))
+        self.assertEqual(self._keys("photos", self.A), [])
+        self.assertEqual(self.a.get("/api/v1/projects").json(), [])
+        if self.SUPABASE:
+            self.assertEqual(self.fake.tables["photos"], [])
+
     def test_new_work_opens_a_closed_job_again(self):
         self.make()
         ph, _ = self.mapped_photo()

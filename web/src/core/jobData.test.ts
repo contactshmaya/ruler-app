@@ -6,7 +6,7 @@ import en from '../../messages/en.json';
 import { createCloudClient, EngineError, type CloudClient, type CloudHttp, type CloudHttpInit, type Photo, type Project } from './cloud';
 import { createEditorRegistry } from './editorRegistry';
 import { createQuoteStore, type QuoteBackend } from './quoteStore';
-import { overLimitAckKey } from './shell';
+import { jobsOpenFirst, overLimitAckKey } from './shell';
 import { createShellStore, photoDeviceKeys, requestKey, type Kv } from './shellStore';
 import type { Api, MapSource } from './api';
 import type { MapSpec } from './schema';
@@ -186,6 +186,37 @@ describe('other device copies (T-025)', () => {
     const next = await reg.open('p1');
     expect(next).not.toBe(first);
     expect(made).toBe(2);
+  });
+});
+
+describe('job list order (T-025 r2, owner-eye #5)', () => {
+  it('open jobs first, archived after, each group in its own order', () => {
+    const j = (id: string, closed: string | null = null) => ({ project_id: id, closed_at: closed });
+    const list = [j('n1'), j('c1', '2026-12-01'), j('n2'), j('c2', '2026-11-01'), j('n3', null)];
+    expect(jobsOpenFirst(list).map((x) => x.project_id)).toEqual(['n1', 'n2', 'n3', 'c1', 'c2']);
+    expect(jobsOpenFirst([{ project_id: 'old' } as { project_id: string; closed_at?: string | null }]).map((x) => x.project_id)).toEqual(['old']);
+  });
+});
+
+describe('owner-eye r1 wording (T-025 r2)', () => {
+  const d = (m: object) => (m as { jobData: { photo: Record<string, string>; job: Record<string, string>; close: Record<string, string>; jobs: Record<string, string> } }).jobData;
+  it('Hebrew: archive, restore, הדמיות; the job title names the job', () => {
+    expect(d(he).close.close).toBe('העברה לארכיון');
+    expect(d(he).close.reopen).toBe('החזרה מהארכיון');
+    expect(d(he).close.closed).toBe('העבודה בארכיון מ-{{date}}. התמונות שלה יימחקו ב-{{deleteDate}}, אלא אם תחזירו אותה מהארכיון.');
+    expect(d(he).photo.confirmText).toBe('התמונה, המפה שלה וההדמיות שלה יימחקו מהענן ומהמכשיר הזה. אי אפשר לשחזר אותן.');
+    expect(d(he).job.confirmText).toBe('העבודה, {{n}} התמונות שלה, המפות, ההדמיות וההצעה יימחקו מהענן ומהמכשיר הזה. אי אפשר לשחזר אותן.');
+    expect(d(he).job.confirmTitle).toBe('למחוק את העבודה „{{name}}"?');
+    expect(d(he).jobs.archived).toBe('בארכיון');
+    expect(JSON.stringify(d(he))).not.toContain('לבטל');            // next to «ביטול» it read as "can't cancel"
+    expect(JSON.stringify(d(he))).not.toContain('תצוגות מקדימות');
+  });
+  it('English', () => {
+    expect(d(en).job.confirmTitle).toBe('Delete job "{{name}}"?');
+    expect(d(en).job.confirmTitleNoName).toBe('Delete this job?');
+    expect(d(en).photo.confirmText).toContain("They can't be brought back.");
+    expect(d(en).jobs.archived).toBe('Closed');
+    expect(d(en).close.close).toBe('Close job');
   });
 });
 

@@ -6,7 +6,7 @@ import { ChevronRight, Coins, LogOut, Plus } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import { formatDay } from '../../core/dates';
 import type { Country } from '../../core/locale';
-import { jobLabel, photoCount } from '../../core/shell';
+import { jobLabel, jobsOpenFirst, photoCount } from '../../core/shell';
 import { useCountry } from '../quote/common';
 import { signOutAndForget } from '../quote/deps';
 import EndMeasuring from '../quote/EndMeasuring';
@@ -42,7 +42,8 @@ export function Jobs({ onSignOut }: { onSignOut: () => void }) {
           {s.projects === null && !s.refusal && <span className="muted"><span className="spin" /> {t('shell.loading')}</span>}
           {s.projects?.length === 0 && <div className="card muted">{t('shell.jobs.empty')}</div>}
           <div className="list">
-            {s.projects?.map((p) => {
+            {/* T-025 owner-eye #5: open jobs first, archived (closed) after; each keeps its own order */}
+            {s.projects && jobsOpenFirst(s.projects).map((p) => {
               const n = s.photoCounts[p.project_id];                 // unknown until its count is read
               const c = n === undefined ? null : photoCount(n);
               return (
@@ -53,6 +54,7 @@ export function Jobs({ onSignOut }: { onSignOut: () => void }) {
                     <span className="s">{c && <>{t('shell.jobs.photos', { n: c.n })} · </>}{date(p.created_at, country)}</span>
                   </span>
                   <span className="spacer" />
+                  {p.closed_at && <span className="chip" data-archived>{t('jobData.jobs.archived')}</span>}
                   {c && <span className={`chip ${c.enough ? 'chip-info' : 'chip-warn'}`}>
                     {c.enough ? t('shell.jobs.ready') : t('shell.jobs.needPhotos', { n: c.min - c.n })}
                   </span>}
