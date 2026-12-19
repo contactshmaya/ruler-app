@@ -135,6 +135,9 @@ class FullRun(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in self.images.iterdir()), ["a.jpg", "b.jpg"])   # nothing added
         report = json.loads((out / "blur_report.json").read_text(encoding="utf-8"))
         self.assertEqual(report["originals_unchanged"], 2)
+        copied = json.loads((out / "boxes.json").read_text(encoding="utf-8"))           # box file copied along
+        self.assertEqual(copied, json.loads(self.boxes.read_text(encoding="utf-8")))
+        self.assertEqual(report["boxes_sha256"], bench_blur.boxes_digest(copied))
         for n in ("a.jpg", "b.jpg"):
             data = (out / "blurred" / n).read_bytes()
             self.assertFalse(bench_blur.has_metadata(data))
@@ -150,6 +153,42 @@ class FullRun(unittest.TestCase):
         for s in ("a-1", "a-2", "OK / missed / too much", "Unsure: a-2", "2/2"):
             self.assertIn(s, md)
         self.assertIn("2 photos, 2 boxes", self.lines[-1])
+
+    def test_previous_review_carried_and_changes_marked(self):
+        first = self.tmp / "r1"
+        self.assertEqual(bench_blur.run(self.images, self.boxes, first, out_fn=self.lines.append), 0)
+        md = (first / "REVIEW.md").read_text(encoding="utf-8")
+        md = md.replace("| a-1 | person | [20, 20, 100, 80] | ", "| a-1 | person | [20, 20, 100, 80] | ")
+        md = md.replace("Originals unchanged", "**Vera:** all fine\n\nOriginals unchanged", 1)
+        rows = md.splitlines()
+        for i, line in enumerate(rows):
+            if line.startswith("| a-1 |") or line.startswith("| a-2 |"):
+                rows[i] = line[:-3] + " OK (Vera) |"
+            if line.startswith("| (missed?)"):
+                rows[i] = "| (missed?) | | | | none missed (Vera) |"
+            if line.startswith("| – |"):
+                rows[i] = "| – | – | – | no personal data seen | OK (Vera) |"
+        (first / "REVIEW.md").write_text("\n".join(rows) + "\n", encoding="utf-8")
+        before_r1 = {p.name: p.read_bytes() for p in first.rglob("*") if p.is_file()}
+        doc = json.loads(self.boxes.read_text(encoding="utf-8"))
+        doc["photos"]["a.jpg"]["boxes"][0]["box"] = [30, 20, 90, 80]                  # a-1 changed
+        doc["photos"]["b.jpg"]["boxes"] = [{"id": "b-1", "category": "screen", "box": [5, 5, 20, 10]}]   # new
+        doc["photos"]["a.jpg"]["score_note"] = "fronts behind people: don't score"
+        boxes2 = self.tmp / "boxes_r2.json"
+        boxes2.write_text(json.dumps(doc), encoding="utf-8")
+        second = self.tmp / "r2"
+        self.assertEqual(bench_blur.run(self.images, boxes2, second, out_fn=self.lines.append, previous=first,
+                                        rnd="r2"), 0)
+        md2 = (second / "REVIEW.md").read_text(encoding="utf-8")
+        self.assertIn("**Vera:** all fine", md2)
+        self.assertIn("| a-1 | person | [30, 20, 90, 80] |  | r2: changed (was [20, 20, 100, 80]) – to check; "
+                      "earlier: OK (Vera) |", md2)
+        self.assertIn("| a-2 | photo | [200, 100, 60, 60] |  | OK (Vera) |", md2)
+        self.assertIn("| b-1 | screen | [5, 5, 20, 10] |  | r2: new box – to check |", md2)
+        self.assertIn("| (missed?) | | | | none missed (Vera) |", md2)
+        self.assertIn("Scoring note: fronts behind people: don't score", md2)
+        self.assertEqual({p.name: p.read_bytes() for p in first.rglob("*") if p.is_file()}, before_r1)  # r1 untouched
+        self.assertEqual(bench_blur.run(self.images, boxes2, first, out_fn=self.lines.append, previous=first), 2)
 
     def test_refuses_existing_folder_with_content(self):
         out = self.tmp / "old_run"

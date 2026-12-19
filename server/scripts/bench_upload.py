@@ -3,6 +3,8 @@
 Uploads only the blurred copies written by scripts/bench_blur.py (folder `blurred/` of its output), never an original.
 Refuses to run unless:
   * the box file's review is passed (`review.status == "passed"` with a reviewer name and date),
+  * the boxes in boxes.json are still the ones the copies were made from (`boxes_sha256` in blur_report.json = digest
+    of the current boxes.json without its review block),
   * every blurred copy is exactly the one that was reviewed (sha256 equals blur_report.json) and carries no EXIF / GPS,
   * RULER_ENV=development and SUPABASE_URL is the DEV project (`dqhsshhhtbmypxzusvuy`); the production project or
     any other URL is refused,
@@ -13,7 +15,8 @@ object names `yuval-bench/<photo>.jpg`. No signed or public URL is ever made. Ex
 an object already there with the same sha256 is recorded as done, a different one stops the run.
 
 Manifest (no photos, no URLs): C:\\DIR\\AIDIR\\product-governance\\data\\bench_upload_manifest.json – file name, sha256
-of the blurred copy, bucket path, date. A re-run uploads nothing twice. Prints counts and file names only.
+of the blurred copy, bucket path, date, and the photo's scoring note when the box file has one (e.g. hp15: "fronts
+behind people: don't score"). A re-run uploads nothing twice. Prints counts and file names only.
 
     .venv/Scripts/python scripts/bench_upload.py --review-dir <bench_blur output> [--dry-run] [--manifest <path>]
 Exit: 0 = done · 1 = some uploads failed (named; re-run tries again) · 2 = refused.
@@ -48,6 +51,12 @@ class Conflict(Exception):
 
 def sha256(b: bytes) -> str:
     return hashlib.sha256(b).hexdigest()
+
+
+def boxes_digest(doc: dict) -> str:
+    """Same as bench_blur.boxes_digest: box file without its review block, canonical JSON (a test keeps them equal)."""
+    body = {k: v for k, v in doc.items() if k != "review"}
+    return sha256(json.dumps(body, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
 
 
 # ---------------------------------------------------------------- storage
@@ -105,8 +114,8 @@ def no_metadata(jpeg: bytes) -> bool:
                 or im.info.get("xmp"))
 
 
-def load_reviewed(review_dir: Path) -> list[tuple[str, bytes, str]]:
-    """[(photo name, blurred bytes, sha256)] – only after a passed review, only the reviewed bytes."""
+def load_reviewed(review_dir: Path) -> list[tuple[str, bytes, str, str | None]]:
+    """[(photo name, blurred bytes, sha256, scoring note)] – only after a passed review, only the reviewed bytes."""
     boxes_p, report_p = review_dir / "boxes.json", review_dir / "blur_report.json"
     if not boxes_p.is_file() or not report_p.is_file():
         raise Refused("boxes.json / blur_report.json missing in the review folder")
@@ -115,6 +124,9 @@ def load_reviewed(review_dir: Path) -> list[tuple[str, bytes, str]]:
     if rv.get("status") != "passed" or not rv.get("by") or not rv.get("date"):
         raise Refused("the blur review is not passed (boxes.json review.status / by / date) – nothing uploaded")
     report = json.loads(report_p.read_text(encoding="utf-8"))
+    if not report.get("boxes_sha256") or report["boxes_sha256"] != boxes_digest(doc):
+        raise Refused("boxes.json differs from the boxes the blurred copies were made from (boxes_sha256) – run the "
+                      "blur + review again")
     names = sorted(doc.get("photos", {}))
     if not names or sorted(report.get("photos", {})) != names:
         raise Refused("blur_report.json does not list the same photos as the reviewed box file")
@@ -132,7 +144,7 @@ def load_reviewed(review_dir: Path) -> list[tuple[str, bytes, str]]:
             raise Refused(f"{n}: blurred copy changed after the review (sha256 differs) – run the blur + review again")
         if not no_metadata(data):
             raise Refused(f"{n}: blurred copy carries metadata (EXIF / GPS / ICC / comment)")
-        out.append((n, data, digest))
+        out.append((n, data, digest, doc["photos"][n].get("score_note")))
     return out
 
 
@@ -161,7 +173,7 @@ def run(review_dir: Path, storage, manifest_path: Path, *, dry_run=False, today=
     by_file = {e["file"]: e for e in m["entries"]}
     today = today or date.today().isoformat()
     uploaded, skipped, already, failed = 0, 0, 0, []
-    for name, data, digest in items:
+    for name, data, digest, note in items:
         key = f"{PREFIX}/{Path(name).stem}.jpg"
         if (name, digest) in done:
             skipped += 1
@@ -189,6 +201,8 @@ def run(review_dir: Path, storage, manifest_path: Path, *, dry_run=False, today=
             out(f"  {name}: upload failed ({type(e).__name__})")
             continue
         entry = {"file": name, "sha256": digest, "bucket_path": f"{BUCKET}/{key}", "date": today}
+        if note:
+            entry["note"] = note
         m["entries"].append(entry)
         by_file[name] = entry
         save_manifest(manifest_path, m)             # after each file: a crash never loses a finished upload

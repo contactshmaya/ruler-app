@@ -63,8 +63,12 @@ class UploadCase(unittest.TestCase):
             (self.review / "blurred" / n).write_bytes(data)
             report["photos"][n] = {"blurred_file": f"blurred/{n}", "blurred_sha256": hashlib.sha256(data).hexdigest()}
             photos[n] = {"size": [80, 60], "boxes": []}
+        photos["b.jpg"]["score_note"] = "fronts behind people: don't score"
+        self.set_review({"status": "pending", "by": None, "date": None}, photos)
+        # the blur run stores the digest while the review is still pending; passing it later keeps the digest
+        report["boxes_sha256"] = bench_upload.boxes_digest(json.loads((self.review / "boxes.json").read_text("utf-8")))
         (self.review / "blur_report.json").write_text(json.dumps(report), encoding="utf-8")
-        self.set_review({"status": "passed", "by": "Vera + owner-eye", "date": "2026-12-20"}, photos)
+        self.set_review({"status": "passed", "by": "Vera + owner-eye", "date": "2026-12-20"})
         self.manifest = self.tmp / "data" / "bench_upload_manifest.json"
         self.lines = []
         self.fake = FakeStorage()
@@ -95,7 +99,8 @@ class UploadCase(unittest.TestCase):
         m = json.loads(self.manifest.read_text(encoding="utf-8"))
         self.assertEqual(len(m["entries"]), 3)
         for e in m["entries"]:
-            self.assertEqual(set(e), {"file", "sha256", "bucket_path", "date"})
+            self.assertEqual(set(e), {"file", "sha256", "bucket_path", "date"} | ({"note"} if e["file"] == "b.jpg"
+                                                                                  else set()))
             self.assertEqual(e["sha256"], hashlib.sha256(self.fake.objects[("bench", e["bucket_path"][6:])]).hexdigest())
         raw = self.manifest.read_text(encoding="utf-8")
         self.assertNotIn("http", raw)
@@ -132,6 +137,40 @@ class UploadCase(unittest.TestCase):
             self.assertEqual(self.fake.puts, 0)
         self.assertIn("not passed", self.text())
         self.assertFalse(self.manifest.exists())
+
+    def test_manifest_carries_scoring_note(self):
+        self.assertEqual(self.main(), 0)
+        notes = {e["file"]: e.get("note") for e in json.loads(self.manifest.read_text(encoding="utf-8"))["entries"]}
+        self.assertEqual(notes, {"a.jpg": None, "b.jpg": "fronts behind people: don't score", "c.jpg": None})
+
+    def test_refuses_boxes_changed_after_blur(self):
+        p = self.review / "boxes.json"
+        doc = json.loads(p.read_text(encoding="utf-8"))
+        doc["photos"]["a.jpg"]["boxes"] = [{"id": "a-1", "category": "person", "box": [0, 0, 5, 5]}]
+        p.write_text(json.dumps(doc), encoding="utf-8")
+        self.assertEqual(self.main(), 2)
+        self.assertEqual(self.fake.puts, 0)
+        self.assertIn("boxes_sha256", self.text())
+        self.assertFalse(self.manifest.exists())
+
+    def test_refuses_report_without_boxes_digest(self):
+        rp = self.review / "blur_report.json"
+        r = json.loads(rp.read_text(encoding="utf-8"))
+        del r["boxes_sha256"]
+        rp.write_text(json.dumps(r), encoding="utf-8")
+        self.assertEqual(self.main(), 2)
+        self.assertEqual(self.fake.puts, 0)
+
+    def test_digest_same_as_blur_tool_and_ignores_review(self):
+        spec = importlib.util.spec_from_file_location("bench_blur_d", os.path.join(SERVER, "scripts", "bench_blur.py"))
+        bb = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(bb)
+        doc = json.loads((self.review / "boxes.json").read_text(encoding="utf-8"))
+        self.assertEqual(bb.boxes_digest(doc), bench_upload.boxes_digest(doc))
+        other = {**doc, "review": {"status": "pending", "by": None, "date": None}}
+        self.assertEqual(bench_upload.boxes_digest(other), bench_upload.boxes_digest(doc))
+        other["photos"] = {**doc["photos"], "a.jpg": {"size": [80, 61], "boxes": []}}
+        self.assertNotEqual(bench_upload.boxes_digest(other), bench_upload.boxes_digest(doc))
 
     def test_refuses_copy_changed_after_review(self):
         (self.review / "blurred" / "b.jpg").write_bytes(clean_jpeg(99))

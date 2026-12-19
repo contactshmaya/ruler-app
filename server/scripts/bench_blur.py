@@ -7,13 +7,20 @@ a NEW local output folder (must be git-ignored, must not exist yet or be empty):
                                  no EXIF / GPS / ICC / comments
     sheets/<photo>_sheet.jpg     review sheet: original with the boxes drawn and labelled | blurred copy
     REVIEW.md                    per photo: boxes, categories, empty "OK / missed / too much" column
-    blur_report.json             sha256 of each original before / after the run (must be equal) and of each blurred copy
+    blur_report.json             sha256 of each original before / after the run (must be equal), of each blurred copy
+                                 and of the box file's boxes (`boxes_sha256`, see boxes_digest; bench_upload.py refuses
+                                 when the current boxes.json no longer matches)
+    boxes.json                   copy of the box file used, when --boxes points elsewhere
 
 The box file (JSON) is written by a person looking at each photo (local detectors only suggest; no outside service ever
 sees the photos). Its `review.status` starts as "pending"; only the reviewer sets "passed" – bench_upload.py refuses
 anything else. Box = [x, y, w, h] in original pixels.
 
-    .venv/Scripts/python scripts/bench_blur.py --images <dir> --boxes <boxes.json> --out <new dir> [--suggest]
+    .venv/Scripts/python scripts/bench_blur.py --images <dir> --boxes <boxes.json> --out <new dir>
+                                               [--previous <older run dir> --round r2] [--suggest]
+
+`--previous` carries the reviewers' last column and notes from an older run's REVIEW.md into the new one (the older
+folder is only read). Rows whose box is new or changed are marked with `--round` and need a new look.
 
 `--suggest` only lists OpenCV's built-in HOG people detections per photo (no downloads) for the person drawing boxes.
 Prints counts and file names only. Exit 0 = done · 2 = refused.
@@ -55,6 +62,13 @@ def sha256_file(p: Path) -> str:
 
 def sha256_bytes(b: bytes) -> str:
     return hashlib.sha256(b).hexdigest()
+
+
+def boxes_digest(doc: dict) -> str:
+    """sha256 of the box file WITHOUT its `review` block (canonical JSON): setting the review to passed keeps the
+    digest, any change to a box, note or photo entry changes it. bench_upload.py computes the same."""
+    body = {k: v for k, v in doc.items() if k != "review"}
+    return sha256_bytes(json.dumps(body, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
 
 
 # ---------------------------------------------------------------- box file
@@ -192,7 +206,46 @@ def make_sheet(orig: np.ndarray, blurred: np.ndarray, boxes, title: str) -> Imag
     return sheet
 
 
-def review_md(doc: dict, sheets_rel: str, report: dict) -> str:
+def read_previous(prev_dir: Path) -> dict:
+    """Reviewer cells of an older run: {(photo, box id): verdict}, boxes {(photo, id): (category, box)},
+    the (missed?) cell per photo and the bold note lines of the header. Read only."""
+    prev_dir = Path(prev_dir)
+    old_doc = json.loads((prev_dir / "boxes.json").read_text(encoding="utf-8"))
+    old_boxes = {(n, b["id"]): (b["category"], b["box"]) for n, e in old_doc["photos"].items()
+                 for b in e.get("boxes", [])}
+    verdicts, missed, notes, photo = {}, {}, [], None
+    for line in (prev_dir / "REVIEW.md").read_text(encoding="utf-8").splitlines():
+        if line.startswith("## "):
+            photo = line[3:].strip()
+        elif photo is None and line.startswith("**"):
+            notes.append(line)
+        elif photo and line.startswith("| ") and not line.startswith("| Box ") and not line.startswith("|---"):
+            cells = [c.strip() for c in line.strip().strip("|").split("|")]
+            if len(cells) >= 5:
+                if cells[0] == "(missed?)":
+                    missed[photo] = cells[4]
+                elif cells[0] not in ("–", ""):
+                    verdicts[(photo, cells[0])] = cells[4]
+                else:
+                    verdicts[(photo, "–")] = cells[4]
+    return {"verdicts": verdicts, "missed": missed, "notes": notes, "boxes": old_boxes}
+
+
+def _cell(prev, rnd, photo, b) -> str:
+    if not prev:
+        return ""
+    key = (photo, b["id"])
+    old = prev["boxes"].get(key)
+    earlier = prev["verdicts"].get(key, "")
+    if old is None:
+        return f"{rnd}: new box – to check"
+    if old != (b["category"], b["box"]):
+        was = f"was {old[0]} {old[1]}" if old[0] != b["category"] else f"was {old[1]}"
+        return f"{rnd}: changed ({was}) – to check; earlier: {earlier}"
+    return earlier
+
+
+def review_md(doc: dict, sheets_rel: str, report: dict, prev: dict | None = None, rnd: str = "r2") -> str:
     lines = [
         "# T-026 blur review – bench photos (D-184)",
         "",
@@ -206,6 +259,10 @@ def review_md(doc: dict, sheets_rel: str, report: dict) -> str:
         f"Originals unchanged (sha256 before = after): {report['originals_unchanged']}/{len(report['photos'])}",
         "",
     ]
+    if prev:
+        lines += [f"Round {rnd}: reviewers' column and notes carried over from the earlier run; rows marked "
+                  f"\"{rnd}\" are new or changed and need a new look.", ""]
+        lines += [*prev["notes"], ""] if prev["notes"] else []
     for name, entry in doc["photos"].items():
         boxes = entry.get("boxes", [])
         lines += [f"## {name}", "",
@@ -215,13 +272,22 @@ def review_md(doc: dict, sheets_rel: str, report: dict) -> str:
             lines.append(f"Unsure: {entry['unsure']}")
         if entry.get("not_boxed"):
             lines.append(f"Seen, not boxed: {entry['not_boxed']}")
+        if entry.get("score_note"):
+            lines.append(f"Scoring note: {entry['score_note']}")
+        if entry.get("changes"):
+            lines.append(f"Changes: {entry['changes']}")
         lines.append("")
         lines += ["| Box | Category | [x, y, w, h] | What | OK / missed / too much |", "|---|---|---|---|---|"]
         for b in boxes:
-            lines.append(f"| {b['id']} | {b['category']} | {b['box']} | {b.get('note', '')} |  |")
+            lines.append(f"| {b['id']} | {b['category']} | {b['box']} | {b.get('note', '')} | "
+                         f"{_cell(prev, rnd, name, b)} |")
         if not boxes:
-            lines.append("| – | – | – | no personal data seen | |")
-        lines += ["| (missed?) | | | | |", ""]
+            lines.append(f"| – | – | – | no personal data seen | {(prev or {}).get('verdicts', {}).get((name, '–'), '')} |")
+        if prev:
+            removed = [i for (n, i) in prev["boxes"] if n == name and i not in {b["id"] for b in boxes}]
+            for i in removed:
+                lines.append(f"| {i} | – | – | removed in {rnd} | {rnd}: removed – to check |")
+        lines += [f"| (missed?) | | | | {(prev or {}).get('missed', {}).get(name, '')} |", ""]
     return "\n".join(lines) + "\n"
 
 
@@ -250,11 +316,21 @@ def check_out_dir(out: Path, images: Path) -> None:
                           "(photos never in git)")
 
 
-def run(images: Path, boxes_path: Path, out: Path, *, out_fn=print) -> int:
+def run(images: Path, boxes_path: Path, out: Path, *, out_fn=print, previous: Path | None = None,
+        rnd: str = "r2") -> int:
     images, out = Path(images), Path(out)
     try:
         doc = load_boxes(boxes_path)
         check_out_dir(out, images)
+        if previous is not None:
+            if Path(previous).resolve() == out.resolve():
+                raise Refused("--previous must be an older run's folder, not the new one")
+            prev = read_previous(Path(previous))
+        else:
+            prev = None
+    except (OSError, ValueError, KeyError) as e:
+        out_fn(f"bench blur not run: the older run could not be read ({type(e).__name__})")
+        return 2
     except Refused as e:
         out_fn(f"bench blur not run: {e}")
         return 2
@@ -267,7 +343,8 @@ def run(images: Path, boxes_path: Path, out: Path, *, out_fn=print) -> int:
     before = {n: sha256_file(images / n) for n in names}
     (out / "blurred").mkdir(parents=True, exist_ok=True)
     (out / "sheets").mkdir(parents=True, exist_ok=True)
-    report = {"date": date.today().isoformat(), "photos": {}}
+    report = {"date": date.today().isoformat(), "boxes_sha256": boxes_digest(doc),
+              "boxes_sha256_note": "sha256 of boxes.json without its review block (canonical JSON)", "photos": {}}
     for n in names:
         entry = doc["photos"][n]
         rgb = read_rgb(images / n)
@@ -291,7 +368,9 @@ def run(images: Path, boxes_path: Path, out: Path, *, out_fn=print) -> int:
         unchanged += after == before[n]
     report["originals_unchanged"] = unchanged
     (out / "blur_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
-    (out / "REVIEW.md").write_text(review_md(doc, "sheets", report), encoding="utf-8")
+    if Path(boxes_path).resolve() != (out / "boxes.json").resolve():
+        (out / "boxes.json").write_bytes(Path(boxes_path).read_bytes())
+    (out / "REVIEW.md").write_text(review_md(doc, "sheets", report, prev, rnd), encoding="utf-8")
     total = sum(v["boxes"] for v in report["photos"].values())
     out_fn(f"bench blur: {len(names)} photos, {total} boxes, {len(names)} blurred copies + sheets written; "
            f"originals unchanged {unchanged}/{len(names)}")
@@ -303,6 +382,8 @@ def main(argv=None) -> int:
     ap.add_argument("--images", required=True)
     ap.add_argument("--boxes")
     ap.add_argument("--out")
+    ap.add_argument("--previous")
+    ap.add_argument("--round", default="r2")
     ap.add_argument("--suggest", action="store_true")
     a = ap.parse_args(argv)
     if a.suggest:
@@ -314,7 +395,8 @@ def main(argv=None) -> int:
     if not a.boxes or not a.out:
         print("bench blur not run: --boxes and --out are needed")
         return 2
-    return run(Path(a.images), Path(a.boxes), Path(a.out))
+    return run(Path(a.images), Path(a.boxes), Path(a.out), previous=Path(a.previous) if a.previous else None,
+               rnd=a.round)
 
 
 if __name__ == "__main__":
