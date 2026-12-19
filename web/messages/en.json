@@ -333,6 +333,17 @@
     "notFront": "Not a front",
     "hint": "Paint, don't quote: a real front this photo can't price (cut off, distorted, or priced from another photo). Client keeps it: not replaced, so not painted. Not a front: an appliance or other part – never painted or priced."
   },
+  "glass": {
+    "title": "Glass",
+    "toggle": "Glass",
+    "include": "Include (paint and quote)",
+    "isOut": "Glass: left as it is – not painted, not quoted",
+    "isIncluded": "Glass, included by you: in the quote",
+    "note": "Glass doors are specialised work: they stay as they are and out of the quote unless you include them.",
+    "hint": "Front {{id}} may be glass",
+    "accept": "Mark as glass",
+    "hintsTitle": "Maybe glass: {{n}}"
+  },
   "carpenter": {
     "engineDown": "The app can't reach its server right now, so kitchens can't be opened. Your saved work is safe; try again in a few minutes.",
     "save": "{{n}} changes are not saved yet: the app can't reach its server. Keep this page open – they are sent by themselves as soon as it answers, and you can keep editing.",

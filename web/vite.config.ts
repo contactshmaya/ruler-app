@@ -38,6 +38,8 @@ export default defineConfig(({ command, mode }) => {
     // the fake login is only in dev and local builds; false here makes it dead code the bundler removes
     __FAKE_LOGIN__: JSON.stringify(!auth.production),
     __ENGINE_ROOT__: JSON.stringify(engineRoot),
+    // T-024 feature flag `glass` (D-178 glass fronts): on in dev and local test builds, off in production for now
+    __GLASS_FLAG__: JSON.stringify(!auth.production),
   },
   server: {
     host: '127.0.0.1',

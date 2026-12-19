@@ -6,6 +6,7 @@ export interface AppConfig {
   engineRoot: string;               // engine API v1 root, e.g. '/cloud/api/v1' (dev proxy)
   supabaseUrl: string | undefined;
   supabaseAnonKey: string | undefined;
+  glass: boolean;                   // T-024 feature flag `glass` (core/glass.ts): on in dev / local test builds
 }
 
 export function appConfig(): AppConfig {
@@ -15,5 +16,6 @@ export function appConfig(): AppConfig {
     engineRoot: __ENGINE_ROOT__,
     supabaseUrl: import.meta.env.VITE_SUPABASE_URL as string | undefined,
     supabaseAnonKey: import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined,
+    glass: __GLASS_FLAG__,
   };
 }

@@ -12,6 +12,7 @@
 import type { Front, MapSpec } from './schema';
 import { frontKind, isPainted } from './ops';
 import { inQuote, neverQuoted } from './quote';
+import { glassOn, isGlass } from './glass';
 
 export type QuoteClass = 'quoted' | 'paintOnly' | 'notReplaced' | 'notFront';
 export type NotQuoted = 'paint_only' | 'not_replaced';
@@ -27,11 +28,15 @@ export function quoteClass(f: Front): QuoteClass {
 }
 
 /** Painted in the preview and the render: a door, drawer or panel that is quoted or "paint, don't quote". */
-export const paintsFront = (f: Front): boolean => isPainted(f) && (inQuote(f) || f.not_quoted === 'paint_only');
+// T-024 (flag on): glass (type or kind) is never painted here, like the render (server providers.paints / engine_map);
+// an included glass front is quoted, its paint waits for the engine's glass contract (pane mask, D-178).
+export const paintsFront = (f: Front): boolean =>
+  isPainted(f) && !(glassOn() && isGlass(f)) && (inQuote(f) || f.not_quoted === 'paint_only');
 
 /** Classes the carpenter can pick for this front ('notFront' turns it into an appliance, D-74). */
 export function classChoices(f: Front): QuoteClass[] {
-  return isPainted(f) ? ['quoted', 'paintOnly', 'notReplaced', 'notFront'] : [];
+  // T-024 (flag on): glass has its own Glass / Include controls instead
+  return isPainted(f) && !(glassOn() && isGlass(f)) ? ['quoted', 'paintOnly', 'notReplaced', 'notFront'] : [];
 }
 
 /** Put a door / drawer / panel in a class (quoted, paintOnly, notReplaced). 'notFront' is a kind change (setFrontKind). */

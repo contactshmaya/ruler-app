@@ -19,6 +19,7 @@ import {
   setHinges, setOpening, setRowType, stampSetBy, toConfirm, type Handle, type Opening, type RowType, type SetBy, type SizeMm,
 } from './openings';
 import { isPainted } from './ops';
+import { glassHintOpen, glassOn, setGlass as glassSet, setGlassInclude as glassInclude } from './glass';
 
 export type Tool = 'select' | 'add' | 'join' | 'behind' | 'copy' | 'like' | 'fill';
 export const SNAP_PX_DEFAULT = 10;
@@ -103,6 +104,12 @@ export interface EditorActions {
   addCorners(taps: Pt[], tol: number): boolean;
   remove(): void;
   setKind(k: Exclude<FrontKind, 'other'>): void;
+  /** T-024 (flag `glass`): the selected front is glass (on) or a solid front (off); one undo step. No-op with the flag off. */
+  setGlass(on: boolean): void;
+  /** T-024 (flag `glass`): include the selected glass front (paint and quote = `quote: true`) or not; one undo step. */
+  setGlassInclude(on: boolean): void;
+  /** T-024: the carpenter accepts the engine's glass hint on this front (one tap = glass, one undo step, selects it). */
+  acceptGlassHint(id: string): void;
   undo(): void;
   redo(): void;
   retrySave(): void;
@@ -708,6 +715,31 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
         if (!map || !selectedFront) return;
         const f = map.fronts.find((x) => x.id === selectedFront);
         commit(clearFills(deleteFront(map, selectedFront), selectedFront), 'delete', { target: [selectedFront], detail: { front: f } }, { selectedFront: null });
+      },
+
+      setGlass(on) {
+        const { map, selectedFront } = get();
+        const f = map?.fronts.find((x) => x.id === selectedFront);
+        if (!glassOn() || !map || !f) return;
+        const next = glassSet(map, f.id, on);
+        if (next === map) return;
+        // an accepted engine hint is logged as such (the hint itself stays on the map, read-only)
+        commit(next, 'type', { target: [f.id], detail: { from: { type: f.type, kind: f.kind }, glass: on, ...(on && glassHintOpen(f) ? { hint: true } : {}) } });
+      },
+
+      acceptGlassHint(id) {
+        const { map } = get();
+        const f = map?.fronts.find((x) => x.id === id);
+        if (!glassOn() || !map || !f || !glassHintOpen(f)) return;
+        commit(glassSet(map, id, true), 'type', { target: [id], detail: { from: { type: f.type, kind: f.kind }, glass: true, hint: true } },
+          { selectedFront: id, selectedLine: null });
+      },
+
+      setGlassInclude(on) {
+        const { map, selectedFront } = get();
+        if (!glassOn() || !map || !selectedFront) return;
+        const next = glassInclude(map, selectedFront, on);
+        if (next !== map) commit(next, 'quote', { target: [selectedFront], detail: { glass_include: on } });
       },
 
       setKind(k) {
