@@ -14,7 +14,7 @@ import { loadImage, type LoadedImage } from '../adapters/image';
 import { pixelsFor } from './pixels';
 import { draw } from './draw';
 import { movableFront } from '../core/ops';
-import { kindKey } from '../core/glass';
+import { glassHintOpen, glassOn, kindKey } from '../core/glass';
 import { partsToCheck } from '../core/quote';
 import { pairOf, sizePairs } from '../core/rules';
 
@@ -133,7 +133,9 @@ export default function EditorCanvas({ store, photoUrl, fitSignal, idOf = (id) =
       photo: s.photo, toCheck: new Set(s.map ? partsToCheck(s.map, s.photo).map((x) => x.id) : []),
       label: (f) => {
         const p = pairOf(pairs, f.id);
-        return `${idOf(f.id)} · ${t(kindKey(f))}${p ? ` ${p.sure ? '=' : '≈'}${idOf(p.other)}` : ''}`;   // T-024: included glass not "kept"
+        // T-024: included glass not "kept"; an engine hint adds « · glass?» (owner-eye r3 #6)
+        const hint = glassOn() && glassHintOpen(f) ? ` · ${t('glass.hintTag')}` : '';
+        return `${idOf(f.id)} · ${t(kindKey(f))}${hint}${p ? ` ${p.sure ? '=' : '≈'}${idOf(p.other)}` : ''}`;
       },
     });
   }, [s.map, s.selectedFront, s.selectedLine, s.preview, s.previewColor, s.photo, s.inspect, img, view, size, highlight, addRect, grab, addPts, t, idOf]);

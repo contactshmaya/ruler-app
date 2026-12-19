@@ -336,14 +336,15 @@
   "glass": {
     "title": "Glass",
     "toggle": "Glass",
-    "include": "Include (paint and quote)",
-    "isOut": "Glass: left as it is – not painted, not quoted",
-    "isIncluded": "Glass, included by you: in the quote",
+    "include": "Paint and quote",
+    "isOut": "Not painted, not in the quote",
+    "isIncluded": "In the quote",
     "note": "Glass doors are specialised work: they stay as they are and out of the quote unless you include them.",
-    "hint": "Front {{id}} may be glass",
+    "hint": "Front {{id}} – maybe glass",
     "accept": "Mark as glass",
-    "hintsTitle": "Maybe glass: {{n}}",
-    "kindIncluded": "Glass (included)"
+    "hintsTitle": "Maybe glass ({{n}})",
+    "kindIncluded": "Glass (included)",
+    "hintTag": "glass?"
   },
   "carpenter": {
     "engineDown": "The app can't reach its server right now, so kitchens can't be opened. Your saved work is safe; try again in a few minutes.",

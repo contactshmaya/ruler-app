@@ -124,16 +124,28 @@ def paints(front: dict) -> bool:
     return front.get("quote", True) is not False or front.get("not_quoted") == "paint_only"
 
 
+def glass_painted(f: dict) -> bool:
+    """Engine contract (Ruler T10 RESULT.md, 12-19): glass (type or kind glass) is painted with quote true, or with
+    quote false + not_quoted 'paint_only'; never with no quote or 'not_replaced'."""
+    return "glass" in (f.get("type"), f.get("kind")) and (
+        f.get("quote") is True or (f.get("quote") is False and f.get("not_quoted") == "paint_only"))
+
+
 def included_glass_painted(map_doc: dict) -> dict:
-    """T-024 (D-178, the app's `glass` flag): a copy of the map where each glass front (type or kind glass) the
-    carpenter included (quote true) is a solid front of its kind (door / drawer / panel), so `paints` and `engine_map`
-    paint it like any other front. Glass not included is left as it is (never painted)."""
+    """T-024 (D-178, the app's `glass` flag): a copy of the map where each glass front the engine contract paints
+    (`glass_painted`) is a solid front of its kind (door / drawer / panel), so `paints` and `engine_map` paint it like
+    any other front (a paint-only one loses its quote marks in this copy only, so `engine_map` keeps it). Other glass
+    is left as it is (never painted)."""
     def solid(f: dict) -> dict:
-        if f.get("quote") is not True or "glass" not in (f.get("type"), f.get("kind")):
+        if not glass_painted(f):
             return f
         kind = f.get("kind") if f.get("kind") in ("drawer", "panel") else "door"
         # Eddie's frame-only glass paint (pane mask) will replace this whole-front paint
-        return {**f, "type": "panel" if kind == "panel" else "front", "kind": kind}
+        g = {**f, "type": "panel" if kind == "panel" else "front", "kind": kind}
+        if g.get("quote") is False:
+            g.pop("quote")
+            g.pop("not_quoted", None)
+        return g
     return {**map_doc, "fronts": [solid(f) for f in map_doc.get("fronts", [])]}
 
 

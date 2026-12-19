@@ -154,8 +154,8 @@ class RenderIn(BaseModel):
     color: str = Field(description="#RRGGBB")
     map_version: int | None = Field(None, description="Default: the latest map")
     paint_included_glass: bool = Field(False, description="T-024 (D-178), the app's `glass` flag: a glass front the "
-                                       "carpenter included (quote true) is painted like a solid front. False (default): "
-                                       "glass is never painted")
+                                       "carpenter included (quote true, or quote false + not_quoted paint_only) is "
+                                       "painted like a solid front. False (default): glass is never painted")
 
 
 class ElevationIn(BaseModel):

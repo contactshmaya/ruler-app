@@ -23,6 +23,16 @@ export const HandleSchema = z
   .passthrough();
 export const CupSchema = z.object({ edge: z.enum(CUP_EDGES), mm: Mm }).passthrough();
 
+// T-024: engine.glass suggest_glass gives per door / drawer {id, glass, score, why}; on a front it is stored without the id
+export const GlassHintSchema = z
+  .object({
+    glass: z.boolean(),
+    score: z.number().min(0).max(1),
+    why: z.record(z.string(), z.unknown()).optional(),
+  })
+  .passthrough();
+export const GlassSuggestionSchema = GlassHintSchema.extend({ id: z.string().min(1) });
+
 export const FrontSchema = z
   .object({
     id: z.string().min(1),
@@ -32,7 +42,7 @@ export const FrontSchema = z
     sides: z.tuple([z.string(), z.string(), z.string(), z.string()]),
     quote: z.boolean().optional(),               // in the quote (missing = door / drawer / panel are in)
     not_quoted: z.enum(['paint_only', 'not_replaced']).optional(),   // D-96: why a door / drawer / panel is out of the quote
-    glass_hint: z.boolean().optional(),          // T-024 (provisional name): the engine suggests glass; read-only, never auto-applied
+    glass_hint: GlassHintSchema.optional(),      // T-024: the engine's glass suggestion (suggest_glass shape); read-only, never auto-applied
     behind: z.array(z.string()).optional(),      // fronts standing in front of this one (covered part not painted)
     checked: z.boolean().optional(),             // carpenter confirmed a part not fully seen in the photo
     sink: z.boolean().optional(),                // the part right under the sink (rule I13)

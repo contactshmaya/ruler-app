@@ -195,10 +195,10 @@
     ]
   },
   "glass": {
-    "$comment": "T-024 (D-178): glass = type or kind glass; not painted, out of the quote unless quote is true (the carpenter's Include). With the app's glass flag on (render request paint_included_glass), included glass is painted as a whole solid front of its kind: paints = web core/classes.ts paintsFront with the flag on and server cloud/providers.py paints after included_glass_painted; paints_off = the server render without that option (every glass unpainted); quoted = web core/quote.ts inQuote with the flag on. r2 (CTO 12-19): a glass panel stays a panel (type glass, kind panel). Eddie's frame-only glass paint (pane mask) will replace the whole-front paint.",
+    "$comment": "T-024 (D-178): glass = type or kind glass; not painted, out of the quote unless quote is true (the carpenter's Include). With the app's glass flag on (render request paint_included_glass), included glass is painted as a whole solid front of its kind: paints = web core/classes.ts paintsFront with the flag on and server cloud/providers.py paints after included_glass_painted; paints_off = the server render without that option (every glass unpainted); quoted = web core/quote.ts inQuote with the flag on. r2 (CTO 12-19): a glass panel stays a panel (type glass, kind panel). r3 (engine contract, Ruler T10 RESULT.md): glass is painted with quote true or quote false + not_quoted paint_only, never with no quote or not_replaced; glass_hint has the suggest_glass shape. Eddie's frame-only glass paint (pane mask) will replace the whole-front paint.",
     "cases": [
       { "front": { "id": "D", "type": "front", "kind": "door" }, "paints": true, "paints_off": true, "quoted": true },
-      { "front": { "id": "H", "type": "front", "kind": "door", "glass_hint": true }, "paints": true, "paints_off": true, "quoted": true },
+      { "front": { "id": "H", "type": "front", "kind": "door", "glass_hint": { "glass": true, "score": 1.0, "why": { "inner_edge_sides": 4 } } }, "paints": true, "paints_off": true, "quoted": true },
       { "front": { "id": "G", "type": "glass", "kind": "door" }, "paints": false, "paints_off": false, "quoted": false },
       { "front": { "id": "GW", "type": "glass", "kind": "drawer" }, "paints": false, "paints_off": false, "quoted": false },
       { "front": { "id": "GI", "type": "glass", "kind": "door", "quote": true }, "paints": true, "paints_off": false, "quoted": true },
@@ -207,7 +207,10 @@
       { "front": { "id": "GPI", "type": "glass", "kind": "panel", "quote": true }, "paints": true, "paints_off": false, "quoted": true },
       { "front": { "id": "K", "type": "front", "kind": "glass" }, "paints": false, "paints_off": false, "quoted": false },
       { "front": { "id": "KI", "type": "front", "kind": "glass", "quote": true }, "paints": true, "paints_off": false, "quoted": true },
-      { "front": { "id": "GF", "type": "glass", "kind": "door", "quote": false }, "paints": false, "paints_off": false, "quoted": false }
+      { "front": { "id": "GF", "type": "glass", "kind": "door", "quote": false }, "paints": false, "paints_off": false, "quoted": false },
+      { "front": { "id": "GPO", "type": "glass", "kind": "door", "quote": false, "not_quoted": "paint_only" }, "paints": true, "paints_off": false, "quoted": false },
+      { "front": { "id": "GNR", "type": "glass", "kind": "door", "quote": false, "not_quoted": "not_replaced" }, "paints": false, "paints_off": false, "quoted": false },
+      { "front": { "id": "KPO", "type": "front", "kind": "glass", "quote": false, "not_quoted": "paint_only" }, "paints": true, "paints_off": false, "quoted": false }
     ]
   }
 }

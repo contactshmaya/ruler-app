@@ -1,6 +1,7 @@
 """T-024 (D-178): glass fronts on the server – the shared paint cases (schema/rules.cases.json "glass", also run by
-web/src/core/glass.test.ts), the provisional `glass_hint` field in the map schema, what the renderer gets, and (r2) the
-render request's `paint_included_glass` (the app's glass flag): included glass painted as a solid front ($0)."""
+web/src/core/glass.test.ts), the `glass_hint` field in the map schema (r3: suggest_glass shape), what the renderer gets,
+and (r2) the render request's `paint_included_glass` (the app's glass flag): glass the engine contract paints (r3: quote
+true, or quote false + paint_only) painted as a solid front; migration keeps a class on glass with quote false ($0)."""
 import copy
 import json
 import os
@@ -11,7 +12,7 @@ from pathlib import Path
 SERVER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, SERVER)
 
-from cloud.mapdoc import MapInvalid, validate_map  # noqa: E402
+from cloud.mapdoc import MapInvalid, migrate_map, validate_map  # noqa: E402
 from cloud.providers import engine_map, included_glass_painted, paints  # noqa: E402
 from tests.test_cloud_api import ApiCase, rid  # noqa: E402
 
@@ -54,9 +55,20 @@ class GlassTest(unittest.TestCase):
         doc = doc_of(CASES)
         before = copy.deepcopy(doc)
         self.assertEqual(validate_map(doc), before)                  # glass maps come back unchanged
-        bad = doc_of([{"front": {"id": "H", "type": "front", "kind": "door", "glass_hint": "yes"}}])
-        with self.assertRaises(MapInvalid):
-            validate_map(bad)
+        for hint in ("yes", True, {"score": 1}, {"glass": True}, {"glass": True, "score": 2}, {"glass": "y", "score": 1},
+                     {"glass": True, "score": 1, "why": "text"}):
+            bad = doc_of([{"front": {"id": "H", "type": "front", "kind": "door", "glass_hint": hint}}])
+            with self.subTest(hint=hint), self.assertRaises(MapInvalid):
+                validate_map(bad)
+
+    def test_migration_keeps_class_on_glass_like_web(self):
+        """Same as web glass.test.ts 'r3: migration keeps a valid class on glass with quote false'."""
+        fr = lambda **kw: {"id": "G", "type": "glass", "kind": "door", "sides": SIDES, **kw}   # noqa: E731
+        keep = {"lines": LINES, "fronts": [fr(quote=False, not_quoted="paint_only"), fr(id="N", quote=False, not_quoted="not_replaced")]}
+        self.assertEqual(migrate_map(keep), [])
+        drop = {"lines": LINES, "fronts": [fr(not_quoted="paint_only"), fr(id="Q", quote=True, not_quoted="paint_only"), fr(id="F", quote=False)]}
+        self.assertEqual(migrate_map(drop), ["G", "Q"])
+        self.assertEqual([f.get("not_quoted") for f in drop["fronts"]], [None, None, None])
 
 
 class GlassRenderApiTest(ApiCase):
@@ -79,10 +91,18 @@ class GlassRenderApiTest(ApiCase):
         doors = [f for f in doc["fronts"] if f.get("type", "front") == "front" and f.get("kind") != "drawer"]
         doors[0].update(type="glass", quote=True)                            # included glass
         doors[1].update(type="glass")                                        # glass left as it is
+        doors[2].update(type="glass", quote=False, not_quoted="paint_only")  # r3: paint, don't quote
         r = self.a.put(f"/api/v1/photos/{ph['photo_id']}/map", json={"map": doc, "base_version": mv["version"]})
         self.assertEqual(r.status_code, 200, r.content)
         off, on = self.painted(ph), self.painted(ph, paint_included_glass=True)
-        self.assertLess(off, on)                                             # flag: the included one is painted
+        self.assertLess(off, on)                                             # flag: included + paint-only painted
+        doc2 = copy.deepcopy(doc)
+        next(f for f in doc2["fronts"] if f["id"] == doors[2]["id"]).update(not_quoted="not_replaced")
+        r = self.a.put(f"/api/v1/photos/{ph['photo_id']}/map", json={"map": doc2, "base_version": mv["version"] + 1})
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertLess(self.painted(ph, paint_included_glass=True), on)     # not_replaced glass: not painted
+        r = self.a.put(f"/api/v1/photos/{ph['photo_id']}/map", json={"map": doc, "base_version": mv["version"] + 2})
+        self.assertEqual(r.status_code, 200, r.content)
         self.assertLess(on, solid)                                           # the one left as it is never
         self.assertEqual(self.painted(ph, paint_included_glass=False), off)  # false = no flag, as before
 

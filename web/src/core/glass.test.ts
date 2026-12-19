@@ -6,7 +6,10 @@ import he from '../../messages/he.json';
 import js from '../../../schema/map.schema.json';
 import type { Api, MapSource } from './api';
 import { classChoices, migrateMap, paintsFront, quoteClass } from './classes';
-import { glassHintOpen, glassHints, glassIncluded, glassOn, glassOut, isGlass, kindKey, setGlass, setGlassFlag, setGlassInclude } from './glass';
+import {
+  glassHintOpen, glassHints, glassIncluded, glassOn, glassOut, glassPainted, isGlass, kindKey, readGlassSuggestions, setGlass, setGlassFlag,
+  setGlassInclude, setGlassKind, shownKind, withGlassSuggestions,
+} from './glass';
 import { createCloudClient, type CloudHttp } from './cloud';
 import { frontsFromMap } from './pricing';
 import { inQuote } from './quote';
@@ -23,7 +26,7 @@ const MAP: MapSpec = {
   fronts: [
     { id: 'D', type: 'front', kind: 'door', sides: ['T', 'C', 'B', 'L'] },
     { id: 'G', type: 'glass', kind: 'door', sides: ['T', 'D', 'B', 'C'] },
-    { id: 'H', type: 'front', kind: 'door', sides: ['T', 'R', 'B', 'D'], glass_hint: true },
+    { id: 'H', type: 'front', kind: 'door', sides: ['T', 'R', 'B', 'D'], glass_hint: { glass: true, score: 0.9, why: { inner_edge_sides: 4 } } },
   ],
 };
 const K: Front = { id: 'K', type: 'front', kind: 'glass', sides: ['T', 'C', 'B', 'L'] };
@@ -111,6 +114,22 @@ describe('T-024 glass rule', () => {
     const r = frontsFromMap(m, { frontId: 'D', widthMm: 600 });
     if (!r.ok) throw new Error(r.errors.join(','));
     expect(r.fronts.find((f) => f.id === 'P')!.kind).toBe('panel');
+    // Vera r2 (low): flag off = today exactly – a glass panel quoted by its mark is priced as a door
+    setGlassFlag(false);
+    const off = frontsFromMap(m, { frontId: 'D', widthMm: 600 }, (f) => (f.id === 'P' ? 'quoted' : 'quoted'));
+    if (!off.ok) throw new Error(off.errors.join(','));
+    expect(off.fronts.find((f) => f.id === 'P')!.kind).toBe('door');
+  });
+
+  it('r3: kind row on a glass front – its kind stays lit, Door / Drawer / Panel keep it glass', () => {
+    const g = by(MAP, 'G');
+    expect([shownKind(g), shownKind({ ...g, kind: 'panel' }), shownKind({ ...g, kind: 'drawer' }), shownKind(K), shownKind(by(MAP, 'D'))])
+      .toEqual(['door', 'panel', 'drawer', 'door', 'door']);
+    const inc = setGlassInclude(MAP, 'G', true);
+    const p = setGlassKind(inc, 'G', 'panel');
+    expect(by(p, 'G')).toMatchObject({ type: 'glass', kind: 'panel', quote: true });
+    expect(setGlassKind(p, 'G', 'panel')).toBe(p);
+    expect(setGlassKind(MAP, 'D', 'panel')).toBe(MAP);                                   // not glass: not here
   });
 
   it('r2: included glass is not called "kept"', () => {
@@ -140,6 +159,53 @@ describe('T-024 glass rule', () => {
     ]);
   });
 
+  it('r3 engine contract: glass painted with quote true or quote false + paint_only; not with no quote or not_replaced', () => {
+    const g = by(MAP, 'G');
+    const po: Front = { ...g, quote: false, not_quoted: 'paint_only' }, nr: Front = { ...g, quote: false, not_quoted: 'not_replaced' };
+    expect([glassPainted(po), paintsFront(po)]).toEqual([false, false]);                    // flag off: as before
+    expect(quoteClass(po)).toBe('notReplaced');
+    setGlassFlag(true);
+    expect([po, nr, g, { ...g, quote: true }].map(glassPainted)).toEqual([true, false, false, true]);
+    expect([po, nr, g, { ...g, quote: true }].map(paintsFront)).toEqual([true, false, false, true]);
+    expect([po, nr].map(quoteClass)).toEqual(['paintOnly', 'notReplaced']);
+    expect([inQuote(po), inQuote(nr)]).toEqual([false, false]);
+    expect(kindKey(po)).toBe('glass.kindIncluded');                                          // painted: not "kept"
+    const m: MapSpec = { lines: LINES, fronts: [by(MAP, 'D'), { ...po, sides: ['T', 'D', 'B', 'C'] }] };
+    expect(classes(m)).toEqual({ D: 'quoted', G: 'paintOnly' });                              // painted, not priced
+  });
+
+  it('r3: migration keeps a valid class on glass with quote false (same as the server), drops it elsewhere on glass', () => {
+    const fr = (x: Partial<Front>): Front => ({ id: 'G', type: 'glass', kind: 'door', sides: ['T', 'C', 'B', 'L'], ...x });
+    const keep: MapSpec = { lines: LINES, fronts: [fr({ quote: false, not_quoted: 'paint_only' }), fr({ id: 'N', quote: false, not_quoted: 'not_replaced' })] };
+    expect(migrateMap(keep).map).toBe(keep);
+    const drop: MapSpec = { lines: LINES, fronts: [fr({ not_quoted: 'paint_only' }), fr({ id: 'Q', quote: true, not_quoted: 'paint_only' }), fr({ id: 'F', quote: false })] };
+    const r = migrateMap(drop);
+    expect(r.changed).toEqual(['G', 'Q']);
+    expect(r.map.fronts.map((f) => f.not_quoted)).toEqual([undefined, undefined, undefined]);   // no class added to glass
+  });
+
+  it('r3: engine suggestions (suggest_glass {id, glass, score, why}) read and put on the map as hints only', () => {
+    const raw = [
+      { id: 'D', glass: true, score: 1, why: { inner_edge_sides: 4, side_ratio: { left: 14.8 } } },
+      { id: 'G', glass: true, score: 0.8, why: {} },
+      { id: 'X', glass: true, score: 0.7 },
+      { id: 'H', glass: false, score: 0.1, why: { texture_ratio: 0.9 } },
+      { id: 'bad', glass: 'yes', score: 1 }, { glass: true, score: 1 }, null,
+    ];
+    const list = readGlassSuggestions(raw);
+    expect(list.map((x) => x.id)).toEqual(['D', 'G', 'X', 'H']);
+    expect(readGlassSuggestions({ D: true })).toEqual([]);
+    const m = withGlassSuggestions(MAP, list);
+    expect(by(m, 'D').glass_hint).toEqual({ glass: true, score: 1, why: { inner_edge_sides: 4, side_ratio: { left: 14.8 } } });
+    expect(by(m, 'H').glass_hint).toEqual({ glass: false, score: 0.1, why: { texture_ratio: 0.9 } });
+    // never applied: type, kind and quote unchanged on every front
+    expect(m.fronts.map((f) => [f.id, f.type, f.kind, f.quote])).toEqual(MAP.fronts.map((f) => [f.id, f.type, f.kind, f.quote]));
+    expect(parseMap(JSON.parse(JSON.stringify(m))).ok).toBe(true);
+    setGlassFlag(true);
+    expect(glassHints(m)).toEqual(['D']);                // G is glass already; H: the engine says not glass
+    expect(withGlassSuggestions(MAP, [])).toBe(MAP);
+  });
+
   it('hints: listed, never applied by themselves', () => {
     setGlassFlag(true);
     expect(glassHints(MAP)).toEqual(['H']);
@@ -165,7 +231,7 @@ describe('T-024 shared rule cases (schema/rules.cases.json "glass", the server r
 describe('T-024 map format', () => {
   it('glass_hint is in the JSON Schema and Zod; no new glass / include fields', () => {
     const props = js.properties.fronts.items.properties as Record<string, { type?: string }>;
-    expect(props.glass_hint?.type).toBe('boolean');
+    expect(props.glass_hint?.type).toBe('object');
     expect(props.glass).toBeUndefined();
     expect(props.include).toBeUndefined();
   });
@@ -177,7 +243,8 @@ describe('T-024 map format', () => {
       expect(r.ok).toBe(true);
       if (r.ok) expect(r.map).toEqual(m);
     }
-    expect(parseMap({ lines: LINES, fronts: [{ ...by(MAP, 'H'), glass_hint: 'yes' }] }).ok).toBe(false);
+    for (const bad of ['yes', true, { score: 1 }, { glass: true }, { glass: true, score: 2 }, { glass: 'y', score: 1 }])
+      expect(parseMap({ lines: LINES, fronts: [{ ...by(MAP, 'H'), glass_hint: bad }] }).ok, JSON.stringify(bad)).toBe(false);
   });
 });
 
@@ -189,7 +256,15 @@ describe('T-024 messages', () => {
       expect(g(en)[k], `en glass.${k}`).toBeTruthy();
       expect(g(he)[k], `he glass.${k}`).toBeTruthy();
     }
-    expect(Object.keys(g(en)).sort()).toEqual([...keys, 'kindIncluded'].sort());
+    expect(Object.keys(g(en)).sort()).toEqual([...keys, 'kindIncluded', 'hintTag'].sort());
+    // owner-eye r3: exact wording
+    expect([g(he).include, g(en).include]).toEqual(['לצבוע ולתמחר', 'Paint and quote']);
+    expect([g(he).isIncluded, g(en).isIncluded]).toEqual(['בהצעת המחיר', 'In the quote']);
+    expect([g(he).isOut, g(en).isOut]).toEqual(['לא נצבעת, לא בהצעת המחיר', 'Not painted, not in the quote']);
+    expect([g(he).hintTag, g(en).hintTag]).toEqual(['זכוכית?', 'glass?']);
+    expect([g(he).hintsTitle, g(en).hintsTitle]).toEqual(['אולי זכוכית ({{n}})', 'Maybe glass ({{n}})']);
+    expect([g(he).hint, g(en).hint]).toEqual(['חזית {{id}} – אולי זכוכית', 'Front {{id}} – maybe glass']);
+    expect([g(he).accept, g(en).accept]).toEqual(['לסמן כזכוכית', 'Mark as glass']);
     expect(g(he).hint).toContain('{{id}}');
     expect(g(he).hintsTitle).toContain('{{n}}');
   });
@@ -250,7 +325,7 @@ describe('T-024 editor', () => {
     expect(by(s.getState().map!, 'H').type).toBe('front');
     const past = s.getState().past.length;
     s.getState().acceptGlassHint('H');
-    expect(by(s.getState().map!, 'H')).toMatchObject({ type: 'glass', kind: 'door', glass_hint: true });
+    expect(by(s.getState().map!, 'H')).toMatchObject({ type: 'glass', kind: 'door', glass_hint: { glass: true } });
     expect(s.getState().selectedFront).toBe('H');
     expect(s.getState().past.length).toBe(past + 1);
     await whenSaved(s);
@@ -275,6 +350,18 @@ describe('T-024 editor', () => {
     b.s.getState().selectFront('P');
     b.s.getState().setKind('glass');
     expect(by(b.s.getState().map!, 'P')).toMatchObject({ type: 'glass', kind: 'door' });   // today's kind change
+  });
+
+  it('r3: Door / Drawer / Panel on a selected glass front change its kind only (flag on), one undo step', async () => {
+    setGlassFlag(true);
+    const { s } = await opened(setGlassInclude(MAP, 'G', true));
+    s.getState().selectFront('G');
+    const past = s.getState().past.length;
+    s.getState().setKind('drawer');
+    expect(by(s.getState().map!, 'G')).toMatchObject({ type: 'glass', kind: 'drawer', quote: true });
+    expect(s.getState().past.length).toBe(past + 1);
+    s.getState().setKind('opening');                                                     // other kinds: as before
+    expect(by(s.getState().map!, 'G').type).toBe('opening');
   });
 
   it('flag off: the glass actions do nothing and the map is untouched', async () => {

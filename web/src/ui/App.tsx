@@ -17,7 +17,7 @@ import { createEditorStore, type EditorStore, type Tool } from '../core/store';
 import { frontKind, SETTABLE_KINDS } from '../core/ops';
 import { inQuote, neverQuoted, partsToCheck, sizeSettled } from '../core/quote';
 import { classChoices, quoteClass } from '../core/classes';
-import { glassHintOpen, glassHints, glassIncluded, glassOn, glassToggleFor, isGlass, kindKey } from '../core/glass';
+import { glassHintOpen, glassHints, glassIncluded, glassOn, glassToggleFor, isGlass, kindKey, shownKind } from '../core/glass';
 import { editionFrom, featuresOf, messageFor, type Edition } from '../core/edition';
 import { appliancesOver, floorHints, isPlinth, missingAppliances, pairOf, sizePairs, towerGaps } from '../core/rules';
 import { canSplitSeam, nudgeAxis, seamGap, seamOf, splittableSeams } from '../core/seams';
@@ -381,7 +381,7 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
                 <button type="button" className="ms-auto min-h-11 min-w-11" onClick={() => s.selectFront(null)} aria-label={t('front.deselect')}><X size={18} /></button>
               </div>
               <div className={`text-xs ${undecided ? 'text-amber-300' : inQuote(front) ? 'text-emerald-300' : 'text-slate-400'}`}>
-                {frontGlass ? t(glassIncluded(front) ? 'glass.isIncluded' : 'glass.isOut')
+                {frontGlass ? t(glassIncluded(front) ? 'glass.isIncluded' : cls === 'paintOnly' ? 'front.isPaintOnly' : 'glass.isOut')
                   : undecided ? t(isPlinth(front) ? 'check.plinth' : 'check.opening') : inQuote(front) ? t('front.isInQuote')
                   : cls === 'paintOnly' ? t('front.isPaintOnly') : cls === 'notReplaced' && classChoices(front).length ? t('front.isNotReplaced') : t('front.isOutOfQuote')}
               </div>
@@ -424,8 +424,9 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
               )}
               {/* compact: the inspector must fit the tablet screen without scrolling (D-80; owner 12-12) */}
               <div className="grid grid-cols-4 gap-1">
-                {SETTABLE_KINDS.map((k) => (
-                  <Btn small key={k} on={frontKind(front) === k} onClick={() => s.setKind(k)}
+                {/* T-024 flag on (owner-eye r3 #2): no Glass in the kind row; a glass front keeps its kind lit */}
+                {SETTABLE_KINDS.filter((k) => !(glassUi && k === 'glass')).map((k) => (
+                  <Btn small key={k} on={(glassUi ? shownKind(front) : frontKind(front)) === k} onClick={() => s.setKind(k)}
                     label={t(k === 'glass' && glassIncluded(front) ? 'glass.kindIncluded' : `kind.${k}`)} />
                 ))}
               </div>
@@ -469,11 +470,13 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
                       <Btn small onClick={() => s.acceptGlassHint(front.id)} label={t('glass.accept')} />
                     </div>
                   )}
-                  <div className="grid grid-cols-2 gap-1">
-                    <Btn small on={frontGlass} onClick={() => s.setGlass(!frontGlass)} label={t('glass.toggle')} />
-                    {frontGlass && <Btn small on={front.quote === true} onClick={() => s.setGlassInclude(front.quote !== true)} label={t('glass.include')} />}
-                  </div>
-                  {frontGlass && <p className="text-xs text-slate-400">{t('glass.note')}</p>}
+                  {/* owner-eye r3 #2: one glass control – with an open hint the hint box's "Mark as glass" is it */}
+                  {!glassHintOpen(front) && (
+                    <div className="grid grid-cols-2 gap-1">
+                      <Btn small on={frontGlass} onClick={() => s.setGlass(!frontGlass)} label={t('glass.toggle')} />
+                      {frontGlass && <Btn small on={front.quote === true} onClick={() => s.setGlassInclude(front.quote !== true)} label={t('glass.include')} />}
+                    </div>
+                  )}
                 </div>
               )}
               {isPlinth(front) && <p className="text-xs text-slate-400">{t('plinth.hint')}</p>}

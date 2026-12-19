@@ -6,7 +6,7 @@ import { frontKind, type FrontKind } from '../core/ops';
 import { toScreen, type View } from '../core/view';
 import { inQuote, type PhotoSize } from '../core/quote';
 import { paintsFront } from '../core/classes';
-import { glassHintOpen, glassIncluded, glassOn, isGlass } from '../core/glass';
+import { glassHintOpen, glassOn, glassPainted, isGlass } from '../core/glass';
 
 export const KIND_TINT: Record<FrontKind, string> = {
   door: 'rgba(59,130,246,0.16)',
@@ -103,17 +103,7 @@ export function draw(ctx: CanvasRenderingContext2D, w: number, h: number, dpr: n
         const sq = q.map((p) => toScreen(v, p));
         hatch(ctx, sq, 'rgba(103,232,249,0.55)', -1);
         path(q);
-        if (!glassIncluded(f)) ctx.setLineDash([8, 5]);
-        ctx.lineWidth = 2;
-        ctx.strokeStyle = '#67e8f9';
-        ctx.stroke();
-        ctx.setLineDash([]);
-      } else if (glassOn() && glassHintOpen(f)) {
-        // engine hint (never applied by itself): a cyan wash and a dotted cyan outline until the carpenter decides
-        path(q);
-        ctx.fillStyle = 'rgba(103,232,249,0.18)';
-        ctx.fill();
-        ctx.setLineDash([2, 5]);
+        if (!glassPainted(f)) ctx.setLineDash([8, 5]);
         ctx.lineWidth = 2;
         ctx.strokeStyle = '#67e8f9';
         ctx.stroke();
@@ -234,6 +224,20 @@ export function draw(ctx: CanvasRenderingContext2D, w: number, h: number, dpr: n
     ctx.fillText(tag, tx + 5, ty);
   }
 
+  // T-024 engine hint (never applied by itself): a dashed cyan outline, no fill, over the lines (owner-eye r3 #6)
+  if (glassOn() && !d.preview) {
+    for (const f of map.fronts) {
+      const q = qs.get(f.id);
+      if (!q || !glassHintOpen(f) || (d.focus && f.id !== d.focus)) continue;
+      path(q);
+      ctx.setLineDash([8, 6]);
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = '#22d3ee';
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+
   // selected front outline + corners
   if (d.selectedFront && qs.get(d.selectedFront)) {
     const q = qs.get(d.selectedFront)!;
@@ -266,7 +270,7 @@ export function draw(ctx: CanvasRenderingContext2D, w: number, h: number, dpr: n
       ctx.fillRect(s[0] - tw / 2, s[1] - 9, tw, 18);
       ctx.fillStyle = inQuote(f) ? '#fff' : '#cbd5e1';
       ctx.fillText(text, s[0], s[1]);
-      if (!inQuote(f)) {   // left out of the quote: crossed out
+      if (!inQuote(f) && !(glassOn() && isGlass(f))) {   // left out of the quote: crossed out (glass: plain text, owner-eye r3 #5)
         ctx.fillRect(s[0] - tw / 2 + 3, s[1], tw - 6, 1.5);
       }
     }

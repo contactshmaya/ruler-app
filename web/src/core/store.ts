@@ -19,7 +19,7 @@ import {
   setHinges, setOpening, setRowType, stampSetBy, toConfirm, type Handle, type Opening, type RowType, type SetBy, type SizeMm,
 } from './openings';
 import { isPainted } from './ops';
-import { glassHintOpen, glassOn, glassToggleFor, setGlass as glassSet, setGlassInclude as glassInclude } from './glass';
+import { glassHintOpen, glassOn, glassToggleFor, isGlass, setGlass as glassSet, setGlassInclude as glassInclude, setGlassKind } from './glass';
 
 export type Tool = 'select' | 'add' | 'join' | 'behind' | 'copy' | 'like' | 'fill';
 export const SNAP_PX_DEFAULT = 10;
@@ -750,6 +750,12 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
         if (k === 'glass' && f && glassOn() && glassToggleFor(f)) {
           const g = glassSet(map, f.id, true);
           if (g !== map) commit(g, 'type', { target: [f.id], detail: { from: { type: f.type, kind: f.kind }, glass: true } });
+          return;
+        }
+        // T-024 (flag on, owner-eye r3): Door / Drawer / Panel on a glass front change its kind only; it stays glass
+        if (f && glassOn() && isGlass(f) && (k === 'door' || k === 'drawer' || k === 'panel')) {
+          const g = setGlassKind(map, f.id, k);
+          if (g !== map) commit(g, 'type', { target: [f.id], detail: { from: { type: f.type, kind: f.kind }, to: k, glass: true } });
           return;
         }
         // D-96: not_quoted is dropped unless the new kind is door / drawer / panel. D-119: a part made an appliance by
