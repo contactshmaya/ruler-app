@@ -105,8 +105,9 @@ export function setGlassKind(map: MapSpec, id: string, k: 'door' | 'drawer' | 'p
   return { ...map, fronts: map.fronts.map((x) => (x.id === id ? { ...x, type: 'glass', kind: k } : x)) };
 }
 
-/** The message key of a front's kind name: painted glass (included, or paint-only) is not "kept" (r2), so it has its own name. */
-export const kindKey = (f: Front): string => (glassPainted(f) ? 'glass.kindIncluded' : `kind.${frontKind(f)}`);
+/** The message key of a front's kind name: painted glass is not "kept" (r2) – included (quote true) or paint only (r4). */
+export const kindKey = (f: Front): string =>
+  glassIncluded(f) ? 'glass.kindIncluded' : glassPainted(f) ? 'glass.kindPaintOnly' : `kind.${frontKind(f)}`;
 
 /** "Include (paint and quote)": on = `quote: true`; off = no mark (glass default: out). Only on glass. */
 export function setGlassInclude(map: MapSpec, id: string, on: boolean): MapSpec {

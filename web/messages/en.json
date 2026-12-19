@@ -344,6 +344,7 @@
     "accept": "Mark as glass",
     "hintsTitle": "Maybe glass ({{n}})",
     "kindIncluded": "Glass (included)",
+    "kindPaintOnly": "Glass (paint only)",
     "hintTag": "glass?"
   },
   "carpenter": {

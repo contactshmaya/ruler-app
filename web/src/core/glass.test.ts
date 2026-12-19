@@ -169,9 +169,21 @@ describe('T-024 glass rule', () => {
     expect([po, nr, g, { ...g, quote: true }].map(paintsFront)).toEqual([true, false, false, true]);
     expect([po, nr].map(quoteClass)).toEqual(['paintOnly', 'notReplaced']);
     expect([inQuote(po), inQuote(nr)]).toEqual([false, false]);
-    expect(kindKey(po)).toBe('glass.kindIncluded');                                          // painted: not "kept"
+    expect(kindKey(po)).toBe('glass.kindPaintOnly');                                         // r4: paint only, not "included"
     const m: MapSpec = { lines: LINES, fronts: [by(MAP, 'D'), { ...po, sides: ['T', 'D', 'B', 'C'] }] };
     expect(classes(m)).toEqual({ D: 'quoted', G: 'paintOnly' });                              // painted, not priced
+  });
+
+  it('r4: paint-only glass is named "Glass (paint only)" (kind name, canvas label, inspector title), flag on only', () => {
+    const g = by(MAP, 'G');
+    const po: Front = { ...g, quote: false, not_quoted: 'paint_only' };
+    expect(kindKey(po)).toBe('kind.glass');                                                  // flag off: as before
+    setGlassFlag(true);
+    expect([kindKey(po), kindKey({ ...g, quote: true }), kindKey({ ...g, quote: false, not_quoted: 'not_replaced' }), kindKey(g)])
+      .toEqual(['glass.kindPaintOnly', 'glass.kindIncluded', 'kind.glass', 'kind.glass']);
+    expect(kindKey({ ...K, quote: false, not_quoted: 'paint_only' })).toBe('glass.kindPaintOnly');   // kind-glass too
+    const name = (m: object) => (m as { glass: { kindPaintOnly: string } }).glass.kindPaintOnly;
+    expect([name(he), name(en)]).toEqual(['זכוכית (צביעה בלבד)', 'Glass (paint only)']);
   });
 
   it('r3: migration keeps a valid class on glass with quote false (same as the server), drops it elsewhere on glass', () => {
@@ -256,7 +268,7 @@ describe('T-024 messages', () => {
       expect(g(en)[k], `en glass.${k}`).toBeTruthy();
       expect(g(he)[k], `he glass.${k}`).toBeTruthy();
     }
-    expect(Object.keys(g(en)).sort()).toEqual([...keys, 'kindIncluded', 'hintTag'].sort());
+    expect(Object.keys(g(en)).sort()).toEqual([...keys, 'kindIncluded', 'kindPaintOnly', 'hintTag'].sort());
     // owner-eye r3: exact wording
     expect([g(he).include, g(en).include]).toEqual(['לצבוע ולתמחר', 'Paint and quote']);
     expect([g(he).isIncluded, g(en).isIncluded]).toEqual(['בהצעת המחיר', 'In the quote']);

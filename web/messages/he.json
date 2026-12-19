@@ -344,6 +344,7 @@
     "accept": "לסמן כזכוכית",
     "hintsTitle": "אולי זכוכית ({{n}})",
     "kindIncluded": "זכוכית (כלולה)",
+    "kindPaintOnly": "זכוכית (צביעה בלבד)",
     "hintTag": "זכוכית?"
   },
   "carpenter": {
