@@ -17,7 +17,7 @@ import { createEditorStore, type EditorStore, type Tool } from '../core/store';
 import { frontKind, SETTABLE_KINDS } from '../core/ops';
 import { inQuote, neverQuoted, partsToCheck, sizeSettled } from '../core/quote';
 import { classChoices, quoteClass } from '../core/classes';
-import { glassHintOpen, glassHints, glassIncluded, glassOn, glassToggleFor, isGlass } from '../core/glass';
+import { glassHintOpen, glassHints, glassIncluded, glassOn, glassToggleFor, isGlass, kindKey } from '../core/glass';
 import { editionFrom, featuresOf, messageFor, type Edition } from '../core/edition';
 import { appliancesOver, floorHints, isPlinth, missingAppliances, pairOf, sizePairs, towerGaps } from '../core/rules';
 import { canSplitSeam, nudgeAxis, seamGap, seamOf, splittableSeams } from '../core/seams';
@@ -377,7 +377,7 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
             <section className="flex flex-col gap-1.5 rounded-lg bg-slate-800 p-2">
               <div className="flex items-center gap-2 text-base font-semibold">
                 <span className="inline-block h-4 w-4 rounded border border-slate-400" style={{ background: KIND_TINT[frontKind(front)].replace(/[\d.]+\)$/, '0.8)') }} />
-                {t('front.selected', { id: idOf(front.id) })} · {t(`kind.${frontKind(front)}`)}
+                {t('front.selected', { id: idOf(front.id) })} · {t(kindKey(front))}
                 <button type="button" className="ms-auto min-h-11 min-w-11" onClick={() => s.selectFront(null)} aria-label={t('front.deselect')}><X size={18} /></button>
               </div>
               <div className={`text-xs ${undecided ? 'text-amber-300' : inQuote(front) ? 'text-emerald-300' : 'text-slate-400'}`}>
@@ -425,7 +425,8 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
               {/* compact: the inspector must fit the tablet screen without scrolling (D-80; owner 12-12) */}
               <div className="grid grid-cols-4 gap-1">
                 {SETTABLE_KINDS.map((k) => (
-                  <Btn small key={k} on={frontKind(front) === k} onClick={() => s.setKind(k)} label={t(`kind.${k}`)} />
+                  <Btn small key={k} on={frontKind(front) === k} onClick={() => s.setKind(k)}
+                    label={t(k === 'glass' && glassIncluded(front) ? 'glass.kindIncluded' : `kind.${k}`)} />
                 ))}
               </div>
               <div className="flex flex-wrap gap-1.5">

@@ -12,7 +12,7 @@
 import type { Front, MapSpec } from './schema';
 import { frontKind, isPainted } from './ops';
 import { inQuote, neverQuoted } from './quote';
-import { glassOn, isGlass } from './glass';
+import { glassIncluded, glassOn, isGlass } from './glass';
 
 export type QuoteClass = 'quoted' | 'paintOnly' | 'notReplaced' | 'notFront';
 export type NotQuoted = 'paint_only' | 'not_replaced';
@@ -28,10 +28,11 @@ export function quoteClass(f: Front): QuoteClass {
 }
 
 /** Painted in the preview and the render: a door, drawer or panel that is quoted or "paint, don't quote". */
-// T-024 (flag on): glass (type or kind) is never painted here, like the render (server providers.paints / engine_map);
-// an included glass front is quoted, its paint waits for the engine's glass contract (pane mask, D-178).
+// T-024 (flag on, D-178): glass is painted only when the carpenter included it (quote: true), as a whole solid front,
+// like the render (server providers.included_glass_painted); glass not included is never painted.
+// Eddie's frame-only glass paint (pane mask) will replace the whole-front paint of included glass.
 export const paintsFront = (f: Front): boolean =>
-  isPainted(f) && !(glassOn() && isGlass(f)) && (inQuote(f) || f.not_quoted === 'paint_only');
+  glassIncluded(f) || (isPainted(f) && !(glassOn() && isGlass(f)) && (inQuote(f) || f.not_quoted === 'paint_only'));
 
 /** Classes the carpenter can pick for this front ('notFront' turns it into an appliance, D-74). */
 export function classChoices(f: Front): QuoteClass[] {

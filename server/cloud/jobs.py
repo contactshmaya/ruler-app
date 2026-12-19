@@ -20,7 +20,7 @@ from engine.qa import BleedError, assert_no_bleed
 
 from .errors import ApiError
 from .mapdoc import MapInvalid, validate_map
-from .providers import MapProvider, NotConfigured, ProviderError, RenderEngine, RenderTimeout
+from .providers import MapProvider, NotConfigured, ProviderError, RenderEngine, RenderTimeout, included_glass_painted
 from .repo import Job, Repo
 from .storage import Storage
 
@@ -182,10 +182,12 @@ class JobRunner:
         mv = (self.repo.get_map(job.user_id, photo.id, ver) if ver else self.repo.latest_map(job.user_id, photo.id))
         if mv is None:
             raise JobFailed(ApiError("NOT_FOUND"))
+        # T-024 (D-178): with the app's glass flag, glass the carpenter included is painted like a solid front
+        doc = included_glass_painted(mv.map) if job.params.get("paint_included_glass") else mv.map
         n = self.s.job_retries + 1
         for i in range(n):
             try:
-                out, mask, info = self._timed(self.render_engine.render, self.s.render_timeout_s, img, mv.map,
+                out, mask, info = self._timed(self.render_engine.render, self.s.render_timeout_s, img, doc,
                                               job.params["color"])
                 assert_no_bleed(img, out, mask)                              # hard refusal (app-CLAUDE §0)
                 break

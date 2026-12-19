@@ -152,7 +152,7 @@ export const defaultClass: (f: Front) => QuoteClass = quoteClass;
 function pricedKind(f: Front): PricedKind {
   const k = frontKind(f);
   if (k === 'drawer' || k === 'panel' || k === 'plinth') return k;
-  if (k === 'glass') return f.kind === 'drawer' ? 'drawer' : 'door';   // glass switched to a solid front
+  if (k === 'glass') return f.kind === 'drawer' || f.kind === 'panel' ? f.kind : 'door';   // glass switched to a solid front (T-024: a glass panel stays a panel)
   return 'door';                                                         // door, opening filled with a front
 }
 

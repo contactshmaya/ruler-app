@@ -10,7 +10,7 @@
 // stays a painted, quoted door; no glass controls; every field is kept on save). The app turns it on from build config
 // (dev and local test builds), tests turn it on and off here.
 import type { Front, MapSpec } from './schema';
-import { frontKind, setFrontKind } from './ops';
+import { frontKind } from './ops';
 
 let glassFlag = false;
 /** Feature flag `glass` (T-024). */
@@ -44,16 +44,21 @@ function dropMarks(f: Front): Front {
 }
 
 /**
- * Glass toggle: on = `type: 'glass'` (kind door / drawer kept, as setFrontKind), out of the quote by default; off = a
- * solid door / drawer (type front), in the quote by default. Both drop the old quote marks, so the default of the new
- * state applies. Panels become glass doors (a glass panel is not a front the app knows).
+ * Glass toggle: only the glass marker changes (r2, CTO 12-19). On = `type: 'glass'` with the kind kept (door, drawer or
+ * panel), out of the quote by default; off = the solid front of that kind back (door / drawer: type front; panel:
+ * type panel), in the quote by default. A front marked glass by its kind only (`kind: 'glass'`) becomes a door.
+ * Both drop the old quote marks, so the default of the new state applies.
  */
 export function setGlass(map: MapSpec, id: string, on: boolean): MapSpec {
   const f = map.fronts.find((x) => x.id === id);
   if (!f || isGlass(f) === on || !glassToggleFor(f)) return map;
-  const next = setFrontKind(map, id, on ? 'glass' : f.kind === 'drawer' ? 'drawer' : 'door');
-  return { ...next, fronts: next.fronts.map((x) => (x.id === id ? dropMarks(x) : x)) };
+  const kind = f.kind === 'drawer' || f.kind === 'panel' ? f.kind : frontKind(f) === 'panel' ? 'panel' : 'door';
+  const type = on ? 'glass' : kind === 'panel' ? 'panel' : 'front';
+  return { ...map, fronts: map.fronts.map((x) => (x.id === id ? { ...dropMarks(x), type, kind } : x)) };
 }
+
+/** The message key of a front's kind name: included glass is not "kept" (r2), so it has its own name. */
+export const kindKey = (f: Front): string => (glassIncluded(f) ? 'glass.kindIncluded' : `kind.${frontKind(f)}`);
 
 /** "Include (paint and quote)": on = `quote: true`; off = no mark (glass default: out). Only on glass. */
 export function setGlassInclude(map: MapSpec, id: string, on: boolean): MapSpec {

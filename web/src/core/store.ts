@@ -19,7 +19,7 @@ import {
   setHinges, setOpening, setRowType, stampSetBy, toConfirm, type Handle, type Opening, type RowType, type SetBy, type SizeMm,
 } from './openings';
 import { isPainted } from './ops';
-import { glassHintOpen, glassOn, setGlass as glassSet, setGlassInclude as glassInclude } from './glass';
+import { glassHintOpen, glassOn, glassToggleFor, setGlass as glassSet, setGlassInclude as glassInclude } from './glass';
 
 export type Tool = 'select' | 'add' | 'join' | 'behind' | 'copy' | 'like' | 'fill';
 export const SNAP_PX_DEFAULT = 10;
@@ -746,6 +746,12 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
         const { map, selectedFront } = get();
         if (!map || !selectedFront) return;
         const f = map.fronts.find((x) => x.id === selectedFront);
+        // T-024 (flag on): the Glass kind button is the Glass toggle – only the glass marker changes (a panel stays a panel)
+        if (k === 'glass' && f && glassOn() && glassToggleFor(f)) {
+          const g = glassSet(map, f.id, true);
+          if (g !== map) commit(g, 'type', { target: [f.id], detail: { from: { type: f.type, kind: f.kind }, glass: true } });
+          return;
+        }
         // D-96: not_quoted is dropped unless the new kind is door / drawer / panel. D-119: a part made an appliance by
         // the carpenter loses its quote mark here (an explicit action, so no moved-out note); other kinds keep it
         const changed = setFrontKind(map, selectedFront, k);

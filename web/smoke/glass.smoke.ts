@@ -1,7 +1,7 @@
 // T-024 (D-178) smoke on the local cloud engine ($0, fake providers, synthetic kitchen only), feature flag `glass` on:
 // a mapped job → the carpenter makes one door glass in the editor store (saved as a new map version) → the quote
-// leaves it out and the render paints less → "Include (paint and quote)" puts it back in the quote. Included glass
-// is still not painted by the render: that waits for the engine's glass contract (pane mask).
+// leaves it out and the render paints less → "Include (paint and quote)" puts it back in the quote and (r2) the render
+// paints it again as a whole front (the request carries paint_included_glass; Eddie's frame-only paint comes later).
 import { readFileSync } from 'node:fs';
 import { afterAll, describe, expect, it } from 'vitest';
 import { createCloudClient, type CloudHttp } from '../src/core/cloud';
@@ -32,7 +32,7 @@ const TEXTS = { taxLabel: 'VAT', payments: ['a', 'b', 'c'] as [string, string, s
 setGlassFlag(true);
 afterAll(() => setGlassFlag(false));
 
-let job = '', photo = '', scaleId = '', glassId = '';
+let job = '', photo = '', scaleId = '', glassId = '', glassPx = 0;
 
 async function painted(color: string): Promise<number> {
   await shell.getState().preview(photo, color);
@@ -78,15 +78,16 @@ describe('glass fronts smoke (local cloud engine, synthetic kitchen, flag on)', 
     const mv = await client.getMap(photo);
     expect((mv!.map as { fronts: { id: string; type?: string }[] }).fronts.find((f) => f.id === glassId)!.type).toBe('glass');
     expect(await quotedIds()).not.toContain(glassId);
-    const after = await painted('#4F7A6A');
-    expect(after).toBeLessThan(before);
+    glassPx = await painted('#4F7A6A');
+    expect(glassPx).toBeLessThan(before);
   }, 60_000);
 
-  it('Include (paint and quote): back in the quote', async () => {
+  it('Include (paint and quote): back in the quote and painted', async () => {
     ed.getState().setGlassInclude(true);
     expect(await whenSaved(ed)).toBe(true);
     const mv = await client.getMap(photo);
     expect((mv!.map as { fronts: { id: string; quote?: boolean }[] }).fronts.find((f) => f.id === glassId)!.quote).toBe(true);
     expect(await quotedIds()).toContain(glassId);
+    expect(await painted('#8A6F55')).toBeGreaterThan(glassPx);
   }, 60_000);
 });

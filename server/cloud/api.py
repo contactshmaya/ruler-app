@@ -153,6 +153,9 @@ class RenderIn(BaseModel):
     request_id: str
     color: str = Field(description="#RRGGBB")
     map_version: int | None = Field(None, description="Default: the latest map")
+    paint_included_glass: bool = Field(False, description="T-024 (D-178), the app's `glass` flag: a glass front the "
+                                       "carpenter included (quote true) is painted like a solid front. False (default): "
+                                       "glass is never painted")
 
 
 class ElevationIn(BaseModel):
@@ -709,8 +712,9 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             raise ApiError("COLOR_INVALID")
         ph = own_photo(p, body.photo_id)
         color = body.color.upper()
+        key = f"{ph.id}|{color}|{body.map_version}" + ("|glass" if body.paint_included_glass else "")
         with submit_lock:
-            j = _existing(p, "render", rid, f"{ph.id}|{color}|{body.map_version}")
+            j = _existing(p, "render", rid, key)
             if j is not None:
                 response.status_code = 200
                 return _job_out(j, request.state.lang)
@@ -719,8 +723,9 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             mv = repo.get_map(p.user_id, ph.id, body.map_version) if body.map_version else repo.latest_map(p.user_id, ph.id)
             if mv is None:
                 raise ApiError("NOT_FOUND")
-            job = Job(new_id(), p.user_id, "render", rid, f"{ph.id}|{color}|{body.map_version}", ph.id,
-                      {"color": color, "map_version": mv.version}, created_at=clock())
+            job = Job(new_id(), p.user_id, "render", rid, key, ph.id,
+                      {"color": color, "map_version": mv.version, **({"paint_included_glass": True} if body.paint_included_glass else {})},
+                      created_at=clock())
             job, _ = repo.add_job_or_existing(job)
         runner.submit(job)
         return _job_out(job, request.state.lang)

@@ -6,7 +6,8 @@ import he from '../../messages/he.json';
 import js from '../../../schema/map.schema.json';
 import type { Api, MapSource } from './api';
 import { classChoices, migrateMap, paintsFront, quoteClass } from './classes';
-import { glassHintOpen, glassHints, glassIncluded, glassOn, glassOut, isGlass, setGlass, setGlassFlag, setGlassInclude } from './glass';
+import { glassHintOpen, glassHints, glassIncluded, glassOn, glassOut, isGlass, kindKey, setGlass, setGlassFlag, setGlassInclude } from './glass';
+import { createCloudClient, type CloudHttp } from './cloud';
 import { frontsFromMap } from './pricing';
 import { inQuote } from './quote';
 import { parseMap, type Front, type MapSpec } from './schema';
@@ -48,8 +49,9 @@ describe('T-024 glass rule', () => {
     const gi: Front = { ...g, quote: true }, ki: Front = { ...K, quote: true };
     expect([glassIncluded(gi), glassIncluded(ki), inQuote(gi), inQuote(ki)]).toEqual([true, true, true, true]);
     expect([quoteClass(gi), quoteClass(ki)]).toEqual(['quoted', 'quoted']);
-    // never painted in the preview, like the render today (server providers.paints / engine_map leave glass out)
-    expect([paintsFront(gi), paintsFront(ki)]).toEqual([false, false]);
+    // r2 (D-178): included glass is painted (whole front, like the render with paint_included_glass); not included: never
+    expect([paintsFront(gi), paintsFront(ki)]).toEqual([true, true]);
+    expect([paintsFront(g), paintsFront(K), paintsFront({ ...g, not_quoted: 'paint_only' })]).toEqual([false, false, false]);
     // glass has its own controls: no D-96 class buttons
     expect([classChoices(g), classChoices(K)]).toEqual([[], []]);
     expect(classChoices(by(MAP, 'D')).length).toBe(4);
@@ -89,9 +91,53 @@ describe('T-024 glass rule', () => {
     expect(by(setGlass(m2, 'D', false), 'D')).toEqual({ id: 'D', type: 'front', kind: 'door', sides: ['T', 'C', 'B', 'L'] });
     const k = setGlass({ lines: LINES, fronts: [{ ...K, quote: true }] }, 'K', false);
     expect(by(k, 'K')).toEqual({ id: 'K', type: 'front', kind: 'door', sides: ['T', 'C', 'B', 'L'] });
-    // appliances and plinths get no glass toggle
+    // appliances and plinths get no glass toggle (r2: panels below)
     const app: MapSpec = { lines: LINES, fronts: [{ id: 'A', type: 'appliance', sides: ['T', 'C', 'B', 'L'] }] };
     expect(setGlass(app, 'A', true)).toBe(app);
+  });
+
+  it('r2: a panel switched to glass stays a panel – only the glass marker changes', () => {
+    const panel: MapSpec = { lines: LINES, fronts: [{ id: 'P', type: 'panel', kind: 'panel', sides: ['T', 'C', 'B', 'L'] }] };
+    const g = setGlass(panel, 'P', true);
+    expect(by(g, 'P')).toEqual({ id: 'P', type: 'glass', kind: 'panel', sides: ['T', 'C', 'B', 'L'] });
+    expect(by(setGlass(g, 'P', false), 'P')).toEqual(by(panel, 'P'));                    // back: the same panel
+    const fp: MapSpec = { lines: LINES, fronts: [{ id: 'Q', type: 'front', kind: 'panel', sides: ['T', 'C', 'B', 'L'] }] };
+    expect(by(setGlass(fp, 'Q', true), 'Q')).toMatchObject({ type: 'glass', kind: 'panel' });
+    // included glass panel: quoted and priced as a panel, painted (flag on)
+    setGlassFlag(true);
+    const inc = setGlassInclude(g, 'P', true);
+    expect([inQuote(by(inc, 'P')), paintsFront(by(inc, 'P')), quoteClass(by(inc, 'P'))]).toEqual([true, true, 'quoted']);
+    const m: MapSpec = { lines: LINES, fronts: [...MAP.fronts.slice(0, 1), { ...by(inc, 'P'), id: 'P', sides: ['T', 'D', 'B', 'C'] }] };
+    const r = frontsFromMap(m, { frontId: 'D', widthMm: 600 });
+    if (!r.ok) throw new Error(r.errors.join(','));
+    expect(r.fronts.find((f) => f.id === 'P')!.kind).toBe('panel');
+  });
+
+  it('r2: included glass is not called "kept"', () => {
+    setGlassFlag(true);
+    const g = by(MAP, 'G');
+    expect([kindKey(g), kindKey({ ...g, quote: true }), kindKey(by(MAP, 'D'))]).toEqual(['kind.glass', 'glass.kindIncluded', 'kind.door']);
+    expect((en as { kind: { glass: string } }).kind.glass).toBe('Glass (kept)');
+    expect((en as unknown as { glass: { kindIncluded: string } }).glass.kindIncluded).toBe('Glass (included)');
+    expect((he as unknown as { glass: { kindIncluded: string } }).glass.kindIncluded).not.toContain('נשארת');
+    setGlassFlag(false);
+    expect(kindKey({ ...g, quote: true })).toBe('kind.glass');                             // flag off: as before
+  });
+
+  it('r2: the render request asks for included glass to be painted only with the flag on', async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const http: CloudHttp = async (_url, init) => {
+      bodies.push(JSON.parse(String(init?.body)));
+      return { ok: true, status: 202, json: async () => ({ job_id: 'j' }) } as never;
+    };
+    const c = createCloudClient({ http, root: '/r', token: async () => 'fake:x', lang: () => 'en' });
+    await c.render('p', 'q', '#112233');
+    setGlassFlag(true);
+    await c.render('p', 'q2', '#112233', 3);
+    expect(bodies).toEqual([
+      { photo_id: 'p', request_id: 'q', color: '#112233' },
+      { photo_id: 'p', request_id: 'q2', color: '#112233', map_version: 3, paint_included_glass: true },
+    ]);
   });
 
   it('hints: listed, never applied by themselves', () => {
@@ -143,7 +189,7 @@ describe('T-024 messages', () => {
       expect(g(en)[k], `en glass.${k}`).toBeTruthy();
       expect(g(he)[k], `he glass.${k}`).toBeTruthy();
     }
-    expect(Object.keys(g(en)).sort()).toEqual([...keys].sort());
+    expect(Object.keys(g(en)).sort()).toEqual([...keys, 'kindIncluded'].sort());
     expect(g(he).hint).toContain('{{id}}');
     expect(g(he).hintsTitle).toContain('{{n}}');
   });
@@ -213,6 +259,22 @@ describe('T-024 editor', () => {
     expect(s.getState().past.length).toBe(past + 1);
     s.getState().undo();
     expect(by(s.getState().map!, 'H').type).toBe('front');
+  });
+
+  it('r2: the Glass kind button on a panel keeps the panel (flag on); flag off unchanged', async () => {
+    const panelMap: MapSpec = { lines: LINES, fronts: [{ id: 'P', type: 'panel', kind: 'panel', sides: ['T', 'C', 'B', 'L'] }] };
+    setGlassFlag(true);
+    const a = await opened(panelMap);
+    a.s.getState().selectFront('P');
+    a.s.getState().setKind('glass');
+    expect(by(a.s.getState().map!, 'P')).toMatchObject({ type: 'glass', kind: 'panel' });
+    a.s.getState().setGlass(false);
+    expect(by(a.s.getState().map!, 'P')).toMatchObject({ type: 'panel', kind: 'panel' });
+    setGlassFlag(false);
+    const b = await opened(panelMap);
+    b.s.getState().selectFront('P');
+    b.s.getState().setKind('glass');
+    expect(by(b.s.getState().map!, 'P')).toMatchObject({ type: 'glass', kind: 'door' });   // today's kind change
   });
 
   it('flag off: the glass actions do nothing and the map is untouched', async () => {
