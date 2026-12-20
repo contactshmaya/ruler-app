@@ -1,4 +1,4 @@
-__version__ = "T10"
+__version__ = "T10b"
 """
 Generic paint-mask construction (vertical-agnostic; switched on/off and tuned by a rule-pack).
 
@@ -12,6 +12,11 @@ Ported from experiment/recolor.py v2 (build_mask / refine_handles), plus T1 rule
     covering front itself is not painted, e.g. an appliance)
   * opt_in rule (T10, D-178): parts of an opt-in type (kitchens: glass, matched on "type" or "kind") are not painted
     unless the carpenter put them in by hand: "quote": true, or "not_quoted": "paint_only" (app D-96 classes)
+  * seam_fill (T10b, owner rule 2026-12-19): the band along a line shared by a painted front and another mapped part
+    is split at the line - the half inside the front is painted (no old-colour line left between painted areas); the
+    other half belongs to the neighbour. Never outside the front's own quad, so rule 4 is unchanged.
+  * handles.paint_over (T10b, D-185): handles are painted over (not cut out); the renderer smooths the shading over the
+    detected handle so the front reads as painted whole.
 Everything subtracted here is subtracted BEFORE the guided-filter snap and the shrink, so the shrink also pulls the
 paint away from leaf edges and the cavity line.
 """
@@ -317,6 +322,46 @@ def visible_quad_mask(shape, f, Q):
     return m
 
 
+def seam_band(shape, ref_map, Q, fronts, src, painted, cfg, view_long_pt=1366):
+    """T10b seam split. For each painted front: the pixels of its own (visible) quad within `band_pt` (on screen) of a
+    stretch of its outline that touches (within touch_pt) another mapped part (any type: front, plinth, panel, appliance) are painted,
+    if they are paintable (not occluded) and not painted yet. Outer edges (wall, countertop, floor, unmapped areas) keep
+    the snap + shrink. Returns the added band (bool, inside the union of painted quads)."""
+    H, W = shape[:2]
+    scale = view_long_pt / float(max(H, W))
+    w = max(1.0, cfg.get("band_pt", 3.0) / scale)
+    # two parts "share" a line when their outlines are within touch_pt on screen (hand maps leave 3-5 px gaps)
+    t = max(1, int(cfg.get("touch_px", 2)), int(round(cfg.get("touch_pt", 0.0) / scale)))
+    types = cfg.get("neighbour_types")
+    painted_ids = {g["id"] for g, _ in fronts}
+    allm = {}
+    for f in ref_map["fronts"]:
+        if f["id"] in Q and (types is None or f.get("type", "front") in types or f["id"] in painted_ids):
+            allm[f["id"]] = poly_mask(shape, Q[f["id"]])
+    cnt = np.zeros((H, W), np.uint8)
+    for m in allm.values():
+        cnt += m.astype(np.uint8)
+    out = np.zeros((H, W), bool)
+    pad = int(np.ceil(w)) + t + 3
+    kt = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * t + 1, 2 * t + 1))
+    for f, qm in fronts:
+        ys, xs = np.nonzero(qm)
+        if ys.size == 0:
+            continue
+        y0, y1 = max(0, ys.min() - pad), min(H, ys.max() + pad + 1)
+        x0, x1 = max(0, xs.min() - pad), min(W, xs.max() + pad + 1)
+        sl = (slice(y0, y1), slice(x0, x1))
+        q = qm[sl]
+        own = allm[f["id"]][sl]
+        others = (cnt[sl] - own.astype(np.uint8)) > 0
+        strip = (cv2.dilate(q.astype(np.uint8), kt) > 0) & ~q & others
+        if not strip.any():
+            continue
+        d = cv2.distanceTransform((~strip).astype(np.uint8), cv2.DIST_L2, cv2.DIST_MASK_PRECISE)
+        out[sl] |= q & (d <= w + t) & src[sl] & ~painted[sl]
+    return out
+
+
 def build_mask(image_bgr, lab, ref_map, pack):
     """Returns (final hard mask, [(front_id, quad_mask)], info). Pack keys: paint_types, handles, edges, occluders,
     vegetation, bottom_cavity, handle_refine."""
@@ -371,6 +416,7 @@ def build_mask(image_bgr, lab, ref_map, pack):
             dropped += d
             handles |= hr
             per_front.append((f["id"], qm & ~occ, hr))
+    handles_raw = handles.copy()
     hh = pack.get("handle_halo", {})
     if hh.get("enabled") and per_front:
         handles, info["handle_halo"] = handle_halo(lab, per_front, hh, image_bgr.shape)
@@ -384,12 +430,30 @@ def build_mask(image_bgr, lab, ref_map, pack):
     # the photo frame is not a material edge: by default (T1) a front cut by the frame is painted up to it
     bv = 0 if edges.get("shrink_at_image_border", False) else 1
     eroded = cv2.erode(snapped.astype(np.uint8), k, borderType=cv2.BORDER_CONSTANT, borderValue=bv) > 0
-    final = eroded & ~handles
+    seam = np.zeros((H, W), bool)
+    sf = pack.get("seam_fill") or {}
+    if sf.get("enabled") and fronts:
+        seam = seam_band(image_bgr.shape, ref_map, Q, fronts, src, eroded, sf, edges.get("view_long_pt", 1366))
+    paint_over = bool(pack["handles"].get("paint_over"))
+    over = np.zeros((H, W), bool)
+    if paint_over:
+        # D-185: the handle is painted over; keep the detection (metal + cast shadow) for the renderer's shading fill
+        over = (handles | handles_raw) & (eroded | seam)
+        # the cast shadow and the soft halo round the metal go too: grow by over_pt on screen (kitchens 3 pt)
+        grow = int(round(pack["handles"].get("over_pt", 3.0) * max(H, W) / edges.get("view_long_pt", 1366)))
+        over = _dilate(over, max(1, grow)) & (eroded | seam)
+        final = eroded | seam
+        info["handles_painted_over_px"] = int(over.sum())
+        handles = np.zeros((H, W), bool)
+    else:
+        final = (eroded | seam) & ~handles
+    info["seam_fill_px"] = int((seam & ~eroded).sum())
     info.update({"erode_px": e, "union_px": int(union.sum()), "occluded_px": int((union & occ).sum()),
                  "guided_removed_px": int(src.sum() - snapped.sum()), "eroded_px": int(snapped.sum() - eroded.sum()),
                  "handles_raw_px": raw_handles, "handles_px": int((handles & eroded).sum()),
                  "handle_blobs_dropped": dropped})
-    info["_aux"] = {"occ": occ, "handles": handles, "src": src, "snapped": snapped, "eroded": eroded}          # not JSON - popped by callers (qa.front_coverage)
+    info["_aux"] = {"occ": occ, "handles": handles, "src": src, "snapped": snapped, "eroded": eroded, "seam": seam,
+                    "handles_over": over}          # not JSON - popped by callers (qa.front_coverage)
     return final, [(f["id"], qm) for f, qm in fronts], info
 
 

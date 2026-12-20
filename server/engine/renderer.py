@@ -1,4 +1,4 @@
-__version__ = "T1"
+__version__ = "T10b"
 """
 Shadow-safe recolouring - the core renderer (port of experiment/recolor.py v2, vertical-agnostic).
 
@@ -11,6 +11,8 @@ T1 changes against v2:
     d = L2 distance to the mask edge), so the paint edge is soft but NOTHING outside the hard mask changes.
   * All parameters come from the rule-pack; the exterior-bleed assertion is engine.qa.assert_no_bleed.
 With pack edges {"erode_scale": false, "aa_px": 0} the output is pixel-identical to v2 (tests/test_parity_v2.py).
+T10b: with pack handles.paint_over (D-185) the shading under a detected handle is filled from the door around it
+(inpaint of the lightness), so the handle is painted over instead of cut out.
 """
 import cv2
 import numpy as np
@@ -89,6 +91,22 @@ def interior_alpha(mask, aa_px, soften_image_border=False):
     return np.where(mask, np.clip(d / (aa_px + 1.0), 0.0, 1.0), 0.0).astype(np.float32)
 
 
+def fill_shading(Y, L, region, radius=5):
+    """D-185 paint over handles: the lightness inside `region` is inpainted from around it (Telea), so the recoloured
+    front shows no handle. Only `region` changes; returns a new Y."""
+    ys, xs = np.nonzero(region)
+    H, W = region.shape
+    m = 3 * radius
+    y0, y1, x0, x1 = max(0, ys.min() - m), min(H, ys.max() + m + 1), max(0, xs.min() - m), min(W, xs.max() + m + 1)
+    L8 = np.clip(np.round(L[y0:y1, x0:x1] * 2.55), 0, 255).astype(np.uint8)
+    r = region[y0:y1, x0:x1]
+    fil = cv2.inpaint(L8, r.astype(np.uint8), radius, cv2.INPAINT_TELEA).astype(np.float32) / 2.55
+    out = Y.copy()
+    sub = out[y0:y1, x0:x1]
+    sub[r] = L_to_Y(fil[r]).astype(np.float32)
+    return out
+
+
 # ---------------------------------------------------------------- render
 def render(image_bgr, ref_map, target_hex, pack):
     sp = pack["shading"]
@@ -101,6 +119,9 @@ def render(image_bgr, ref_map, target_hex, pack):
         return out, final_mask, info
     H, W = final_mask.shape
     Y = L_to_Y(lab[..., 0]).astype(np.float32)
+    over = (info.get("_aux") or {}).get("handles_over")
+    if over is not None and over.any():
+        Y = fill_shading(Y, lab[..., 0], over)
     Lt, at, bt = (float(v) for v in hex_to_lab(target_hex))
     Yt = float(L_to_Y(Lt))
 
