@@ -495,7 +495,8 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
                 summary="Delete my account: photos, renders, training copies, maps, jobs, projects, profile and the "
                         "login itself (email, invite). Billing records stay (no user data). Safe to call again",
                 description="Files first, then rows, then the login account (Supabase Auth admin API, engine's secret "
-                            "key). Each step is safe to repeat, so a call that failed half-way can be sent again with "
+                            "key), then the invite row (last: if the login delete fails the user stays invited and "
+                            "can try again from the app). Each step is safe to repeat, so a call that failed half-way can be sent again with "
                             "the same token: it answers 204 once everything is gone. Afterwards the same token is "
                             "refused (AUTH_INVALID) wherever invites are checked; the app signs out and clears its "
                             "device copies. Needs only a valid token (no invite check).")

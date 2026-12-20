@@ -36,6 +36,8 @@ class FakeSupabase:
         self.invites: set[str] = set()
         self.raw_upload: set[str] = set()   # D-196: invite emails with raw_upload_allowed = true
         self.admin_status: int | None = None
+        self.invite_marks: dict[str, str] = {}   # invite email -> user id being deleted (access.invites.deleting_user)
+        self.fail_rpc: set[str] = set()          # engine_* functions that answer 503 (an outage mid-way)
 
     def transport(self):
         return httpx.MockTransport(self.handle)
@@ -165,6 +167,8 @@ class FakeSupabase:
     # -- RPC (same contract as the SQL functions)
     def rpc(self, fn, a):
         now = self.clock()
+        if fn in self.fail_rpc:
+            return self._json(503, {"message": "unavailable"})
         if self.limits_missing and fn in ("engine_reserve", "engine_spend_status"):
             return self._json(400, {"code": "P0001", "message": "LIMITS_MISSING"})
         if fn == "engine_add_project":              # same contract as the SQL function (20261217000002)
@@ -187,11 +191,18 @@ class FakeSupabase:
         if fn == "engine_may_upload_raw":           # D-196
             email = (self.auth_users.get(a["p_user"]) or "").strip().lower()
             return self._json(200, email in self.invites and email in self.raw_upload)
-        if fn == "engine_forget_invite":
+        if fn == "engine_mark_invite_delete":
             email = (self.auth_users.get(a["p_user"]) or "").strip().lower()
-            n = int(email in self.invites)
-            self.invites.discard(email)
-            return self._json(200, n)
+            if email in self.invites:
+                self.invite_marks[email] = a["p_user"]
+            return self._json(200, int(email in self.invites))
+        if fn == "engine_forget_invite":            # the marked row, or the row of a user that still exists
+            email = (self.auth_users.get(a["p_user"]) or "").strip().lower()
+            gone = {e for e in self.invites if self.invite_marks.get(e) == a["p_user"] or e == email}
+            self.invites -= gone
+            for e in gone:
+                self.invite_marks.pop(e, None)
+            return self._json(200, len(gone))
         if fn == "engine_save_map":
             photo = next((p for p in self.tables["photos"] if p["id"] == a["p_photo"] and p["user_id"] == a["p_user"]), None)
             if photo is None:

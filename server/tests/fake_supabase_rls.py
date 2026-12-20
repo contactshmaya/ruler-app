@@ -29,6 +29,7 @@ SIGNATURES = {"engine_reserve": {"p_user", "p_job", "p_request", "p_service", "p
               "engine_save_map": {"p_user", "p_photo", "p_source", "p_map", "p_base"},
               "engine_access": {"p_user"},                    # T-030 (migration 20261220000002)
               "engine_may_upload_raw": {"p_user"},            # D-196 (same migration)
+              "engine_mark_invite_delete": {"p_user"},
               "engine_forget_invite": {"p_user"}}
 REQUIRED = {"profiles": {"user_id"}, "projects": {"id", "user_id"},
             "photos": {"id", "user_id", "project_id", "width", "height", "request_id"},

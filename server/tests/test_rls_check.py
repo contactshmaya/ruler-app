@@ -111,7 +111,7 @@ class TestCatchesEachHole(RlsCheckCase):
 
     def test_invite_functions_checked(self):                          # T-030: engine_access / engine_forget_invite
         self.assertEqual(self.run_check(), 0, self.text)
-        for fn in ("engine_access", "engine_may_upload_raw", "engine_forget_invite"):
+        for fn in ("engine_access", "engine_may_upload_raw", "engine_mark_invite_delete", "engine_forget_invite"):
             self.assertTrue(any(r in ("authenticated", "anon") and p == f"/rest/v1/rpc/{fn}"
                                 for r, _, p in self.fake.calls), fn)
 

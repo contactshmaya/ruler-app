@@ -5,10 +5,11 @@
   INVITES is `list` or `supabase` (config.py); production needs `supabase`.
 - `may_upload_raw(user_id)` (D-196): until the blur (D-184) exists only accounts with the flag (the owner's) may
   upload customer photos; the API refuses others with UPLOAD_NOT_ALLOWED (403). Checked when INVITES is not `off`.
-- `delete(user_id)`: the login account itself (and its invite row), after the API deleted the files and rows. Safe to
-  call again (an account already gone is not an error).
+- `delete(user_id)`: the login account itself (and its invite row), after the API deleted the files and rows. The
+  invite row goes last: while the Auth step fails the user stays invited and can try again. Safe to call again (an
+  account already gone is not an error).
 
-`SupabaseAccounts`: public.engine_access / engine_may_upload_raw / engine_forget_invite (migration 20261220000002_pilot_invites.sql) and the
+`SupabaseAccounts`: public.engine_access / engine_may_upload_raw / engine_mark_invite_delete / engine_forget_invite (migration 20261220000002_pilot_invites.sql) and the
 Auth admin API (`DELETE /auth/v1/admin/users/{id}`) with the engine's secret key. The engine never sees an email.
 `MemoryAccounts`: the fake login (development / tests): allowlists of user ids (INVITE_ALLOWLIST, RAW_UPLOAD_ALLOWLIST),
 None = everyone.
@@ -65,7 +66,8 @@ class SupabaseAccounts:
 
     def delete(self, user_id: str) -> None:
         uuid.UUID(user_id)
-        self.c.rpc("engine_forget_invite", {"p_user": user_id})               # the invite row (email) first
-        r = self.c._send("DELETE", f"/auth/v1/admin/users/{user_id}")
+        self.c.rpc("engine_mark_invite_delete", {"p_user": user_id})          # 1. mark the invite row with the id
+        r = self.c._send("DELETE", f"/auth/v1/admin/users/{user_id}")         # 2. the login account (email)
         if r.status_code not in (200, 204, 404):                              # 404: already gone (idempotent)
             self.c._fail(r)
+        self.c.rpc("engine_forget_invite", {"p_user": user_id})               # 3. the invite row, LAST

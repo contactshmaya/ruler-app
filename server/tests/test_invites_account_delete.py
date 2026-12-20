@@ -292,7 +292,8 @@ class SupabaseDeleteAccount(TestDeleteAccount):
     SUPABASE = True
 
     def test_admin_api_failure_then_retry(self):
-        """Files and rows go first; if the Auth admin API fails the call says so (503) and a second call finishes."""
+        """QA follow-up: files and rows go first, the invite row LAST. If the Auth admin API fails the call says so
+        (503), the user is still invited (the app does not sign it out with NOT_INVITED) and a retry removes both."""
         self.make()
         self.photo()
         self.fake.admin_status = 500
@@ -300,9 +301,35 @@ class SupabaseDeleteAccount(TestDeleteAccount):
         self.assertEqual((r.status_code, r.json()["reason"]), (503, "ENGINE_DOWN"))
         self.assertEqual(self.objects_of(A), [])
         self.assertIn(A, self.fake.auth_users)
+        self.assertIn(EMAIL[A], self.fake.invites)                  # invite row still there
+        self.assertEqual(self.a.get("/api/v1/projects").status_code, 200)   # still let in: no NOT_INVITED sign-out
         self.fake.admin_status = None
-        self.assertEqual(self.a.delete("/api/v1/me").status_code, 204)   # the invite row is already gone: still works
+        self.assertEqual(self.a.delete("/api/v1/me").status_code, 204)
         self.assertNotIn(A, self.fake.auth_users)
+        self.assertNotIn(EMAIL[A], self.fake.invites)               # both gone
+        self.assertEqual(self.fake.invite_marks, {})
+        calls = [p.rsplit("/", 1)[1] for m, p, _ in self.fake.requests
+                 if p.startswith("/rest/v1/rpc/engine_") and ("invite" in p)]
+        self.assertEqual(calls[-2:], ["engine_mark_invite_delete", "engine_forget_invite"])
+
+    def test_invite_row_goes_after_the_login(self):
+        self.make()
+        self.a.delete("/api/v1/me")
+        order = [p for m, p, _ in self.fake.requests if "invite" in p or p.startswith("/auth/v1/admin/")]
+        self.assertEqual(order, ["/rest/v1/rpc/engine_mark_invite_delete", f"/auth/v1/admin/users/{A}",
+                                 "/rest/v1/rpc/engine_forget_invite"])
+
+    def test_invite_step_fails_after_the_login_is_gone_then_retry(self):
+        """The Auth user is gone but removing the invite row failed: the marked row is still found on the retry."""
+        self.make()
+        self.fake.fail_rpc = {"engine_forget_invite"}
+        self.assertEqual(self.a.delete("/api/v1/me").status_code, 503)
+        self.assertNotIn(A, self.fake.auth_users)
+        self.assertIn(EMAIL[A], self.fake.invites)
+        self.fake.fail_rpc = set()
+        self.assertEqual(self.a.delete("/api/v1/me").status_code, 204)
+        self.assertNotIn(EMAIL[A], self.fake.invites)
+        self.assertEqual(self.fake.invites, {EMAIL[C]})             # the other invite stays
 
     def test_admin_api_refusal_is_an_error_not_a_success(self):
         self.make()
@@ -387,9 +414,10 @@ class TestMigration(unittest.TestCase):
         self.assertEqual(re.findall(r"grant [^;]*;", n), [])        # no grant to anyone here
 
     def test_functions_engine_only(self):
-        for fn in ("engine_access(uuid)", "engine_may_upload_raw(uuid)", "engine_forget_invite(uuid)"):
+        for fn in ("engine_access(uuid)", "engine_may_upload_raw(uuid)", "engine_mark_invite_delete(uuid)",
+                   "engine_forget_invite(uuid)"):
             self.assertIn(f"revoke all on function public.{fn} from public, anon, authenticated;", self.norm)
-        self.assertEqual(self.norm.count("security definer set search_path = ''"), 3)
+        self.assertEqual(self.norm.count("security definer set search_path = ''"), 4)
 
     def test_raw_upload_flag_off_by_default(self):                  # D-196
         self.assertIn("raw_upload_allowed boolean not null default false", self.norm)

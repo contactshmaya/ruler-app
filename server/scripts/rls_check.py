@@ -18,7 +18,8 @@ What it does (T-006, rewritten after the qa-auditor FAIL of 2026-12-14, findings
        the check itself is broken → failure);
      - schema `billing` is unreachable;
      - T-030 (migration 20261220000002): the pilot invite list `access.invites` (emails) is unreachable – schema
-       `access` refused, and no `invites` table in the public API; engine_access / engine_may_upload_raw / engine_forget_invite →
+       `access` refused, and no `invites` table in the public API; engine_access / engine_may_upload_raw / engine_mark_invite_delete /
+       engine_forget_invite →
        401/403 only (D-196: the raw_upload_allowed flag sits on the same invite rows);
      - the other user's objects: no download, no signed URL, nothing in a folder list, no overwrite, no delete;
        nobody (not even the owner) can write to a bucket or read `training`; no public URLs;
@@ -327,6 +328,7 @@ class RlsCheck:
             # T-030 (migration 20261220000002). forget_invite: the victim has no invite row, so harmless if it ran
             "engine_access": {"p_user": victim.id},
             "engine_may_upload_raw": {"p_user": victim.id},
+            "engine_mark_invite_delete": {"p_user": victim.id},
             "engine_forget_invite": {"p_user": victim.id},
         }
         for fn, args in calls.items():
