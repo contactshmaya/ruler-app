@@ -17,6 +17,9 @@ What it does (T-006, rewritten after the qa-auditor FAIL of 2026-12-14, findings
      - every engine_* function, called with correctly typed arguments → 401/403 only (404 = wrong signature =
        the check itself is broken → failure);
      - schema `billing` is unreachable;
+     - T-030 (migration 20261220000002): the pilot invite list `access.invites` (emails) is unreachable – schema
+       `access` refused, and no `invites` table in the public API; engine_access / engine_may_upload_raw / engine_forget_invite →
+       401/403 only (D-196: the raw_upload_allowed flag sits on the same invite rows);
      - the other user's objects: no download, no signed URL, nothing in a folder list, no overwrite, no delete;
        nobody (not even the owner) can write to a bucket or read `training`; no public URLs;
      - T-025: objects sit at the engine's real paths (photos `<uid>/<job>/<photo>/work.jpg`, renders
@@ -263,6 +266,18 @@ class RlsCheck:
         for t in ("ledger", "limits", "alerts"):
             r = c.get(f"/rest/v1/{t}", params={"select": "*"}, headers={"Accept-Profile": "billing"})
             self.expect(r.status_code >= 400, f"{who} reached billing.{t} (HTTP {r.status_code})")
+        self.check_invites(who, c)
+
+    def check_invites(self, who: str, c: httpx.Client):
+        """T-030: the invite list (emails) is the engine's: no read, no insert (a self-invite), no delete."""
+        probe = f"rls-check-invite-{secrets.token_hex(4)}@{self.email_domain}"
+        for headers in ({"Accept-Profile": "access"}, {}):
+            where = "access.invites" if headers else "public invites"
+            r = c.get("/rest/v1/invites", params={"select": "*"}, headers=headers)
+            self.expect(r.status_code >= 400, f"{who} read {where} (HTTP {r.status_code})")
+            r = c.post("/rest/v1/invites", json={"email": probe}, headers={"Prefer": "return=minimal",
+                                                                          **({"Content-Profile": "access"} if headers else {})})
+            self.expect(r.status_code >= 400, f"{who} inserted into {where} (HTTP {r.status_code})")
 
     def check_retention(self, who: str, c: httpx.Client, me: User | None, other: User):
         """T-025: the retention clock is the engine's: nobody closes / re-opens a job or marks its photos purged from
@@ -309,6 +324,10 @@ class RlsCheck:
             "engine_expire_stale": {"p_max_age": "100 years"},
             "engine_save_map": {"p_user": victim.id, "p_photo": victim.photo, "p_source": "edit",
                                 "p_map": {"rls_check": True}, "p_base": 999999},
+            # T-030 (migration 20261220000002). forget_invite: the victim has no invite row, so harmless if it ran
+            "engine_access": {"p_user": victim.id},
+            "engine_may_upload_raw": {"p_user": victim.id},
+            "engine_forget_invite": {"p_user": victim.id},
         }
         for fn, args in calls.items():
             r = c.post(f"/rest/v1/rpc/{fn}", json=args)

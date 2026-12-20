@@ -6,6 +6,7 @@ RULER_ENV must be set explicitly (no default, T-027 audit fix 1): a missing, emp
 The fake (test) login is allowed only with RULER_ENV=development or test, and never next to a real Supabase adapter.
 """
 import os
+import uuid
 from dataclasses import dataclass, field
 from datetime import timedelta, timezone, tzinfo
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -100,6 +101,10 @@ class Settings:
     elevation_customer_openings: bool = True  # T-009, D-160 (tentative): openings + handles on the customer copy; one switch
     elevation_max_fronts: int = 400         # a real kitchen has < 100; measured 12-15: 400 fronts ≈ 8 s per PDF, 2000 ≈ 37–48 s
     elevation_timeout_s: float = 20.0       # per PDF
+    invites: str | None = None              # T-030: off | list | supabase (pilot = invite only; production: supabase);
+                                            # None → supabase when DATA_MODE=supabase, else off
+    invite_allowlist: tuple = ()            # T-030, INVITES=list (fake login only): user ids allowed in
+    raw_upload_allowlist: tuple = ()        # D-196, INVITES=list: user ids that may upload customer photos (until blur)
     straighten_preview: str = "off"         # T-023 (D-176/D-177): off | stub (as-is render, marked) | engine (ready only
                                             # when the kitchens pack has straighten.enabled; cloud/straighten.py)
 
@@ -142,11 +147,19 @@ class Settings:
             elevation_max_fronts=_num(env, "ELEVATION_MAX_FRONTS", 400, int),
             elevation_timeout_s=_num(env, "ELEVATION_TIMEOUT_S", 20.0),
             straighten_preview=_choice(env, "STRAIGHTEN_PREVIEW", ("off", "stub", "engine"), "off"),
+            # T-030: invite only; default on wherever the data is in Supabase (production refuses anything else)
+            invites=_choice(env, "INVITES", ("off", "list", "supabase"),
+                            "supabase" if _get(env, "DATA_MODE") == "supabase" else "off"),
+            invite_allowlist=tuple(u.strip() for u in _get(env, "INVITE_ALLOWLIST", "").split(",") if u.strip()),
+            raw_upload_allowlist=tuple(u.strip() for u in _get(env, "RAW_UPLOAD_ALLOWLIST", "").split(",")
+                                       if u.strip()),
         )
         s.validate()
         return s
 
     def __post_init__(self):
+        if self.invites is None:
+            self.invites = "supabase" if self.data_mode == "supabase" else "off"
         agent = self.auto_map_provider == "agent"
         if self.auto_map_est_usd is None:
             self.auto_map_est_usd = 1.5 if agent else 1.0
@@ -166,6 +179,25 @@ class Settings:
         if "supabase" in (self.data_mode, self.spend_mode, self.storage_mode):
             raise ConfigError("AUTH_MODE=fake is not allowed with DATA_MODE / SPEND_MODE / STORAGE_MODE=supabase")
 
+    def check_invites(self) -> None:
+        """T-030 (pilot = invite only): `supabase` = the access.invites table (needs the secret key), `list` = the
+        INVITE_ALLOWLIST user ids (fake login only), `off` = everyone (development / test only). The D-196 photo-upload
+        flag follows the same mode: invites.raw_upload_allowed / RAW_UPLOAD_ALLOWLIST; `off` = no upload check."""
+        if self.invites not in ("off", "list", "supabase"):
+            raise ConfigError("INVITES must be one of off, list, supabase")
+        if self.env == "production" and self.invites != "supabase":
+            raise ConfigError(f"INVITES={self.invites} is not allowed when RULER_ENV=production (invite only: supabase)")
+        if self.invites == "supabase" and not (self.supabase_url and self.supabase_secret_key):
+            raise ConfigError("INVITES=supabase needs SUPABASE_URL and SUPABASE_SECRET_KEY")
+        if self.invites == "list" and self.auth_mode != "fake":
+            raise ConfigError("INVITES=list is only for AUTH_MODE=fake (a real login uses INVITES=supabase)")
+        for name, ids in (("INVITE_ALLOWLIST", self.invite_allowlist), ("RAW_UPLOAD_ALLOWLIST", self.raw_upload_allowlist)):
+            for u in ids:
+                try:
+                    uuid.UUID(str(u))
+                except ValueError:
+                    raise ConfigError(f"{name} must be user ids (uuid), comma-separated") from None
+
     def validate(self) -> None:
         if self.auth_mode == "supabase" and not (self.supabase_url or self.supabase_jwt_secret):
             raise ConfigError("AUTH_MODE=supabase needs SUPABASE_URL (signing keys) and/or SUPABASE_JWT_SECRET (HS256)")
@@ -175,6 +207,7 @@ class Settings:
         if uses_db and not (self.supabase_url and self.supabase_secret_key):
             raise ConfigError("DATA_MODE / SPEND_MODE / STORAGE_MODE=supabase need SUPABASE_URL and SUPABASE_SECRET_KEY")
         self.check_login_mode()
+        self.check_invites()
         if self.env == "production":
             for name, val, bad in (("AUTH_MODE", self.auth_mode, "fake"), ("DATA_MODE", self.data_mode, "memory"),
                                    ("SPEND_MODE", self.spend_mode, "memory"), ("STORAGE_MODE", self.storage_mode, "local"),

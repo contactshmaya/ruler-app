@@ -8,7 +8,7 @@ closed. The secret key acts as the engine (bypasses all of it) and may use the a
 
 `leaks` switches single holes on, so a test can prove the check catches each one, e.g. {"read:projects", "insert",
 "insert_400", "rpc", "rpc_404", "sign", "list", "download", "upload", "delete", "bad_token:B", "admin_delete_fails",
-"country:other" (any user's country), "country:none" (no update policy: own country refused too),
+"country:other" (any user's country), "invites_open" (T-030: schema `access` with the invite list reachable), "country:none" (no update policy: own country refused too),
 "delete:own" (T-025: the owner may delete its own objects), "retention" (T-025: anyone may set closed_at /
 photos_purged_at), "public:<bucket>" (T-027: that bucket's public flag set), "bench_open" (T-027: the browser may
 read the DEV-only `bench` bucket)}. `bench=True` makes the DEV-only `bench` bucket exist (T-027 audit fix 3).
@@ -26,7 +26,10 @@ SIGNATURES = {"engine_reserve": {"p_user", "p_job", "p_request", "p_service", "p
               "engine_settle": {"p_ledger", "p_actual", "p_ok"},
               "engine_spend_status": {"p_user", "p_user_tz"},
               "engine_expire_stale": {"p_max_age"},
-              "engine_save_map": {"p_user", "p_photo", "p_source", "p_map", "p_base"}}
+              "engine_save_map": {"p_user", "p_photo", "p_source", "p_map", "p_base"},
+              "engine_access": {"p_user"},                    # T-030 (migration 20261220000002)
+              "engine_may_upload_raw": {"p_user"},            # D-196 (same migration)
+              "engine_forget_invite": {"p_user"}}
 REQUIRED = {"profiles": {"user_id"}, "projects": {"id", "user_id"},
             "photos": {"id", "user_id", "project_id", "width", "height", "request_id"},
             "map_versions": {"photo_id", "user_id", "version", "source", "map"},
@@ -43,6 +46,7 @@ class FakeSupabaseRls:
         self.tables = {t: [] for t in TABLES}
         self.objects: dict[tuple[str, str], bytes] = {}
         self.calls: list[tuple[str, str, str]] = []      # (role, method, path)
+        self.invites: list[dict] = []                    # T-030 access.invites (reachable only with "invites_open")
 
     def transport(self):
         return httpx.MockTransport(self.handle)
@@ -135,7 +139,13 @@ class FakeSupabaseRls:
         return True
 
     def rest(self, req, role, uid, table, q, body):
-        if req.headers.get("accept-profile") == "billing" or req.headers.get("content-profile") == "billing":
+        profile = req.headers.get("accept-profile") or req.headers.get("content-profile")
+        if profile == "access" and "invites_open" in self.leaks:          # T-030 hole: the invite list exposed
+            if req.method == "POST":
+                self.invites.append(dict(body or {}))
+                return httpx.Response(201)
+            return self._j(200, list(self.invites))
+        if profile in ("billing", "access"):
             return self._j(406, {"code": "PGRST106", "message": "The schema must be one of the following: public"})
         if table not in self.tables:
             return self._j(404, {"code": "PGRST205"})
