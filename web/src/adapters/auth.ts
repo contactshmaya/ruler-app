@@ -29,7 +29,9 @@ export function createSupabaseAuth(url: string, anonKey: string, make?: () => Pr
       if (!emailOk(email)) throw new AuthError('EMAIL_INVALID');
       let error: unknown;
       try {
-        ({ error } = await (await sb()).auth.signInWithOtp({ email: email.trim(), options: { shouldCreateUser: true } }));
+        // T-030 (security B1): the app never creates an account; the pilot is invite only, so an email that is not
+        // invited gets EMAIL_NOT_ALLOWED (core/auth.ts) and no code
+        ({ error } = await (await sb()).auth.signInWithOtp({ email: email.trim(), options: { shouldCreateUser: false } }));
       } catch (e) { error = e; }                                      // loading the library or the request itself failed
       if (error) throw authErrorFrom(error, 'send');
     },

@@ -77,7 +77,8 @@ export interface ReasonText { key: string; params: Record<string, string | numbe
 /** Message key + numbers for a refusal. Unknown codes show the server-error text; a missing number never shows as
  * a placeholder (the reason's text without that number is chosen instead: `reason.X_short`). */
 export function reasonText(r: ReasonLike, now: Date, extra: Record<string, number> = {}): ReasonText {
-  const reason = (REASONS as readonly string[]).includes(r.reason) ? (r.reason as Reason) : 'SERVER_ERROR';
+  const known = (REASONS as readonly string[]).includes(r.reason) || (PENDING_REASONS as readonly string[]).includes(r.reason);
+  const reason = known ? (r.reason as Reason) : 'SERVER_ERROR';
   const params: Record<string, string | number> = {};
   for (const [k, v] of Object.entries({ ...(r.params ?? {}), ...extra })) {
     if (typeof v === 'number' || typeof v === 'string') params[k] = v;
@@ -95,6 +96,25 @@ export function reasonText(r: ReasonLike, now: Date, extra: Record<string, numbe
 
 /** Reasons that need a new login (the screen goes back to the login). */
 export const isLoginReason = (reason: string) => reason === 'AUTH_REQUIRED' || reason === 'AUTH_INVALID' || reason === 'AUTH_EXPIRED';
+
+/** T-030 (security B1, pilot invite only): the engine refuses a valid login whose user is not invited. The engine's
+ * reason code; it joins REASONS when server/cloud/messages/en.json has it (shell.test.ts keeps the two lists equal). */
+export const NOT_INVITED = 'NOT_INVITED';
+/** D-196: the engine refuses photo uploads (403) from an account that may not store raw photos yet (the privacy step
+ * is not done). Not a passing outage: the app never retries it, and a batch of photos stops at the first refusal. */
+export const UPLOAD_NOT_ALLOWED = 'UPLOAD_NOT_ALLOWED';
+/** Engine reason codes the web knows ahead of server/cloud/messages/en.json (T-030 / D-196). Each has its `reason.*`
+ * text and moves into REASONS once the engine's messages file has it (shell.test.ts keeps REASONS equal to that file). */
+export const PENDING_REASONS = [NOT_INVITED, UPLOAD_NOT_ALLOWED] as const;
+/** A refusal after which the rest of a batch of photos is not sent (it would be refused the same way). */
+export const stopsUploads = (reason: string) => reason === UPLOAD_NOT_ALLOWED;
+
+/** What an engine refusal does to the login: null = nothing; else sign out, and the login screen shows `notice` (a
+ * login reason, `login.error.*`) or nothing (an expired login just asks to sign in again). */
+export function loginEnd(reason: string): { notice: 'NOT_INVITED' | null } | null {
+  if (reason === NOT_INVITED) return { notice: 'NOT_INVITED' };
+  return isLoginReason(reason) ? { notice: null } : null;
+}
 
 // ---------------------------------------------------------------- photo stages on the processing screen
 export type Stage = 'uploaded' | 'queued' | 'mapping' | 'mapped' | 'failed';
