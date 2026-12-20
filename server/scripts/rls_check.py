@@ -306,6 +306,13 @@ class RlsCheck:
                                "p_service": "rls-check", "p_kind": "render", "p_est": 0, "p_user_tz": "UTC"},
             "engine_settle": {"p_ledger": str(uuid.uuid4()), "p_actual": 0, "p_ok": False},
             "engine_spend_status": {"p_user": victim.id, "p_user_tz": "UTC"},
+            # T-030 (migration 20261220000001): the engine's calls since the billing review
+            "engine_reserve_v2": {"p_user": victim.id, "p_job": str(uuid.uuid4()), "p_request": str(uuid.uuid4()),
+                                  "p_service": "rls-check", "p_kind": "render", "p_est": 0, "p_user_tz": "UTC",
+                                  "p_grace": False, "p_env_kill": True, "p_env_user_maps": 0, "p_env_daily_usd": 0,
+                                  "p_env_monthly_usd": 0},
+            "engine_spend_status_v2": {"p_user": victim.id, "p_user_tz": "UTC", "p_env_kill": True,
+                                       "p_env_user_maps": 0, "p_env_daily_usd": 0, "p_env_monthly_usd": 0},
             "engine_expire_stale": {"p_max_age": "100 years"},
             "engine_save_map": {"p_user": victim.id, "p_photo": victim.photo, "p_source": "edit",
                                 "p_map": {"rls_check": True}, "p_base": 999999},

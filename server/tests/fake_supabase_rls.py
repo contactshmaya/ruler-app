@@ -25,6 +25,11 @@ TABLES = ("profiles", "projects", "photos", "map_versions", "jobs")
 SIGNATURES = {"engine_reserve": {"p_user", "p_job", "p_request", "p_service", "p_kind", "p_est", "p_user_tz"},
               "engine_settle": {"p_ledger", "p_actual", "p_ok"},
               "engine_spend_status": {"p_user", "p_user_tz"},
+              "engine_reserve_v2": {"p_user", "p_job", "p_request", "p_service", "p_kind", "p_est", "p_user_tz",
+                                    "p_grace", "p_env_kill", "p_env_user_maps", "p_env_daily_usd",
+                                    "p_env_monthly_usd"},                                  # T-030 (20261220000001)
+              "engine_spend_status_v2": {"p_user", "p_user_tz", "p_env_kill", "p_env_user_maps", "p_env_daily_usd",
+                                         "p_env_monthly_usd"},
               "engine_expire_stale": {"p_max_age"},
               "engine_save_map": {"p_user", "p_photo", "p_source", "p_map", "p_base"}}
 REQUIRED = {"profiles": {"user_id"}, "projects": {"id", "user_id"},

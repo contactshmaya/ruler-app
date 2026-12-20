@@ -21,6 +21,7 @@ import tests.test_elevation_pdf as elevation_pdf  # noqa: E402
 from cloud.auth import SupabaseJwksVerifier, SupabaseVerifier, make_hs256_token  # noqa: E402
 from cloud.config import ConfigError, Settings  # noqa: E402
 from cloud.errors import ApiError  # noqa: E402
+from cloud.spend import Limits  # noqa: E402
 from cloud.supabase import SupabaseClient, SupabaseStorage, tz_name  # noqa: E402
 from tests.asgi_client import Client  # noqa: E402
 from tests.fake_supabase import FakeSupabase  # noqa: E402
@@ -126,6 +127,80 @@ class TestWhatTheAdaptersSend(base.ApiCase):
         r = self.auto_map(ph["photo_id"], request_id=req)
         self.assertEqual((r.status_code, r.json()["reason"]), (429, "KILL"))
         self.assertEqual(self.provider.calls, 0)
+
+    def test_reserve_sends_env_caps_to_the_v2_function(self):          # T-030 B2: what the adapter sends
+        self.make(caps=(20, 10.0, 200.0), env=Limits(False, 3, 7.5, 150.0))
+        ph = self.photo()
+        sent = []
+        orig = self.fake.rpc
+        self.fake.rpc = lambda fn, a: (sent.append((fn, dict(a or {}))), orig(fn, a))[1]
+        self.assertEqual(self.auto_map(ph["photo_id"]).status_code, 202)
+        self.a.get("/api/v1/me")
+        names = [fn for fn, _ in sent]
+        self.assertIn("engine_reserve_v2", names)
+        self.assertIn("engine_spend_status_v2", names)
+        self.assertNotIn("engine_reserve", names)
+        args = dict(sent)["engine_reserve_v2"]
+        self.assertEqual((args["p_env_kill"], args["p_env_user_maps"], args["p_env_daily_usd"], args["p_env_monthly_usd"]),
+                         (False, 3, 7.5, 150.0))
+
+    def test_env_kill_switch_stops_paid_calls_in_supabase_mode(self):  # T-030 B2 (billing.limits kill switch is off)
+        self.make(env=Limits(True, 20, 10.0, 200.0))
+        self.assertFalse(self.guard.limits.kill_switch)
+        ph = self.photo()
+        r = self.auto_map(ph["photo_id"])
+        self.assertEqual((r.status_code, r.json()["reason"]), (429, "KILL"))
+        self.assertEqual(self.provider.calls, 0)
+        self.assertEqual(self.guard.rows(), [])
+        self.assertFalse(any(p.endswith("/engine_reserve_v2") for _, p, _ in self.fake.requests))  # refused before the DB
+        h = Client(self.app).get("/api/v1/health").json()
+        self.assertEqual((h["auto_map"]["available"], h["auto_map"]["reason"]), (False, "KILL"))
+        self.fake.down = True                                            # still KILL (not ENGINE_DOWN) with the DB down
+        self.assertEqual(Client(self.app).get("/api/v1/health").json()["auto_map"]["reason"], "KILL")
+        with self.assertRaises(ApiError) as e:
+            self.app.state.spend.reserve(user_id=self.A, job_id=base.rid(), request_id=base.rid(), service="fake",
+                                         kind="map", est_usd=1.0, user_tz=timezone.utc, now=self.clock())
+        self.assertEqual(e.exception.reason, "KILL")
+
+    def test_env_caps_lower_than_billing_limits_win(self):              # T-030 B2: the stricter one applies
+        self.make(caps=(20, 10.0, 200.0), env=Limits(False, 1, 10.0, 200.0), est=0.5)
+        ph = self.photo()
+        self.assertEqual(self.auto_map(ph["photo_id"]).status_code, 202)
+        r = self.auto_map(self.photo()["photo_id"])
+        self.assertEqual((r.status_code, r.json()["reason"]), (429, "USER_DAILY"))
+        me = self.a.get("/api/v1/me").json()["limits"]
+        self.assertEqual((me["maps_per_day"], me["maps_left_today"]), (1, 0))
+        self.drain()
+        self.assertEqual(self.provider.calls, 1)
+
+    def test_env_daily_usd_cap_and_banner(self):                          # T-030 B2: CAP_DAILY_USD below billing.limits
+        self.make(caps=(20, 10.0, 200.0), env=Limits(False, 20, 1.0, 200.0), est=1.0,
+                  provider=base.CountingProvider(cost=1.0))
+        self.assertEqual(self.auto_map(self.photo()["photo_id"]).status_code, 202)
+        self.drain()
+        r = self.auto_map(self.photo()["photo_id"])
+        self.assertEqual((r.status_code, r.json()["reason"]), (429, "APP_DAILY"))
+        self.assertEqual(Client(self.app).get("/api/v1/health").json()["auto_map"]["reason"], "APP_DAILY")
+        self.assertEqual(self.provider.calls, 1)
+
+    def test_higher_env_caps_do_not_raise_billing_limits(self):         # fail closed: env can only make it stricter
+        self.make(caps=(1, 10.0, 200.0), env=Limits(False, 50, 100.0, 1000.0), est=0.5)
+        self.assertEqual(self.auto_map(self.photo()["photo_id"]).status_code, 202)
+        r = self.auto_map(self.photo()["photo_id"])
+        self.assertEqual((r.status_code, r.json()["reason"]), (429, "USER_DAILY"))
+
+    def test_settings_pass_env_limits_to_the_supabase_guard(self):       # T-030 B2: production wiring
+        env = {"RULER_ENV": "production", "AUTH_MODE": "supabase", "SUPABASE_URL": "https://x.supabase.test",
+               "SUPABASE_SECRET_KEY": "sb_secret_value_never_printed", "DATA_MODE": "supabase",
+               "SPEND_MODE": "supabase", "STORAGE_MODE": "supabase", "APP_TZ": "Asia/Jerusalem",
+               "SPEND_KILL_SWITCH": "on", "CAP_DAILY_USD": "5", "CAP_MONTHLY_USD": "50", "CAP_USER_DAILY_MAPS": "4"}
+        app = base.create_app(Settings.from_env(env))
+        try:
+            self.assertEqual(app.state.spend.env, Limits(True, 4, 5.0, 50.0))
+            st = app.state.spend.status(user_id=None, user_tz=timezone.utc, now=None)   # no database reached
+            self.assertEqual(st, {"paused": "KILL", "paused_until": None})
+        finally:
+            app.state.runner.shutdown()
 
     def test_signed_url_is_at_most_10_minutes(self):
         self.make()

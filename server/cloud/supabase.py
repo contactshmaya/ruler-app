@@ -15,7 +15,7 @@ import httpx
 
 from .errors import ApiError
 from .repo import Job, MapConflict, MapVersion, Photo, Profile, Project
-from .spend import Reservation
+from .spend import Limits, Reservation
 from .storage import BUCKETS, _check
 
 
@@ -398,18 +398,30 @@ def tz_name(tz: tzinfo) -> str:
 
 
 class SupabaseSpendGuard:
-    """Calls public.engine_reserve / engine_settle / engine_spend_status. Limits live in billing.limits (the owner
-    changes them with SQL); the CAP_* / SPEND_KILL_SWITCH variables are not used in this mode."""
+    """Calls public.engine_reserve_v2 / engine_settle / engine_spend_status_v2 (migration 20261220000001). Limits live
+    in billing.limits (the owner changes them with SQL). T-030 (billing review B2): the engine's own env settings
+    (`env`: SPEND_KILL_SWITCH, CAP_*) apply too, the stricter one wins. SPEND_KILL_SWITCH=on refuses KILL here, before
+    any database call (so also with the database down); the CAP_* values go with every call as p_env_* and the SQL
+    uses the lower of each pair."""
 
-    def __init__(self, client: SupabaseClient):
-        self.c = client
+    def __init__(self, client: SupabaseClient, env: Limits | None = None):
+        self.c, self.env = client, env
+
+    def _env_args(self) -> dict:
+        e = self.env
+        if e is None:
+            return {}
+        return {"p_env_kill": bool(e.kill_switch), "p_env_user_maps": int(e.per_user_daily_maps),
+                "p_env_daily_usd": float(e.daily_usd), "p_env_monthly_usd": float(e.monthly_usd)}
 
     def reserve(self, *, user_id, job_id, request_id, service, kind, est_usd, user_tz, now, grace=False) -> Reservation:
+        if self.env is not None and self.env.kill_switch:              # env first, fail closed (T-030)
+            raise ApiError("KILL")
         args = {"p_user": user_id, "p_job": job_id, "p_request": request_id, "p_service": service, "p_kind": kind,
-                "p_est": est_usd, "p_user_tz": tz_name(user_tz)}
+                "p_est": est_usd, "p_user_tz": tz_name(user_tz), **self._env_args()}
         if grace:   # D-151: only sent for a started job past the daily count (migration 20261217000001 adds p_grace)
             args["p_grace"] = True
-        res = self.c.rpc("engine_reserve", args)
+        res = self.c.rpc("engine_reserve_v2", args)
         if not isinstance(res, dict):
             raise SupabaseUnavailable("engine_reserve: unexpected answer")   # fail closed
         if res.get("refused"):
@@ -423,7 +435,10 @@ class SupabaseSpendGuard:
             self.c.rpc("engine_settle", {"p_ledger": ledger_id, "p_actual": float(actual_usd), "p_ok": bool(ok)})
 
     def status(self, *, user_id, user_tz, now) -> dict:
-        res = self.c.rpc("engine_spend_status", {"p_user": user_id, "p_user_tz": tz_name(user_tz)})
+        if user_id is None and self.env is not None and self.env.kill_switch:   # /health shows KILL even with the DB down
+            return {"paused": "KILL", "paused_until": None}
+        res = self.c.rpc("engine_spend_status_v2", {"p_user": user_id, "p_user_tz": tz_name(user_tz),
+                                                     **self._env_args()})
         if not isinstance(res, dict):
             raise SupabaseUnavailable("engine_spend_status: unexpected answer")
         out = {"paused": res.get("paused"), "paused_until": _iso(_ts(res.get("paused_until")))}
