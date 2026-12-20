@@ -2,6 +2,7 @@
 // map errors are whole rows on the wrong straight edge, so one drag must move a whole row). No DOM.
 import type { Line, MapSpec, Pt } from './schema';
 import { add, angleBetween, dir, dot, lineExtent, maxOffset, mul, normal, quads, sub, usedLines } from './geom';
+import { isPlinthRuleLine } from './plinthLines';
 
 export const ROW_ANGLE_DEG = 2;   // editor grouping only (not a QA threshold)
 export const ROW_DIST_PX = 4;
@@ -84,7 +85,8 @@ export function joinCollinear(
   gapPx = JOIN_GAP_PX,
 ): { map: MapSpec; removed: number; groups: string[][] } {
   const qs = quads(map);
-  const names = usedLines(map).filter((n) => seamPartners(map, n).length === 0);
+  // T-029: the engine's plinth lines (PLn_t / _b / _l / _r) keep their names: never joined into another line
+  const names = usedLines(map).filter((n) => seamPartners(map, n).length === 0 && !isPlinthRuleLine(n));
   const parent = new Map(names.map((n) => [n, n] as const));
   const find = (n: string): string => {
     let r = n;

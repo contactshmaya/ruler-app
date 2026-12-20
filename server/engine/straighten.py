@@ -1,4 +1,4 @@
-__version__ = "T10"
+__version__ = "T10b"
 """Step 2 of the preview, "Align fronts" (D-176 / D-177; engine name: straighten). Pure numpy / OpenCV, no network.
 
 Public call for the app:
@@ -18,6 +18,9 @@ Pipeline (plan: output/T10_straighten_plan_20261219/PLAN.md, ported from experim
      (body colour between fronts, slivers next to the outside continued from the outside by inpainting);
   6. occluders go back on top (original pixels); QA S1-S4, S6 hard; S5, S7 flags.
 Glass and other unpainted parts (engine.masks.paints, pack rule "opt_in") do not move and are never filled.
+T10b: a moved front's own unpainted rim (step-1 snap + shrink) is painted with the front's nearest painted colour within
+`rim_fill_pt` of its new outline (owner: no white edge at the sides of a moved front); `min_move_pt` > 0 leaves fronts
+whose largest corner move is below it as they are (owner question on own_075418: move only clearly sagging fronts).
 """
 import copy
 
@@ -35,7 +38,30 @@ DEFAULTS = {
     "max_move_pt": 14.0, "max_fill_share": 0.08, "extend_px": 6, "occluder_max_share": 0.25,
     "steep_vp_widths": 1.5, "min_vert_lines": 3, "min_focal_35mm": 20.0, "require_checked": True,
     "view_long_pt": 1366.0, "aa": True, "col_gap_share": 0.15, "off_wall_share": 0.10,
+    "rim_fill_pt": 4.0, "min_move_pt": 0.0,
 }
+
+
+def nearest_fill(img, known, hole):
+    """Each `hole` pixel takes the colour of the nearest `known` pixel (crop to the hole's box). Returns a copy."""
+    out = img.copy()
+    if not hole.any() or not known.any():
+        return out
+    H, W = hole.shape
+    ys, xs = np.nonzero(hole)
+    m = 12
+    y0, y1, x0, x1 = max(0, ys.min() - m), min(H, ys.max() + m + 1), max(0, xs.min() - m), min(W, xs.max() + m + 1)
+    k = known[y0:y1, x0:x1]
+    if not k.any():
+        k = known
+        y0, y1, x0, x1 = 0, H, 0, W
+    _, lab = cv2.distanceTransformWithLabels((~k).astype(np.uint8), cv2.DIST_L2, 3, labelType=cv2.DIST_LABEL_PIXEL)
+    ky, kx = np.nonzero(k)
+    h = hole[y0:y1, x0:x1]
+    idx = lab[h] - 1
+    sub = out[y0:y1, x0:x1]
+    sub[h] = img[y0:y1, x0:x1][ky[idx], kx[idx]]
+    return out
 
 
 # ------------------------------------------------------------------ geometry helpers
@@ -411,6 +437,10 @@ def straighten(photo, spec, asis_render, pack, target_hex=None, body_ids=(), len
         i = f["id"]
         mv = float(np.max(np.linalg.norm(new_q[i] - Q[i], axis=1)))
         moves[i] = round(mv, 1)
+        if 0 < mv and mv * scale_pt < cfg["min_move_pt"]:
+            skipped.append({"id": i, "rule": "small_move", "move_pt": round(mv * scale_pt, 2)})
+            new_q[i] = Q[i].copy()
+            continue
         if mv * scale_pt > cfg["max_move_pt"]:
             flags.append({"id": i, "rule": "S4_max_move", "move_px": round(mv, 1), "move_pt": round(mv * scale_pt, 1)})
             new_q[i] = Q[i].copy()
@@ -441,6 +471,7 @@ def straighten(photo, spec, asis_render, pack, target_hex=None, body_ids=(), len
     fill = old_u & ~new_hard & ~static_u
     out2[old_u & ~static_u] = body
     hand2 = np.zeros((H, W), bool)
+    rim_filled = {}
     for f in painted:
         i = f["id"]
         if i in static:
@@ -448,6 +479,18 @@ def straighten(photo, spec, asis_render, pack, target_hex=None, body_ids=(), len
             continue
         Hf = cv2.getPerspectiveTransform(Q[i].astype(np.float32), new_q[i].astype(np.float32))
         w = cv2.warpPerspective(out1, Hf, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        if cfg["rim_fill_pt"] > 0:
+            # T10b: the front's own unpainted rim travels with it; paint it with the front's nearest painted colour
+            pw = cv2.warpPerspective((paint & oldm[i]).astype(np.uint8), Hf, (W, H), flags=cv2.INTER_NEAREST) > 0
+            pw = cv2.erode(pw.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0 if pw.sum() > 200 else pw
+            hw = cv2.warpPerspective((handles & oldm[i]).astype(np.uint8), Hf, (W, H), flags=cv2.INTER_NEAREST) > 0
+            newi = newm[i] > 0
+            dm = cv2.distanceTransform(np.pad(newi, 1).astype(np.uint8), cv2.DIST_L2, 3)[1:-1, 1:-1]
+            hole = newi & ~pw & ~hw & (dm <= cfg["rim_fill_pt"] / scale_pt + 1)
+            hole_n = int(hole.sum())
+            if hole_n and pw.any():
+                w = nearest_fill(w, pw, hole)
+            rim_filled[i] = hole_n
         a = newm[i][..., None]
         out2 = out2 * (1 - a) + w.astype(np.float32) * a
         hand2 |= cv2.warpPerspective((handles & oldm[i]).astype(np.uint8), Hf, (W, H), flags=cv2.INTER_NEAREST) > 0
@@ -475,6 +518,7 @@ def straighten(photo, spec, asis_render, pack, target_hex=None, body_ids=(), len
                             body, cfg, flags)
     qa.update(qa_body)
     qa.update({"skipped": skipped, "moves_px": moves, "align": logs, "body": binfo, "fill_B_extend_px": int(ext.sum()),
+               "rim_filled_px": rim_filled,
                "scale_pt_per_px": round(scale_pt, 4)})
     hard = [k for k in ("S1_outside_allowed_px", "S2_fill_outside_old_px", "S3_old_outline_uncovered_px",
                         "S6_handles_outside_new_px") if qa[k] > 0]
