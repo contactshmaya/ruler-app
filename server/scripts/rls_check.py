@@ -32,7 +32,19 @@ Refuses to run against the production project or without RULER_ENV=development.
 Run from server/:  .venv/Scripts/python scripts/rls_check.py
 Exit: 0 = every cross-user access refused · 1 = something got through (or an unexpected answer) · 2 = refused to run /
 setup failed / inconclusive · 3 = checks passed but cleanup left something behind.
+
+Privilege matrix (T-030, go-live step 3 QA): `rls_check.py privileges-sql` prints one read-only SELECT;
+`rls_check.py privileges MATRIX.json` compares its output with `scripts/expected_privileges.json` (= DEV, evidence
+reviews/2026-12-20_step3_db_evidence.md §7b). Why a file and not a live read: this script reaches Supabase only through
+the REST API (PostgREST / Auth / Storage with the project keys), which can't run SQL, and `has_*_privilege` needs SQL;
+an RPC helper would be a new function with its own grants (the very thing being checked) and the venv has no Postgres
+driver (new package = owner tap). So the owner / CTO runs the SELECT on the project (SQL editor or Supabase connector,
+read-only, works for production too) and saves the JSON result; this mode needs no keys and no network.
+The matrix: roles anon / authenticated / service_role × every schema, table, sequence and function in `public`,
+`billing` and `access` (+ every explicit column grant). ANY difference fails (exit 1) with a diff; the only allowance is EXECUTE on
+public.rls_auto_enable() for service_role (revoked by the owner on production). Exit 2 = file unreadable / not a matrix.
 """
+import json
 import os
 import secrets
 import sys
@@ -53,6 +65,116 @@ DENIED = (401, 403)                              # PostgREST: 42501 permission d
 OBJ_BYTES = b"rls-check synthetic bytes, not an image"
 UPDATES = {"profiles": {"lang": "en"}, "projects": {"title": "rls-check"}, "photos": {"small_override": True},
            "map_versions": {"source": "edit"}, "jobs": {"attempts": 0}}
+
+
+# ---------------------------------------------------------------- privilege matrix (T-030)
+ROLES = ("anon", "authenticated", "service_role")
+EXPECTED_PRIVILEGES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "expected_privileges.json")
+# (object, role, privilege) that may differ from the expected file in either direction, nothing else.
+ALLOWED_DIFFERENCES = {("function:public.rls_auto_enable()", "service_role", "EXECUTE")}
+
+PRIVILEGE_SQL = """-- rls_check.py privileges-sql (T-030): read-only; save the `matrix` value as JSON
+with r(role) as (values ('anon'::name), ('authenticated'::name), ('service_role'::name)),
+s as (select oid, nspname from pg_namespace where nspname in ('public', 'billing', 'access')),
+objs as (
+  select 'schema:' || s.nspname as obj, r.role,
+         array(select p from unnest(array['USAGE', 'CREATE']) p where has_schema_privilege(r.role, s.oid, p)) as privs
+  from s cross join r
+  union all
+  select 'table:' || s.nspname || '.' || c.relname, r.role,
+         array(select p from unnest(array['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) p
+               where has_table_privilege(r.role, c.oid, p))
+  from pg_class c join s on s.oid = c.relnamespace cross join r where c.relkind in ('r', 'p', 'v', 'm', 'f')
+  union all
+  select 'sequence:' || s.nspname || '.' || c.relname, r.role,
+         array(select p from unnest(array['USAGE', 'SELECT', 'UPDATE']) p where has_sequence_privilege(r.role, c.oid, p))
+  from pg_class c join s on s.oid = c.relnamespace cross join r where c.relkind = 'S'
+  union all
+  select 'function:' || s.nspname || '.' || f.proname || '(' || replace(oidvectortypes(f.proargtypes), ', ', ',') || ')',
+         r.role, array(select 'EXECUTE' where has_function_privilege(r.role, f.oid, 'EXECUTE'))
+  from pg_proc f join s on s.oid = f.pronamespace cross join r
+  union all
+  select 'column:' || s.nspname || '.' || c.relname || '.' || a.attname, r.role,
+         array(select distinct x.privilege_type from aclexplode(a.attacl) x
+               where x.grantee = (select oid from pg_roles where rolname = r.role) order by 1)
+  from pg_attribute a join pg_class c on c.oid = a.attrelid join s on s.oid = c.relnamespace cross join r
+  where a.attacl is not null and a.attnum > 0 and not a.attisdropped
+)
+select jsonb_object_agg(obj, roles) as matrix
+from (select obj, jsonb_object_agg(role, to_jsonb(privs)) as roles from objs group by obj) t;"""
+
+
+def normalize_matrix(data) -> dict:
+    """{object: {role: set(privileges)}} from the SELECT's result in any of the shapes a tool saves it in: the matrix
+    itself, {"matrix": ...}, [{"matrix": ...}] or the matrix as a JSON string. Keys starting with "_" are notes."""
+    if isinstance(data, list) and len(data) == 1:
+        data = data[0]
+    if isinstance(data, dict) and set(k for k in data if not k.startswith("_")) == {"matrix"}:
+        data = data["matrix"]
+    if isinstance(data, str):
+        data = json.loads(data)
+    if not isinstance(data, dict):
+        raise ValueError("not a privilege matrix (expected a JSON object of object -> role -> privileges)")
+    out = {}
+    for obj, roles in data.items():
+        if obj.startswith("_"):
+            continue
+        if not isinstance(roles, dict) or set(roles) != set(ROLES):
+            raise ValueError(f"{obj}: needs exactly the roles {', '.join(ROLES)}")
+        for role, privs in roles.items():
+            if not isinstance(privs, list) or not all(isinstance(p, str) for p in privs):
+                raise ValueError(f"{obj} / {role}: privileges must be a list of names")
+        out[obj] = {role: {p.upper() for p in privs} for role, privs in roles.items()}
+    if not out:
+        raise ValueError("empty privilege matrix")
+    return out
+
+
+def compare_privileges(expected: dict, actual: dict, allowed=ALLOWED_DIFFERENCES) -> list[str]:
+    """Every difference as one line ('+' = granted but not expected, '-' = expected but missing); [] = equal."""
+    diff = []
+    for obj in sorted(set(expected) | set(actual)):
+        if obj not in actual:
+            diff.append(f"- {obj}: object missing from the project")
+            continue
+        if obj not in expected:
+            granted = ", ".join(f"{r} {'/'.join(sorted(actual[obj][r]))}" for r in ROLES if actual[obj][r]) or "no grants"
+            diff.append(f"+ {obj}: object not in expected_privileges.json ({granted})")
+            continue
+        for role in ROLES:
+            want, have = expected[obj][role], actual[obj][role]
+            extra = sorted(p for p in have - want if (obj, role, p) not in allowed)
+            missing = sorted(p for p in want - have if (obj, role, p) not in allowed)
+            if extra:
+                diff.append(f"+ {obj} / {role}: unexpected {', '.join(extra)}")
+            if missing:
+                diff.append(f"- {obj} / {role}: missing {', '.join(missing)}")
+    return diff
+
+
+def privileges_main(path, expected_path=EXPECTED_PRIVILEGES, out=print) -> int:
+    try:
+        with open(expected_path, encoding="utf-8") as f:
+            expected = normalize_matrix(json.load(f))
+    except (OSError, ValueError) as e:
+        out(f"privilege check not run: expected file unreadable ({type(e).__name__}: {e})")
+        return 2
+    try:
+        if path == "-":
+            actual = normalize_matrix(json.load(sys.stdin))
+        else:
+            with open(path, encoding="utf-8") as f:
+                actual = normalize_matrix(json.load(f))
+    except (OSError, ValueError) as e:
+        out(f"privilege check not run: matrix file unreadable ({type(e).__name__}: {e})")
+        return 2
+    diff = compare_privileges(expected, actual)
+    if diff:
+        out(f"privilege check FAILED: {len(diff)} difference(s) from expected_privileges.json "
+            f"(+ = extra grant / object, - = missing):\n  " + "\n  ".join(diff))
+        return 1
+    out(f"privilege check OK: {len(actual)} objects x {len(ROLES)} roles equal to expected_privileges.json")
+    return 0
 
 
 class Refused(Exception):
@@ -440,5 +562,20 @@ def main(env=None, transport=None, out=print) -> int:
     return RlsCheck(url, anon, secret, email_domain=domain, transport=transport, out=out).run()
 
 
+def cli(argv) -> int:
+    if argv[:1] == ["privileges-sql"]:
+        print(PRIVILEGE_SQL)
+        return 0
+    if argv[:1] == ["privileges"]:
+        if len(argv) != 2:
+            print("usage: rls_check.py privileges MATRIX.json   (or - for stdin)")
+            return 2
+        return privileges_main(argv[1])
+    if argv:
+        print("usage: rls_check.py [privileges MATRIX.json | privileges-sql]")
+        return 2
+    return main()
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(cli(sys.argv[1:]))

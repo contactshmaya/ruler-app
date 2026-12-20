@@ -272,5 +272,105 @@ class TestRefusesToRun(RlsCheckCase):
         self.assertEqual(self.fake.calls, [])
 
 
+class PrivilegeMatrixCase(unittest.TestCase):
+    """T-030: `rls_check.py privileges` – fake matrices only ($0, no network)."""
+
+    def setUp(self):
+        import copy
+        import json
+        import tempfile
+        with open(rls_check.EXPECTED_PRIVILEGES, encoding="utf-8") as f:
+            self.raw = json.load(f)
+        self.expected = rls_check.normalize_matrix(self.raw)
+        self.actual = copy.deepcopy({k: v for k, v in self.raw.items() if not k.startswith("_")})
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.json = json
+
+    def run_file(self, data):
+        path = os.path.join(self.tmp.name, "matrix.json")
+        with open(path, "w", encoding="utf-8") as f:
+            self.json.dump(data, f)
+        lines = []
+        code = rls_check.privileges_main(path, out=lines.append)
+        return code, "\n".join(lines)
+
+    def test_expected_file_is_dev_matrix(self):
+        fn = "function:public.engine_save_map(uuid,uuid,text,jsonb,integer)"
+        self.assertEqual(self.expected[fn]["service_role"], {"EXECUTE"})
+        self.assertEqual(self.expected["table:public.photos"]["authenticated"], {"SELECT", "REFERENCES", "TRIGGER"})
+        self.assertEqual(self.expected["column:public.profiles.country"]["authenticated"], {"UPDATE"})
+        self.assertTrue(all(not privs for o, roles in self.expected.items() for r, privs in roles.items()
+                            if r == "anon" and o != "schema:public"), "anon may only have USAGE on schema public")
+        self.assertTrue(all(not any(roles.values()) for o, roles in self.expected.items()
+                            if o.split(":")[1].split(".")[0] in ("billing", "access")))
+        self.assertIn("table:access.invites", self.expected)
+        engine = [o for o in self.expected if o.startswith("function:public.engine_")]
+        self.assertEqual(len(engine), 11)       # 6 earlier + 2 reserve v2 (20261220000001) + 3 invites (20261220000002)
+        self.assertTrue(all(self.expected[o]["service_role"] == {"EXECUTE"} and not self.expected[o]["anon"]
+                            and not self.expected[o]["authenticated"] for o in engine))
+
+    def test_equal_passes(self):
+        code, text = self.run_file(self.actual)
+        self.assertEqual(code, 0, text)
+        self.assertIn("privilege check OK", text)
+
+    def test_connector_row_shape_passes(self):
+        code, text = self.run_file([{"matrix": self.actual}])
+        self.assertEqual(code, 0, text)
+
+    def test_missing_grant_fails(self):     # production before the migration: service_role can't run the engine
+        self.actual["table:public.jobs"]["authenticated"] = ["REFERENCES", "TRIGGER"]
+        self.actual["function:public.engine_settle(uuid,numeric,boolean)"]["service_role"] = []
+        code, text = self.run_file(self.actual)
+        self.assertEqual(code, 1)
+        self.assertIn("- table:public.jobs / authenticated: missing SELECT", text)
+        self.assertIn("- function:public.engine_settle(uuid,numeric,boolean) / service_role: missing EXECUTE", text)
+
+    def test_extra_anon_grant_fails(self):
+        self.actual["table:public.photos"]["anon"] = ["SELECT"]
+        code, text = self.run_file(self.actual)
+        self.assertEqual(code, 1)
+        self.assertIn("+ table:public.photos / anon: unexpected SELECT", text)
+
+    def test_extra_billing_grant_fails(self):
+        self.actual["table:billing.ledger"]["service_role"] = ["SELECT"]
+        self.actual["schema:billing"]["authenticated"] = ["USAGE"]
+        code, text = self.run_file(self.actual)
+        self.assertEqual(code, 1)
+        self.assertIn("billing.ledger / service_role: unexpected SELECT", text)
+        self.assertIn("schema:billing / authenticated: unexpected USAGE", text)
+
+    def test_new_or_missing_object_fails(self):
+        self.actual["table:public.invites"] = {"anon": [], "authenticated": [], "service_role": []}
+        del self.actual["column:public.profiles.country"]
+        code, text = self.run_file(self.actual)
+        self.assertEqual(code, 1)
+        self.assertIn("+ table:public.invites: object not in expected_privileges.json", text)
+        self.assertIn("- column:public.profiles.country: object missing", text)
+
+    def test_rls_auto_enable_revoke_allowed_only_there(self):
+        self.actual["function:public.rls_auto_enable()"]["service_role"] = []
+        code, text = self.run_file(self.actual)
+        self.assertEqual(code, 0, text)
+        self.actual["function:public.rls_auto_enable()"]["anon"] = ["EXECUTE"]
+        code, text = self.run_file(self.actual)
+        self.assertEqual(code, 1)
+
+    def test_unreadable_matrix_is_not_a_pass(self):
+        code, text = self.run_file({"table:public.jobs": {"anon": []}})
+        self.assertEqual(code, 2)
+        code, text = self.run_file([])
+        self.assertEqual(code, 2)
+
+    def test_sql_is_read_only(self):
+        sql = rls_check.PRIVILEGE_SQL.lower()
+        for word in ("insert ", "update ", "delete ", "grant ", "revoke ", "create ", "drop ", "alter "):
+            body = sql.replace("'insert'", "").replace("'update'", "").replace("'delete'", "")
+            self.assertNotIn(word, body.split("\n", 1)[1])
+        for fn in ("has_schema_privilege", "has_table_privilege", "has_sequence_privilege", "has_function_privilege"):
+            self.assertIn(fn, sql)
+
+
 if __name__ == "__main__":
     unittest.main()

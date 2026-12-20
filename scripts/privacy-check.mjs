@@ -24,16 +24,25 @@ const SECRETS = [
   { name: 'Google / Gemini API key', re: /\bAIza[0-9A-Za-z_-]{30,}/ },
   { name: 'GitHub token', re: /\b(gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})/ },
   { name: 'Stripe live key', re: /\b[sr]k_live_[A-Za-z0-9]{20,}/ },
-  { name: 'service role name', re: /SUPABASE_SERVICE_ROLE|service_role/i },
+  { name: 'service role key name', re: /SUPABASE_SERVICE_ROLE/i },
+  { name: 'service role name', re: /service_role/i, rolePathsOk: true },
   { name: 'private key', re: /-----BEGIN [A-Z ]*PRIVATE KEY-----/ },
 ];
+// T-030 (CTO level 1): the Postgres role name itself (exactly `service` + `_role`, lower case, whole word) is allowed in
+// these 4 paths only, where GRANTs and the privilege-matrix check must name it. `SUPABASE_SERVICE_ROLE` and every
+// key-shaped value stay banned there too; any other spelling or path is still a finding.
+const ROLE_NAME_PATHS = [/^supabase\/migrations\/[^/]+\.sql$/, /^server\/scripts\/rls_check\.py$/,
+  /^server\/scripts\/expected_privileges\.json$/, /^server\/tests\/test_rls_check\.py$/];
+const ROLE_NAME = /\bservice_role\b/g;
 // Obvious test values in the server tests (`sb_secret_test_only`, `…_never_printed`) are not keys.
 const FAKE_VALUE = /test_only|never_print/i;
 
-function secretHits(text, bundle) {
+function secretHits(text, bundle, path = '') {
   const hits = [];
-  for (const { name, re, bundleOk } of SECRETS) {
+  const roleOk = !bundle && ROLE_NAME_PATHS.some((p) => p.test(path));
+  for (const { name, re, bundleOk, rolePathsOk } of SECRETS) {
     if (bundle && bundleOk) continue;
+    if (rolePathsOk && roleOk) text = text.replace(ROLE_NAME, '');
     if (re.global) {
       for (const m of text.matchAll(re)) if (!FAKE_VALUE.test(m[0])) { hits.push(name); break; }
     } else if (re.test(text)) hits.push(name);
@@ -57,6 +66,7 @@ function selfTest() {
     ['Google / Gemini API key', 'AI' + 'za' + r(35)],
     ['GitHub token', 'gh' + 'p_' + r(36)],
     ['Stripe live key', 'sk' + '_live_' + r(24)],
+    ['service role key name', 'SUPABASE_' + 'SERVICE' + '_ROLE'],
     ['service role name', 'service' + '_role'],
     ['private key', '-----BEGIN ' + 'RSA PRIVATE KEY-----'],
   ];
@@ -66,6 +76,15 @@ function selfTest() {
     if (!secretHits(`x = "${fake}";`, false).includes(name)) bad.push(`pattern "${name}" misses its fake value`);
   }
   if (secretHits('k = "sb_' + 'secret_test_only_value"', false).length) bad.push('a test value is flagged');
+  // T-030 role-name allowance: only the plain name, only in the 4 paths
+  const role = 'service' + '_role', mig = 'supabase/migrations/20990101000001_selftest.sql';
+  if (!secretHits(`grant select on t to ${role};`, false, 'web/src/core/x.ts').includes('service role name')) bad.push('the role name passes outside the 4 paths');
+  if (!secretHits(`grant select on t to ${role};`, false, 'supabase/dev-only/x.sql').includes('service role name')) bad.push('the role name passes in supabase/dev-only');
+  if (!secretHits('x = SUPABASE_' + 'SERVICE_ROLE', false, mig).includes('service role key name')) bad.push('SUPABASE_SERVICE_ROLE passes in a migration');
+  if (!secretHits('x = "sb_' + 'secret_' + r(31) + '"', false, mig).includes('Supabase secret key')) bad.push('a key-shaped value passes in a migration');
+  if (!secretHits(`grant select on t to ${role.toUpperCase()};`, false, mig).includes('service role name')) bad.push('an upper-case role name passes in a migration');
+  if (secretHits(`grant select on t to ${role};`, false, mig).length) bad.push('the plain role name is flagged in a migration');
+  if (secretHits(`ROLES = ("anon", "${role}")`, false, 'server/scripts/rls_check.py').length) bad.push('the plain role name is flagged in rls_check.py');
   const pub = 'sb_' + 'publishable_' + r(31);
   if (secretHits(pub, true).length) bad.push('the publishable key is flagged in a bundle');
   if (!secretHits(pub + ' sb_' + 'secret_' + r(31), true).includes('Supabase secret key')) bad.push('a secret key passes in a bundle');
@@ -112,7 +131,7 @@ for (const f of files) {
   if (SECRET_FILE.test(f)) problems.push(`secret-type file: ${f}`);
   if (IMAGE.test(f) || statSync(f).size > 2_000_000) continue;
   const text = readFileSync(f, 'utf8');
-  if (!f.endsWith('privacy-check.mjs')) for (const name of secretHits(text, bundle)) problems.push(`secret pattern (${name}) in ${f}`);
+  if (!f.endsWith('privacy-check.mjs')) for (const name of secretHits(text, bundle, f)) problems.push(`secret pattern (${name}) in ${f}`);
   if (prod) for (const re of FAKE_LOGIN_MARKERS) if (re.test(text)) problems.push(`fake-login marker ${re.source} in ${f}`);
   if (PRICE.test(text) && !/\.md$/.test(f) && !f.endsWith('privacy-check.mjs') && f !== 'CLAUDE.md') problems.push(`price / cost-sheet text in ${f}`);
 }
