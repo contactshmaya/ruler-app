@@ -1,0 +1,40 @@
+{
+  "_about": "Expected privilege matrix (T-030) = the DEV project per reviews/2026-12-20_step3_db_evidence.md §7b, plus the profiles.country column grant, plus the T-030 migrations 20261220000001_reserve_v2_env_caps (engine_reserve_v2, engine_spend_status_v2: service_role EXECUTE) and 20261220000002_pilot_invites (schema access + access.invites: nothing for any role; engine_access, engine_may_upload_raw, engine_forget_invite: service_role EXECUTE). Roles anon / authenticated / service_role; schemas public + billing + access; every schema, table, sequence and function there, and every explicit column grant. Checked by `rls_check.py privileges`: ANY difference fails (only allowance: EXECUTE on public.rls_auto_enable() for service_role, revoked by the owner on production). A migration that adds or changes an object or grant updates this file in the same change.",
+  "schema:access": {"anon": [], "authenticated": [], "service_role": []},
+  "schema:billing": {"anon": [], "authenticated": [], "service_role": []},
+  "schema:public": {"anon": ["USAGE"], "authenticated": ["USAGE"], "service_role": ["USAGE"]},
+
+  "table:public.jobs": {"anon": [], "authenticated": ["REFERENCES", "SELECT", "TRIGGER"],
+                        "service_role": ["DELETE", "INSERT", "REFERENCES", "SELECT", "TRIGGER", "TRUNCATE", "UPDATE"]},
+  "table:public.map_versions": {"anon": [], "authenticated": ["REFERENCES", "SELECT", "TRIGGER"],
+                                "service_role": ["DELETE", "INSERT", "REFERENCES", "SELECT", "TRIGGER", "TRUNCATE", "UPDATE"]},
+  "table:public.photos": {"anon": [], "authenticated": ["REFERENCES", "SELECT", "TRIGGER"],
+                          "service_role": ["DELETE", "INSERT", "REFERENCES", "SELECT", "TRIGGER", "TRUNCATE", "UPDATE"]},
+  "table:public.profiles": {"anon": [], "authenticated": ["REFERENCES", "SELECT", "TRIGGER"],
+                            "service_role": ["DELETE", "INSERT", "REFERENCES", "SELECT", "TRIGGER", "TRUNCATE", "UPDATE"]},
+  "table:public.projects": {"anon": [], "authenticated": ["REFERENCES", "SELECT", "TRIGGER"],
+                            "service_role": ["DELETE", "INSERT", "REFERENCES", "SELECT", "TRIGGER", "TRUNCATE", "UPDATE"]},
+  "table:access.invites": {"anon": [], "authenticated": [], "service_role": []},
+  "table:billing.alerts": {"anon": [], "authenticated": [], "service_role": []},
+  "table:billing.ledger": {"anon": [], "authenticated": [], "service_role": []},
+  "table:billing.limits": {"anon": [], "authenticated": [], "service_role": []},
+
+  "sequence:billing.alerts_id_seq": {"anon": [], "authenticated": [], "service_role": []},
+
+  "column:public.profiles.country": {"anon": [], "authenticated": ["UPDATE"], "service_role": []},
+
+  "function:public.engine_access(uuid)": {"anon": [], "authenticated": [], "service_role": ["EXECUTE"]},
+  "function:public.engine_forget_invite(uuid)": {"anon": [], "authenticated": [], "service_role": ["EXECUTE"]},
+  "function:public.engine_may_upload_raw(uuid)": {"anon": [], "authenticated": [], "service_role": ["EXECUTE"]},
+  "function:public.engine_reserve_v2(uuid,uuid,uuid,text,text,numeric,text,boolean,boolean,integer,numeric,numeric)": {"anon": [], "authenticated": [], "service_role": ["EXECUTE"]},
+  "function:public.engine_spend_status_v2(uuid,text,boolean,integer,numeric,numeric)": {"anon": [], "authenticated": [], "service_role": ["EXECUTE"]},
+  "function:public.engine_add_project(uuid,uuid,text,boolean,timestamp with time zone)": {"anon": [], "authenticated": [], "service_role": ["EXECUTE"]},
+  "function:public.engine_expire_stale(interval)": {"anon": [], "authenticated": [], "service_role": ["EXECUTE"]},
+  "function:public.engine_reserve(uuid,uuid,uuid,text,text,numeric,text,boolean)": {"anon": [], "authenticated": [], "service_role": ["EXECUTE"]},
+  "function:public.engine_save_map(uuid,uuid,text,jsonb,integer)": {"anon": [], "authenticated": [], "service_role": ["EXECUTE"]},
+  "function:public.engine_settle(uuid,numeric,boolean)": {"anon": [], "authenticated": [], "service_role": ["EXECUTE"]},
+  "function:public.engine_spend_status(uuid,text)": {"anon": [], "authenticated": [], "service_role": ["EXECUTE"]},
+  "function:public.rls_auto_enable()": {"anon": [], "authenticated": [], "service_role": ["EXECUTE"]},
+  "function:billing.cost(text,numeric,numeric)": {"anon": [], "authenticated": [], "service_role": []},
+  "function:billing.user_day(uuid,text,timestamp with time zone)": {"anon": [], "authenticated": [], "service_role": []}
+}
