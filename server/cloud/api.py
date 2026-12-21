@@ -49,6 +49,7 @@ API_VERSION = "1.0.0"
 log = logging.getLogger("ruler.engine.api")
 COLOR = re.compile(r"^#[0-9A-Fa-f]{6}$")
 UPLOAD_PATH = re.compile(r"^/api/v1/projects/[^/]+/photos/?$")     # T-030 item 5: the one body that may be big
+LOGIN_OK = "ruler.login_ok"     # T-035: set on the request scope once the login check passed (BodyLimit drain cap)
 JPEG_HEADERS = {"Cache-Control": "private, no-store"}
 PDF_HEADERS = {"Cache-Control": "private, no-store"}
 
@@ -373,7 +374,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
     app.state.uploads = InFlight(s.uploads_per_user)
     app.add_middleware(BodyLimit, max_bytes=s.max_body_kb * 1024, upload_max_bytes=int(s.max_upload_mb * 1024 * 1024),
                        upload=lambda sc: sc.get("method") == "POST" and UPLOAD_PATH.match(sc.get("path", "")) is not None,
-                       log=log)
+                       trusted=lambda sc: sc.get(LOGIN_OK) is True, log=log)
     if s.cors_origins:
         app.add_middleware(CORSMiddleware, allow_origins=list(s.cors_origins), allow_credentials=False,
                            allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
@@ -435,6 +436,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             raise ApiError("AUTH_REQUIRED")
         ident: Identity = verifier.verify(authorization[7:].strip())
         check_access(ident.user_id)                       # T-030: invited users only, before any profile is made
+        request.scope[LOGIN_OK] = True                    # T-035: BodyLimit may drain this upload's body in full
         prof = repo.get_profile(ident.user_id)
         if prof is None:
             prof = Profile(ident.user_id, s.default_user_tz, pick_lang(request.headers.get("accept-language")))
@@ -763,12 +765,12 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
         except Exception as e:                     # noqa: BLE001 – ids and the error type only in the log
             log.error("photo %s delete: files failed: %s", ph.id, type(e).__name__)
             raise ApiError("SERVER_ERROR")
-        # T-033 (D-151): its automatic-map tries stay counted on the job before the rows go (a failure here stops the
-        # delete: never a free grace; sending the delete again finishes it)
+        # T-033 (D-151): its automatic-map tries stay counted on the job when the rows go (a failure here stops the
+        # delete: never a free grace; sending the delete again finishes it). T-035: the row delete and the add are one
+        # step that adds only when it deleted the row, so a retried or parallel delete never counts the tries twice.
         tries = _cap_tries(repo.auto_map_jobs(p.user_id, ph.id))
-        if tries:
-            repo.add_map_tries_deleted(p.user_id, ph.project_id, tries)
-        repo.delete_photo(p.user_id, ph.id)
+        if not repo.delete_photo_keep_tries(p.user_id, ph.id, tries):
+            log.info("photo %s already deleted by another request: tries not added again", ph.id)
         log.info("photo %s deleted, %d objects", ph.id, n)
         return Response(status_code=204)
 

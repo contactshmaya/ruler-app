@@ -302,21 +302,18 @@ class SupabaseRepo:
         return max(t for t in times if t is not None)
 
     # -- T-033
-    def add_map_tries_deleted(self, user_id, project_id, n):
-        """projects.map_tries_deleted += n (migration 20261221000001), as a compare-and-set PATCH so two deletes at
-        once can't lose a count. The column missing (migration not applied) → error: the photo delete fails closed."""
-        for _ in range(5):
-            rows = self.c.select("projects", {"id": eq(project_id), "user_id": eq(user_id),
-                                              "select": "id,map_tries_deleted", "limit": "1"})
-            if not rows:
-                return False
-            old = rows[0].get("map_tries_deleted")
-            if old is None:
-                raise SupabaseError(500, None, "projects.map_tries_deleted missing")
-            if self.c.update("projects", {"id": eq(project_id), "user_id": eq(user_id),
-                                          "map_tries_deleted": eq(int(old))}, {"map_tries_deleted": int(old) + int(n)}):
-                return True
-        raise SupabaseError(409, None, "projects.map_tries_deleted busy")
+    def delete_photo_keep_tries(self, user_id, photo_id, tries):
+        """T-035: one SQL function (migration 20261221000002, one transaction): deletes the photo row and adds `tries`
+        to projects.map_tries_deleted (column of 20261221000001) only when this call deleted the row. A retried or
+        parallel delete finds no row and adds nothing. Function or column missing → error: the photo delete fails
+        closed (500, nothing deleted)."""
+        if int(tries) < 0:
+            raise ValueError("tries must be >= 0")
+        done = self.c.rpc("engine_delete_photo_keep_tries", {"p_user": user_id, "p_photo": photo_id,
+                                                             "p_tries": int(tries)})
+        if not isinstance(done, bool):
+            raise SupabaseError(500, None, "engine_delete_photo_keep_tries: unexpected answer")
+        return done
 
     def open_jobs_created_before(self, before):
         """Engine-only, every user: queued / running jobs made before `before` (lost by a restart?)."""

@@ -2,7 +2,7 @@
 
 Not a database: just enough of PostgREST's contract (eq / lt / lte / is.null filters, order, limit, on_conflict + resolution, unique keys,
 cascading deletes) to run the whole API test suite through SupabaseRepo / SupabaseStorage / SupabaseSpendGuard.
-The engine_* functions follow the SQL contract (supabase/migrations/…02_billing_spend_guard.sql) by delegating to the
+The engine_* functions follow the SQL contract (supabase/migrations/ג€¦02_billing_spend_guard.sql) by delegating to the
 tested InMemorySpendGuard. Every request is recorded, so tests can check that user tables are always filtered by user.
 """
 import copy
@@ -39,6 +39,9 @@ class FakeSupabase:
         self.admin_status: int | None = None
         self.invite_marks: dict[str, str] = {}   # invite email -> user id being deleted (access.invites.deleting_user)
         self.fail_rpc: set[str] = set()          # engine_* functions that answer 503 (an outage mid-way)
+        self.lose_answer_rpc: set[str] = set()   # T-035: functions that do their work, then answer 503 once
+        self.missing_rpc: set[str] = set()       # T-035: functions not in the database (migration not applied)
+        self.rpc_args: list[tuple[str, dict]] = []   # T-035: (function, arguments) of every RPC call, in order
 
     def transport(self):
         return httpx.MockTransport(self.handle)
@@ -168,6 +171,9 @@ class FakeSupabase:
     # -- RPC (same contract as the SQL functions)
     def rpc(self, fn, a):
         now = self.clock()
+        self.rpc_args.append((fn, copy.deepcopy(a)))
+        if fn in self.missing_rpc:                  # PostgREST: no such function
+            return self._json(404, {"code": "PGRST202", "message": f"no function {fn}"})
         if fn in self.fail_rpc:
             return self._json(503, {"message": "unavailable"})
         if self.limits_missing and fn in ("engine_reserve", "engine_spend_status", "engine_reserve_v2",
@@ -209,6 +215,24 @@ class FakeSupabase:
             for e in gone:
                 self.invite_marks.pop(e, None)
             return self._json(200, len(gone))
+        if fn == "engine_delete_photo_keep_tries":  # T-035, same contract as the SQL function (20261221000002)
+            if a["p_tries"] is None or a["p_tries"] < 0:
+                return self._json(400, {"code": "22023", "message": "p_tries must be >= 0"})
+            photo = next((p for p in self.tables["photos"] if p["id"] == a["p_photo"] and p["user_id"] == a["p_user"]), None)
+            if photo is None:
+                return self._json(200, False)
+            pr = next((r for r in self.tables["projects"] if r["id"] == photo["project_id"]
+                       and r["user_id"] == a["p_user"]), None)
+            if pr is not None and "map_tries_deleted" not in pr:    # column missing: the transaction fails, nothing gone
+                return self._json(400, {"code": "42703", "message": "column map_tries_deleted does not exist"})
+            self.tables["photos"].remove(photo)
+            self._cascade("photos", [photo])
+            if pr is not None and a["p_tries"] > 0:
+                pr["map_tries_deleted"] += a["p_tries"]
+            if fn in self.lose_answer_rpc:                  # committed, but the answer never reaches the engine
+                self.lose_answer_rpc.discard(fn)
+                return self._json(503, {"message": "unavailable"})
+            return self._json(200, True)
         if fn == "engine_save_map":
             photo = next((p for p in self.tables["photos"] if p["id"] == a["p_photo"] and p["user_id"] == a["p_user"]), None)
             if photo is None:

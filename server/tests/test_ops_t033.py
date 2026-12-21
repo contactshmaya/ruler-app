@@ -1,9 +1,9 @@
-"""T-033 (T-030 items 7, 8, 11, 12 + server QA point 8) – all $0, synthetic images only, fake login / fake Supabase.
+"""T-033 (T-030 items 7, 8, 11, 12 + server QA point 8) ג€“ all $0, synthetic images only, fake login / fake Supabase.
 
   7  in-engine maintenance: lost jobs after a restart, stale reservations, retention; one run at a time; lifespan
   8  D-151 grace: delete + re-upload never gives the grace back (repro: fails on the old code)
   11 automatic maps: off by default everywhere; `agent` refused in staging / production until blur + consent check
-  12 nits: non-UUID ids → 404 before the database, no docs / env name in production, CORS checked in production
+  12 nits: non-UUID ids ג†’ 404 before the database, no docs / env name in production, CORS checked in production
   QA 8 DELETE /me: a render that lands mid-delete is swept too
 Each API test runs twice: in memory and through the Supabase adapters (tests/fake_supabase.py).
 """
@@ -118,11 +118,16 @@ class SupabaseGraceKeptOnDelete(TestGraceKeptOnDelete):
         self.assertEqual(self.a.delete(f"/api/v1/photos/{a}").status_code, 204)
         row = next(r for r in self.fake.tables["projects"] if r["id"] == pid)
         self.assertEqual(row["map_tries_deleted"], 1)
-        # the PATCH is a compare-and-set on the old value, filtered by the user
-        patches = [q for (m, p, q) in self.fake.requests if m == "PATCH" and p == "/rest/v1/projects"
-                   and "map_tries_deleted" in q]
-        self.assertEqual(patches[-1]["map_tries_deleted"], "eq.0")
-        self.assertEqual(patches[-1]["user_id"], f"eq.{self.A}")
+        # T-035: the add and the row delete are one SQL function call (one transaction), filtered by the user; no
+        # separate PATCH of the counter and no separate DELETE of the photo row any more
+        calls = [p for (m, p, q) in self.fake.requests if m == "POST" and p == "/rest/v1/rpc/engine_delete_photo_keep_tries"]
+        self.assertEqual(len(calls), 1)
+        self.assertEqual([x for f, x in self.fake.rpc_args if f == "engine_delete_photo_keep_tries"],
+                         [{"p_user": self.A, "p_photo": a, "p_tries": 1}])
+        self.assertFalse([1 for (m, p, q) in self.fake.requests if m == "PATCH" and p == "/rest/v1/projects"
+                          and "map_tries_deleted" in q])
+        self.assertFalse([1 for (m, p, q) in self.fake.requests if m == "DELETE" and p == "/rest/v1/photos"])
+        self.assertFalse([r for r in self.fake.tables["photos"] if r["id"] == a])
 
     def test_column_missing_fails_closed(self):
         """Migration 20261221000001 not applied: the photo delete is refused (500), nothing is deleted from the rows."""
