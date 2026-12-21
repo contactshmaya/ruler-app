@@ -23,7 +23,7 @@
 
   "column:public.profiles.country": {"anon": [], "authenticated": ["UPDATE"], "service_role": []},
 
-  "function:public.engine_delete_photo_keep_tries(uuid,uuid,integer)": {"anon": [], "authenticated": [], "service_role": ["EXECUTE"]},
+  "function:public.engine_delete_photo_keep_tries(uuid,uuid,integer,boolean)": {"anon": [], "authenticated": [], "service_role": ["EXECUTE"]},
   "function:public.engine_access(uuid)":{"anon": [], "authenticated": [], "service_role": ["EXECUTE"]},
   "function:public.engine_forget_invite(uuid)": {"anon": [], "authenticated": [], "service_role": ["EXECUTE"]},
   "function:public.engine_mark_invite_delete(uuid)": {"anon": [], "authenticated": [], "service_role": ["EXECUTE"]},

@@ -2,7 +2,7 @@
 
 Not a database: just enough of PostgREST's contract (eq / lt / lte / is.null filters, order, limit, on_conflict + resolution, unique keys,
 cascading deletes) to run the whole API test suite through SupabaseRepo / SupabaseStorage / SupabaseSpendGuard.
-The engine_* functions follow the SQL contract (supabase/migrations/ג€¦02_billing_spend_guard.sql) by delegating to the
+The engine_* functions follow the SQL contract (supabase/migrations/…02_billing_spend_guard.sql) by delegating to the
 tested InMemorySpendGuard. Every request is recorded, so tests can check that user tables are always filtered by user.
 """
 import copy
@@ -221,6 +221,8 @@ class FakeSupabase:
             photo = next((p for p in self.tables["photos"] if p["id"] == a["p_photo"] and p["user_id"] == a["p_user"]), None)
             if photo is None:
                 return self._json(200, False)
+            if a["p_check"]:                            # QA F1: check only, nothing changes
+                return self._json(200, True)
             pr = next((r for r in self.tables["projects"] if r["id"] == photo["project_id"]
                        and r["user_id"] == a["p_user"]), None)
             if pr is not None and "map_tries_deleted" not in pr:    # column missing: the transaction fails, nothing gone

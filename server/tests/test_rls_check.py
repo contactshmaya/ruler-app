@@ -362,7 +362,7 @@ class PrivilegeMatrixCase(unittest.TestCase):
         engine = [o for o in self.expected if o.startswith("function:public.engine_")]
         self.assertEqual(len(engine), 13)       # 6 earlier + 2 reserve v2 (20261220000001) + 4 invites (20261220000002)
         #                                         + 1 photo delete keeps tries (T-035, 20261221000002)
-        self.assertIn("function:public.engine_delete_photo_keep_tries(uuid,uuid,integer)", engine)
+        self.assertIn("function:public.engine_delete_photo_keep_tries(uuid,uuid,integer,boolean)", engine)
         self.assertTrue(all(self.expected[o]["service_role"] == {"EXECUTE"} and not self.expected[o]["anon"]
                             and not self.expected[o]["authenticated"] for o in engine))
 

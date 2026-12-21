@@ -1,9 +1,9 @@
-"""T-033 (T-030 items 7, 8, 11, 12 + server QA point 8) ג€“ all $0, synthetic images only, fake login / fake Supabase.
+"""T-033 (T-030 items 7, 8, 11, 12 + server QA point 8) – all $0, synthetic images only, fake login / fake Supabase.
 
   7  in-engine maintenance: lost jobs after a restart, stale reservations, retention; one run at a time; lifespan
   8  D-151 grace: delete + re-upload never gives the grace back (repro: fails on the old code)
   11 automatic maps: off by default everywhere; `agent` refused in staging / production until blur + consent check
-  12 nits: non-UUID ids ג†’ 404 before the database, no docs / env name in production, CORS checked in production
+  12 nits: non-UUID ids → 404 before the database, no docs / env name in production, CORS checked in production
   QA 8 DELETE /me: a render that lands mid-delete is swept too
 Each API test runs twice: in memory and through the Supabase adapters (tests/fake_supabase.py).
 """
@@ -121,9 +121,10 @@ class SupabaseGraceKeptOnDelete(TestGraceKeptOnDelete):
         # T-035: the add and the row delete are one SQL function call (one transaction), filtered by the user; no
         # separate PATCH of the counter and no separate DELETE of the photo row any more
         calls = [p for (m, p, q) in self.fake.requests if m == "POST" and p == "/rest/v1/rpc/engine_delete_photo_keep_tries"]
-        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(calls), 2)                  # QA F1: the check (changes nothing), then the real step
         self.assertEqual([x for f, x in self.fake.rpc_args if f == "engine_delete_photo_keep_tries"],
-                         [{"p_user": self.A, "p_photo": a, "p_tries": 1}])
+                         [{"p_user": self.A, "p_photo": a, "p_tries": 0, "p_check": True},
+                          {"p_user": self.A, "p_photo": a, "p_tries": 1, "p_check": False}])
         self.assertFalse([1 for (m, p, q) in self.fake.requests if m == "PATCH" and p == "/rest/v1/projects"
                           and "map_tries_deleted" in q])
         self.assertFalse([1 for (m, p, q) in self.fake.requests if m == "DELETE" and p == "/rest/v1/photos"])

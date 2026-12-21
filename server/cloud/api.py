@@ -759,6 +759,10 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
     def delete_photo(photo_id: str, p: Profile = Depends(current_user)):
         ph = own_photo(p, photo_id)
         prefix = f"{ph.project_id}/{ph.id}"
+        # T-035 (QA F1): first check, without changing anything, that the database step below can run (database up,
+        # migration 20261221000002 applied). If not: 500 and NOTHING is deleted (row and files stay). Files then go
+        # before the rows (T-025: a failed file delete keeps the rows, the carpenter can try again).
+        repo.delete_photo_keep_tries(p.user_id, ph.id, 0, check=True)
         try:
             n = storage.delete_prefix("photos", p.user_id, prefix) + storage.delete_prefix("renders", p.user_id, prefix)
             n += delete_training_copy(storage, p.user_id, ph.project_id, ph.id)

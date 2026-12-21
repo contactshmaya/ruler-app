@@ -302,15 +302,16 @@ class SupabaseRepo:
         return max(t for t in times if t is not None)
 
     # -- T-033
-    def delete_photo_keep_tries(self, user_id, photo_id, tries):
+    def delete_photo_keep_tries(self, user_id, photo_id, tries, check=False):
         """T-035: one SQL function (migration 20261221000002, one transaction): deletes the photo row and adds `tries`
         to projects.map_tries_deleted (column of 20261221000001) only when this call deleted the row. A retried or
         parallel delete finds no row and adds nothing. Function or column missing → error: the photo delete fails
-        closed (500, nothing deleted)."""
+        closed. check=True: the same function with p_check = true changes nothing (True = the row is there); the API
+        calls it before deleting any file, so a missing function or a database outage deletes nothing (QA F1)."""
         if int(tries) < 0:
             raise ValueError("tries must be >= 0")
         done = self.c.rpc("engine_delete_photo_keep_tries", {"p_user": user_id, "p_photo": photo_id,
-                                                             "p_tries": int(tries)})
+                                                             "p_tries": int(tries), "p_check": bool(check)})
         if not isinstance(done, bool):
             raise SupabaseError(500, None, "engine_delete_photo_keep_tries: unexpected answer")
         return done

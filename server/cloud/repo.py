@@ -125,10 +125,12 @@ class Repo(Protocol):
         ...
     def last_activity(self, user_id: str, project_id: str) -> datetime | None: ...
     # T-033: D-151 cap tries kept when a photo is deleted; jobs lost by a restart (engine-only, every user)
-    def delete_photo_keep_tries(self, user_id: str, photo_id: str, tries: int) -> bool:
+    def delete_photo_keep_tries(self, user_id: str, photo_id: str, tries: int, check: bool = False) -> bool:
         """T-035: delete the photo row (cascade: maps, jobs) AND add `tries` to its job's map_tries_deleted in one
         step: both or neither. True = this call deleted the row (and added); False = the row was already gone (a
-        retried or parallel delete), nothing added. So a retried delete can never count the tries twice."""
+        retried or parallel delete), nothing added. So a retried delete can never count the tries twice.
+        check=True (QA F1): change nothing, only run the same step's check (True = the row is there); it fails the
+        same way the real step would (database down, function missing), so the API can stop before deleting files."""
         ...
     def open_jobs_created_before(self, before: datetime) -> list[Job]: ...
 
@@ -323,13 +325,15 @@ class InMemoryRepo:
                         times += [j.created_at, j.finished_at]
             return max(t for t in times if t is not None)
 
-    def delete_photo_keep_tries(self, user_id, photo_id, tries):
+    def delete_photo_keep_tries(self, user_id, photo_id, tries, check=False):
         if int(tries) < 0:
             raise ValueError("tries must be >= 0")
         with self._lock:                                    # one lock: the row delete and the add are one step
             ph = self._photos.get(photo_id)
             if ph is None or ph.user_id != user_id:
                 return False
+            if check:
+                return True
             pr = self._projects.get(ph.project_id)
             self._drop_photos({photo_id})
             if pr is not None and pr.user_id == user_id:

@@ -6,10 +6,12 @@
 -- Now: one function, one transaction: delete the photo row (cascade: map versions, jobs) and, only if THIS call deleted
 -- it, add p_tries to its job's counter. Both or neither; a retried / parallel delete finds no row and adds nothing.
 -- p_tries is counted by the engine (cloud/api.py _cap_tries) from the photo's jobs just before the call.
+-- p_check = true (QA F1) changes nothing and returns whether the row is there: the engine calls it BEFORE it deletes
+-- the photo's files, so a missing function or a database outage stops the delete with nothing deleted.
 --
 -- NOT APPLIED. Needs 20261221000001_grace_tries_kept.sql (the column) first; stops with a clear message without it.
 -- Dev first after QA; production needs the owner's tap (rule C3). Apply BEFORE the engine that calls it (without the
--- function a photo delete answers 500 and deletes nothing: fail closed). Additive: one new function, no table, column,
+-- function a photo delete answers 500 and deletes nothing, row and files stay: fail closed). Additive: one new function, no table, column,
 -- row or policy change. Safe to run twice.
 --
 -- Grants (rule of 20261220000003_explicit_grants.sql): EXECUTE for service_role only, explicit; revoked from public,
@@ -23,13 +25,17 @@ begin
   end if;
 end $$;
 
-create or replace function public.engine_delete_photo_keep_tries(p_user uuid, p_photo uuid, p_tries int)
+create or replace function public.engine_delete_photo_keep_tries(p_user uuid, p_photo uuid, p_tries int, p_check boolean)
 returns boolean language plpgsql security definer set search_path = '' as $$
 declare
   v_project uuid;
 begin
   if p_tries is null or p_tries < 0 then
     raise exception using errcode = '22023', message = 'p_tries must be >= 0';
+  end if;
+  if p_check then                                   -- check only: nothing changes
+    perform 1 from public.photos ph where ph.id = p_photo and ph.user_id = p_user;
+    return found;
   end if;
   delete from public.photos ph where ph.id = p_photo and ph.user_id = p_user returning ph.project_id into v_project;
   if not found then
@@ -42,5 +48,5 @@ begin
   return true;
 end $$;
 
-revoke all on function public.engine_delete_photo_keep_tries(uuid, uuid, int) from public, anon, authenticated;
-grant execute on function public.engine_delete_photo_keep_tries(uuid, uuid, int) to service_role;
+revoke all on function public.engine_delete_photo_keep_tries(uuid, uuid, int, boolean) from public, anon, authenticated;
+grant execute on function public.engine_delete_photo_keep_tries(uuid, uuid, int, boolean) to service_role;

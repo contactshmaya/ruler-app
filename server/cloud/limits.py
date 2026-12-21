@@ -17,11 +17,14 @@
 - Drain cap by login (T-035, T-034 follow-up 5): the full drain (upload limit, DRAIN_S) only for a request whose login
   the route has already accepted (`trusted(scope)`: the route's own login check passed: token signature + expiry,
   invited, not deleted). Any other early answer (no token, bad / expired token, not invited) drains at most
-  ANON_DRAIN_BYTES / ANON_DRAIN_S, then `Connection: close`. So an anonymous sender can make the engine read 1 MB /
-  5 s per request, not 25 MB / 30 s. Why these numbers: the app's work image is ≤ 2016 px JPEG, usually under 1 MB,
-  so a carpenter whose login just ran out still gets the clean AUTH_EXPIRED answer through a proxy in the usual case;
-  5 s covers 1 MB at ~1.6 Mbit/s. The login is not checked a second time here: the route's check (same verifier, no
-  extra key fetch, no database) has already run when its early answer starts.
+  ANON_DRAIN_BYTES / ANON_DRAIN_S, then `Connection: close`. So an anonymous sender can make the engine read 4 MB /
+  10 s per request, not 25 MB / 30 s. Why these numbers (QA, T-035): the app sends one work image, JPEG quality 0.9,
+  long side ≤ 2016 px (web/src/adapters/photo.ts). Measured on synthetic images at quality 90 (Pillow): 2016 x 1512
+  drawn kitchen 0.06 MiB, + sensor-like noise σ 8 / 16: 0.77 / 1.25 MiB, pure random noise (worst case, no real
+  photo is busier): 2.61 MiB; 2016 x 2016 pure noise 3.47 MiB. 4 MiB covers every work image, so a carpenter whose
+  login ran out mid-upload still gets the clean AUTH_EXPIRED answer through a proxy; 10 s covers 4 MiB at ~3.4
+  Mbit/s. The login is not checked a second time here: the route's check (same verifier, no extra key fetch, no
+  database) has already run when its early answer starts.
 All state is in this process (the engine runs one process, railway.json numReplicas 1, --workers 1). Logs: ids only.
 """
 import asyncio
@@ -100,8 +103,8 @@ class BodyLimit:
     then handed to the route as one piece."""
 
     DRAIN_S = 30.0       # longest wait for the rest of an upload body before an early answer (then Connection: close)
-    ANON_DRAIN_BYTES = 1024 * 1024    # T-035: body bytes read in all before an early answer without an accepted login
-    ANON_DRAIN_S = 5.0                # T-035: longest wait for them
+    ANON_DRAIN_BYTES = 4 * 1024 * 1024    # T-035: body bytes read in all before an early answer without an accepted login
+    ANON_DRAIN_S = 10.0                   # T-035: longest wait for them
 
     def __init__(self, app, *, max_bytes: int, upload_max_bytes: int, upload, log=None, drain_s: float | None = None,
                  trusted=None):

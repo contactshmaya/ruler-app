@@ -38,7 +38,7 @@ class TestDeleteCountsTriesOnce(OpsCase):
         real, state = getattr(repo, name), {"failed": False}
 
         def flaky(*a, **kw):
-            if not state["failed"]:
+            if not state["failed"] and not kw.get("check"):     # the real step, not the T-035 check before files
                 state["failed"] = True
                 raise SupabaseError(500, None, "database error")       # → 500 SERVER_ERROR to the app
             return real(*a, **kw)
@@ -117,6 +117,32 @@ class SupabaseDeleteCountsTriesOnce(TestDeleteCountsTriesOnce):
         self.fake.missing_rpc.add("engine_delete_photo_keep_tries")
         self.assertEqual(self.a.delete(f"/api/v1/photos/{x}").status_code, 500)
         self.assertEqual(self.a.get(f"/api/v1/photos/{x}").status_code, 200)
+        self.assertEqual(self.counter(pid), 0)
+
+    def test_function_missing_deletes_no_file_either(self):
+        """QA F1: migration 20261221000002 not applied: 500, the row AND every file of the photo stay (the check runs
+        before any file is deleted); once the function is there, the same delete goes through."""
+        pid, x = self._job_with_one_try()
+        before = sorted(k for k in self.fake.objects)
+        self.assertTrue([k for (b, k) in before if b == "photos" and x in k])
+        self.fake.missing_rpc.add("engine_delete_photo_keep_tries")
+        self.assertEqual(self.a.delete(f"/api/v1/photos/{x}").status_code, 500)
+        self.assertEqual(sorted(k for k in self.fake.objects), before)                 # no object deleted
+        self.assertEqual(self.a.get(f"/api/v1/photos/{x}").status_code, 200)
+        self.assertEqual(self.a.get(f"/api/v1/photos/{x}/image").status_code, 200)
+        self.assertEqual(self.counter(pid), 0)
+        self.assertFalse([1 for (m, path, q) in self.fake.requests if m == "DELETE" and path.startswith("/storage/")])
+        self.fake.missing_rpc.discard("engine_delete_photo_keep_tries")
+        self.assertEqual(self.a.delete(f"/api/v1/photos/{x}").status_code, 204)
+        self.assertFalse([k for (b, k) in self.fake.objects if x in k])
+        self.assertEqual(self.counter(pid), 1)
+
+    def test_database_down_at_check_deletes_nothing(self):
+        pid, x = self._job_with_one_try()
+        before = sorted(k for k in self.fake.objects)
+        self.fake.fail_rpc.add("engine_delete_photo_keep_tries")
+        self.assertEqual(self.a.delete(f"/api/v1/photos/{x}").status_code, 503)
+        self.assertEqual(sorted(k for k in self.fake.objects), before)
         self.assertEqual(self.counter(pid), 0)
 
 
