@@ -15,6 +15,7 @@ import httpx
 
 from cloud.config import resolve_tz
 from cloud.errors import ApiError
+from cloud.spend import Limits
 
 UNIQUE = {"profiles": [("user_id",)], "projects": [("id",)], "photos": [("id",), ("user_id", "request_id")],
           "map_versions": [("photo_id", "version")], "jobs": [("id",), ("user_id", "kind", "request_id")]}
@@ -147,7 +148,8 @@ class FakeSupabase:
     # -- RPC (same contract as the SQL functions)
     def rpc(self, fn, a):
         now = self.clock()
-        if self.limits_missing and fn in ("engine_reserve", "engine_spend_status"):
+        if self.limits_missing and fn in ("engine_reserve", "engine_spend_status", "engine_reserve_v2",
+                                          "engine_spend_status_v2"):
             return self._json(400, {"code": "P0001", "message": "LIMITS_MISSING"})
         if fn == "engine_add_project":              # same contract as the SQL function (20261217000002)
             prof = next((p for p in self.tables["profiles"] if p["user_id"] == a["p_user"]), None)
@@ -173,12 +175,13 @@ class FakeSupabase:
                    "map": copy.deepcopy(a["p_map"]), "saved_at": now.isoformat()}
             self.tables["map_versions"].append(row)
             return self._json(200, [{"version": row["version"], "saved_at": row["saved_at"]}])
-        if fn == "engine_reserve":
+        if fn in ("engine_reserve", "engine_reserve_v2"):
             try:
                 r = self.guard.reserve(user_id=a["p_user"], job_id=a["p_job"], request_id=a["p_request"],
                                        service=a["p_service"], kind=a["p_kind"], est_usd=a["p_est"],
                                        user_tz=resolve_tz(a["p_user_tz"]), now=now,
-                                       grace=bool(a.get("p_grace", False)))   # D-151 (migration 20261217000001)
+                                       grace=bool(a.get("p_grace", False)),   # D-151 (migration 20261217000001)
+                                       ceiling=self._ceiling(a))              # T-030 v2 (migration 20261220000001)
             except ApiError as e:
                 out = {"refused": e.reason}
                 if e.resets_at:
@@ -191,9 +194,18 @@ class FakeSupabase:
         if fn == "engine_settle":
             self.guard.settle(a["p_ledger"], a["p_actual"], a["p_ok"], now)
             return httpx.Response(204)
-        if fn == "engine_spend_status":
-            return self._json(200, self.guard.status(user_id=a["p_user"], user_tz=resolve_tz(a["p_user_tz"]), now=now))
+        if fn in ("engine_spend_status", "engine_spend_status_v2"):
+            return self._json(200, self.guard.status(user_id=a["p_user"], user_tz=resolve_tz(a["p_user_tz"]), now=now,
+                                                     ceiling=self._ceiling(a)))
         return self._json(404, {"message": f"no function {fn}"})
+
+    @staticmethod
+    def _ceiling(a):
+        """The p_env_* arguments of the v2 functions (null = billing.limits alone, as in the SQL)."""
+        if not any(k.startswith("p_env_") for k in a):
+            return None
+        return Limits(bool(a.get("p_env_kill")), a.get("p_env_user_maps"), a.get("p_env_daily_usd"),
+                      a.get("p_env_monthly_usd"))
 
     # -- Storage
     def storage(self, request, path, body):

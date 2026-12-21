@@ -105,7 +105,10 @@ class ApiCase(unittest.TestCase):
     A = str(uuid.UUID(int=1))
     B = str(uuid.UUID(int=2))
 
-    def make(self, *, provider=None, renderer=None, spend=None, caps=(20, 10.0, 200.0), kill=False, est=1.0, **kw):
+    def make(self, *, provider=None, renderer=None, spend=None, caps=(5, 10.0, 200.0), kill=False, est=1.0, env=None,
+             **kw):
+        """caps / kill = the guard's own limits (billing.limits in Supabase mode); env = the engine's env settings
+        sent by SupabaseSpendGuard (T-030; default: the same as caps / kill)."""
         self.tmp = tempfile.mkdtemp(prefix="ruler-cloud-test-")
         self.clock = Clock(datetime(2026, 12, 13, 10, 0, tzinfo=UTC))
         s = Settings(app_tz="+02:00", default_user_tz="+02:00", local_storage_dir=self.tmp, auto_map_est_usd=est,
@@ -121,7 +124,7 @@ class ApiCase(unittest.TestCase):
             self.fake = FakeSupabase(self.guard, self.clock)
             client = SupabaseClient("https://fake.supabase.test", self.fake.key, transport=self.fake.transport())
             adapters = {"repo": SupabaseRepo(client), "storage": SupabaseStorage(client),
-                        "spend": self.guard if spend is not None else SupabaseSpendGuard(client)}
+                        "spend": self.guard if spend is not None else SupabaseSpendGuard(client, env or Limits(kill, *caps))}
         self.app = create_app(s, map_provider=self.provider, render_engine=self.renderer, clock=self.clock,
                               sleep=lambda s: None, **adapters)
         self.a = Client(self.app, {"Authorization": f"Bearer fake:{self.A}", "Accept-Language": "en"})
@@ -188,7 +191,7 @@ class TestHealthAndLogin(ApiCase):
     def test_me_and_timezone(self):
         self.make()
         me = self.a.get("/api/v1/me").json()
-        self.assertEqual((me["user_id"], me["limits"]["maps_left_today"], me["limits"]["maps_per_day"]), (self.A, 20, 20))
+        self.assertEqual((me["user_id"], me["limits"]["maps_left_today"], me["limits"]["maps_per_day"]), (self.A, 5, 5))   # D-196
         self.assertEqual(self.a.put("/api/v1/me", json={"tz": "Asia/Kolkata", "lang": "he"}).json()["tz"], "Asia/Kolkata")
         self.assertEqual(self.a.put("/api/v1/me", json={"tz": "+05:30"}).json()["reason"], "TZ_INVALID")
         r = self.a.put("/api/v1/me", json={"tz": "Mars/Base"})
@@ -325,7 +328,7 @@ class TestAutoMapJobs(ApiCase):
         same = rid()
         r1 = self.auto_map(ph["photo_id"], request_id=same)
         self.assertEqual(r1.status_code, 202, r1.content)
-        self.assertEqual(r1.json()["maps_left_today"], 19)
+        self.assertEqual(r1.json()["maps_left_today"], 4)                    # 5 a day (D-196), one used
         r2 = self.auto_map(ph["photo_id"], request_id=same)
         self.assertEqual(r2.status_code, 200)
         self.assertEqual(r1.json()["job_id"], r2.json()["job_id"])
@@ -345,6 +348,27 @@ class TestAutoMapJobs(ApiCase):
         self.assertEqual((r.status_code, r.json()["reason"]), (409, "REQUEST_ID_REUSED"))
         r = self.a.post("/api/v1/jobs/auto-map", json={"photo_id": p1["photo_id"], "request_id": "not-a-uuid"})
         self.assertEqual(r.json()["reason"], "REQUEST_ID_INVALID")
+
+    def test_request_id_reused_after_photo_delete_gets_no_new_paid_call(self):
+        """T-030 / billing review B1 (repro: 6 provider calls, 1 ledger row): deleting the photo deletes its job, but
+        the ledger row of that request id stays. Re-sending the same request id must not reuse that (settled)
+        reservation for a new provider call: every paid call has its own ledger row."""
+        self.make(provider=CountingProvider(cost=1.0), caps=(1, 3.0, 200.0), est=1.0)
+        same = rid()
+        pid = self.project()
+        accepted = 0
+        for _ in range(6):
+            ph = self._photos_in(pid, 1)[0]
+            r = self.auto_map(ph, request_id=same)
+            if r.status_code == 202:
+                accepted += 1
+            else:
+                self.assertEqual((r.status_code, r.json()["reason"]), (409, "REQUEST_ID_REUSED"))
+            self.drain()
+            self.assertEqual(self.a.delete(f"/api/v1/photos/{ph}").status_code, 204)
+        rows = [x for x in self.guard.rows() if x.kind == "map"]
+        self.assertEqual((accepted, self.provider.calls, len(rows)), (1, 1, 1))
+        self.assertEqual([(x.status, x.actual_usd) for x in rows], [("settled", 1.0)])
 
     def test_user_daily_cap(self):
         self.make(caps=(2, 10.0, 200.0), est=0.5)
@@ -535,7 +559,7 @@ class TestAutoMapJobs(ApiCase):
         self.assertEqual((j["status"], j["error"]["reason"]), ("failed", "PROVIDER_DOWN"))
         self.assertEqual(self.provider.calls, 1)
         self.assertEqual([(x.status, x.actual_usd) for x in self.guard.rows()], [("failed", 0.01)])
-        self.assertEqual(self.a.get("/api/v1/me").json()["limits"]["maps_left_today"], 20)   # not counted
+        self.assertEqual(self.a.get("/api/v1/me").json()["limits"]["maps_left_today"], 5)    # not counted (all 5, D-196)
 
     def test_timeout_settles_at_estimate(self):
         self.make(provider=CountingProvider(delay=0.5), map_timeout_s=0.05, est=0.7)

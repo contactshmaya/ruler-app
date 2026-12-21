@@ -61,6 +61,46 @@ class TestSpendGuard(unittest.TestCase):
         r2 = reserve(g, req="same")
         self.assertEqual((r1.ledger_id, r2.repeated, len(g.rows())), (r2.ledger_id, True, 1))
 
+    def test_request_id_never_covers_a_second_paid_call(self):            # T-030 billing B1
+        g = guard()
+        r1 = g.reserve(user_id="u1", job_id="j1", request_id="same", service="fake", kind="map", est_usd=1.0,
+                       user_tz=IL, now=T0)
+        # a different job (the first was deleted with its photo) – even while the first row is still open
+        with self.assertRaises(ApiError) as e:
+            g.reserve(user_id="u1", job_id="j2", request_id="same", service="fake", kind="map", est_usd=1.0,
+                      user_tz=IL, now=T0)
+        self.assertEqual(e.exception.reason, "REQUEST_ID_REUSED")
+        g.settle(r1.ledger_id, 1.0, True, T0)
+        for job in ("j1", "j3"):                                            # settled: not even the same job again
+            with self.assertRaises(ApiError) as e:
+                g.reserve(user_id="u1", job_id=job, request_id="same", service="fake", kind="map", est_usd=1.0,
+                          user_tz=IL, now=T0)
+            self.assertEqual(e.exception.reason, "REQUEST_ID_REUSED")
+        self.assertEqual(len(g.rows()), 1)
+        reserve(g, user="u2", req="same")                                   # another user's id space is separate
+        self.assertEqual(len(g.rows()), 2)
+
+    def test_ceiling_is_the_stricter_limit(self):                         # T-030 billing B2 (env caps in Supabase mode)
+        g = guard(maps=20, daily=10.0, monthly=200.0)
+        tight = Limits(False, 1, None, None)
+        g.reserve(user_id="u1", job_id="j", request_id="a", service="fake", kind="map", est_usd=1.0, user_tz=IL,
+                  now=T0, ceiling=tight)
+        with self.assertRaises(ApiError) as e:
+            g.reserve(user_id="u1", job_id="j", request_id="b", service="fake", kind="map", est_usd=1.0, user_tz=IL,
+                      now=T0, ceiling=tight)
+        self.assertEqual(e.exception.reason, "USER_DAILY")
+        self.assertEqual(g.status(user_id="u1", user_tz=IL, now=T0, ceiling=tight)["maps_per_day"], 1)
+        with self.assertRaises(ApiError) as e:                              # a looser ceiling never raises the limit
+            g.reserve(user_id="u2", job_id="j", request_id="c", service="fake", kind="map", est_usd=9.5, user_tz=IL,
+                      now=T0, ceiling=Limits(False, 99, 999.0, 9999.0))
+        self.assertEqual(e.exception.reason, "APP_DAILY")
+        with self.assertRaises(ApiError) as e:                              # kill from the ceiling, before the repeat
+            g.reserve(user_id="u1", job_id="j", request_id="a", service="fake", kind="map", est_usd=1.0, user_tz=IL,
+                      now=T0, ceiling=Limits(True, None, None, None))
+        self.assertEqual(e.exception.reason, "KILL")
+        self.assertEqual(g.status(user_id=None, user_tz=IL, now=T0, ceiling=Limits(True, None, None, None))["paused"],
+                         "KILL")
+
     def test_kill_switch_stops_a_repeated_request_id_too(self):          # T-006 finding 5
         g = guard()
         reserve(g, req="same")
@@ -241,7 +281,7 @@ class TestSettings(unittest.TestCase):
 
     def test_defaults_are_d11(self):
         s = Settings.from_env({"RULER_ENV": "test", "APP_TZ": "UTC", "DEFAULT_USER_TZ": "UTC"})
-        self.assertEqual((s.cap_daily_usd, s.cap_monthly_usd, s.cap_user_daily_maps), (15.0, 200.0, 20))
+        self.assertEqual((s.cap_daily_usd, s.cap_monthly_usd, s.cap_user_daily_maps), (15.0, 200.0, 5))   # D-196: 5 maps a day
         self.assertEqual((s.auto_map_provider, s.render_engine), ("off", "off"))
 
     def test_photos_per_project_default_is_8(self):                     # D-98: 5-8 photos per job (D-140)

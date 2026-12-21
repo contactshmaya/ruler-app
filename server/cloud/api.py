@@ -298,8 +298,10 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
     if storage is None:
         storage = SupabaseStorage(sb) if s.storage_mode == "supabase" else LocalDiskStorage(s.local_storage_dir)
     if spend is None:
-        spend = SupabaseSpendGuard(sb) if s.spend_mode == "supabase" else InMemorySpendGuard(
-            Limits(s.kill_switch, s.cap_user_daily_maps, s.cap_daily_usd, s.cap_monthly_usd), resolve_tz(s.app_tz))
+        env_limits = Limits(s.kill_switch, s.cap_user_daily_maps, s.cap_daily_usd, s.cap_monthly_usd)
+        # T-030 (billing B2): in Supabase mode the env kill switch / caps apply too (stricter of env and billing.limits)
+        spend = SupabaseSpendGuard(sb, env_limits) if s.spend_mode == "supabase" else InMemorySpendGuard(
+            env_limits, resolve_tz(s.app_tz))
     map_provider = map_provider or make_map_provider(s.auto_map_provider, s)
     render_engine = render_engine or make_render_engine(s.render_engine, s.render_timeout_s)
     straightener = straightener or make_straightener(s.straighten_preview)      # T-023 (off | stub | engine)
@@ -795,6 +797,8 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             except Exception as e:                                    # noqa: BLE001 – fail closed, no call
                 log.error("spend reserve failed %s", type(e).__name__)
                 raise ApiError("ENGINE_DOWN")
+            if res.repeated:     # T-030 (billing B1): no job holds this request id, so an earlier reservation never
+                raise ApiError("REQUEST_ID_REUSED")      # covers a new paid call (the guard refuses this too)
             job = Job(job_id, p.user_id, "auto_map", rid, ph.id, ph.id,
                       {"est_usd": s.auto_map_est_usd, "small_override": ph.small_override,
                        **({"grace": True} if over else {})},           # D-151: a grace try (counts against the cap)

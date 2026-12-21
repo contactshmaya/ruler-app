@@ -79,7 +79,7 @@ class Settings:
     kill_switch: bool = False
     cap_daily_usd: float = 15.0             # D-11, raised by D-117
     cap_monthly_usd: float = 200.0          # D-11
-    cap_user_daily_maps: int = 20           # D-11
+    cap_user_daily_maps: int = 5            # D-11, lowered by D-196
     auto_map_est_usd: float | None = None   # reservation per map; None → 1.50 for the agent (T7 max $0.70 + one
                                             # worst-case turn ≤ ~$0.50, T-011 QA 2), 1.00 otherwise
     app_tz: str = "Asia/Jerusalem"          # app-wide caps use Israel time (spend-guard design)
@@ -119,7 +119,7 @@ class Settings:
             kill_switch=_choice(env, "SPEND_KILL_SWITCH", ("on", "off"), "off") == "on",
             cap_daily_usd=_num(env, "CAP_DAILY_USD", 15.0),
             cap_monthly_usd=_num(env, "CAP_MONTHLY_USD", 200.0),
-            cap_user_daily_maps=_num(env, "CAP_USER_DAILY_MAPS", 20, int),
+            cap_user_daily_maps=_num(env, "CAP_USER_DAILY_MAPS", 5, int),
             auto_map_est_usd=_num(env, "AUTO_MAP_EST_USD", None) if _get(env, "AUTO_MAP_EST_USD") else None,
             app_tz=_get(env, "APP_TZ", "Asia/Jerusalem"),
             default_user_tz=_get(env, "DEFAULT_USER_TZ", "Asia/Jerusalem"),

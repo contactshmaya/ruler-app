@@ -1,11 +1,16 @@
 """Server spend guard (design `product-governance/design/2026-11-28_server-spend-guard.md`, caps D-11).
 
-Every paid call: `reserve` → call → `settle`. Checks in order: kill switch · user's automatic maps today (20, user's
+Every paid call: `reserve` → call → `settle`. Checks in order: kill switch · user's automatic maps today (5 by D-196, user's
 own midnight) · app spend today ($10, Israel day) · app spend this month ($200, Israel month). Any "no" raises
 ApiError with the reason code and when the limit ends. A repeated (user, request id) returns the first reservation
 (a double tap or a retry is charged once) – but only while the kill switch is off: the kill switch is checked first,
-so nothing at all gets through once it is on (T-006 finding 5). Anything unexpected → the caller fails closed
-(ENGINE_DOWN, no call).
+so nothing at all gets through once it is on (T-006 finding 5). And only for the same job while that reservation is
+still open (T-030, billing review B1): a settled / failed row or another job id → REQUEST_ID_REUSED, so a request id
+reused after its job was deleted can never start an unrecorded paid call. Anything unexpected → the caller fails
+closed (ENGINE_DOWN, no call).
+
+`ceiling` (T-030, billing review B2): the engine's env settings (SPEND_KILL_SWITCH, CAP_*) sent with each call in
+Supabase mode; the stricter of the guard's own limits and the ceiling applies.
 
 User's day after a time-zone change (T-006 finding 7): each ledger row keeps the time zone it was made in, and a map
 counts toward "today" while it is today in EITHER that zone or the user's current one. So changing the zone can
@@ -125,8 +130,18 @@ class InMemorySpendGuard:
             return (c.year, c.month) == (loc.year, loc.month) if monthly else c.date() == loc.date()
         return sum(r.cost() for r in self._rows.values() if same(r))
 
-    def _refusal(self, *, user_id, user_tz, now, est_usd) -> ApiError | None:
+    def _effective(self, ceiling: Limits | None) -> Limits:
+        """The stricter of the guard's own limits and a ceiling (T-030: the engine's env settings sent with each
+        call in Supabase mode; the SQL does the same with p_env_*). No ceiling = the guard's own limits."""
         L = self.limits
+        if ceiling is None:
+            return L
+        pick = lambda own, env: own if env is None else min(own, env)   # noqa: E731
+        return Limits(bool(L.kill_switch or ceiling.kill_switch), pick(L.per_user_daily_maps, ceiling.per_user_daily_maps),
+                      pick(L.daily_usd, ceiling.daily_usd), pick(L.monthly_usd, ceiling.monthly_usd))
+
+    def _refusal(self, *, user_id, user_tz, now, est_usd, L: Limits | None = None) -> ApiError | None:
+        L = L or self.limits
         if L.kill_switch:
             return ApiError("KILL")
         if user_id is not None:
@@ -140,24 +155,31 @@ class InMemorySpendGuard:
         return None
 
     # -- API
-    def reserve(self, *, user_id, job_id, request_id, service, kind, est_usd, user_tz, now, grace=False) -> Reservation:
+    def reserve(self, *, user_id, job_id, request_id, service, kind, est_usd, user_tz, now, grace=False,
+                ceiling: Limits | None = None) -> Reservation:
         with self._lock:
-            if self.limits.kill_switch:                          # before the repeat check (finding 5)
+            L = self._effective(ceiling)
+            if L.kill_switch:                                    # before the repeat check (finding 5)
                 raise ApiError("KILL")
             key = (user_id, request_id)
             if key in self._by_req:
+                # T-030 (billing B1): the same reservation only for the same job while it is still open. A settled /
+                # failed row, or another job (the first one was deleted with its photo), never covers a new paid call.
+                old = self._rows[self._by_req[key]]
+                if old.job_id != job_id or old.status != "reserved":
+                    raise ApiError("REQUEST_ID_REUSED")
                 used, resets = self._user_day(user_id, user_tz, now)
-                return Reservation(self._by_req[key], max(0, self.limits.per_user_daily_maps - used), resets, True)
+                return Reservation(old.id, max(0, L.per_user_daily_maps - used), resets, True)
             # D-151 grace: the user's daily count is not checked; kill switch and app caps are
             stop = self._refusal(user_id=user_id if kind == "map" and not grace else None, user_tz=user_tz, now=now,
-                                 est_usd=est_usd)
+                                 est_usd=est_usd, L=L)
             if stop:
                 raise stop
             row = LedgerRow(new_id(), user_id, job_id, request_id, service, kind, float(est_usd), now, user_tz=user_tz)
             self._rows[row.id] = row
             self._by_req[key] = row.id
             used, resets = self._user_day(user_id, user_tz, now)
-            return Reservation(row.id, max(0, self.limits.per_user_daily_maps - used), resets, False)
+            return Reservation(row.id, max(0, L.per_user_daily_maps - used), resets, False)
 
     def settle(self, ledger_id, actual_usd, ok, now) -> None:
         with self._lock:
@@ -191,20 +213,21 @@ class InMemorySpendGuard:
                     n += 1
         return n
 
-    def status(self, *, user_id, user_tz, now) -> dict:
+    def status(self, *, user_id, user_tz, now, ceiling: Limits | None = None) -> dict:
         """For the banner (architecture §4): paused reason + until when; the user's maps left today."""
         with self._lock:
-            stop = self._refusal(user_id=None, user_tz=user_tz, now=now, est_usd=0.0)
-            if stop is None and self._spend(now, False) >= self.limits.daily_usd:
+            L = self._effective(ceiling)
+            stop = self._refusal(user_id=None, user_tz=user_tz, now=now, est_usd=0.0, L=L)
+            if stop is None and self._spend(now, False) >= L.daily_usd:
                 stop = ApiError("APP_DAILY", next_midnight(now, self.app_tz))
-            if stop is None and self._spend(now, True) >= self.limits.monthly_usd:
+            if stop is None and self._spend(now, True) >= L.monthly_usd:
                 stop = ApiError("APP_MONTHLY", next_month_start(now, self.app_tz))
             out = {"paused": stop.reason if stop else None,
                    "paused_until": stop.resets_at.isoformat() if stop and stop.resets_at else None}
             if user_id is not None:
                 used, resets = self._user_day(user_id, user_tz, now)
-                out["maps_left_today"] = max(0, self.limits.per_user_daily_maps - used)
-                out["maps_per_day"] = self.limits.per_user_daily_maps
+                out["maps_left_today"] = max(0, L.per_user_daily_maps - used)
+                out["maps_per_day"] = L.per_user_daily_maps
                 out["maps_reset_at"] = resets.isoformat()
             return out
 
