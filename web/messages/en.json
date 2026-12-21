@@ -356,8 +356,8 @@
     "internal": "Internal version"
   },
   "reason": {
-    "USER_DAILY": "You've used your {{limit}} automatic maps for today. They reset at 00:00 (in {{hours}} h {{minutes}} min). You can still mark fronts by hand, recolor and quote.",
-    "APP_DAILY": "Automatic maps are paused for everyone until 00:00. Marking by hand, recolor and quote still work.",
+    "USER_DAILY": "You've used your {{limit}} automatic maps for today. They reset at {{time}} (in {{hours}} h {{minutes}} min). You can still mark fronts by hand, recolor and quote.",
+    "APP_DAILY": "Automatic maps are paused for everyone until {{time}}. Marking by hand, recolor and quote still work.",
     "APP_MONTHLY": "Automatic maps are paused until the 1st of next month. Your photos and maps are saved, and you can mark fronts by hand. We've been notified.",
     "KILL": "Automatic maps are off for maintenance. Your photos and maps are saved, and you can mark fronts by hand. We've been notified.",
     "ENGINE_DOWN": "The app's server isn't answering right now. Your photos and work are saved. We're checking it.",
@@ -397,12 +397,29 @@
     "NOT_INVITED": "This app is invite-only for now, and this account isn't on the invite list. Ask the person who invited you, or contact us, to add your email.",
     "UPLOAD_NOT_ALLOWED": "Photo upload isn't open for this account yet. It opens after the privacy step is done; we'll let you know. Nothing was uploaded, and the app won't try again by itself. Your jobs are saved.",
     "REQUEST_INVALID": "The app sent something the server can't read. Update the app and try again; your work is saved.",
-    "USER_DAILY_short": "You've used all your automatic maps for today. They reset at 00:00. You can still mark fronts by hand, recolor and quote.",
+    "REQUEST_TOO_LARGE": "The app sent more than the server takes at once, so nothing from it was saved. Your saved work is unchanged; update the app and try again.",
+    "PHOTO_PIXELS": "This photo has more than {{max}} million pixels, more than the server opens. Add the photo again through the app; your job and its other photos are unchanged.",
+    "UPLOADS_BUSY": "{{max}} of your photos are already uploading. This one wasn't sent; add it again when one of them has finished. Everything else still works.",
+    "RATE_UPLOAD": "Too many photos sent in a short time. You can send photos again in {{minutes}} min; your jobs, maps and quotes still work.",
+    "RATE_RENDER": "Too many color previews in a short time. You can start previews again in {{minutes}} min; finished previews, the map and the quote still work.",
+    "RATE_STRAIGHTEN": "Too many align-fronts previews in a short time. You can start them again in {{minutes}} min; the as-is preview, the map and the quote still work.",
+    "RATE_PDF": "Too many PDFs made in a short time. You can make PDFs again in {{minutes}} min; the on-screen elevation, the map and the quote still work.",
+    "JOBS_BUSY": "You already have {{max}} maps or previews in progress. Wait until one of them has finished, then try again; marking by hand and the quote still work.",
+    "QUEUE_FULL": "The server is busy with other carpenters' maps and previews right now, so this one wasn't started (nothing was charged). Try again in a few minutes; marking by hand, the map and the quote still work.",
+    "USER_DAILY_short": "You've used all your automatic maps for today. They reset at midnight in your account's time zone. You can still mark fronts by hand, recolor and quote.",
+    "APP_DAILY_short": "Automatic maps are paused for everyone until the app's daily budget resets (within 24 hours). Marking by hand, recolor and quote still work.",
     "TIMEOUT_short": "This took too long and was stopped. Your photo and map are saved. Try again in a few minutes, or mark fronts by hand.",
     "JOB_FAILED_short": "The server couldn't save the result. Your photo and map are saved. Try again in a few minutes.",
     "ELEVATION_TOO_MANY_short": "This map has too many fronts for one elevation PDF. Split the photo's map or remove extra fronts; the on-screen map and quote still work.",
     "PHOTO_TOO_SMALL_short": "This photo is smaller than {{min_side}} px on its long side. Take a bigger photo, or choose \"use it anyway\" (the result may have visual mistakes).",
-    "PHOTO_LIMIT_short": "This job has as many photos as it can take. Start another job for more."
+    "PHOTO_LIMIT_short": "This job has as many photos as it can take. Start another job for more.",
+    "PHOTO_PIXELS_short": "This photo has more pixels than the server opens. Add the photo again through the app; your job and its other photos are unchanged.",
+    "UPLOADS_BUSY_short": "Some of your photos are still uploading. This one wasn't sent; add it again when one of them has finished. Everything else still works.",
+    "RATE_UPLOAD_short": "Too many photos sent in a short time. You can send photos again in a few minutes; your jobs, maps and quotes still work.",
+    "RATE_RENDER_short": "Too many color previews in a short time. You can start previews again in a few minutes; finished previews, the map and the quote still work.",
+    "RATE_STRAIGHTEN_short": "Too many align-fronts previews in a short time. You can start them again in a few minutes; the as-is preview, the map and the quote still work.",
+    "RATE_PDF_short": "Too many PDFs made in a short time. You can make PDFs again in a few minutes; the on-screen elevation, the map and the quote still work.",
+    "JOBS_BUSY_short": "You already have several maps or previews in progress. Wait until one of them has finished, then try again; marking by hand and the quote still work."
   },
   "shell": {
     "country": {
@@ -447,6 +464,7 @@
       "consent": "We may use the photos for internal quality control only",
       "add": "Add a photo",
       "useAnyway": "Use it anyway",
+      "uploadsClosed": "Not sent: photo uploads are not open for this account yet (see above).",
       "skip": "Skip this photo"
     },
     "processing": {
@@ -473,7 +491,8 @@
       "saved": "Feedback saved on this device. It will be sent once the app can send feedback."
     },
     "limitWarn": {
-      "text": "Photos left for automatic maps today: {{n}}. After that you can still mark fronts by hand. The count starts again at 00:00.",
+      "text": "Photos left for automatic maps today: {{n}}. After that you can still mark fronts by hand. The count starts again at {{time}}.",
+      "textNoTime": "Photos left for automatic maps today: {{n}}. After that you can still mark fronts by hand. The count starts again tomorrow.",
       "ok": "Got it"
     },
     "overLimit": {

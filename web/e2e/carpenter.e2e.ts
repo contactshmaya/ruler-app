@@ -7,8 +7,8 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { readPdf } from './pdf';
 import {
-  BASE, CAP, corners, COUNTRY, emailLogin, engine, exact, firstLoginSetup, fitScale, fitToScreen, knownUser, LANGS, LOCALE,
-  msg, openLogin, PHOTO, PIN, typePin, USERS, WRONG_PIN, type MapJson,
+  BASE, CAP, corners, COUNTRY, cspGuard, DEVICE_TZ, emailLogin, engine, exact, firstLoginSetup, fitScale, fitToScreen, knownUser, LANGS,
+  LOCALE, msg, openLogin, PHOTO, PIN, typePin, USERS, watchCsp, WRONG_PIN, type MapJson,
 } from './helpers';
 
 for (const lang of LANGS) {
@@ -21,22 +21,26 @@ for (const lang of LANGS) {
     let page: Page;
     let job = '';
     let photo = '';
+    let csp: string[] = [];
     const t = (key: string, params?: Record<string, string | number>) => msg(lang, key, params);
     const btn = (key: string, params?: Record<string, string | number>) => page.getByRole('button', { name: exact(t(key, params)) });
 
     test.beforeAll(async ({ browser }) => {
-      ctx = await browser.newContext({ baseURL: BASE, locale: LOCALE[lang], viewport: { width: 1366, height: 1024 } });
+      ctx = await browser.newContext({ baseURL: BASE, locale: LOCALE[lang], timezoneId: DEVICE_TZ[lang], viewport: { width: 1366, height: 1024 } });
+      await watchCsp(ctx);                    // T-030 item 9: the app runs under the production CSP, no violation allowed
       // the print sheet can't be driven in a test: window.print is counted instead (the PDF comes from page.pdf below)
       await ctx.addInitScript(() => { (window as unknown as { __prints: number }).__prints = 0; window.print = () => { (window as unknown as { __prints: number }).__prints++; }; });
       page = await ctx.newPage();
+      csp = cspGuard(page);
     });
+    test.afterEach(() => { expect(csp, 'CSP violations').toEqual([]); });
     test.afterAll(async () => { await ctx?.close(); });
 
     test('1. login (fake) → country → code set twice → an empty job list', async () => {
       await openLogin(page, lang);
       await knownUser(page, email, user);
       await emailLogin(page, lang, email);
-      await firstLoginSetup(page, lang);
+      await firstLoginSetup(page, lang, user);
       await expect(page.getByText(t('shell.jobs.empty'))).toBeVisible();
       const me = await engine(page.request, user, 'GET', '/me');
       expect(me.status).toBe(200);
@@ -78,7 +82,7 @@ for (const lang of LANGS) {
       const canvas = page.locator('canvas.editor-canvas');
       await expect(canvas).toBeVisible();
       await expect(page.getByText(`${t('top.edits', { n: 0 })} · ${t('save.saved')}`)).toBeVisible();   // the map is open
-      await page.waitForTimeout(500);                        // the work image is decoded and the view fits it (no DOM signal)
+      await expect(canvas).toHaveAttribute('data-view', 'fit');   // the work image is decoded and the fitted view drawn
       const box = (await canvas.boundingBox())!;
       // the first front's first side: pressed at its middle, dragged 24 screen px across it (pointer events)
       const f = m0.fronts[0]!;

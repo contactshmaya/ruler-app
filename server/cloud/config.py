@@ -13,6 +13,16 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 ENVS = ("development", "test", "staging", "production")
 FAKE_LOGIN_ENVS = ("development", "test")   # the only places AUTH_MODE=fake may start (T-027 audit fix 1)
+REAL_DATA_ENVS = ("staging", "production")  # real carpenters' photos may be there
+
+# T-033 (T-030 item 11, privacy review F3): automatic maps send the work image to the AI provider. They stay OFF by
+# default everywhere, and AUTO_MAP_PROVIDER=agent is refused in staging / production until BOTH exist: the blur of
+# personal data before any photo leaves us (D-184) and the per-photo consent check on the way to the provider. These
+# are code facts, not settings: flip one only in the change that builds it (with the privacy text naming the
+# provider and the owner's OK, review F3). Development / test keep `agent` for owner-approved paid runs (D-93).
+AUTO_MAP_PRECONDITIONS = {"blur": False, "consent_check": False}
+
+DEFAULT_MAINTENANCE_INTERVAL_S = 900.0      # T-033: lost jobs, stale reservations, retention (cloud/maintenance.py)
 
 # Bundled elevation-PDF font (D-121): Noto Sans Hebrew 3.001, SIL OFL 1.1 (fonts/NotoSansHebrew/OFL.txt, docs/licences.md).
 FONT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "fonts", "NotoSansHebrew")
@@ -107,6 +117,19 @@ class Settings:
     raw_upload_allowlist: tuple = ()        # D-196, INVITES=list: user ids that may upload customer photos (until blur)
     straighten_preview: str = "off"         # T-023 (D-176/D-177): off | stub (as-is render, marked) | engine (ready only
                                             # when the kitchens pack has straighten.enabled; cloud/straighten.py)
+    # T-030 items 5 + 6 (cloud/limits.py). Every value must be >= 1.
+    max_body_kb: int = 3072                 # any body except the photo upload: a map is <= 2 MB (mapdoc.MAX_BYTES)
+    max_photo_mp: float = 25.0              # decoded pixels (million): a 24 MP phone photo (5712 x 4284) still opens;
+                                            # the app sends <= 2016 px (4.1 MP). 7745 x 7745 (60 MP, 242 KB PNG) is refused
+    uploads_per_user: int = 2               # photo uploads at the same time per user (the app sends one at a time)
+    rate_upload: tuple = (20, 120)          # photo uploads per user: per minute, per hour (8 photos per job)
+    rate_render: tuple = (20, 300)          # recolour previews per user: per minute, per hour
+    rate_straighten: tuple = (10, 100)      # align-fronts previews per user: per minute, per hour
+    rate_pdf: tuple = (10, 120)             # elevation PDFs (both kinds) per user: per minute, per hour
+    user_open_jobs: int = 12                # queued + running jobs per user (8 photo maps of one job + previews)
+    job_queue_max: int = 40                 # queued + running jobs in this engine; new paid / background work refused
+    maintenance_interval_s: float | None = None  # T-033: seconds between in-engine maintenance runs; 0 = off;
+                                            # None → 0 for RULER_ENV=test, else DEFAULT_MAINTENANCE_INTERVAL_S
 
     @classmethod
     def from_env(cls, env=None) -> "Settings":
@@ -153,6 +176,18 @@ class Settings:
             invite_allowlist=tuple(u.strip() for u in _get(env, "INVITE_ALLOWLIST", "").split(",") if u.strip()),
             raw_upload_allowlist=tuple(u.strip() for u in _get(env, "RAW_UPLOAD_ALLOWLIST", "").split(",")
                                        if u.strip()),
+            max_body_kb=_num(env, "MAX_BODY_KB", 3072, int),
+            max_photo_mp=_num(env, "MAX_PHOTO_MP", 25.0),
+            uploads_per_user=_num(env, "UPLOADS_PER_USER", 2, int),
+            rate_upload=(_num(env, "RATE_UPLOAD_PER_MIN", 20, int), _num(env, "RATE_UPLOAD_PER_HOUR", 120, int)),
+            rate_render=(_num(env, "RATE_RENDER_PER_MIN", 20, int), _num(env, "RATE_RENDER_PER_HOUR", 300, int)),
+            rate_straighten=(_num(env, "RATE_STRAIGHTEN_PER_MIN", 10, int),
+                             _num(env, "RATE_STRAIGHTEN_PER_HOUR", 100, int)),
+            rate_pdf=(_num(env, "RATE_PDF_PER_MIN", 10, int), _num(env, "RATE_PDF_PER_HOUR", 120, int)),
+            user_open_jobs=_num(env, "USER_OPEN_JOBS", 12, int),
+            job_queue_max=_num(env, "JOB_QUEUE_MAX", 40, int),
+            maintenance_interval_s=(_num(env, "MAINTENANCE_INTERVAL_S", None)
+                                    if _get(env, "MAINTENANCE_INTERVAL_S") else None),
         )
         s.validate()
         return s
@@ -165,6 +200,27 @@ class Settings:
             self.auto_map_est_usd = 1.5 if agent else 1.0
         if self.map_timeout_s is None:
             self.map_timeout_s = 300.0 if agent else 180.0
+        if self.maintenance_interval_s is None:
+            self.maintenance_interval_s = 0.0 if self.env == "test" else DEFAULT_MAINTENANCE_INTERVAL_S
+
+    def check_auto_map(self) -> None:
+        """T-033 (item 11): no automatic maps on real photos before the blur and the consent check exist."""
+        if self.auto_map_provider == "agent" and self.env in REAL_DATA_ENVS:
+            missing = [k for k, ok in AUTO_MAP_PRECONDITIONS.items() if not ok]
+            if missing:
+                raise ConfigError(f"AUTO_MAP_PROVIDER=agent is not allowed when RULER_ENV={self.env}: "
+                                  f"not built yet: {', '.join(missing)} (privacy review F3, D-184)")
+
+    def check_web_origins(self) -> None:
+        """T-033 (security nit N4): CORS_ORIGINS never '*' in staging / production; in production at least one origin,
+        each https://. Checked when the app is made (also for settings built in code)."""
+        if self.env in REAL_DATA_ENVS and any(o == "*" or "*" in o for o in self.cors_origins):
+            raise ConfigError(f"CORS_ORIGINS may not contain '*' when RULER_ENV={self.env}")
+        if self.env == "production":
+            if not self.cors_origins:
+                raise ConfigError("CORS_ORIGINS is required when RULER_ENV=production (the web app's https origin)")
+            if any(not o.startswith("https://") or o.rstrip("/") != o or o.count("/") != 2 for o in self.cors_origins):
+                raise ConfigError("CORS_ORIGINS must be https origins (https://host, no path) when RULER_ENV=production")
 
     def check_login_mode(self) -> None:
         """Fail closed on the fake (test) login: `Bearer fake:<any uuid>` lets anyone act as any user, so it may run
@@ -208,6 +264,12 @@ class Settings:
             raise ConfigError("DATA_MODE / SPEND_MODE / STORAGE_MODE=supabase need SUPABASE_URL and SUPABASE_SECRET_KEY")
         self.check_login_mode()
         self.check_invites()
+        self.check_auto_map()
+        if self.maintenance_interval_s < 0 or 0 < self.maintenance_interval_s < 60:
+            raise ConfigError("MAINTENANCE_INTERVAL_S must be 0 (off) or at least 60")
+        if self.env == "production" and not self.maintenance_interval_s:
+            raise ConfigError("MAINTENANCE_INTERVAL_S=0 is not allowed when RULER_ENV=production (retention and the "
+                              "stale-reservation sweep run in the engine)")
         if self.env == "production":
             for name, val, bad in (("AUTH_MODE", self.auth_mode, "fake"), ("DATA_MODE", self.data_mode, "memory"),
                                    ("SPEND_MODE", self.spend_mode, "memory"), ("STORAGE_MODE", self.storage_mode, "local"),
@@ -234,3 +296,17 @@ class Settings:
             raise ConfigError("ELEVATION_MAX_FRONTS must be >= 2 and ELEVATION_TIMEOUT_S > 0")
         if self.elevation_font_bold_path and not self.elevation_font_path:
             raise ConfigError("ELEVATION_FONT_BOLD_PATH needs ELEVATION_FONT_PATH too")
+        self.check_limits()
+
+    def check_limits(self) -> None:
+        """T-030 items 5 + 6: every request limit is a positive number (no 'unlimited' value: fail closed)."""
+        for name, val in (("MAX_BODY_KB", self.max_body_kb), ("MAX_PHOTO_MP", self.max_photo_mp),
+                          ("MAX_UPLOAD_MB", self.max_upload_mb), ("UPLOADS_PER_USER", self.uploads_per_user),
+                          ("RATE_UPLOAD_PER_MIN", self.rate_upload[0]), ("RATE_UPLOAD_PER_HOUR", self.rate_upload[1]),
+                          ("RATE_RENDER_PER_MIN", self.rate_render[0]), ("RATE_RENDER_PER_HOUR", self.rate_render[1]),
+                          ("RATE_STRAIGHTEN_PER_MIN", self.rate_straighten[0]),
+                          ("RATE_STRAIGHTEN_PER_HOUR", self.rate_straighten[1]),
+                          ("RATE_PDF_PER_MIN", self.rate_pdf[0]), ("RATE_PDF_PER_HOUR", self.rate_pdf[1]),
+                          ("USER_OPEN_JOBS", self.user_open_jobs), ("JOB_QUEUE_MAX", self.job_queue_max)):
+            if not val > 0:
+                raise ConfigError(f"{name} must be > 0")

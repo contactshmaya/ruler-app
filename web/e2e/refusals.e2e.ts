@@ -1,17 +1,22 @@
 // T-032 (D-198): the two pilot refusals in a real browser, Hebrew (RTL) and English, tablet 1366 × 1024 landscape
 // (T-030, D-196): a login that is not invited is sent back to the login screen with the reason (NOT_INVITED); an
 // invited login without the photo flag gets its job but its photo is refused once with the reason, never retried,
-// nothing stored (UPLOAD_NOT_ALLOWED). The local invite-only engine of scripts/e2e.mjs, $0, the synthetic kitchen.
+// nothing stored (UPLOAD_NOT_ALLOWED); a photo already waiting as too small can't send one more (Vera T-030 QA). The local invite-only engine of scripts/e2e.mjs, $0, the synthetic kitchen.
 import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import {
-  BASE, emailLogin, engine, exact, firstLoginSetup, knownUser, LANGS, LOCALE, msg, openLogin, PHOTO, USERS,
+  BASE, cspGuard, DEVICE_TZ, emailLogin, engine, exact, firstLoginSetup, knownUser, LANGS, LOCALE, msg, openLogin, PHOTO, SMALL_PHOTO,
+  USERS, watchCsp,
 } from './helpers';
 
 for (const lang of LANGS) {
   test.describe(`pilot refusals in a real browser (${lang})`, () => {
     const t = (key: string, params?: Record<string, string | number>) => msg(lang, key, params);
-    test.use({ baseURL: BASE, locale: LOCALE[lang], viewport: { width: 1366, height: 1024 } });
+    test.use({ baseURL: BASE, locale: LOCALE[lang], timezoneId: DEVICE_TZ[lang], viewport: { width: 1366, height: 1024 } });
+    // T-030 item 9: the app runs under the production CSP, no violation allowed
+    let csp: string[] = [];
+    test.beforeEach(async ({ page }) => { await watchCsp(page); csp = cspGuard(page); });
+    test.afterEach(() => { expect(csp, 'CSP violations').toEqual([]); });
 
     test('NOT_INVITED: a login that is not on the invite list ends at the login screen, which says why', async ({ page }) => {
       const stranger = randomUUID();                       // never on the engine's invite list
@@ -45,17 +50,30 @@ for (const lang of LANGS) {
       await openLogin(page, lang);
       await knownUser(page, email, user);
       await emailLogin(page, lang, email);
-      await firstLoginSetup(page, lang);
+      await firstLoginSetup(page, lang, user);
       await page.getByRole('button', { name: exact(t('shell.jobs.new')) }).click();
       await page.getByRole('button', { name: exact(t('shell.newJob.create')) }).click();
       await expect(page).toHaveURL(/#\/jobs\/[A-Za-z0-9_-]+\/photos$/);
       const job = page.url().match(/#\/jobs\/([A-Za-z0-9_-]+)\/photos$/)![1]!;
+      // a small photo first: it waits for "use it anyway" (nothing sent yet)
+      const small = page.locator('[data-reason="PHOTO_TOO_SMALL"]');
+      await page.locator('input[type=file]').setInputFiles([SMALL_PHOTO]);
+      await expect(small).toHaveCount(1);
+      await expect(small.getByRole('button', { name: exact(t('shell.photos.useAnyway')) })).toBeEnabled();
+      await expect(page.locator('.photos')).toHaveAttribute('data-busy', 'no');
+      expect(posts).toEqual([]);
       // two photos picked at once: the first is refused and the batch stops there (no second request, no retry)
       await page.locator('input[type=file]').setInputFiles([PHOTO, PHOTO]);
       const banner = page.locator('[data-reason="UPLOAD_NOT_ALLOWED"]');
       await expect(banner).toBeVisible();
       await expect(banner).toHaveText(t('reason.UPLOAD_NOT_ALLOWED'));
-      await page.waitForTimeout(1500);                       // room for a retry or a second upload, if one were sent
+      // the batch is over (the screen's own busy flag), so anything it would still send has been sent
+      await expect(page.locator('.photos')).toHaveAttribute('data-busy', 'no');
+      expect(posts).toEqual([403]);
+      // the waiting small photo: no "use it anyway" any more (it would only be refused again), the reason instead
+      await expect(small.getByRole('button', { name: exact(t('shell.photos.useAnyway')) })).toHaveCount(0);
+      await expect(small.locator('[data-upload-closed]')).toHaveText(t('shell.photos.uploadsClosed'));
+      await expect(small.getByRole('button', { name: exact(t('shell.photos.skip')) })).toBeEnabled();
       expect(posts).toEqual([403]);
       await expect(page.locator('.photos .ph img')).toHaveCount(0);
       // the login stays (not sent back to the login screen); the job is kept, without a photo

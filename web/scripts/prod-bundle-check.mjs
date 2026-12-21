@@ -6,22 +6,43 @@
 //    FAIL on it, so a marker list that no longer matches the fake login cannot pass silently.
 // No keys are read; nothing is sent anywhere. Exit 1 on any failure.
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { childEnv } from './childenv.mjs';
+import { metaCsp } from '../src/core/csp.ts';
 
 const web = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const check = resolve(web, '..', 'scripts', 'privacy-check.mjs');
 const vite = join(web, 'node_modules', 'vite', 'bin', 'vite.js');
 const tmp = mkdtempSync(join(tmpdir(), 'ruler-prodbundle-'));
 const envDir = join(tmp, 'env');            // empty: no env file is ever read
-spawnSync(process.execPath, ['-e', `require('node:fs').mkdirSync(${JSON.stringify(envDir)})`]);
+spawnSync(process.execPath, ['-e', `require('node:fs').mkdirSync(${JSON.stringify(envDir)})`], { env: childEnv() });
 
-// a clean environment: only what node / vite need, plus placeholders that can never be real settings
-const base = { PATH: process.env.PATH, SYSTEMROOT: process.env.SYSTEMROOT, TEMP: process.env.TEMP, TMP: process.env.TMP,
-  RULER_ENV_DIR: envDir };
-const PLACEHOLDER = { VITE_SUPABASE_URL: 'https://placeholder.invalid', VITE_SUPABASE_ANON_KEY: 'placeholder-not-a-key' };
+// a clean environment: only what node / vite need (scripts/childenv.mjs allowlist), plus placeholders that can never be real settings
+const base = childEnv({ RULER_ENV_DIR: envDir });
+const PLACEHOLDER = { VITE_SUPABASE_URL: 'https://placeholder.invalid', VITE_SUPABASE_ANON_KEY: 'placeholder-not-a-key',
+  ENGINE_ROOT: 'https://engine.placeholder.invalid/api/v1' };
+
+// T-030 item 9: the built page loads only its own scripts and carries this build's CSP meta tag (core/csp.ts layer 2):
+// connect-src exactly 'self' + the Supabase project + the engine origin; no inline script, no 'unsafe-*' source.
+function cspProblems(dir, settings) {
+  const html = readFileSync(join(dir, 'index.html'), 'utf8');
+  const out = [];
+  const metas = [...html.matchAll(/<meta http-equiv="Content-Security-Policy" content="([^"]*)"/g)].map((m) => m[1].replace(/&#39;|&apos;/g, "'"));
+  const want = metaCsp({ supabaseUrl: settings.VITE_SUPABASE_URL, engineRoot: settings.ENGINE_ROOT ?? '/cloud/api/v1' });
+  if (metas.length !== 1) out.push(`index.html has ${metas.length} CSP meta tags (want 1)`);
+  else if (metas[0] !== want) out.push('the CSP meta tag is not the one core/csp.ts makes for these settings');
+  if (html.indexOf('Content-Security-Policy') > html.indexOf('<script')) out.push('the CSP meta tag comes after a script');
+  if (/unsafe-/.test(metas.join(' '))) out.push("the CSP allows an 'unsafe-*' source");
+  for (const m of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)) {
+    const src = /\bsrc="([^"]+)"/.exec(m[1])?.[1];
+    if (!src) out.push('index.html has an inline script');
+    else if (!src.startsWith('/')) out.push(`index.html loads a remote script: ${src}`);
+  }
+  return out;
+}
 
 function build(mode, out, env) {
   const r = spawnSync(process.execPath, [vite, 'build', '--mode', mode, '--outDir', out, '--emptyOutDir', '--logLevel', 'warn'],
@@ -29,7 +50,7 @@ function build(mode, out, env) {
   return r.status === 0;
 }
 function scan(dir) {
-  const r = spawnSync(process.execPath, [check, '--dir', dir, '--prod'], { cwd: web, encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [check, '--dir', dir, '--prod'], { cwd: web, encoding: 'utf8', env: childEnv() });
   return { ok: r.status === 0, text: `${r.stdout}${r.stderr}`.trim() };
 }
 
@@ -41,6 +62,10 @@ try {
     const r = scan(prod);
     console.log(r.text);
     if (!r.ok) { console.error('prod-bundle check: FAILED – the production bundle scan found the problems listed above'); failed = true; }
+    const csp = cspProblems(prod, PLACEHOLDER);
+    for (const x of csp) console.error(`prod-bundle check: CSP: ${x}`);
+    if (csp.length) failed = true;
+    else console.log('prod-bundle check: CSP meta OK (connect-src = self + Supabase project + engine origin; no inline or remote script)');
   }
   const local = join(tmp, 'local');
   if (!build('localtest', local, {})) { console.error('prod-bundle check: the local build failed'); failed = true; }

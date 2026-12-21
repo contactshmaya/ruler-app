@@ -1,6 +1,8 @@
 // App shell logic (no DOM): routes, the photo-count rule, reason texts, job stages, polling.
 import type { Job, Limits, Photo } from './cloud';
 import type { QuoteStep } from './quoteFlow';
+import type { Country } from './locale';
+import { formatTime } from './dates';
 
 /** D-98: 5–8 photos per kitchen for front verification; about 3 (up to 5) of them for the colour demo. */
 export const PHOTO_MIN = 5;
@@ -59,25 +61,39 @@ export const REASONS = [
   'PHOTO_LIMIT', 'CONSENT_REQUIRED', 'REQUEST_ID_REUSED', 'REQUEST_ID_INVALID', 'MAP_INVALID', 'MAP_CONFLICT',
   'OPENINGS_LOCKED', 'STRAIGHTEN_OFF', 'MAP_NOT_CHECKED',
   'COLOR_INVALID', 'TZ_INVALID', 'REQUEST_INVALID', 'SERVER_ERROR',
+  // T-030 items 5 + 6: request limits (server/cloud/limits.py)
+  'REQUEST_TOO_LARGE', 'PHOTO_PIXELS', 'UPLOADS_BUSY', 'RATE_UPLOAD', 'RATE_RENDER', 'RATE_STRAIGHTEN', 'RATE_PDF',
+  'JOBS_BUSY', 'QUEUE_FULL',
 ] as const;
 export type Reason = (typeof REASONS)[number];
 
 /** Numbers each reason's text may use: the engine's public params, or ones the app works out itself. */
 export const REASON_PARAMS: Partial<Record<Reason, readonly string[]>> = {
-  USER_DAILY: ['limit', 'hours', 'minutes'],
+  USER_DAILY: ['limit', 'hours', 'minutes', 'time'],
+  APP_DAILY: ['time'],
   TIMEOUT: ['seconds'],
   JOB_FAILED: ['attempts'],
   ELEVATION_TOO_MANY: ['max'],
   PHOTO_TOO_SMALL: ['long_side', 'min_side'],
   PHOTO_LIMIT: ['max'],
+  PHOTO_PIXELS: ['max'],
+  UPLOADS_BUSY: ['max'],
+  RATE_UPLOAD: ['minutes'],
+  RATE_RENDER: ['minutes'],
+  RATE_STRAIGHTEN: ['minutes'],
+  RATE_PDF: ['minutes'],
+  JOBS_BUSY: ['max'],
 };
 
 export interface ReasonLike { reason: string; resetsAt?: string | null; params?: Record<string, unknown> | null }
 export interface ReasonText { key: string; params: Record<string, string | number> }
+/** Whose clock a reset time is shown on: the account's country (its time style) or the app language, and the
+ * profile's time zone (`Me.tz`; null = not read: the device's own zone). `deviceZone` only for tests. */
+export interface ReasonClock { who: Country | string; tz?: string | null; deviceZone?: string }
 
 /** Message key + numbers for a refusal. Unknown codes show the server-error text; a missing number never shows as
  * a placeholder (the reason's text without that number is chosen instead: `reason.X_short`). */
-export function reasonText(r: ReasonLike, now: Date, extra: Record<string, number> = {}): ReasonText {
+export function reasonText(r: ReasonLike, now: Date, extra: Record<string, number> = {}, when?: ReasonClock): ReasonText {
   const known = (REASONS as readonly string[]).includes(r.reason);
   const reason = known ? (r.reason as Reason) : 'SERVER_ERROR';
   const params: Record<string, string | number> = {};
@@ -88,6 +104,12 @@ export function reasonText(r: ReasonLike, now: Date, extra: Record<string, numbe
     const mins = Math.max(0, Math.floor((Date.parse(r.resetsAt) - now.getTime()) / 60000));
     params.hours = Math.floor(mins / 60);
     params.minutes = mins % 60;
+  }
+  // T-030 item 10 (D-13): the clock time the limit resets / the pause ends, in the account's own time zone. Without
+  // the account's settings (or a readable time) the text without the time is chosen (`_short`), never a fixed 00:00.
+  if ((reason === 'USER_DAILY' || reason === 'APP_DAILY') && r.resetsAt && when) {
+    const time = formatTime(r.resetsAt, when.who, when.tz, when.deviceZone);
+    if (time) params.time = time;
   }
   if (reason === 'PHOTO_TOO_SMALL' && params.min_side === undefined) params.min_side = MIN_LONG_SIDE;
   const need = REASON_PARAMS[reason] ?? [];
@@ -104,8 +126,9 @@ export const NOT_INVITED = 'NOT_INVITED';
 /** D-196: the engine refuses photo uploads (403) from an account that may not store raw photos yet (the privacy step
  * is not done). Not a passing outage: the app never retries it, and a batch of photos stops at the first refusal. */
 export const UPLOAD_NOT_ALLOWED = 'UPLOAD_NOT_ALLOWED';
-/** A refusal after which the rest of a batch of photos is not sent (it would be refused the same way). */
-export const stopsUploads = (reason: string) => reason === UPLOAD_NOT_ALLOWED;
+/** A refusal after which the rest of a batch of photos is not sent (it would be refused the same way): also the
+ * per-user upload rate (T-030 item 6), which ends only after minutes. */
+export const stopsUploads = (reason: string) => reason === UPLOAD_NOT_ALLOWED || reason === 'RATE_UPLOAD';
 
 /** What an engine refusal does to the login: null = nothing; else sign out, and the login screen shows `notice` (a
  * login reason, `login.error.*`) or nothing (an expired login just asks to sign in again). */

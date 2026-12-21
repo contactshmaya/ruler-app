@@ -59,18 +59,36 @@ class JobRunner:
         self._jobs = ThreadPoolExecutor(max_workers=max(1, settings.job_workers), thread_name_prefix="job")
         self._work = ThreadPoolExecutor(max_workers=max(2, 2 * settings.job_workers), thread_name_prefix="engine")
         self._pending: set = set()
+        self._open: dict[str, int] = {}                       # user id -> queued + running jobs (T-030 item 6)
         self._plock = threading.Lock()
 
     # -- plumbing
     def submit(self, job: Job) -> None:
-        fut = self._jobs.submit(self._run, job.id, job.user_id)
+        with self._plock:                    # counted first, so open_jobs never misses a job that is already queued
+            self._open[job.user_id] = self._open.get(job.user_id, 0) + 1
+        try:
+            fut = self._jobs.submit(self._run, job.id, job.user_id)
+        except BaseException:
+            self._discard(None, job.user_id)
+            raise
         with self._plock:
             self._pending.add(fut)
-        fut.add_done_callback(lambda f: self._discard(f))
+        fut.add_done_callback(lambda f, u=job.user_id: self._discard(f, u))
 
-    def _discard(self, f):
+    def _discard(self, f, user_id=None):
         with self._plock:
             self._pending.discard(f)
+            if user_id is not None:
+                n = self._open.get(user_id, 0) - 1
+                if n > 0:
+                    self._open[user_id] = n
+                else:
+                    self._open.pop(user_id, None)
+
+    def open_jobs(self, user_id: str | None = None) -> int:
+        """T-030 item 6: queued + running jobs in this process (of one user, or all)."""
+        with self._plock:
+            return self._open.get(user_id, 0) if user_id is not None else sum(self._open.values())
 
     def drain(self, timeout: float = 30.0) -> None:
         """Wait until every submitted job finished (tests, shutdown)."""

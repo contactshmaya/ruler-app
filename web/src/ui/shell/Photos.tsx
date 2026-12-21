@@ -103,12 +103,16 @@ export default function Photos({ job }: { job: string }) {
           {small.map((w, i) => (
             <ReasonBanner key={i} r={{ reason: 'PHOTO_TOO_SMALL' }} extra={{ long_side: w.longSide }}>
               <div className="hstack">
-                <button type="button" className="btn btn-outline" disabled={s.busy} onClick={() => void useAnyway(w)}>{t('shell.photos.useAnyway')}</button>
+                {/* Vera T-030 QA: once uploads are refused for this login (UPLOAD_NOT_ALLOWED) a waiting photo can't be
+                    sent: no button that would only send another refused request, the reason instead */}
+                {s.uploadsClosed
+                  ? <span data-upload-closed="">{t('shell.photos.uploadsClosed')}</span>
+                  : <button type="button" className="btn btn-outline" disabled={s.busy} onClick={() => void useAnyway(w)}>{t('shell.photos.useAnyway')}</button>}
                 <button type="button" className="btn btn-outline" onClick={() => setSmall((x) => x.filter((y) => y !== w))}>{t('shell.photos.skip')}</button>
               </div>
             </ReasonBanner>
           ))}
-          <div className="photos">
+          <div className="photos" data-busy={working > 0 || s.busy ? 'yes' : 'no'}>
             {photos.map((ph, i) => (
               <div key={ph.photo_id} className="ph">
                 <EngineImage path={client.photoImagePath(ph.photo_id)} alt={t('shell.photo', { n: i + 1 })} />

@@ -12,8 +12,9 @@ SUPABASE_SECRET_KEY, RULER_ENV (required, T-027) and AUTH_MODE=supabase (the fak
 Run from server/:   .venv/Scripts/python scripts/retention_purge.py [--dry-run]
 Exit: 0 = done · 1 = some job's delete failed (named; the next run tries again) · 2 = refused to run.
 
-Schedule (proposal, not set up): once a day, e.g. a Railway cron service on the engine's image with
-`python scripts/retention_purge.py` (the owner sets its variables). No database extension is needed.
+Schedule (T-033): the engine runs the same purge itself, every MAINTENANCE_INTERVAL_S (default 900 s), in its
+maintenance thread (cloud/maintenance.py), together with the stale-reservation sweep and the lost-job check. No outside
+cron is needed; this script stays for dry runs and a manual run.
 """
 import logging
 import sys

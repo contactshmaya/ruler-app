@@ -2,6 +2,10 @@
 // Unknown keys are kept (passthrough) so saving an edited map never drops engine fields (seams, occluders, config …).
 import { z } from 'zod';
 
+// T-030 item 9: the CSP has no 'unsafe-eval'. Zod's fast path compiles code with `new Function`, and even its probe
+// for that shows up as a CSP violation, so it is switched off before any schema is used (same results, no eval).
+z.config({ jitless: true });
+
 export const PointSchema = z.tuple([z.number(), z.number()]);
 export const LineSchema = z.tuple([PointSchema, PointSchema]);
 

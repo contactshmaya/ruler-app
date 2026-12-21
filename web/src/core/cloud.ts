@@ -10,7 +10,8 @@ export type CloudHttp = (url: string, init?: CloudHttpInit) => Promise<HttpRespo
 
 export interface ServiceState { available: boolean; reason?: string | null; paused_until?: string | null }
 /** `straighten`: the "align fronts" preview step (T-023, D-176); missing on an engine without it. */
-export interface Health { ok: boolean; api: string; env: string; auto_map: ServiceState; render: ServiceState; straighten?: ServiceState | null }
+// `env`: the engine may leave its environment name out (t033-ops: null in production); nothing in the app reads it
+export interface Health { ok: boolean; api: string; env?: string | null; auto_map: ServiceState; render: ServiceState; straighten?: ServiceState | null }
 export interface Limits { maps_left_today: number; maps_per_day: number; maps_reset_at: string; paused?: string | null; paused_until?: string | null }
 /** `country`: the account's country (T-018); null until the carpenter chose it (first sign-in). */
 export interface Me { user_id: string; tz: string; lang: 'he' | 'en'; country?: Country | null; limits: Limits }
