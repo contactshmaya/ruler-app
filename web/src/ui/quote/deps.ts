@@ -1,7 +1,7 @@
 // The quote screens' single store: the engine client of the shell + the device stub for quote data (adapters/quoteStore.ts).
 import { createDeviceQuoteBackend } from '../../adapters/quoteStore';
-import { removeDeviceKeys } from '../../adapters/storage';
-import { accountDeviceKeys, deleteAccount, type DeleteAccountResult } from '../../core/account';
+import { removeDeviceKeys, rewriteDeviceKeys } from '../../adapters/storage';
+import { accountDeviceKeys, deleteAccount, jobQuoteKeys, withoutCustomerData, type DeleteAccountResult } from '../../core/account';
 import { saveFeedback } from '../../adapters/feedback';
 import { createCloudEditorApi } from '../../core/cloudEditor';
 import { createEditorRegistry } from '../../core/editorRegistry';
@@ -46,7 +46,8 @@ export async function forgetJobHere(job: string, photos: string[]): Promise<void
 }
 
 /** The logout button: this login's job quotes and signatures leave the device first (settings + code hash stay,
- * scoped to the login). An expired login (engine refusal) does not wipe them: the same carpenter logs in again. */
+ * scoped to the login). T-030 item 9: an expired or ended login keeps the quotes but loses the customer data in them
+ * (forgetCustomerDataHere, run by the shell whenever there is no login). */
 export async function signOutAndForget(): Promise<boolean> {
   if (isMeasuring()) return false;   // measurer mode: no logout until the carpenter's code ends it (T-016c)
   lockPrice();
@@ -56,6 +57,17 @@ export async function signOutAndForget(): Promise<boolean> {
   editorApis.clear();
   await auth.signOut();
   return true;
+}
+
+/** T-030 item 9 (privacy): no login on this device – logged out, expired, ended by the engine, or the app opened
+ * without one. The customer's name, signature and site note leave every job quote on the device (any login's: with no
+ * login, nobody's quote may show them) and the open quote leaves memory. The carpenter's own quote work stays. False when
+ * the device storage refused the change (nothing more can be done from here). */
+export function forgetCustomerDataHere(): boolean {
+  quoteStore.getState().forgetInMemory();
+  quoteEditors.clear();
+  editorApis.clear();
+  try { rewriteDeviceKeys(jobQuoteKeys, withoutCustomerData); return true; } catch { return false; }
 }
 
 /** T-030 (app-CLAUDE §6, privacy B1): delete the account and all its data. The engine deletes first; only after its

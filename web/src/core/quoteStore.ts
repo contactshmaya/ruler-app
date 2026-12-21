@@ -60,6 +60,9 @@ export interface QuoteActions {
   update(f: (q: JobQuote) => JobQuote): Promise<void>;
   /** Logout: forget every job quote of this login, on the device and in memory. */
   forget(): Promise<void>;
+  /** T-030 item 9: no login any more (ended, expired): the open quote (customer name, signature) leaves memory; the
+   * device copies are handled by the caller. */
+  forgetInMemory(): void;
   /** T-025: a deleted job's quote leaves the device and memory. */
   forgetJob(job: string): Promise<void>;
   /** D-159: a photo's map changed on the Openings or Drawing tab (saved by its editor store): the other tabs see it at
@@ -229,9 +232,13 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
       await d.backend.forgetJob?.(job);
     },
 
-    async forget() {
+    forgetInMemory() {
       set({ settings: null, job: null, title: '', quote: null, photos: [], maps: [], error: null, saveState: 'idle', invalidFields: [],
         jobSave: { job: null, state: 'idle', reason: null } });
+    },
+
+    async forget() {
+      get().forgetInMemory();
       await d.backend.forgetJobs();
     },
   };

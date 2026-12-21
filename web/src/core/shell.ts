@@ -1,6 +1,8 @@
 // App shell logic (no DOM): routes, the photo-count rule, reason texts, job stages, polling.
 import type { Job, Limits, Photo } from './cloud';
 import type { QuoteStep } from './quoteFlow';
+import type { Country } from './locale';
+import { formatTime } from './dates';
 
 /** D-98: 5–8 photos per kitchen for front verification; about 3 (up to 5) of them for the colour demo. */
 export const PHOTO_MIN = 5;
@@ -67,7 +69,8 @@ export type Reason = (typeof REASONS)[number];
 
 /** Numbers each reason's text may use: the engine's public params, or ones the app works out itself. */
 export const REASON_PARAMS: Partial<Record<Reason, readonly string[]>> = {
-  USER_DAILY: ['limit', 'hours', 'minutes'],
+  USER_DAILY: ['limit', 'hours', 'minutes', 'time'],
+  APP_DAILY: ['time'],
   TIMEOUT: ['seconds'],
   JOB_FAILED: ['attempts'],
   ELEVATION_TOO_MANY: ['max'],
@@ -84,10 +87,13 @@ export const REASON_PARAMS: Partial<Record<Reason, readonly string[]>> = {
 
 export interface ReasonLike { reason: string; resetsAt?: string | null; params?: Record<string, unknown> | null }
 export interface ReasonText { key: string; params: Record<string, string | number> }
+/** Whose clock a reset time is shown on: the account's country (its time style) or the app language, and the
+ * profile's time zone (`Me.tz`; null = not read: the device's own zone). `deviceZone` only for tests. */
+export interface ReasonClock { who: Country | string; tz?: string | null; deviceZone?: string }
 
 /** Message key + numbers for a refusal. Unknown codes show the server-error text; a missing number never shows as
  * a placeholder (the reason's text without that number is chosen instead: `reason.X_short`). */
-export function reasonText(r: ReasonLike, now: Date, extra: Record<string, number> = {}): ReasonText {
+export function reasonText(r: ReasonLike, now: Date, extra: Record<string, number> = {}, when?: ReasonClock): ReasonText {
   const known = (REASONS as readonly string[]).includes(r.reason);
   const reason = known ? (r.reason as Reason) : 'SERVER_ERROR';
   const params: Record<string, string | number> = {};
@@ -98,6 +104,12 @@ export function reasonText(r: ReasonLike, now: Date, extra: Record<string, numbe
     const mins = Math.max(0, Math.floor((Date.parse(r.resetsAt) - now.getTime()) / 60000));
     params.hours = Math.floor(mins / 60);
     params.minutes = mins % 60;
+  }
+  // T-030 item 10 (D-13): the clock time the limit resets / the pause ends, in the account's own time zone. Without
+  // the account's settings (or a readable time) the text without the time is chosen (`_short`), never a fixed 00:00.
+  if ((reason === 'USER_DAILY' || reason === 'APP_DAILY') && r.resetsAt && when) {
+    const time = formatTime(r.resetsAt, when.who, when.tz, when.deviceZone);
+    if (time) params.time = time;
   }
   if (reason === 'PHOTO_TOO_SMALL' && params.min_side === undefined) params.min_side = MIN_LONG_SIDE;
   const need = REASON_PARAMS[reason] ?? [];

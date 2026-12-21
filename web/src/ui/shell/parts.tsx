@@ -8,7 +8,8 @@ import { fetchImageUrl, releaseImageUrl } from '../../adapters/authImage';
 import { saveFeedback } from '../../adapters/feedback';
 import { go } from '../../adapters/nav';
 import type { QuoteStep } from '../../core/quoteFlow';
-import { PHOTO_MAX, reasonText, type ReasonLike } from '../../core/shell';
+import { formatTime } from '../../core/dates';
+import { PHOTO_MAX, reasonText, type ReasonClock, type ReasonLike } from '../../core/shell';
 import { setLang, type Lang } from '../i18n';
 import { useMeasurerLock } from '../quote/measurer';
 import { client, shellStore } from './deps';
@@ -86,10 +87,19 @@ export function Stepper({ job, on, photos, firstPhoto, quoteStep: wanted = 'pric
   );
 }
 
+/** T-030 item 10 (D-13): the account's clock for reset times: its country's time style (else the app language's) and the
+ * profile's time zone (else the device's own). */
+function useClock(): ReasonClock {
+  const { i18n } = useTranslation();
+  const country = useStore(shellStore, (x) => x.country);
+  const tz = useStore(shellStore, (x) => x.tz);
+  return { who: country ?? i18n.language, tz };
+}
+
 /** A refusal or outage: the exact reason, when it ends and what still works (one text per reason code). */
 export function ReasonBanner({ r, extra, children }: { r: ReasonLike; extra?: Record<string, number>; children?: ReactNode }) {
   const { t } = useTranslation();
-  const rt = reasonText(r, new Date(), extra);
+  const rt = reasonText(r, new Date(), extra, useClock());
   const limit = ['USER_DAILY', 'APP_DAILY', 'APP_MONTHLY', 'KILL', 'AUTO_MAP_OFF', 'RENDER_OFF', 'PHOTO_TOO_SMALL', 'UPLOAD_NOT_ALLOWED'].includes(r.reason);
   return (
     <div className={`banner ${limit ? 'banner-warn' : 'banner-err'}`} role={limit ? 'status' : 'alert'} data-reason={r.reason}>
@@ -143,10 +153,14 @@ export function LimitNotice() {
   const { t } = useTranslation();
   const w = useStore(shellStore, (x) => x.limitWarn);
   const over = useStore(shellStore, (x) => x.overLimit);
+  const clock = useClock();
+  const reset = useStore(shellStore, (x) => x.limits?.maps_reset_at);
   if (over) return <OnceNotice id="over-limit" text={t('shell.overLimit.text', { max: PHOTO_MAX })} ok={t('shell.overLimit.ok')}
     onOk={() => shellStore.getState().ackOverLimit()} />;
   if (!w) return null;
-  return <OnceNotice id="limit-warn" text={t('shell.limitWarn.text', { n: w.left })} ok={t('shell.limitWarn.ok')}
+  // T-030 item 10: the reset time on the account's clock (not a fixed 00:00); no readable time → "tomorrow"
+  const time = reset ? formatTime(reset, clock.who, clock.tz) : null;
+  return <OnceNotice id="limit-warn" text={time ? t('shell.limitWarn.text', { n: w.left, time }) : t('shell.limitWarn.textNoTime', { n: w.left })} ok={t('shell.limitWarn.ok')}
     onOk={() => shellStore.getState().ackLimitWarning()} />;
 }
 

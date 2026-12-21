@@ -90,8 +90,9 @@ describe('app shell smoke (local cloud engine, synthetic kitchen)', () => {
     const r = fresh.getState().refusal!;
     expect(r).toMatchObject({ at: 'map', reason: 'USER_DAILY', params: { limit: CAP } });
     expect(r.resetsAt).toBeTruthy();
-    const txt = reasonText(r, new Date());
+    const txt = reasonText(r, new Date(), {}, { who: 'IL', tz: 'Asia/Jerusalem', deviceZone: 'Asia/Jerusalem' });   // T-030 item 10
     expect(txt.key).toBe('reason.USER_DAILY');
+    expect(txt.params.time).toBe('00:00');                       // the account's midnight (engine default zone)
     expect(Number(txt.params.hours) * 60 + Number(txt.params.minutes)).toBeLessThanOrEqual(24 * 60);
     // asking again for the same photos re-uses their request ids: no new job, no new charge
     const before = new Map(kvData);

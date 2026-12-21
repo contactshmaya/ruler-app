@@ -356,8 +356,8 @@
     "internal": "Internal version"
   },
   "reason": {
-    "USER_DAILY": "You've used your {{limit}} automatic maps for today. They reset at 00:00 (in {{hours}} h {{minutes}} min). You can still mark fronts by hand, recolor and quote.",
-    "APP_DAILY": "Automatic maps are paused for everyone until 00:00. Marking by hand, recolor and quote still work.",
+    "USER_DAILY": "You've used your {{limit}} automatic maps for today. They reset at {{time}} (in {{hours}} h {{minutes}} min). You can still mark fronts by hand, recolor and quote.",
+    "APP_DAILY": "Automatic maps are paused for everyone until {{time}}. Marking by hand, recolor and quote still work.",
     "APP_MONTHLY": "Automatic maps are paused until the 1st of next month. Your photos and maps are saved, and you can mark fronts by hand. We've been notified.",
     "KILL": "Automatic maps are off for maintenance. Your photos and maps are saved, and you can mark fronts by hand. We've been notified.",
     "ENGINE_DOWN": "The app's server isn't answering right now. Your photos and work are saved. We're checking it.",
@@ -406,7 +406,8 @@
     "RATE_PDF": "Too many PDFs made in a short time. You can make PDFs again in {{minutes}} min; the on-screen elevation, the map and the quote still work.",
     "JOBS_BUSY": "You already have {{max}} maps or previews in progress. Wait until one of them has finished, then try again; marking by hand and the quote still work.",
     "QUEUE_FULL": "The server is busy with other carpenters' maps and previews right now, so this one wasn't started (nothing was charged). Try again in a few minutes; marking by hand, the map and the quote still work.",
-    "USER_DAILY_short": "You've used all your automatic maps for today. They reset at 00:00. You can still mark fronts by hand, recolor and quote.",
+    "USER_DAILY_short": "You've used all your automatic maps for today. They reset at midnight in your account's time zone. You can still mark fronts by hand, recolor and quote.",
+    "APP_DAILY_short": "Automatic maps are paused for everyone until the app's daily budget resets (within 24 hours). Marking by hand, recolor and quote still work.",
     "TIMEOUT_short": "This took too long and was stopped. Your photo and map are saved. Try again in a few minutes, or mark fronts by hand.",
     "JOB_FAILED_short": "The server couldn't save the result. Your photo and map are saved. Try again in a few minutes.",
     "ELEVATION_TOO_MANY_short": "This map has too many fronts for one elevation PDF. Split the photo's map or remove extra fronts; the on-screen map and quote still work.",
@@ -463,6 +464,7 @@
       "consent": "We may use the photos for internal quality control only",
       "add": "Add a photo",
       "useAnyway": "Use it anyway",
+      "uploadsClosed": "Not sent: photo uploads are not open for this account yet (see above).",
       "skip": "Skip this photo"
     },
     "processing": {
@@ -489,7 +491,8 @@
       "saved": "Feedback saved on this device. It will be sent once the app can send feedback."
     },
     "limitWarn": {
-      "text": "Photos left for automatic maps today: {{n}}. After that you can still mark fronts by hand. The count starts again at 00:00.",
+      "text": "Photos left for automatic maps today: {{n}}. After that you can still mark fronts by hand. The count starts again at {{time}}.",
+      "textNoTime": "Photos left for automatic maps today: {{n}}. After that you can still mark fronts by hand. The count starts again tomorrow.",
       "ok": "Got it"
     },
     "overLimit": {

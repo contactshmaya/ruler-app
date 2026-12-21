@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { expect, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, type APIRequestContext, type BrowserContext, type Page } from '@playwright/test';
 
 export type Lang = 'he' | 'en';
 export const LANGS: readonly Lang[] = ['he', 'en'];
@@ -12,6 +12,10 @@ export const COUNTRY: Record<Lang, 'IL' | 'US'> = { he: 'IL', en: 'US' };
 export const PIN = '2580';
 export const WRONG_PIN = '1111';
 export const PHOTO = process.env.RULER_E2E_PHOTO!;
+export const SMALL_PHOTO = process.env.RULER_E2E_SMALL!;   // the same kitchen at 1000 px (under the 1600 px rule)
+/** The device's own time zone per language (the profile's zone stays the engine's default, Asia/Jerusalem): English
+ * runs on a US clock, so its reset times must name the account's zone (T-030 item 10). */
+export const DEVICE_TZ: Record<'he' | 'en', string> = { he: 'Asia/Jerusalem', en: 'America/New_York' };
 export const PHOTO_W = 1800;                  // the synthetic kitchen (scripts/e2e.mjs checks its size)
 export const PHOTO_H = 1200;
 export const CAP = Number(process.env.RULER_E2E_CAP ?? '5');
@@ -78,8 +82,10 @@ export async function typePin(page: Page, pin: string) {
   for (const d of pin) await pad.getByRole('button', { name: exact(d) }).click();
 }
 
-/** First login of a new account: the country (the browser's guess, confirmed), the code set twice, the daily-limit notice. */
-export async function firstLoginSetup(page: Page, lang: Lang) {
+/** First login of a new account: the country (the browser's guess, confirmed), the code set twice, the daily-limit notice
+ * (D-149) with the real reset time on the account's clock (T-030 item 10: the engine's maps_reset_at in the profile's
+ * zone, the zone named when it is not the device's). */
+export async function firstLoginSetup(page: Page, lang: Lang, user: string) {
   await expect(page.getByRole('heading', { name: exact(msg(lang, 'shell.country.title')) })).toBeVisible();
   const guessed = page.getByRole('radio', { checked: true });
   await expect(guessed).toHaveAttribute('data-country', COUNTRY[lang]);
@@ -90,7 +96,16 @@ export async function firstLoginSetup(page: Page, lang: Lang) {
   await typePin(page, PIN);
   // D-149: CAP maps left today, told once
   const notice = page.locator('[data-notice="limit-warn"]');
-  await expect(notice).toContainText(msg(lang, 'shell.limitWarn.text', { n: CAP }));
+  // the engine's reset = the next midnight in the profile's zone (the engine default, Asia/Jerusalem; winter = GMT+2)
+  const me = await engine(page.request, user, 'GET', '/me');
+  const { tz, limits } = me.body as unknown as { tz: string; limits: { maps_reset_at: string } };
+  expect(tz).toBe('Asia/Jerusalem');
+  expect(new Date(limits.maps_reset_at).toLocaleTimeString('en-GB', { timeZone: tz })).toBe('00:00:00');
+  const offset = new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'short' }).formatToParts(new Date(limits.maps_reset_at))
+    .find((p) => p.type === 'timeZoneName')!.value;                    // GMT+2 (winter) / GMT+3 (summer)
+  // Hebrew on an Israeli device: 00:00; English on a New York device: midnight Israel time, the zone named
+  const time = lang === 'he' ? '00:00' : `12:00\u00a0AM ${offset}`;
+  await expect(notice.locator('#limit-warn-text')).toHaveText(msg(lang, 'shell.limitWarn.text', { n: CAP, time }));
   await notice.getByRole('button', { name: exact(msg(lang, 'shell.limitWarn.ok')) }).click();
   await expect(notice).toHaveCount(0);
   await expect(page.getByRole('heading', { name: exact(msg(lang, 'shell.jobs.title')) })).toBeVisible();
@@ -124,3 +139,18 @@ export function fitToScreen(box: { x: number; y: number; width: number; height: 
   return [box.x + p[0] * scale + tx, box.y + p[1] * scale + ty];
 }
 export const fitScale = (box: { width: number; height: number }) => Math.min((box.width - 16) / PHOTO_W, (box.height - 16) / PHOTO_H);
+
+// ---------------------------------------------------------------- CSP (T-030 item 9)
+/** Runs first in every page: each CSP violation is written to the console, where cspGuard collects it. */
+export const CSP_INIT = () => {
+  document.addEventListener('securitypolicyviolation', (e) => {
+    console.error(`CSP violation: ${e.effectiveDirective} blocked ${e.blockedURI || '(inline)'}`);
+  });
+};
+/** Every CSP violation of `page` (our event line and Chromium's own "Refused to …" line); a test expects none. */
+export function cspGuard(page: Page): string[] {
+  const seen: string[] = [];
+  page.on('console', (m) => { const s = m.text(); if (/CSP violation|Content Security Policy|Refused to/i.test(s)) seen.push(s); });
+  return seen;
+}
+export async function watchCsp(target: Page | BrowserContext) { await target.addInitScript(CSP_INIT); }

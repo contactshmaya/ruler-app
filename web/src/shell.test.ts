@@ -209,7 +209,8 @@ describe('daily photo limit notice (D-149)', () => {
     expect(shell).toMatch(/\{session && !justIn && <LimitNotice \/>\}/);
     expect(shell).toMatch(/if \(session\) void shellStore\.getState\(\)\.loadLimits\(\);/);
     const parts = ui['./ui/shell/parts.tsx']!;
-    expect(parts).toMatch(/t\('shell\.limitWarn\.text', \{ n: w\.left \}\)/);
+    expect(parts).toMatch(/t\('shell\.limitWarn\.text', \{ n: w\.left, time \}\)/);   // T-030 item 10: + the reset time
+    expect(parts).toMatch(/t\('shell\.limitWarn\.textNoTime', \{ n: w\.left \}\)/);
     expect(parts).toMatch(/onOk=\{\(\) => shellStore\.getState\(\)\.ackLimitWarning\(\)\}/);
     // D-151: the over-the-limit notice for a started job, with the per-job cap, acknowledged once
     expect(parts).toMatch(/t\('shell\.overLimit\.text', \{ max: PHOTO_MAX \}\)/);
