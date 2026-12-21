@@ -154,7 +154,7 @@ class TestCarpenterDay(CarpenterCase):
             self.assertGreater(len(r.content), 1000)
         r = self.a.post(f"/api/v1/photos/{ph1}/elevation/pdf-mm", json={"lang": "he", "final_quote_signed": True,
                                                                          "scale": {"front_id": "U1", "width_mm": 600}})
-        self.assertEqual(r.json()["reason"], "ELEVATION_MM_OFF")
+        self.assertEqual((r.status_code, r.json()["reason"]), (501, "ELEVATION_MM_OFF"))   # T-032: the status too
 
         # 8. daily limit 5: maps 2-5 on new jobs; the 6th (a new job) is refused with USER_DAILY + reset time
         photos = [ph1]
