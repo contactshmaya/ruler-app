@@ -1,0 +1,140 @@
+"""Request limits (T-030 items 5 + 6; security review F1/F2, billing review 4/5).
+
+- BodyLimit (ASGI middleware, outside the routes): a request body larger than MAX_BODY_KB (photo upload:
+  MAX_UPLOAD_MB) is refused with 413 before the login check and before the body is kept. A declared Content-Length
+  is refused at once; a body without one is counted while it streams. Reason REQUEST_TOO_LARGE (photo upload:
+  PHOTO_TOO_LARGE, its existing text).
+- RateLimiter: per-user counts per action (upload, render, straighten, pdf) in sliding windows (a minute, an hour).
+  Over a count → 429 RATE_<ACTION> with when it ends (resets_at, minutes).
+- InFlight: at most N at the same time per key (parallel photo uploads per user → 429 UPLOADS_BUSY). The slot is
+  given back on every path (success, refusal, error) by the caller's `finally`.
+All state is in this process (the engine runs one process, railway.json numReplicas 1, --workers 1). Logs: ids only.
+"""
+import json
+import math
+import threading
+import time
+from collections import deque
+
+from .errors import ApiError, pick_lang
+
+
+class RateLimiter:
+    """At most n hits per window_s seconds for every (n, window_s) rule of an action, per user. A refused hit is not
+    counted. `now` is a monotonic clock (tests replace it)."""
+
+    def __init__(self, rules: dict[str, tuple[tuple[int, float], ...]], now=time.monotonic):
+        self.rules, self.now = rules, now
+        self._hits: dict[tuple[str, str], deque] = {}
+        self._lock = threading.Lock()
+
+    def wait(self, user_id: str, action: str) -> float | None:
+        """Record a hit and return None, or return the seconds until the next hit is allowed (nothing recorded)."""
+        rules = self.rules[action]
+        longest = max(w for _, w in rules)
+        keep = max(n for n, _ in rules)
+        with self._lock:
+            t = self.now()
+            q = self._hits.setdefault((user_id, action), deque())
+            while q and q[0] <= t - longest:
+                q.popleft()
+            wait = 0.0
+            for n, w in rules:
+                inside = [x for x in q if x > t - w]
+                if len(inside) >= n:
+                    wait = max(wait, inside[len(inside) - n] + w - t)
+            if wait > 0:
+                return wait
+            q.append(t)
+            while len(q) > keep:
+                q.popleft()
+            return None
+
+
+class InFlight:
+    """At most `limit` at once per key."""
+
+    def __init__(self, limit: int):
+        self.limit = limit
+        self._n: dict[str, int] = {}
+        self._lock = threading.Lock()
+
+    def enter(self, key: str) -> bool:
+        with self._lock:
+            if self._n.get(key, 0) >= self.limit:
+                return False
+            self._n[key] = self._n.get(key, 0) + 1
+            return True
+
+    def leave(self, key: str) -> None:
+        with self._lock:
+            n = self._n.get(key, 0) - 1
+            if n > 0:
+                self._n[key] = n
+            else:
+                self._n.pop(key, None)
+
+    def count(self, key: str) -> int:
+        with self._lock:
+            return self._n.get(key, 0)
+
+
+class BodyLimit:
+    """Pure ASGI middleware. `upload(scope)` says whether the request is the photo upload, which streams its own
+    body after the login (and counts it again); every other body is read here, counted, at most `max_bytes`, and
+    then handed to the route as one piece."""
+
+    def __init__(self, app, *, max_bytes: int, upload_max_bytes: int, upload, log=None):
+        self.app, self.max_bytes, self.upload_max_bytes, self.upload, self.log = app, max_bytes, upload_max_bytes, upload, log
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        upload = self.upload(scope)
+        limit = self.upload_max_bytes if upload else self.max_bytes
+        reason = "PHOTO_TOO_LARGE" if upload else "REQUEST_TOO_LARGE"
+        headers = dict(scope.get("headers") or [])
+        declared = headers.get(b"content-length")
+        if declared is not None:
+            try:
+                n = int(declared)
+            except ValueError:
+                n = -1
+            if n > limit:
+                return await self._refuse(scope, send, reason, limit)
+        if upload:
+            return await self.app(scope, receive, send)
+        chunks, size = [], 0
+        while True:
+            msg = await receive()
+            if msg["type"] != "http.request":         # the client left before the body was complete
+                return
+            body = msg.get("body", b"")
+            size += len(body)
+            if size > limit:
+                return await self._refuse(scope, send, reason, limit)
+            chunks.append(body)
+            if not msg.get("more_body", False):
+                break
+        given = False
+
+        async def replay():
+            nonlocal given
+            if not given:
+                given = True
+                return {"type": "http.request", "body": b"".join(chunks), "more_body": False}
+            return await receive()
+
+        return await self.app(scope, replay, send)
+
+    async def _refuse(self, scope, send, reason: str, limit: int):
+        headers = dict(scope.get("headers") or [])
+        lang = pick_lang((headers.get(b"accept-language") or b"").decode("latin-1"))
+        mb = max(1, math.floor(limit / (1024 * 1024)))
+        body = json.dumps(ApiError(reason, max_mb=mb).body(lang)).encode()
+        if self.log:
+            self.log.info("%s %s refused: body over %d bytes", scope.get("method"), reason, limit)   # no path: ids
+        await send({"type": "http.response.start", "status": 413,
+                    "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode()),
+                                (b"connection", b"close")]})
+        await send({"type": "http.response.body", "body": body})

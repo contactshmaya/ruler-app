@@ -59,6 +59,9 @@ export const REASONS = [
   'PHOTO_LIMIT', 'CONSENT_REQUIRED', 'REQUEST_ID_REUSED', 'REQUEST_ID_INVALID', 'MAP_INVALID', 'MAP_CONFLICT',
   'OPENINGS_LOCKED', 'STRAIGHTEN_OFF', 'MAP_NOT_CHECKED',
   'COLOR_INVALID', 'TZ_INVALID', 'REQUEST_INVALID', 'SERVER_ERROR',
+  // T-030 items 5 + 6: request limits (server/cloud/limits.py)
+  'REQUEST_TOO_LARGE', 'PHOTO_PIXELS', 'UPLOADS_BUSY', 'RATE_UPLOAD', 'RATE_RENDER', 'RATE_STRAIGHTEN', 'RATE_PDF',
+  'JOBS_BUSY', 'QUEUE_FULL',
 ] as const;
 export type Reason = (typeof REASONS)[number];
 
@@ -70,6 +73,13 @@ export const REASON_PARAMS: Partial<Record<Reason, readonly string[]>> = {
   ELEVATION_TOO_MANY: ['max'],
   PHOTO_TOO_SMALL: ['long_side', 'min_side'],
   PHOTO_LIMIT: ['max'],
+  PHOTO_PIXELS: ['max'],
+  UPLOADS_BUSY: ['max'],
+  RATE_UPLOAD: ['minutes'],
+  RATE_RENDER: ['minutes'],
+  RATE_STRAIGHTEN: ['minutes'],
+  RATE_PDF: ['minutes'],
+  JOBS_BUSY: ['max'],
 };
 
 export interface ReasonLike { reason: string; resetsAt?: string | null; params?: Record<string, unknown> | null }
@@ -104,8 +114,9 @@ export const NOT_INVITED = 'NOT_INVITED';
 /** D-196: the engine refuses photo uploads (403) from an account that may not store raw photos yet (the privacy step
  * is not done). Not a passing outage: the app never retries it, and a batch of photos stops at the first refusal. */
 export const UPLOAD_NOT_ALLOWED = 'UPLOAD_NOT_ALLOWED';
-/** A refusal after which the rest of a batch of photos is not sent (it would be refused the same way). */
-export const stopsUploads = (reason: string) => reason === UPLOAD_NOT_ALLOWED;
+/** A refusal after which the rest of a batch of photos is not sent (it would be refused the same way): also the
+ * per-user upload rate (T-030 item 6), which ends only after minutes. */
+export const stopsUploads = (reason: string) => reason === UPLOAD_NOT_ALLOWED || reason === 'RATE_UPLOAD';
 
 /** What an engine refusal does to the login: null = nothing; else sign out, and the login screen shows `notice` (a
  * login reason, `login.error.*`) or nothing (an expired login just asks to sign in again). */

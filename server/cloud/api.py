@@ -5,11 +5,12 @@ Breaking changes go to /api/v2; /api/v1 keeps working while any app in the field
 Every route except /health needs `Authorization: Bearer <Supabase access token>`; every row and file is the caller's.
 """
 import logging
+import math
 import re
 import threading
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -30,6 +31,7 @@ from . import openings as OP
 from .elevation_pdf import MAX_MM, MIN_MM, ElevationTimeout, FontMissing, ScaleInvalid, TooManyFronts, build_pdf
 from .errors import ApiError, pick_lang
 from .jobs import JobRunner, photo_path, render_path
+from .limits import BodyLimit, InFlight, RateLimiter
 from .mapdoc import MapInvalid, validate_map
 from .photos import clean_photo
 from .providers import make_map_provider, make_render_engine
@@ -44,6 +46,7 @@ from .supabase import SupabaseClient, SupabaseError, SupabaseRepo, SupabaseSpend
 API_VERSION = "1.0.0"
 log = logging.getLogger("ruler.engine.api")
 COLOR = re.compile(r"^#[0-9A-Fa-f]{6}$")
+UPLOAD_PATH = re.compile(r"^/api/v1/projects/[^/]+/photos/?$")     # T-030 item 5: the one body that may be big
 JPEG_HEADERS = {"Cache-Control": "private, no-store"}
 PDF_HEADERS = {"Cache-Control": "private, no-store"}
 
@@ -331,6 +334,17 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
                               "code and, where known, when the limit ends (D-13).")
     app.state.runner, app.state.repo, app.state.spend, app.state.storage = runner, repo, spend, storage
     app.state.accounts = accounts
+    # T-030 items 5 + 6: request limits (cloud/limits.py). Body size before the login (inside CORS, so a refusal
+    # still reaches the app with its reason); per-user rates and parallel uploads; the job queue cap in submit.
+    s.check_limits()
+    app.state.rate = RateLimiter({"upload": ((s.rate_upload[0], 60.0), (s.rate_upload[1], 3600.0)),
+                                  "render": ((s.rate_render[0], 60.0), (s.rate_render[1], 3600.0)),
+                                  "straighten": ((s.rate_straighten[0], 60.0), (s.rate_straighten[1], 3600.0)),
+                                  "pdf": ((s.rate_pdf[0], 60.0), (s.rate_pdf[1], 3600.0))})
+    app.state.uploads = InFlight(s.uploads_per_user)
+    app.add_middleware(BodyLimit, max_bytes=s.max_body_kb * 1024, upload_max_bytes=int(s.max_upload_mb * 1024 * 1024),
+                       upload=lambda sc: sc.get("method") == "POST" and UPLOAD_PATH.match(sc.get("path", "")) is not None,
+                       log=log)
     if s.cors_origins:
         app.add_middleware(CORSMiddleware, allow_origins=list(s.cors_origins), allow_credentials=False,
                            allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
@@ -429,6 +443,35 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
         if not authorization or not authorization.lower().startswith("bearer "):
             raise ApiError("AUTH_REQUIRED")
         return verifier.verify(authorization[7:].strip()).user_id
+
+    # -- T-030 items 5 + 6: per-user limits (dependencies, so each route needs one line)
+    def rate(action: str):
+        def check(p: Profile = Depends(current_user)) -> None:
+            wait = app.state.rate.wait(p.user_id, action)
+            if wait is not None:
+                log.info("%s refused: rate limit user=%s", action, p.user_id)
+                raise ApiError(f"RATE_{action.upper()}", clock() + timedelta(seconds=wait),
+                               minutes=max(1, math.ceil(wait / 60)))
+        return check
+
+    def upload_slot(p: Profile = Depends(current_user)):
+        """At most UPLOADS_PER_USER uploads of one user at once; the slot goes back on every path (finally)."""
+        if not app.state.uploads.enter(p.user_id):
+            log.info("photo upload refused: %d at once user=%s", s.uploads_per_user, p.user_id)
+            raise ApiError("UPLOADS_BUSY", max=s.uploads_per_user)
+        try:
+            yield
+        finally:
+            app.state.uploads.leave(p.user_id)
+
+    def check_queue(user_id: str) -> None:
+        """New background work (paid map, render, straighten): refused while this user has USER_OPEN_JOBS open or the
+        engine has JOB_QUEUE_MAX open – before any reservation, so nothing is charged."""
+        if runner.open_jobs(user_id) >= s.user_open_jobs:
+            raise ApiError("JOBS_BUSY", max=s.user_open_jobs)
+        if runner.open_jobs() >= s.job_queue_max:
+            log.warning("job queue full (%d open), new job refused", s.job_queue_max)
+            raise ApiError("QUEUE_FULL")
 
     def user_tz(p: Profile):
         try:
@@ -611,7 +654,8 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
                            homeowner_consent: bool = Query(False, description="Deprecated, ignored (D-156: the upload "
                                                            "screen's tick is the job's training_consent)"),
                            allow_small: bool = Query(False, description="Use a < 1600 px photo anyway (D-37; logged)"),
-                           p: Profile = Depends(current_user)):
+                           p: Profile = Depends(current_user), _rate: None = Depends(rate("upload")),
+                           _slot: None = Depends(upload_slot)):       # T-030: counted + one slot, body not read yet
         await run_in_threadpool(check_raw_upload, p.user_id)       # D-196, first: nothing stored, body not read
         rid = _uuid_or("REQUEST_ID_INVALID", request_id)
         pr = repo.get_project(p.user_id, project_id)
@@ -630,7 +674,8 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             if size > limit:
                 raise ApiError("PHOTO_TOO_LARGE", max_mb=int(s.max_upload_mb))
             chunks.append(chunk)
-        jpeg, w, h, small = await run_in_threadpool(clean_photo, b"".join(chunks), allow_small, s.max_upload_mb)
+        jpeg, w, h, small = await run_in_threadpool(clean_photo, b"".join(chunks), allow_small, s.max_upload_mb,
+                                                    int(s.max_photo_mp * 1_000_000))
         ph = Photo(new_id(), p.user_id, pr.id, w, h, small, rid, clock())
         reopen_on_work(p, pr.id)
         await run_in_threadpool(storage.put, "photos", p.user_id, photo_path(pr.id, ph.id), jpeg)
@@ -770,14 +815,15 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
     @app.post("/api/v1/photos/{photo_id}/elevation/pdf", responses=PDF_OK, response_class=Response,
               tags=["elevation"], summary="Customer copy: numbered elevation PDF, no measurements (D-91), he / en ($0)")
     def elevation_pdf(request: Request, photo_id: str, body: ElevationPdfIn | None = None,
-                      p: Profile = Depends(current_user)):
+                      p: Profile = Depends(current_user), _rate: None = Depends(rate("pdf"))):
         body = body or ElevationPdfIn()
         return _elevation_pdf(request, p, photo_id, body.map_version, body.lang, None, body.country)
 
     @app.post("/api/v1/photos/{photo_id}/elevation/pdf-mm", responses=PDF_OK, response_class=Response,
               tags=["elevation"],
               summary="Elevation PDF with mm: only after the final quote is signed (D-113) and with a scale (D-111)")
-    def elevation_pdf_mm(request: Request, photo_id: str, body: ElevationMmPdfIn, p: Profile = Depends(current_user)):
+    def elevation_pdf_mm(request: Request, photo_id: str, body: ElevationMmPdfIn, p: Profile = Depends(current_user),
+                         _rate: None = Depends(rate("pdf"))):
         own_photo(p, photo_id)                       # someone else's photo: 404 before anything else
         if not s.elevation_mm_enabled:               # D-113: the client's flag alone is not proof of a signature
             raise ApiError("ELEVATION_MM_OFF")
@@ -845,6 +891,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
                 return _job_out(j, request.state.lang)
             if not map_provider.ready:
                 raise ApiError("AUTO_MAP_OFF")
+            check_queue(p.user_id)                          # T-030 item 6: before the reservation (nothing charged)
             job_id = new_id()
             over = None
             reserve = lambda grace=False: spend.reserve(  # noqa: E731
@@ -876,7 +923,8 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
 
     @app.post("/api/v1/jobs/render", response_model=JobOut, status_code=202, responses=ERRORS, tags=["jobs"],
               summary="Start a recolour render (photo + map + colour; $0; refused if any pixel outside the fronts changes)")
-    def submit_render(request: Request, response: Response, body: RenderIn, p: Profile = Depends(current_user)):
+    def submit_render(request: Request, response: Response, body: RenderIn, p: Profile = Depends(current_user),
+                      _rate: None = Depends(rate("render"))):
         rid = _uuid_or("REQUEST_ID_INVALID", body.request_id)
         if not COLOR.match(body.color):
             raise ApiError("COLOR_INVALID")
@@ -893,6 +941,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             mv = repo.get_map(p.user_id, ph.id, body.map_version) if body.map_version else repo.latest_map(p.user_id, ph.id)
             if mv is None:
                 raise ApiError("NOT_FOUND")
+            check_queue(p.user_id)                          # T-030 item 6
             job = Job(new_id(), p.user_id, "render", rid, key, ph.id,
                       {"color": color, "map_version": mv.version, **({"paint_included_glass": True} if body.paint_included_glass else {})},
                       created_at=clock())
@@ -905,7 +954,8 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
               summary="Start an \"align fronts\" preview (D-176 step 2; checked maps only, D-177): a render job with "
                       "result.mode 'straighten', result.shown and, when not shown, result.reason_code (the image is "
                       "then the as-is render)")
-    def submit_straighten(request: Request, response: Response, body: RenderIn, p: Profile = Depends(current_user)):
+    def submit_straighten(request: Request, response: Response, body: RenderIn, p: Profile = Depends(current_user),
+                          _rate: None = Depends(rate("straighten"))):
         # T-023: one route; the engine's contract (Ruler t10-straighten RESULT.md) is mirrored in cloud/straighten.py and
         # web/src/core/straighten.ts only. Kind stays "render" (the jobs table allows auto_map | render; no migration).
         if not straightener.ready:
@@ -929,6 +979,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             m = mv.map or {}
             if not (m.get("owner_checked") or m.get("carpenter_checked")):   # D-177: owner- or carpenter-checked only
                 raise ApiError("MAP_NOT_CHECKED")
+            check_queue(p.user_id)                          # T-030 item 6
             job = Job(new_id(), p.user_id, "render", rid, fp, ph.id,
                       {"color": color, "map_version": mv.version, "mode": "straighten",
                        **({"paint_included_glass": True} if body.paint_included_glass else {})}, created_at=clock())

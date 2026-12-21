@@ -27,6 +27,10 @@ STATUS = {
     "CONSENT_REQUIRED": 422, "REQUEST_ID_REUSED": 409, "REQUEST_ID_INVALID": 422,
     "MAP_INVALID": 422, "MAP_CONFLICT": 409, "OPENINGS_LOCKED": 403, "STRAIGHTEN_OFF": 501, "MAP_NOT_CHECKED": 409, "COLOR_INVALID": 422, "TZ_INVALID": 422,
     "REQUEST_INVALID": 422, "SERVER_ERROR": 500,
+    # T-030 items 5 + 6 (request limits, cloud/limits.py)
+    "REQUEST_TOO_LARGE": 413, "PHOTO_PIXELS": 413, "UPLOADS_BUSY": 429,
+    "RATE_UPLOAD": 429, "RATE_RENDER": 429, "RATE_STRAIGHTEN": 429, "RATE_PDF": 429,
+    "JOBS_BUSY": 429, "QUEUE_FULL": 503,
 }
 REASONS = tuple(STATUS)
 
@@ -71,7 +75,7 @@ class ApiError(Exception):
             params.setdefault("minutes", mins % 60)
         out = {"reason": self.reason, "message": message(self.reason, lang, **params),
                "resets_at": self.resets_at.isoformat() if self.resets_at else None}
-        public = {k: v for k, v in self.params.items() if k in ("limit", "max", "current", "seconds", "attempts")}
+        public = {k: v for k, v in self.params.items() if k in ("limit", "max", "current", "seconds", "attempts", "minutes")}
         if public:
             out["params"] = public
         return out

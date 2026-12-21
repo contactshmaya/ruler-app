@@ -39,5 +39,14 @@
   "COLOR_INVALID": "The colour must look like #RRGGBB.",
   "TZ_INVALID": "Unknown time zone. Choose one from the list.",
   "SERVER_ERROR": "Something went wrong on the server. Your work is saved. We've been notified.",
-  "REQUEST_INVALID": "The app sent a request the server can't read ({detail}). Update the app and try again; your work is saved."
+  "REQUEST_INVALID": "The app sent a request the server can't read ({detail}). Update the app and try again; your work is saved.",
+  "REQUEST_TOO_LARGE": "The app sent more data than the server accepts in one request ({max_mb} MB), so nothing was saved from it. Your saved work is unchanged; update the app and try again.",
+  "PHOTO_PIXELS": "This photo has more than {max} million pixels, more than the server opens. Send the reduced photo the app makes; your job and its other photos are unchanged.",
+  "UPLOADS_BUSY": "{max} of your photos are already uploading. This one was not sent; send it again when one of them has finished. Everything else still works.",
+  "RATE_UPLOAD": "Too many photos sent in a short time. You can send photos again in {minutes} min; your jobs, maps and quotes still work.",
+  "RATE_RENDER": "Too many recolour previews in a short time. You can start previews again in {minutes} min; finished previews, the map and the quote still work.",
+  "RATE_STRAIGHTEN": "Too many align-fronts previews in a short time. You can start them again in {minutes} min; the as-is preview, the map and the quote still work.",
+  "RATE_PDF": "Too many PDFs made in a short time. You can make PDFs again in {minutes} min; the on-screen elevation, the map and the quote still work.",
+  "JOBS_BUSY": "You already have {max} maps or previews in progress. Wait until one of them has finished, then try again; marking by hand and the quote still work.",
+  "QUEUE_FULL": "The server is busy with other carpenters' maps and previews right now, so this one was not started (nothing was charged). Try again in a few minutes; marking by hand, the map and the quote still work."
 }
