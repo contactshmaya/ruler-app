@@ -23,20 +23,9 @@ export function accountDeviceKeys(keys: readonly string[], userId: string): stri
   });
 }
 
-/** T-030 item 9 (privacy): every login's job quotes on the device (`ruler.quote.<user>.job.<job>`): they hold the
- * customer's name and signature (`signed`) and the site note. */
-export const jobQuoteKeys = (keys: readonly string[]): string[] => keys.filter((k) => /^ruler\.quote\.[^.]+\.job\./.test(k));
-
-/** T-030 item 9: a stored job quote without the customer's personal data: the signature with the signer's name
- * (`signed`) and the site note go; the carpenter's own work (scales, prices, measures) stays. Returns the same text
- * when there is nothing to remove, and null (= remove the key) for a text that can't be read. */
-export function withoutCustomerData(text: string): string | null {
-  let q: unknown;
-  try { q = JSON.parse(text); } catch { return null; }
-  if (!q || typeof q !== 'object' || Array.isArray(q)) return null;
-  const { signed, siteNote, ...rest } = q as Record<string, unknown>;
-  return signed === undefined && siteNote === undefined ? text : JSON.stringify(rest);
-}
+// D-201 (owner 2026-12-21): logout, expiry and an engine refusal keep every login's job quotes whole on the device
+// (customer name, signature and site note included), under that login's key prefix; the T-033 strip is gone. Only the
+// account delete (deleteAccount below, keys from accountDeviceKeys) removes a login's device data.
 
 export type DeleteAccountResult =
   | { ok: true; deviceCleared: boolean }

@@ -5,8 +5,9 @@
 //   POST     /projects/{id}/quote/sign   – the signed snapshot (time-stamped on the server; e-signature not yet legal-checked)
 //   POST     /me/quote-pin, /me/quote-pin/verify – the price-screen code, kept hashed on the server
 // Until then everything stays on this device for this login only (key prefix = the login's user id).
-// Logout removes the job quotes and signatures (forgetJobs); the settings and the code's salted hash stay for the
-// next login of the same user. Wrong codes are counted under the same prefix, so a reload does not reset the wait.
+// D-201: logout, expiry and an engine refusal keep everything (job quotes whole, customer name and signature included,
+// settings, the code's salted hash) for the next login of the same user; another login reads only its own prefix. The
+// account delete removes this login's job quotes (forgetJobs) and then every key of the login. Wrong codes are counted under the same prefix, so a reload does not reset the wait.
 import { afterPinTry, NO_TRIES, pinBlockedMs, type JobQuote, type PinTries, type QuoteSettings } from '../core/quoteFlow';
 import type { QuoteBackend } from '../core/quoteStore';
 import { deviceKv, deviceKvSave } from './storage';

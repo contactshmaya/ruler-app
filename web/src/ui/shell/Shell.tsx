@@ -18,7 +18,7 @@ import QuoteRoute from '../quote/QuoteRoute';
 import QuoteSettings from '../quote/Settings';
 import CodeSetup from '../quote/CodeSetup';
 import { clearMeasurerAtLogin, setMeasurerUser, syncMeasurer, useMeasurerLock } from '../quote/measurer';
-import { forgetCustomerDataHere } from '../quote/deps';
+import { forgetOpenQuoteHere } from '../quote/deps';
 import './shell.css';
 
 export default function Shell() {
@@ -56,9 +56,9 @@ export default function Shell() {
     if (session) void shellStore.getState().loadLimits();
     else shellStore.setState({ limits: null, userId: null, limitWarn: null, country: null, account: 'idle', tz: null, uploadsClosed: false });   // logged out: nothing of that login stays
   }, [session, route]);
-  // T-030 item 9: no login (logged out, expired, ended, or opened without one): customer names and signatures leave the
-  // device's job quotes and memory
-  useEffect(() => { if (session === null) forgetCustomerDataHere(); }, [session]);
+  // D-201: no login (logged out, expired, ended, or opened without one): the open quote leaves memory; the device's
+  // quotes stay whole under each login's own key prefix (shown again only to the same account)
+  useEffect(() => { if (session === null) forgetOpenQuoteHere(); }, [session]);
 
   if (route.name === 'editor' && session) return <EditorRoute key={route.photo} job={route.job} photo={route.photo} />;
   return (

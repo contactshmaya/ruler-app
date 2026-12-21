@@ -15,7 +15,7 @@ sys.path.insert(0, SERVER)
 from cloud.auth import FakeVerifier, SupabaseHS256Verifier, make_hs256_token  # noqa: E402
 from cloud.api import create_app  # noqa: E402
 from cloud.config import ConfigError, Settings  # noqa: E402
-from cloud.errors import LANGS, REASONS, ApiError, _MESSAGES, pick_lang  # noqa: E402
+from cloud.errors import LANGS, NO_TIME, REASONS, ApiError, _MESSAGES, pick_lang  # noqa: E402
 from cloud.spend import InMemorySpendGuard, Limits, next_midnight  # noqa: E402
 
 IL = timezone(timedelta(hours=2))
@@ -196,9 +196,9 @@ class TestSpendGuard(unittest.TestCase):
 class TestMessages(unittest.TestCase):
     def test_every_reason_has_he_and_en_with_same_placeholders(self):
         ph = lambda t: sorted(re.findall(r"\{(\w+)\}", t))
-        for lang in LANGS:
-            self.assertEqual(set(_MESSAGES[lang]), set(REASONS), lang)
-        for r in REASONS:
+        for lang in LANGS:   # T-034: plus exactly the daily limits' texts without a time (errors.NO_TIME)
+            self.assertEqual(set(_MESSAGES[lang]), set(REASONS) | set(NO_TIME.values()), lang)
+        for r in (*REASONS, *NO_TIME.values()):
             self.assertEqual(ph(_MESSAGES["he"][r]), ph(_MESSAGES["en"][r]), r)
             self.assertTrue(_MESSAGES["he"][r].strip() and _MESSAGES["en"][r].strip())
 

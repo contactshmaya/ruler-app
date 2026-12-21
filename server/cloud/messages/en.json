@@ -1,6 +1,8 @@
 {
-  "USER_DAILY": "You've used your {limit} automatic maps for today. They reset at 00:00 (in {hours} h {minutes} min). You can still mark fronts by hand, recolour and quote.",
-  "APP_DAILY": "Automatic maps are paused for everyone until 00:00 (daily pilot limit reached). Marking by hand, recolour and quote still work.",
+  "USER_DAILY": "You've used your {limit} automatic maps for today. They reset at {time} {zone} (in {hours} h {minutes} min). You can still mark fronts by hand, recolour and quote.",
+  "APP_DAILY": "Automatic maps are paused for everyone until {time} {zone} (daily pilot limit reached). Marking by hand, recolour and quote still work.",
+  "USER_DAILY_short": "You've used all your automatic maps for today. They reset at midnight in your account's time zone. You can still mark fronts by hand, recolour and quote.",
+  "APP_DAILY_short": "Automatic maps are paused for everyone until the app's daily budget resets (within 24 hours). Marking by hand, recolour and quote still work.",
   "APP_MONTHLY": "Automatic maps are paused until the 1st of next month (monthly pilot limit reached). We've been notified.",
   "KILL": "Automatic maps are switched off for maintenance. We've been notified.",
   "ENGINE_DOWN": "The image server isn't answering right now. Your photos and work are saved. We're checking it.",

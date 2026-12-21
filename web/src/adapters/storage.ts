@@ -32,20 +32,5 @@ export function removeDeviceKeys(pick: (keys: string[]) => string[]): void {
   if (pick(deviceKeys()).length) throw new Error('STORAGE_BLOCKED');
 }
 
-/** T-030 item 9: rewrite the keys `pick` chooses with `change` (null = remove the key); throws STORAGE_BLOCKED when
- * any of them still holds something `change` would alter (the write did not happen). */
-export function rewriteDeviceKeys(pick: (keys: string[]) => string[], change: (text: string) => string | null): void {
-  const run = () => pick(deviceKeys()).filter((k) => {
-    const v = deviceKv.get(k);
-    if (v === null) return false;
-    const next = change(v);
-    if (next === v) return false;
-    if (next === null) deviceKv.del(k); else deviceKv.set(k, next);
-    return true;
-  });
-  run();
-  if (run().length) throw new Error('STORAGE_BLOCKED');
-}
-
 export const newId =(): string => crypto.randomUUID();
 export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));

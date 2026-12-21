@@ -25,7 +25,7 @@ export interface QuoteBackend {
   /** How long the pad stays shut now (ms, 0 = open). */
   pinWait(): Promise<number>;
   clearPin(): Promise<void>;
-  /** Logout: removes this login's job quotes and signatures from the device (settings and the code hash stay). */
+  /** Account delete: removes this login's job quotes and signatures from the device (logout keeps them, D-201). */
   forgetJobs(): Promise<void>;
   /** T-025: the job was deleted: its quote and signature leave the device (optional: a backend without it keeps none). */
   forgetJob?(job: string): Promise<void>;
@@ -58,10 +58,10 @@ export interface QuoteActions {
   openJob(job: string, t: DefaultTexts): Promise<void>;
   /** Change the job's quote (saved at once). */
   update(f: (q: JobQuote) => JobQuote): Promise<void>;
-  /** Logout: forget every job quote of this login, on the device and in memory. */
+  /** Account delete: forget every job quote of this login, on the device and in memory. */
   forget(): Promise<void>;
-  /** T-030 item 9: no login any more (ended, expired): the open quote (customer name, signature) leaves memory; the
-   * device copies are handled by the caller. */
+  /** No login any more (logout, expiry, engine refusal): the open quote leaves memory; the device copies stay whole
+   * under the login's own key prefix (D-201). */
   forgetInMemory(): void;
   /** T-025: a deleted job's quote leaves the device and memory. */
   forgetJob(job: string): Promise<void>;

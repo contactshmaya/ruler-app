@@ -1,7 +1,7 @@
 // The quote screens' single store: the engine client of the shell + the device stub for quote data (adapters/quoteStore.ts).
 import { createDeviceQuoteBackend } from '../../adapters/quoteStore';
-import { removeDeviceKeys, rewriteDeviceKeys } from '../../adapters/storage';
-import { accountDeviceKeys, deleteAccount, jobQuoteKeys, withoutCustomerData, type DeleteAccountResult } from '../../core/account';
+import { removeDeviceKeys } from '../../adapters/storage';
+import { accountDeviceKeys, deleteAccount, type DeleteAccountResult } from '../../core/account';
 import { saveFeedback } from '../../adapters/feedback';
 import { createCloudEditorApi } from '../../core/cloudEditor';
 import { createEditorRegistry } from '../../core/editorRegistry';
@@ -45,29 +45,26 @@ export async function forgetJobHere(job: string, photos: string[]): Promise<void
   await quoteStore.getState().forgetJob(job);
 }
 
-/** The logout button: this login's job quotes and signatures leave the device first (settings + code hash stay,
- * scoped to the login). T-030 item 9: an expired or ended login keeps the quotes but loses the customer data in them
- * (forgetCustomerDataHere, run by the shell whenever there is no login). */
+/** The logout button. D-201 (owner 2026-12-21, "Keep everything"): the device quotes stay whole – customer name,
+ * signature and site note included – under this login's key prefix (`ruler.quote.<user id>.`), so they show again only
+ * when the same account logs back in, never to another login on this device. Only the open quote and the editor
+ * stores leave memory (forgetOpenQuoteHere). Account delete still removes this login's device data (deleteAccountHere). */
 export async function signOutAndForget(): Promise<boolean> {
   if (isMeasuring()) return false;   // measurer mode: no logout until the carpenter's code ends it (T-016c)
   lockPrice();
   clearMeasurerAtLogin();   // no lock is on here (checked above); a new login starts in carpenter mode (T-016c)
-  await quoteStore.getState().forget();
-  quoteEditors.clear();
-  editorApis.clear();
+  forgetOpenQuoteHere();
   await auth.signOut();
   return true;
 }
 
-/** T-030 item 9 (privacy): no login on this device – logged out, expired, ended by the engine, or the app opened
- * without one. The customer's name, signature and site note leave every job quote on the device (any login's: with no
- * login, nobody's quote may show them) and the open quote leaves memory. The carpenter's own quote work stays. False when
- * the device storage refused the change (nothing more can be done from here). */
-export function forgetCustomerDataHere(): boolean {
+/** No login on this device – logged out, expired, ended by the engine (NOT_INVITED …), or the app opened without one.
+ * D-201: nothing on the device changes (each login's quotes stay whole under its own key prefix); the open quote and
+ * the editor stores leave memory, so the next login only ever sees what its own key prefix holds. */
+export function forgetOpenQuoteHere(): void {
   quoteStore.getState().forgetInMemory();
   quoteEditors.clear();
   editorApis.clear();
-  try { rewriteDeviceKeys(jobQuoteKeys, withoutCustomerData); return true; } catch { return false; }
 }
 
 /** T-030 (app-CLAUDE §6, privacy B1): delete the account and all its data. The engine deletes first; only after its

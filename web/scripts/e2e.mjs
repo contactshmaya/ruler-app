@@ -58,10 +58,10 @@ mkdirSync(envDir);
 const photo = join(tmp, 'syn1.jpg');
 const smallPhoto = join(tmp, 'syn1-small.jpg');   // 1000 px: under the 1600 px rule (waits for "use it anyway")
 const users = {                           // the engine: invite only, fresh ids every run
-  he: { carpenter: randomUUID(), noUpload: randomUUID() },
-  en: { carpenter: randomUUID(), noUpload: randomUUID() },
+  he: { carpenter: randomUUID(), noUpload: randomUUID(), second: randomUUID() },   // second: D-201 (another login, same device)
+  en: { carpenter: randomUUID(), noUpload: randomUUID(), second: randomUUID() },
 };
-const invited = [users.he.carpenter, users.he.noUpload, users.en.carpenter, users.en.noUpload];
+const invited = [users.he.carpenter, users.he.noUpload, users.he.second, users.en.carpenter, users.en.noUpload, users.en.second];
 const appUrl = `http://127.0.0.1:${appPort}`;
 const envs = {
   python: (from) => childEnv({}, from),
