@@ -66,7 +66,7 @@ describe('quote store', () => {
     expect(store.getState().maps.find((m) => m.photo === 'p2')!.codes).toEqual({ F1: 'W1' });
   });
 
-  it('logout forgets the job quotes (device and memory); the settings stay', async () => {
+  it('account delete (forget) removes the job quotes (device and memory); the settings stay (logout keeps them, D-201)', async () => {
     const { store, data } = setup();
     await store.getState().openJob('j1', TEXTS);
     await store.getState().update((q) => ({ ...q, siteNote: 'x' }));

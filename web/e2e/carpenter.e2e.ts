@@ -3,7 +3,8 @@
 // and render providers, in-memory data, $0, the synthetic kitchen only). Each language is one login, its steps in order:
 //  1 login → country → code → job list   2 new job → photo upload   3 map editor: drag one side (two corners), saved
 //  4 colour preview (render)   5 pricing settings behind the code   6 quote: scale → price (code gate) → customer
-//  estimate → print (window.print) → PDF of the print view   7 delete account → login screen says it was deleted
+//  estimate → print (window.print) → PDF of the print view   6b-6e (D-201) the customer signs; logout, expiry and
+//  NOT_INVITED keep the quote whole; another login on the device sees none of it; the same account sees it again   7 delete account → login screen says it was deleted
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { readPdf } from './pdf';
 import {
@@ -16,6 +17,8 @@ for (const lang of LANGS) {
     test.describe.configure({ mode: 'serial' });
     const user = USERS[lang].carpenter;
     const email = `carpenter-${lang}@e2e.invalid`;
+    const second = USERS[lang].second;                 // D-201: another login on the same device (steps 6c, 7)
+    const emailB = `second-${lang}@e2e.invalid`;
     const jobName = lang === 'he' ? 'מטבח סינתטי' : 'Synthetic kitchen';
     let ctx: BrowserContext;
     let page: Page;
@@ -204,6 +207,92 @@ for (const lang of LANGS) {
       }
     });
 
+    // D-201: logout, expiry and an engine refusal keep the device quote whole (customer name + signature), tied to the
+    // account: another login on this device never sees it, the same account sees it again
+    const quoteKey = () => `ruler.quote.${user}.job.${job}`;
+    const stored = () => page.evaluate((k) => localStorage.getItem(k), quoteKey());
+    let signedCopy = '';
+    async function backAsA() {
+      await knownUser(page, email, user);
+      await emailLogin(page, lang, email);
+      // the same account: its code is still on the device (no code setup), the job list opens
+      await expect(page.getByRole('heading', { level: 1, name: exact(t('shell.jobs.title')) })).toBeVisible();
+      await page.evaluate((j) => { location.hash = `#/jobs/${j}/quote/estimate`; }, job);
+      await expect(page.locator('.signer')).toHaveText(CUSTOMER);
+      await expect(page.locator('svg.sig-done path')).toHaveAttribute('d', /^M/);
+      expect(await stored()).toBe(signedCopy);
+    }
+    async function atLogin() {
+      await expect(page.getByRole('heading', { name: exact(t('login.title')) })).toBeVisible();
+      expect(await page.evaluate(() => localStorage.getItem('ruler.fake.current'))).toBeNull();
+      expect(await stored()).toBe(signedCopy);                         // nothing stripped, nothing removed
+    }
+
+    test('6b. the customer signs the estimate: name + signature, kept on the device under this login', async () => {
+      await expect(page).toHaveURL(new RegExp(`#/jobs/${job}/quote/estimate$`));
+      await page.getByRole('textbox', { name: t('quote.estimate.fullName') }).fill(CUSTOMER);
+      const pad = page.getByRole('img', { name: exact(t('quote.estimate.sigArea')) });
+      const b = (await pad.boundingBox())!;
+      await page.mouse.move(b.x + b.width * 0.2, b.y + b.height * 0.6);
+      await page.mouse.down();
+      for (let i = 1; i <= 6; i++) await page.mouse.move(b.x + b.width * (0.2 + i * 0.1), b.y + b.height * (0.6 - (i % 2) * 0.2));
+      await page.mouse.up();
+      await page.getByRole('checkbox', { name: t('quote.estimate.agree') }).check();
+      await btn('quote.estimate.signBtn').click();
+      await expect(page.locator('.signer')).toHaveText(CUSTOMER);
+      await expect(page.locator('svg.sig-done path')).toHaveAttribute('d', /^M/);
+      await expect.poll(async () => (JSON.parse((await stored()) ?? '{}') as { signed?: { name?: string } }).signed?.name).toBe(CUSTOMER);
+      signedCopy = (await stored())!;
+      expect((JSON.parse(signedCopy) as { signed: { strokes: unknown[] } }).signed.strokes.length).toBeGreaterThan(0);
+    });
+
+    test('6c. logout keeps the quote whole; another login (B) on this device sees none of it', async () => {
+      await page.evaluate(() => { location.hash = '#/jobs'; });
+      await page.getByRole('button', { name: t('shell.signOut') }).click();
+      await atLogin();
+      // B: a fresh account on the same device
+      await knownUser(page, emailB, second);
+      await emailLogin(page, lang, emailB);
+      await firstLoginSetup(page, lang, second);
+      await expect(page.getByText(t('shell.jobs.empty'))).toBeVisible();
+      await expect(page.getByText(CUSTOMER)).toHaveCount(0);
+      // even A's job address: the engine refuses it to B, and nothing of A's quote is shown
+      await page.evaluate((j) => { location.hash = `#/jobs/${j}/quote/estimate`; }, job);
+      await expect(page.locator('[data-reason="NOT_FOUND"]')).toBeVisible();
+      await expect(page.locator('.signer')).toHaveCount(0);
+      await expect(page.getByText(CUSTOMER)).toHaveCount(0);
+      const mine = await page.evaluate((u) => Object.keys(localStorage).filter((k) => k.startsWith(`ruler.quote.${u}.`))
+        .map((k) => localStorage.getItem(k) ?? ''), second);
+      expect(mine.length).toBeGreaterThan(0);                              // B's own code and settings
+      for (const v of mine) expect(v).not.toContain(CUSTOMER);
+      expect(await stored()).toBe(signedCopy);                             // A's copy untouched by B's visit
+      await page.evaluate(() => { location.hash = '#/jobs'; });
+      await page.getByRole('button', { name: t('shell.signOut') }).click();
+      await atLogin();
+    });
+
+    test('6d. the same account (A) logs back in: the quote is whole, customer name and signature included', async () => {
+      await backAsA();
+    });
+
+    test('6e. expiry (AUTH_EXPIRED) and an engine refusal (NOT_INVITED) end the login; A back in sees the quote whole', async () => {
+      const ends = [
+        { reason: 'AUTH_EXPIRED', status: 401, path: /\/cloud\/api\/v1\/projects$/, to: '#/jobs' },
+        { reason: 'NOT_INVITED', status: 403, path: /\/cloud\/api\/v1\/me$/, to: '#/jobs' },
+      ];
+      for (const e of ends) {
+        // the engine's answer for this one login, as the real engine sends it (reason code + message)
+        const match = (u: URL) => e.path.test(u.pathname);
+        await page.route(match, (r) => r.fulfill({ status: e.status, contentType: 'application/json',
+          body: JSON.stringify({ reason: e.reason, message: e.reason, resets_at: null }) }));
+        await page.evaluate((to) => { location.hash = to; }, e.to);
+        await atLogin();
+        if (e.reason === 'NOT_INVITED') await expect(page.getByRole('alert')).toHaveText(t('login.error.NOT_INVITED'));
+        await page.unroute(match);
+        await backAsA();
+      }
+    });
+
     test('7. delete account: code → settings → tick + red button → the login screen says everything was deleted', async () => {
       await page.evaluate(() => { location.hash = '#/settings/quote'; });
       await expect(page.getByRole('heading', { name: exact(t('quote.gate.title')) })).toBeVisible();
@@ -223,12 +312,17 @@ for (const lang of LANGS) {
       expect(me.status).toBe(401);
       expect(me.body).toMatchObject({ reason: 'AUTH_INVALID' });
       const keys = await page.evaluate(() => Object.keys(localStorage));
-      expect(keys.filter((k) => k.includes(user) || k.startsWith('ruler.quote.'))).toEqual([]);
+      expect(keys.filter((k) => k.includes(user) || k.startsWith('ruler.quote.none.'))).toEqual([]);
+      // the only quote data left on the device is the other login's (B, step 6c): an account delete keeps it
+      const left = keys.filter((k) => k.startsWith('ruler.quote.'));
+      expect(left.length).toBeGreaterThan(0);
+      expect(left.filter((k) => !k.startsWith(`ruler.quote.${second}.`))).toEqual([]);
     });
   });
 }
 
 const BUSINESS = 'Synthetic Carpentry';
+const CUSTOMER = 'Synthetic Customer';
 const MATERIAL = 'Synthetic board';
 const RATE: Record<'he' | 'en', string> = { he: '500', en: '50' };          // per m² (IL) / per sq ft (US)
 const WIDTH: Record<'he' | 'en', string> = { he: '600', en: '24' };         // mm (IL) / inches (US)

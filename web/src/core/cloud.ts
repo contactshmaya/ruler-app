@@ -15,7 +15,9 @@ export interface Health { ok: boolean; api: string; env?: string | null; auto_ma
 export interface Limits { maps_left_today: number; maps_per_day: number; maps_reset_at: string; paused?: string | null; paused_until?: string | null }
 /** `country`: the account's country (T-018); null until the carpenter chose it (first sign-in). */
 export interface Me { user_id: string; tz: string; lang: 'he' | 'en'; country?: Country | null; limits: Limits }
-export interface MeUpdate { tz?: string; lang?: 'he' | 'en'; country?: Country }
+/** D-200 (Israel pilot): the app never sets the profile's time zone (the engine keeps its default, Asia/Jerusalem, so
+ * every account's reset times are Israel time); `tz` is left out on purpose until that is decided again before the US. */
+export interface MeUpdate { lang?: 'he' | 'en'; country?: Country }
 export interface Photo { photo_id: string; project_id: string; width: number; height: number; small_override: boolean; created_at: string }
 /** `job_number`: per-account number from 1, never reused (engine); shown when the job has no name.
  * T-025: `closed_at` (null = open), `photos_delete_at` (when the engine's retention deletes the photos; null = not

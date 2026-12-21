@@ -48,7 +48,7 @@ describe('device quote backend', () => {
     expect(await b.pinWait()).toBe(0);
   });
 
-  it('logout removes this login\'s job quotes only; settings and the code stay', async () => {
+  it('account delete (forgetJobs) removes this login\'s job quotes only; settings and the code stay (logout keeps all, D-201)', async () => {
     await b.saveSettings({ business: 'B' } as never);
     await b.setPin('1111');
     await b.saveJob('j1', { signed: { name: 'N' } } as never);

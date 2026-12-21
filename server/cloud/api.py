@@ -383,9 +383,17 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
     def _lang(request: Request) -> str:
         return getattr(request.state, "lang", None) or pick_lang(request.headers.get("accept-language"))
 
+    def _tz(request: Request):
+        """T-034 / D-200: the clock a daily limit's reset time is told on = the caller's profile zone (Israel by default,
+        as the app never sets it); no login read yet = the default user zone."""
+        try:
+            return resolve_tz(getattr(request.state, "tz", None) or s.default_user_tz)
+        except ConfigError:
+            return resolve_tz(s.default_user_tz)
+
     @app.exception_handler(ApiError)
     async def _api_error(request: Request, e: ApiError):
-        return JSONResponse(status_code=e.status, content=e.body(_lang(request), clock()))
+        return JSONResponse(status_code=e.status, content=e.body(_lang(request), clock(), _tz(request)))
 
     @app.exception_handler(RequestValidationError)
     async def _bad_request(request: Request, e: RequestValidationError):
@@ -431,6 +439,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
         if prof is None:
             prof = Profile(ident.user_id, s.default_user_tz, pick_lang(request.headers.get("accept-language")))
             repo.put_profile(prof)
+        request.state.tz = prof.tz                        # T-034: reset times in refusals on the account's clock
         request.state.lang = prof.lang if "accept-language" not in request.headers else \
             pick_lang(request.headers.get("accept-language"))
         return prof
@@ -877,12 +886,13 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
         return _elevation_pdf(request, p, photo_id, body.map_version, body.lang, body.scale.model_dump(), body.country,
                               units=body.units or "mm", measures=measures)
 
-    def _job_out(j: Job, lang: str, maps_left=None, over=None) -> JobOut:
+    def _job_out(j: Job, request: Request, maps_left=None, over=None) -> JobOut:
+        lang = request.state.lang
         err = None
         if j.error:
             e = ApiError(j.error["reason"], datetime.fromisoformat(j.error["resets_at"]) if j.error.get("resets_at")
                          else None, **(j.error.get("params") or {}))
-            err = JobError(**e.body(lang, clock()))
+            err = JobError(**e.body(lang, clock(), _tz(request)))
         return JobOut(job_id=j.id, kind=j.kind, status=j.status, request_id=j.request_id, photo_id=j.photo_id,
                       attempts=j.attempts, created_at=_iso(j.created_at), started_at=_iso(j.started_at),
                       finished_at=_iso(j.finished_at), result=j.result, error=err, maps_left_today=maps_left,
@@ -930,7 +940,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             j = _existing(p, "auto_map", rid, ph.id)
             if j is not None:
                 response.status_code = 200
-                return _job_out(j, request.state.lang)
+                return _job_out(j, request)
             if not map_provider.ready:
                 raise ApiError("AUTO_MAP_OFF")
             check_queue(p.user_id)                          # T-030 item 6: before the reservation (nothing charged)
@@ -961,7 +971,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             job, _ = repo.add_job_or_existing(job)
         reopen_on_work(p, ph.project_id)
         runner.submit(job)
-        return _job_out(job, request.state.lang, res.maps_left_today, over)
+        return _job_out(job, request, res.maps_left_today, over)
 
     @app.post("/api/v1/jobs/render", response_model=JobOut, status_code=202, responses=ERRORS, tags=["jobs"],
               summary="Start a recolour render (photo + map + colour; $0; refused if any pixel outside the fronts changes)")
@@ -977,7 +987,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             j = _existing(p, "render", rid, key)
             if j is not None:
                 response.status_code = 200
-                return _job_out(j, request.state.lang)
+                return _job_out(j, request)
             if not render_engine.ready:
                 raise ApiError("RENDER_OFF")
             mv = repo.get_map(p.user_id, ph.id, body.map_version) if body.map_version else repo.latest_map(p.user_id, ph.id)
@@ -990,7 +1000,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             job, _ = repo.add_job_or_existing(job)
         reopen_on_work(p, ph.project_id)
         runner.submit(job)
-        return _job_out(job, request.state.lang)
+        return _job_out(job, request)
 
     @app.post("/api/v1/jobs/straighten", response_model=JobOut, status_code=202, responses=ERRORS, tags=["jobs"],
               summary="Start an \"align fronts\" preview (D-176 step 2; checked maps only, D-177): a render job with "
@@ -1012,7 +1022,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             j = _existing(p, "render", rid, fp)
             if j is not None:
                 response.status_code = 200
-                return _job_out(j, request.state.lang)
+                return _job_out(j, request)
             if not render_engine.ready:
                 raise ApiError("RENDER_OFF")
             mv = repo.get_map(p.user_id, ph.id, body.map_version) if body.map_version else repo.latest_map(p.user_id, ph.id)
@@ -1028,7 +1038,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             job, _ = repo.add_job_or_existing(job)
         reopen_on_work(p, ph.project_id)   # T-028: as the render route
         runner.submit(job)
-        return _job_out(job, request.state.lang)
+        return _job_out(job, request)
 
     @app.get("/api/v1/jobs/{job_id}", response_model=JobOut, responses=ERRORS, tags=["jobs"],
              summary="Job status (poll until done / failed; a failure carries the exact reason)")
@@ -1037,7 +1047,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
         j = repo.get_job(p.user_id, job_id)
         if j is None:
             raise ApiError("NOT_FOUND")
-        return _job_out(j, request.state.lang)
+        return _job_out(j, request)
 
     @app.get("/api/v1/jobs/{job_id}/image", responses={**ERRORS, 200: {"content": {"image/jpeg": {}}}},
              response_class=Response, tags=["jobs"], summary="A finished render (owner only)")

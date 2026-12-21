@@ -15,9 +15,12 @@ const reasons = (m: object) => (m as { reason: Record<string, string> }).reason;
 
 describe('reason texts', () => {
   it('one web text per engine reason code, in both languages', () => {
-    const codes = Object.keys(serverEn).sort();
+    // T-034: the server also keeps the daily limits' texts without a time (USER_DAILY_short, APP_DAILY_short), as the web does
+    const keys = Object.keys(serverEn);
+    const codes = keys.filter((k) => !k.endsWith('_short')).sort();
+    expect(keys.filter((k) => k.endsWith('_short')).sort()).toEqual(['APP_DAILY_short', 'USER_DAILY_short']);
     expect([...REASONS].sort()).toEqual(codes);
-    for (const m of [he, en]) for (const c of codes) expect(reasons(m)[c], c).toBeTruthy();
+    for (const m of [he, en]) for (const c of keys) expect(reasons(m)[c], c).toBeTruthy();
   });
 
   it('a text uses only numbers the app has; each reason with numbers has a text without them', () => {

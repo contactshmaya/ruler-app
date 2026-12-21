@@ -1,25 +1,27 @@
-// T-030 "fix soon" items 9 (customer data leaves the device when no login is active) and 10 (reset times on the
-// account's own clock, D-13), and Vera's T-030 web QA minor (no more upload requests after UPLOAD_NOT_ALLOWED).
+// T-030 "fix soon" item 10 (reset times on the account's own clock, D-13; Israel time for every account, D-200), D-201
+// (device quotes stay whole per login: logout, expiry and an engine refusal keep them, shown only to the same account;
+// replaces the T-033 item 9 strip), and Vera's T-030 web QA minor (no more upload requests after UPLOAD_NOT_ALLOWED).
 // Core logic, the storage adapter, the store and the texts in both languages. Browser side: npm run e2e.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import i18next from 'i18next';
 import he from '../messages/he.json';
 import en from '../messages/en.json';
-import { jobQuoteKeys, withoutCustomerData } from './core/account';
+import { accountDeviceKeys } from './core/account';
 import { EngineError, type CloudClient } from './core/cloud';
 import { formatTime } from './core/dates';
 import { emptyJobQuote, type JobQuote } from './core/quoteFlow';
-import { reasonText, UPLOAD_NOT_ALLOWED } from './core/shell';
+import { createQuoteStore } from './core/quoteStore';
+import { loginEnd, reasonText, UPLOAD_NOT_ALLOWED } from './core/shell';
 import { createShellStore, type Kv } from './core/shellStore';
 import { createDeviceQuoteBackend } from './adapters/quoteStore';
-import { deviceKeys, rewriteDeviceKeys } from './adapters/storage';
+import { deviceKeys, removeDeviceKeys } from './adapters/storage';
 // @ts-expect-error -- no Node types in this web project; vitest runs in Node
 import { readFileSync } from 'node:fs';
 
 const ME = '0b0c7a52-9e0b-4d4e-8f4a-2f0e3f0a1c11';
 const OTHER = '66666666-7777-4888-9999-aaaaaaaaaaaa';
 
-// ---------------------------------------------------------------- item 9: customer data on the device
+// ---------------------------------------------------------------- D-201: device quotes per login
 const mem = new Map<string, string>();
 const ls = {
   get length() { return mem.size; },
@@ -28,66 +30,97 @@ const ls = {
   setItem: (k: string, v: string) => void mem.set(k, v),
   removeItem: (k: string) => void mem.delete(k),
 };
-const signedQuote = (): JobQuote => ({
-  ...emptyJobQuote(), scales: { p1: { front: 'F1', mm: 600 } as never }, siteNote: 'Synthetic Street 1, side door',
-  signed: { at: '2026-12-18T10:00:00Z', name: 'Synthetic Customer', kind: 'calculated', strokes: [[[0, 0], [1, 1]]],
-    beforeTax: 100, total: 117, package: 100, area: 1 },
-});
+const SIGNED = { at: '2026-12-18T10:00:00Z', name: 'Synthetic Customer', kind: 'calculated', strokes: [[[0, 0], [1, 1]]],
+  beforeTax: 100, total: 117, package: 100, area: 1 } as NonNullable<JobQuote['signed']>;
+const NOTE = 'Synthetic Street 1, side door';
+const signedQuote = (): JobQuote => ({ ...emptyJobQuote(), scales: { p1: { front: 'F1', mm: 600 } as never }, siteNote: NOTE, signed: SIGNED });
+const CUSTOMER = /Synthetic Customer|Synthetic Street/;
+const TEXTS = { taxLabel: 'VAT', payments: ['a', 'b', 'c'] as [string, string, string], exclusions: ['x'] };
 
-describe('item 9: customer names and signatures leave the device when no login is active', () => {
+describe('D-201: device quotes stay whole per login; another login on the device never sees them', () => {
   beforeEach(() => { mem.clear(); vi.stubGlobal('localStorage', ls); });
   afterEach(() => { vi.unstubAllGlobals(); });
 
-  it('the job-quote keys of every login, nothing else', () => {
-    const keys = [`ruler.quote.${ME}.job.j1`, `ruler.quote.${OTHER}.job.j2`, 'ruler.quote.none.job.j3',
-      `ruler.quote.${ME}.settings`, `ruler.quote.${ME}.pin`, 'ruler.req.auto_map.p1', 'other.app.job.x', `ruler.quote.${ME}.jobx`];
-    expect(jobQuoteKeys(keys)).toEqual(keys.slice(0, 3));
-  });
+  // the engine's answers for a job (no photos: the quote's own data is what is checked)
+  const client = {
+    project: async (id: string) => ({ project_id: id, job_number: 1, title: 'Synthetic kitchen', training_consent: false, created_at: '', photos: [] }),
+    getMap: async () => null,
+    elevation: async () => ({ walls: [] }),
+  } as unknown as CloudClient;
 
-  it('a stored quote loses the signature (with the signer name) and the site note; the carpenter\'s work stays', () => {
-    const q = signedQuote();
-    const out = withoutCustomerData(JSON.stringify(q))!;
-    expect(out).not.toMatch(/Synthetic Customer|Synthetic Street|strokes/);
-    const { signed: _s, siteNote: _n, ...work } = q;
-    expect(JSON.parse(out)).toEqual(work);
-    expect(withoutCustomerData(out)).toBe(out);                         // nothing left to remove: the same text
-    expect(withoutCustomerData('{not json')).toBeNull();                 // unreadable: the key goes
-    expect(withoutCustomerData('[1]')).toBeNull();
-  });
+  // logout (Jobs → signOutAndForget), expiry (AUTH_EXPIRED) and an engine refusal (NOT_INVITED) all end the login the
+  // same way: the shell's session becomes null and forgetOpenQuoteHere runs (memory only; source checked below)
+  for (const [how, reason] of [['logout', null], ['expiry', 'AUTH_EXPIRED'], ['engine refusal', 'NOT_INVITED']] as const) {
+    it(`${how}: A's signed quote stays whole on the device; B sees none of it; A back in sees it whole`, async () => {
+      if (reason) expect(loginEnd(reason)).not.toBeNull();             // the shell ends the login for this reason
+      let user: string | null = ME;
+      const store = createQuoteStore({ client, backend: createDeviceQuoteBackend(async () => user) });
+      // A: a quote with the customer's name, signature and site note
+      await store.getState().openJob('j1', TEXTS);
+      await store.getState().update((q) => ({ ...q, siteNote: NOTE, signed: SIGNED }));
+      const key = `ruler.quote.${ME}.job.j1`;
+      const saved = mem.get(key)!;
+      expect(JSON.parse(saved)).toMatchObject({ siteNote: NOTE, signed: SIGNED });
+      const device = new Map(mem);
+      // the login ends: the open quote leaves memory, nothing on the device changes (no strip, no delete)
+      store.getState().forgetInMemory();
+      user = null;
+      expect(store.getState().quote).toBeNull();
+      expect(store.getState().job).toBeNull();
+      expect(new Map(mem)).toEqual(device);
+      // B logs in on the same device and opens a job with the same id: a fresh quote, nothing of A's
+      user = OTHER;
+      await store.getState().openJob('j1', TEXTS);
+      const b = store.getState().quote!;
+      expect(b.signed).toBeUndefined();
+      expect(b.siteNote).toBeUndefined();
+      expect(JSON.stringify(store.getState())).not.toMatch(CUSTOMER);
+      for (const k of deviceKeys().filter((x) => x.startsWith(`ruler.quote.${OTHER}.`))) expect(mem.get(k), k).not.toMatch(CUSTOMER);
+      expect(mem.get(key)).toBe(saved);                                  // A's copy untouched by B's visit
+      // B leaves, A logs back in: the quote is whole, customer details included
+      store.getState().forgetInMemory();
+      user = ME;
+      await store.getState().openJob('j1', TEXTS);
+      expect(store.getState().quote).toEqual(JSON.parse(saved));
+      expect(store.getState().quote).toMatchObject({ siteNote: NOTE, signed: SIGNED });
+      expect(mem.get(key)).toBe(saved);
+    });
+  }
 
-  it('on the device (storage adapter): every login\'s job quotes cleaned, other keys untouched; logout still removes this login\'s quotes', async () => {
+  it('account delete still removes this login\'s device data (quotes, signatures, settings, code); another login\'s stays', async () => {
     let user: string | null = ME;
     const b = createDeviceQuoteBackend(async () => user);
     await b.saveJob('j1', signedQuote());
-    user = OTHER; await b.saveJob('j2', signedQuote());
-    user = ME;
     await b.saveSettings({ business: 'Synthetic Carpentry' } as never);
-    mem.set('ruler.quote.none.job.j9', '{broken');
-    const before = new Map(mem);
-    rewriteDeviceKeys(jobQuoteKeys, withoutCustomerData);
-    for (const [k, v] of mem) expect(v, k).not.toMatch(/Synthetic Customer|Synthetic Street/);
-    expect(mem.has('ruler.quote.none.job.j9')).toBe(false);
-    expect(await b.loadJob('j1')).toMatchObject({ scales: { p1: { front: 'F1', mm: 600 } } });
-    expect((await b.loadJob('j1'))?.signed).toBeUndefined();
-    user = OTHER; expect((await b.loadJob('j2'))?.signed).toBeUndefined(); user = ME;
-    expect(mem.get(`ruler.quote.${ME}.settings`)).toBe(before.get(`ruler.quote.${ME}.settings`));
-    // the logout button (signOutAndForget → quoteStore.forget → forgetJobs): this login's job quotes are gone
-    await b.saveJob('j1', signedQuote());
-    await b.forgetJobs();
-    expect(deviceKeys().filter((k) => k.startsWith(`ruler.quote.${ME}.job.`))).toEqual([]);
+    user = OTHER; await b.saveJob('j2', signedQuote()); user = ME;
+    mem.set('ruler.quote.none.job.j9', JSON.stringify(signedQuote()));
+    const other = new Map([...mem].filter(([k]) => k.startsWith(`ruler.quote.${OTHER}.`)));
+    await b.forgetJobs();                                                // deleteAccountHere: quoteStore.forget() ...
+    removeDeviceKeys((keys) => accountDeviceKeys(keys, ME));             // ... then every key of the login
+    expect(deviceKeys().filter((k) => k.includes(ME) || k.startsWith('ruler.quote.none.'))).toEqual([]);
+    expect(new Map([...mem].filter(([k]) => k.startsWith(`ruler.quote.${OTHER}.`)))).toEqual(other);
+    expect(other.size).toBe(1);
   });
 
-  it('a storage that refuses the change is reported (STORAGE_BLOCKED), not ignored', () => {
-    mem.set(`ruler.quote.${ME}.job.j1`, JSON.stringify(signedQuote()));
-    vi.stubGlobal('localStorage', { ...ls, get length() { return mem.size; }, setItem: () => {}, removeItem: () => {} });
-    expect(() => rewriteDeviceKeys(jobQuoteKeys, withoutCustomerData)).toThrow('STORAGE_BLOCKED');
-  });
-
-  it('the shell runs it whenever there is no login (start without one, logout, expiry, refusal, delete)', () => {
-    const shell = readFileSync(new URL('./ui/shell/Shell.tsx', import.meta.url), 'utf8') as string;
-    expect(shell).toMatch(/useEffect\(\(\) => \{ if \(session === null\) forgetCustomerDataHere\(\); \}, \[session\]\);/);
-    const deps = readFileSync(new URL('./ui/quote/deps.ts', import.meta.url), 'utf8') as string;
-    expect(deps).toMatch(/quoteStore\.getState\(\)\.forgetInMemory\(\);[\s\S]*rewriteDeviceKeys\(jobQuoteKeys, withoutCustomerData\)/);
+  it('the wiring: no login → memory only; logout keeps the device quotes; account delete still clears them', () => {
+    const code = (f: string) => (readFileSync(new URL(f, import.meta.url), 'utf8') as string).replace(/\r\n/g, '\n');
+    const shell = code('./ui/shell/Shell.tsx');
+    expect(shell).toMatch(/useEffect\(\(\) => \{ if \(session === null\) forgetOpenQuoteHere\(\); \}, \[session\]\);/);
+    // the engine's login end (expiry, NOT_INVITED …) only signs out and sets no session (→ the effect above)
+    expect(shell).toMatch(/const end = refusal \? loginEnd\(refusal\.reason\) : null;\s*if \(!end\) return;\s*void auth\.signOut\(\); setSession\(null\);/);
+    const deps = code('./ui/quote/deps.ts');
+    const fn = (name: string) => { const s = deps.slice(deps.indexOf(name)); return s.slice(0, s.indexOf('\n}\n') + 2); };
+    const forgetOpen = fn('export function forgetOpenQuoteHere');
+    expect(forgetOpen).toMatch(/quoteStore\.getState\(\)\.forgetInMemory\(\);/);
+    const signOut = fn('export async function signOutAndForget');
+    expect(signOut).toMatch(/forgetOpenQuoteHere\(\);\s*await auth\.signOut\(\);/);
+    for (const f of [forgetOpen, signOut]) expect(f).not.toMatch(/\.forget\(\)|forgetJobs|removeDeviceKeys|deviceKv|localStorage|rewrite/);
+    const del = fn('export async function deleteAccountHere');
+    expect(del).toMatch(/await quoteStore\.getState\(\)\.forget\(\);\s*if \(userId\) removeDeviceKeys\(\(keys\) => accountDeviceKeys\(keys, userId\)\);/);
+    // the T-033 strip is gone everywhere
+    for (const f of ['./ui/shell/Shell.tsx', './ui/quote/deps.ts', './core/account.ts', './adapters/storage.ts']) {
+      expect(code(f)).not.toMatch(/withoutCustomerData|rewriteDeviceKeys|jobQuoteKeys|forgetCustomerDataHere/);
+    }
   });
 });
 
@@ -141,6 +174,40 @@ describe('item 10: the real reset time in the account\'s own time zone (D-13), h
       for (const s of [ut, at]) expect(s).not.toMatch(/\{\{/);
     });
   }
+
+  // a reset that is not at midnight (e.g. a future non-midnight reset, or the app's day on another clock): the text
+  // carries that exact time; the zone is named only when the device runs on another clock (D-200: Israel time)
+  for (const [lang, who, device, want] of [
+    ['he', 'IL', 'Asia/Jerusalem', '06:30'],
+    ['he', 'IL', 'America/New_York', '06:30 GMT\u200e+2\u200e'],   // he-IL: Intl's own direction marks around +2
+    ['en', 'US', 'Asia/Jerusalem', '6:30\u00a0AM'],
+    ['en', 'US', 'America/New_York', '6:30\u00a0AM GMT+2'],
+  ] as const) {
+    it(`${lang} on a ${device} device: a 06:30 Israel-time reset reads ${want} in USER_DAILY, APP_DAILY and the notice`, async () => {
+      const reset = '2026-12-22T04:30:00+00:00';                       // 06:30 in Israel (winter, GMT+2)
+      const clock = { who, tz: 'Asia/Jerusalem', deviceZone: device };
+      const u = reasonText({ reason: 'USER_DAILY', resetsAt: reset, params: { limit: 5 } }, now, {}, clock);
+      expect(u).toEqual({ key: 'reason.USER_DAILY', params: { limit: 5, hours: 13, minutes: 0, time: want } });
+      const a = reasonText({ reason: 'APP_DAILY', resetsAt: reset }, now, {}, clock);
+      expect(a).toEqual({ key: 'reason.APP_DAILY', params: { time: want } });
+      for (const [key, params] of [[u.key, u.params], [a.key, a.params], ['shell.limitWarn.text', { n: 2, time: want }]] as const) {
+        const s = await render(lang, key, params);
+        expect(s).toContain(want);
+        expect(s).not.toMatch(/00:00|\{\{/);
+      }
+    });
+  }
+
+  it('D-200: the app never sets the profile\'s time zone (no tz from the device), so every account shows Israel time', () => {
+    const cloud = readFileSync(new URL('./core/cloud.ts', import.meta.url), 'utf8') as string;
+    expect(cloud).toMatch(/export interface MeUpdate \{ lang\?: 'he' \| 'en'; country\?: Country \}/);
+    const sources = import.meta.glob(['./**/*.{ts,tsx}', '!./**/*.test.ts', '!./**/*.test.tsx'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+    expect(Object.keys(sources).length).toBeGreaterThan(50);
+    const calls = Object.entries(sources).flatMap(([f, s]) => [...s.matchAll(/updateMe\(([^)]*)\)/g)].map((m) => `${f}: ${m[1]}`));
+    expect(calls).toEqual(['./core/cloud.ts: u: MeUpdate', './core/shellStore.ts: { country: c }']);
+    // the store keeps the zone the engine sends, never one of its own
+    expect(sources['./core/shellStore.ts']).not.toMatch(/resolvedOptions\(\)\.timeZone/);
+  });
 
   it('no text in either language still promises a fixed 00:00', () => {
     for (const m of [he, en]) expect(JSON.stringify(m)).not.toContain('00:00');

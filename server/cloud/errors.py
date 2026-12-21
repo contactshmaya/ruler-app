@@ -4,7 +4,7 @@ Every refusal carries a reason code (the web app shows its own text for it from 
 the server's message in the caller's language from cloud/messages/{he,en}.json – never a hard-coded sentence.
 """
 import json
-from datetime import datetime
+from datetime import datetime, timedelta, tzinfo
 from pathlib import Path
 
 MSG_DIR = Path(__file__).resolve().parent / "messages"
@@ -33,6 +33,20 @@ STATUS = {
     "JOBS_BUSY": 429, "QUEUE_FULL": 503,
 }
 REASONS = tuple(STATUS)
+# T-034: the daily limits' texts name the real reset time ({time} {zone}, on the account's clock: Israel time for every
+# account in the Israel pilot, D-200); without a known reset time the text without a time is used - never a fixed 00:00.
+# These two are the only message keys besides REASONS.
+NO_TIME = {"USER_DAILY": "USER_DAILY_short", "APP_DAILY": "APP_DAILY_short"}
+
+
+def clock_time(at: datetime, tz: tzinfo | None = None) -> tuple[str, str]:
+    """A reset moment as ("06:30", "GMT+2") on `tz` (default: the moment's own zone). The server can't know the device's
+    zone, so its texts always name the zone (the app's own texts name it only when it differs from the device's)."""
+    local = at.astimezone(tz) if tz is not None else at
+    off = int((local.utcoffset() or timedelta(0)).total_seconds() // 60)
+    h, m = divmod(abs(off), 60)
+    zone = "GMT" if off == 0 else f"GMT{'+' if off > 0 else '-'}{h}" + (f":{m:02d}" if m else "")
+    return local.strftime("%H:%M"), zone
 
 
 def pick_lang(accept_language: str | None, profile_lang: str | None = None) -> str:
@@ -67,13 +81,21 @@ class ApiError(Exception):
     def status(self) -> int:
         return STATUS[self.reason]
 
-    def body(self, lang: str, now: datetime | None = None) -> dict:
+    def body(self, lang: str, now: datetime | None = None, tz: tzinfo | None = None) -> dict:
+        """`tz`: the account's time zone (profile `tz`), the clock the daily limits' reset time is told on."""
         params = dict(self.params)
+        key = self.reason
+        if self.reason in NO_TIME:
+            ready = self.resets_at is not None and (now is not None or self.reason != "USER_DAILY")
+            if ready:
+                params["time"], params["zone"] = clock_time(self.resets_at, tz)
+            else:
+                key = NO_TIME[self.reason]
         if self.resets_at is not None and now is not None and self.reason == "USER_DAILY":
             mins = max(0, int((self.resets_at - now).total_seconds() // 60))
             params.setdefault("hours", mins // 60)
             params.setdefault("minutes", mins % 60)
-        out = {"reason": self.reason, "message": message(self.reason, lang, **params),
+        out = {"reason": self.reason, "message": message(key, lang, **params),
                "resets_at": self.resets_at.isoformat() if self.resets_at else None}
         public = {k: v for k, v in self.params.items() if k in ("limit", "max", "current", "seconds", "attempts", "minutes")}
         if public:
