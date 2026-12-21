@@ -193,6 +193,7 @@ class TestWhatTheAdaptersSend(base.ApiCase):
         env = {"RULER_ENV": "production", "AUTH_MODE": "supabase", "SUPABASE_URL": "https://x.supabase.test",
                "SUPABASE_SECRET_KEY": "sb_secret_value_never_printed", "DATA_MODE": "supabase",
                "SPEND_MODE": "supabase", "STORAGE_MODE": "supabase", "APP_TZ": "Asia/Jerusalem",
+               "CORS_ORIGINS": "https://app.example.test",                  # T-033: required in production
                "SPEND_KILL_SWITCH": "on", "CAP_DAILY_USD": "5", "CAP_MONTHLY_USD": "50", "CAP_USER_DAILY_MAPS": "4"}
         app = base.create_app(Settings.from_env(env))
         try:
@@ -303,7 +304,8 @@ class TestSupabaseSettings(unittest.TestCase):
     def test_production_with_supabase_starts(self):
         env = {"RULER_ENV": "production", "AUTH_MODE": "supabase", "SUPABASE_URL": "https://x.supabase.test",
                "SUPABASE_SECRET_KEY": "sb_secret_value_never_printed", "DATA_MODE": "supabase",
-               "SPEND_MODE": "supabase", "STORAGE_MODE": "supabase", "APP_TZ": "Asia/Jerusalem"}
+               "SPEND_MODE": "supabase", "STORAGE_MODE": "supabase", "APP_TZ": "Asia/Jerusalem",
+               "CORS_ORIGINS": "https://app.example.test"}                  # T-033: required in production
         s = Settings.from_env(env)
         self.assertNotIn("sb_secret_value_never_printed", repr(s))
         app = base.create_app(s)

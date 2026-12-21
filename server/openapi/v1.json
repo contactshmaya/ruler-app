@@ -436,8 +436,16 @@
             "$ref": "#/components/schemas/ServiceState"
           },
           "env": {
-            "title": "Env",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The engine's RULER_ENV outside production; null in production (T-033: no environment detail on the open route)",
+            "title": "Env"
           },
           "ok": {
             "title": "Ok",
@@ -461,7 +469,6 @@
         "required": [
           "ok",
           "api",
-          "env",
           "auto_map",
           "render"
         ],

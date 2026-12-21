@@ -13,6 +13,16 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 ENVS = ("development", "test", "staging", "production")
 FAKE_LOGIN_ENVS = ("development", "test")   # the only places AUTH_MODE=fake may start (T-027 audit fix 1)
+REAL_DATA_ENVS = ("staging", "production")  # real carpenters' photos may be there
+
+# T-033 (T-030 item 11, privacy review F3): automatic maps send the work image to the AI provider. They stay OFF by
+# default everywhere, and AUTO_MAP_PROVIDER=agent is refused in staging / production until BOTH exist: the blur of
+# personal data before any photo leaves us (D-184) and the per-photo consent check on the way to the provider. These
+# are code facts, not settings: flip one only in the change that builds it (with the privacy text naming the
+# provider and the owner's OK, review F3). Development / test keep `agent` for owner-approved paid runs (D-93).
+AUTO_MAP_PRECONDITIONS = {"blur": False, "consent_check": False}
+
+DEFAULT_MAINTENANCE_INTERVAL_S = 900.0      # T-033: lost jobs, stale reservations, retention (cloud/maintenance.py)
 
 # Bundled elevation-PDF font (D-121): Noto Sans Hebrew 3.001, SIL OFL 1.1 (fonts/NotoSansHebrew/OFL.txt, docs/licences.md).
 FONT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "fonts", "NotoSansHebrew")
@@ -118,6 +128,8 @@ class Settings:
     rate_pdf: tuple = (10, 120)             # elevation PDFs (both kinds) per user: per minute, per hour
     user_open_jobs: int = 12                # queued + running jobs per user (8 photo maps of one job + previews)
     job_queue_max: int = 40                 # queued + running jobs in this engine; new paid / background work refused
+    maintenance_interval_s: float | None = None  # T-033: seconds between in-engine maintenance runs; 0 = off;
+                                            # None → 0 for RULER_ENV=test, else DEFAULT_MAINTENANCE_INTERVAL_S
 
     @classmethod
     def from_env(cls, env=None) -> "Settings":
@@ -174,6 +186,8 @@ class Settings:
             rate_pdf=(_num(env, "RATE_PDF_PER_MIN", 10, int), _num(env, "RATE_PDF_PER_HOUR", 120, int)),
             user_open_jobs=_num(env, "USER_OPEN_JOBS", 12, int),
             job_queue_max=_num(env, "JOB_QUEUE_MAX", 40, int),
+            maintenance_interval_s=(_num(env, "MAINTENANCE_INTERVAL_S", None)
+                                    if _get(env, "MAINTENANCE_INTERVAL_S") else None),
         )
         s.validate()
         return s
@@ -186,6 +200,27 @@ class Settings:
             self.auto_map_est_usd = 1.5 if agent else 1.0
         if self.map_timeout_s is None:
             self.map_timeout_s = 300.0 if agent else 180.0
+        if self.maintenance_interval_s is None:
+            self.maintenance_interval_s = 0.0 if self.env == "test" else DEFAULT_MAINTENANCE_INTERVAL_S
+
+    def check_auto_map(self) -> None:
+        """T-033 (item 11): no automatic maps on real photos before the blur and the consent check exist."""
+        if self.auto_map_provider == "agent" and self.env in REAL_DATA_ENVS:
+            missing = [k for k, ok in AUTO_MAP_PRECONDITIONS.items() if not ok]
+            if missing:
+                raise ConfigError(f"AUTO_MAP_PROVIDER=agent is not allowed when RULER_ENV={self.env}: "
+                                  f"not built yet: {', '.join(missing)} (privacy review F3, D-184)")
+
+    def check_web_origins(self) -> None:
+        """T-033 (security nit N4): CORS_ORIGINS never '*' in staging / production; in production at least one origin,
+        each https://. Checked when the app is made (also for settings built in code)."""
+        if self.env in REAL_DATA_ENVS and any(o == "*" or "*" in o for o in self.cors_origins):
+            raise ConfigError(f"CORS_ORIGINS may not contain '*' when RULER_ENV={self.env}")
+        if self.env == "production":
+            if not self.cors_origins:
+                raise ConfigError("CORS_ORIGINS is required when RULER_ENV=production (the web app's https origin)")
+            if any(not o.startswith("https://") or o.rstrip("/") != o or o.count("/") != 2 for o in self.cors_origins):
+                raise ConfigError("CORS_ORIGINS must be https origins (https://host, no path) when RULER_ENV=production")
 
     def check_login_mode(self) -> None:
         """Fail closed on the fake (test) login: `Bearer fake:<any uuid>` lets anyone act as any user, so it may run
@@ -229,6 +264,12 @@ class Settings:
             raise ConfigError("DATA_MODE / SPEND_MODE / STORAGE_MODE=supabase need SUPABASE_URL and SUPABASE_SECRET_KEY")
         self.check_login_mode()
         self.check_invites()
+        self.check_auto_map()
+        if self.maintenance_interval_s < 0 or 0 < self.maintenance_interval_s < 60:
+            raise ConfigError("MAINTENANCE_INTERVAL_S must be 0 (off) or at least 60")
+        if self.env == "production" and not self.maintenance_interval_s:
+            raise ConfigError("MAINTENANCE_INTERVAL_S=0 is not allowed when RULER_ENV=production (retention and the "
+                              "stale-reservation sweep run in the engine)")
         if self.env == "production":
             for name, val, bad in (("AUTH_MODE", self.auth_mode, "fake"), ("DATA_MODE", self.data_mode, "memory"),
                                    ("SPEND_MODE", self.spend_mode, "memory"), ("STORAGE_MODE", self.storage_mode, "local"),

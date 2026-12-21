@@ -41,6 +41,8 @@ class Project:
     number: int = 0               # per-account job number, set by the repo on add_project; never reused
     closed_at: datetime | None = None         # T-025: closed by the carpenter or by inactivity (cloud/retention.py)
     photos_purged_at: datetime | None = None  # T-025: when the retention purge deleted its photos (rows stay)
+    map_tries_deleted: int = 0    # T-033: D-151 cap tries of this job's deleted photos; only goes up, so deleting
+                                  # and re-uploading a photo never gives the grace back
 
 
 @dataclass
@@ -122,6 +124,9 @@ class Repo(Protocol):
         marked."""
         ...
     def last_activity(self, user_id: str, project_id: str) -> datetime | None: ...
+    # T-033: D-151 cap tries kept when a photo is deleted; jobs lost by a restart (engine-only, every user)
+    def add_map_tries_deleted(self, user_id: str, project_id: str, n: int) -> bool: ...
+    def open_jobs_created_before(self, before: datetime) -> list[Job]: ...
 
 
 class MapConflict(Exception):
@@ -313,6 +318,19 @@ class InMemoryRepo:
                     if j.photo_id == ph.id:
                         times += [j.created_at, j.finished_at]
             return max(t for t in times if t is not None)
+
+    def add_map_tries_deleted(self, user_id, project_id, n):
+        with self._lock:
+            pr = self._projects.get(project_id)
+            if pr is None or pr.user_id != user_id:
+                return False
+            pr.map_tries_deleted += int(n)
+            return True
+
+    def open_jobs_created_before(self, before):
+        with self._lock:
+            return sorted((copy.deepcopy(j) for j in self._jobs.values() if j.status in ("queued", "running")
+                           and j.created_at is not None and j.created_at < before), key=lambda j: j.created_at)
 
     def delete_user(self, user_id):
         with self._lock:
