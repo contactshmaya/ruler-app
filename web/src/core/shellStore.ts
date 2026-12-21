@@ -4,7 +4,8 @@
 import { createStore } from 'zustand/vanilla';
 import { EngineError, type CloudClient, type Health, type Job, type Limits, type Project } from './cloud';
 import { isCountry, type Country } from './locale';
-import { jobOpen, limitAckKey, limitDay, limitWarning, overLimitAckKey, photoCount, photoOrder, pollJob, type ReasonLike } from './shell';
+import type { LoginNote } from './auth';
+import { jobOpen, NOT_INVITED, limitAckKey, limitDay, limitWarning, overLimitAckKey, photoCount, photoOrder, pollJob, type ReasonLike } from './shell';
 
 /** T-025: what the shell keeps on the device for a photo (request ids of its map and preview). */
 export const photoDeviceKeys = (photoId: string) => [requestKey('auto_map', photoId), requestKey('render', photoId)];
@@ -21,7 +22,7 @@ export interface ShellDeps {
   now?: () => Date;
 }
 
-export interface Refusal extends ReasonLike { at: 'jobs' | 'project' | 'upload' | 'map' | 'preview' | 'health' | 'delete'; photo?: string; extra?: Record<string, number> }
+export interface Refusal extends ReasonLike { at: 'jobs' | 'project' | 'upload' | 'map' | 'preview' | 'health' | 'delete' | 'account'; photo?: string; extra?: Record<string, number> }
 
 export interface PreviewState { color: string; job: Job | null; error: Refusal | null }
 
@@ -51,6 +52,9 @@ export interface ShellState {
   /** Whether the account (GET /me) was read for this login: 'idle' not yet, 'ready' read, 'failed' could not be read
    * (the app still works; dates then follow the app language's home country). */
   account: 'idle' | 'ready' | 'failed';
+  /** T-030: the login ended (not invited, account deleted): the login screen's note until the next login try. A note
+   * is set only when the login ends, so the shell signs out when one appears. */
+  loginNote: LoginNote | null;
 }
 
 export interface ShellActions {
@@ -77,6 +81,8 @@ export interface ShellActions {
   retryMap(photoId: string): Promise<void>;
   preview(photoId: string, color: string): Promise<void>;
   clearRefusal(): void;
+  /** T-030: set (the login ended, see `loginNote`) or clear (a new login try) the login screen's note. */
+  setLoginNote(n: LoginNote | null): void;
   /** Read the login's daily quota and account country ($0). A failed read changes nothing (the hard stop still comes
    * from the engine). */
   loadLimits(): Promise<void>;
@@ -158,6 +164,7 @@ export function createShellStore(d: ShellDeps) {
       overLimit: null,
       country: null,
       account: 'idle',
+      loginNote: null,
 
       async loadProjects() {
         let list: Project[];
@@ -375,14 +382,17 @@ export function createShellStore(d: ShellDeps) {
       },
 
       clearRefusal: () => set({ refusal: null }),
+      setLoginNote: (n) => set({ loginNote: n }),
 
       async loadLimits() {
         try {
           const me = await d.client.me();
           set({ userId: me.user_id, limits: me.limits, limitWarn: warnFor(me.limits, me.user_id),
             country: isCountry(me.country) ? me.country : null, account: 'ready' });
-        } catch {   // no quota read: nothing shown; a reached limit still comes back as USER_DAILY
+        } catch (e) {   // no quota read: nothing shown; a reached limit still comes back as USER_DAILY
           if (get().account === 'idle') set({ account: 'failed' });
+          // T-030: a login the engine refuses as not invited ends here (the shell signs out and says why)
+          if (e instanceof EngineError && e.reason === NOT_INVITED) set({ refusal: refusal(e, 'account') });
         }
       },
 

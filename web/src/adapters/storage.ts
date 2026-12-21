@@ -16,5 +16,21 @@ export function deviceKvSave(k: string, v: string): void {
   }
 }
 
+/** T-030: every key this app's origin keeps on the device (the account delete: core/account.ts picks which go). The app
+ * keeps no IndexedDB data today; when it does, its wipe belongs here too. */
+export function deviceKeys(): string[] {
+  try {
+    const ks: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k !== null) ks.push(k); }
+    return ks;
+  } catch { return []; }   // storage blocked: nothing was kept
+}
+
+/** T-030: remove the keys `pick` chooses; throws STORAGE_BLOCKED when any of them is still there afterwards. */
+export function removeDeviceKeys(pick: (keys: string[]) => string[]): void {
+  pick(deviceKeys()).forEach((k) => deviceKv.del(k));
+  if (pick(deviceKeys()).length) throw new Error('STORAGE_BLOCKED');
+}
+
 export const newId = (): string => crypto.randomUUID();
 export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));

@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useStore } from 'zustand';
 import { currentRoute, go, onRoute } from '../../adapters/nav';
 import type { Session } from '../../core/auth';
-import { isLoginReason, type Route } from '../../core/shell';
+import { loginEnd, type Route } from '../../core/shell';
 import { auth, shellStore } from './deps';
 import EditorRoute from './EditorRoute';
 import { Jobs, NewJob } from './Jobs';
@@ -27,6 +27,7 @@ export default function Shell() {
   const refusal = useStore(shellStore, (x) => x.refusal);
   const account = useStore(shellStore, (x) => x.account);
   const country = useStore(shellStore, (x) => x.country);
+  const loginNote = useStore(shellStore, (x) => x.loginNote);
   const [justIn, setJustIn] = useState(false);   // the email login just finished in this visit: first-login setup
 
   const measuring = useMeasurerLock();
@@ -38,10 +39,16 @@ export default function Shell() {
   // no pricing settings in measurer mode: back to the job list
   useEffect(() => { if (measuring && route.name === 'quoteSettings') go({ name: 'jobs' }); }, [measuring, route]);
   useEffect(() => { auth.session().then(setSession, () => setSession(null)); }, []);
-  // the engine refused the login (expired, invalid): back to the login screen; the work is on the server
+  // the engine refused the login (expired, invalid): back to the login screen; the work is on the server.
+  // T-030: a login that is not invited (pilot invite only) ends the same way, and the login screen says why.
   useEffect(() => {
-    if (refusal && isLoginReason(refusal.reason)) { void auth.signOut(); setSession(null); shellStore.getState().clearRefusal(); }
+    const end = refusal ? loginEnd(refusal.reason) : null;
+    if (!end) return;
+    void auth.signOut(); setSession(null); shellStore.getState().clearRefusal();
+    if (end.notice) shellStore.getState().setLoginNote({ error: end.notice });
   }, [refusal]);
+  // T-030: a login note appears only when the login ended (e.g. the account was deleted): back to the login screen
+  useEffect(() => { if (loginNote) { setSession(null); go({ name: 'jobs' }); } }, [loginNote]);
 
   // D-149: the daily quota is read ($0) at login and on every screen change; the notice shows once when few are left
   useEffect(() => {

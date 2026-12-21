@@ -2,8 +2,9 @@
 // 6 digits; it carries no on-screen developer label (owner's eye 12-16, A3).
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { authErrorFrom, loginErrorText, type AuthError, type Session } from '../../core/auth';
-import { auth } from './deps';
+import { useStore } from 'zustand';
+import { AuthError, authErrorFrom, loginErrorText, type Session } from '../../core/auth';
+import { auth, shellStore } from './deps';
 import { TopBar } from './parts';
 
 export default function Login({ onDone }: { onDone: (s: Session) => void }) {
@@ -12,10 +13,13 @@ export default function Login({ onDone }: { onDone: (s: Session) => void }) {
   const [code, setCode] = useState('');
   const [sent, setSent] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<AuthError | null>(null);
+  // T-030: why the login ended (not invited) or that the account was deleted; cleared by the next login try
+  const note = useStore(shellStore, (x) => x.loginNote);
+  const [err, setErr] = useState<AuthError | null>(note && 'error' in note ? new AuthError(note.error) : null);
+  const info = note && 'info' in note ? note.info : null;
 
   async function run(f: () => Promise<void>) {
-    setBusy(true); setErr(null);
+    setBusy(true); setErr(null); shellStore.getState().setLoginNote(null);
     try { await f(); } catch (e) { setErr(authErrorFrom(e, sent ? 'verify' : 'send')); }
     setBusy(false);
   }
@@ -35,6 +39,7 @@ export default function Login({ onDone }: { onDone: (s: Session) => void }) {
           {sent && <label className="field"><span>{t('login.code')}</span>
             <input className="input num" autoComplete="one-time-code" inputMode="numeric" dir="ltr" value={code} autoFocus
               onChange={(e) => setCode(e.target.value)} required /></label>}
+          {info && <div className="banner banner-info" role="status" data-login-note={info}><span className="banner-text">{t(info === 'deleted' ? 'login.notice.deleted' : 'login.notice.deletedDeviceLeft')}</span></div>}
           {err && <div className="banner banner-err" role="alert"><span className="banner-text">{(({ key, params }) => t(key, params))(loginErrorText(err))}</span></div>}
           <button type="submit" className="btn btn-primary btn-lg" disabled={busy}>{t(sent ? 'login.verify' : 'login.send')}</button>
           {sent && <button type="button" className="btn btn-outline" disabled={busy} onClick={() => { setSent(false); setCode(''); }}>{t('login.otherEmail')}</button>}

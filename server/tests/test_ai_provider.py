@@ -365,7 +365,7 @@ class TestAgentJobs(ApiCase):
         [row] = self.guard.rows()
         self.assertEqual(row.status, "failed")
         self.assertAlmostEqual(row.actual_usd, turn_cost())
-        self.assertEqual(self.a.get("/api/v1/me").json()["limits"]["maps_left_today"], 20)
+        self.assertEqual(self.a.get("/api/v1/me").json()["limits"]["maps_left_today"], 5)   # all 5 (D-196): not counted
 
     def test_job_cap_from_reservation(self):
         j = self.job(good_script(synthetic_kitchen()), est=0.1)          # reservation < one turn's estimate

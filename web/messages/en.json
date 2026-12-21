@@ -394,6 +394,8 @@
     "COLOR_INVALID": "This color can't be used. Choose one of the colors shown.",
     "TZ_INVALID": "Unknown time zone. Choose one from the list.",
     "SERVER_ERROR": "Something went wrong on the server. Your work is saved. We've been notified.",
+    "NOT_INVITED": "This app is invite-only for now, and this account isn't on the invite list. Ask the person who invited you, or contact us, to add your email.",
+    "UPLOAD_NOT_ALLOWED": "Photo upload isn't open for this account yet. It opens after the privacy step is done; we'll let you know. Nothing was uploaded, and the app won't try again by itself. Your jobs are saved.",
     "REQUEST_INVALID": "The app sent something the server can't read. Update the app and try again; your work is saved.",
     "USER_DAILY_short": "You've used all your automatic maps for today. They reset at 00:00. You can still mark fronts by hand, recolor and quote.",
     "TIMEOUT_short": "This took too long and was stopped. Your photo and map are saved. Try again in a few minutes, or mark fronts by hand.",
@@ -479,6 +481,17 @@
       "ok": "Got it"
     }
   },
+  "account": {
+    "title": "Account",
+    "delete": "Delete account and all data",
+    "confirmTitle": "Delete your account and all its data?",
+    "confirmServer": "On our server: your login and email address, and every job, photo, map, preview and photo kept for quality control.",
+    "confirmDevice": "On this device: your quotes, customer signatures, pricing settings and price-screen code.",
+    "confirmFinal": "This can't be undone. Nothing can be recovered afterwards.",
+    "understand": "I understand that this can't be undone.",
+    "yes": "Delete everything",
+    "notDeleted": "Your account was not deleted; nothing was changed."
+  },
   "login": {
     "title": "Log in",
     "email": "Email",
@@ -495,10 +508,15 @@
       "RATE_LIMIT_EMAIL": "A code was just sent to this email. You can ask for a new one in {{seconds}} s; the code you got still works.",
       "RATE_LIMIT_EMAIL_short": "Too many codes were sent to this email. Wait up to an hour, then ask for a new one; a code you already got still works.",
       "TOO_MANY_TRIES": "Too many login tries from this device. Wait a few minutes, then try again.",
-      "EMAIL_NOT_ALLOWED": "This email can't log in to the app yet. Contact us to be added.",
+      "EMAIL_NOT_ALLOWED": "This app is invite-only for now, and this email isn't on the invite list. No code was sent. Ask the person who invited you, or contact us, to add this email.",
       "LOGIN_OFF": "Login with an email code is closed right now. Nothing was sent; your saved jobs are safe. Contact us.",
       "ACCOUNT_BLOCKED": "This account is blocked. Contact us.",
-      "UNEXPECTED": "Login didn't work this time. Nothing was changed; ask for a new code."
+      "UNEXPECTED": "Login didn't work this time. Nothing was changed; ask for a new code.",
+      "NOT_INVITED": "You were logged out: this app is invite-only for now, and this account isn't on the invite list. Ask the person who invited you, or contact us, to add your email."
+    },
+    "notice": {
+      "deleted": "Your account and all its data were deleted, also from this device. You are logged out.",
+      "deletedDeviceLeft": "Your account and all its data were deleted from our server, but this browser didn't let the app remove its copies on this device. To remove them, clear this site's data in the browser settings."
     }
   },
   "quote": {

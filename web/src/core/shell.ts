@@ -54,7 +54,8 @@ export const REASONS = [
   'USER_DAILY', 'APP_DAILY', 'APP_MONTHLY', 'KILL', 'ENGINE_DOWN', 'PROVIDER_DOWN', 'AUTO_MAP_OFF', 'RENDER_OFF',
   'TIMEOUT', 'JOB_FAILED', 'RENDER_QA_FAILED', 'ELEVATION_TOO_FEW', 'ELEVATION_FAILED', 'ELEVATION_FONT_MISSING',
   'ELEVATION_MM_LOCKED', 'ELEVATION_MM_OFF', 'ELEVATION_TOO_MANY', 'ELEVATION_SCALE_REQUIRED', 'ELEVATION_SCALE_INVALID',
-  'AUTH_REQUIRED', 'AUTH_INVALID', 'AUTH_EXPIRED', 'NOT_FOUND', 'PHOTO_TOO_SMALL', 'PHOTO_TOO_LARGE', 'PHOTO_TYPE',
+  'AUTH_REQUIRED', 'AUTH_INVALID', 'AUTH_EXPIRED', 'NOT_INVITED', 'UPLOAD_NOT_ALLOWED', 'NOT_FOUND', 'PHOTO_TOO_SMALL',
+  'PHOTO_TOO_LARGE', 'PHOTO_TYPE',
   'PHOTO_LIMIT', 'CONSENT_REQUIRED', 'REQUEST_ID_REUSED', 'REQUEST_ID_INVALID', 'MAP_INVALID', 'MAP_CONFLICT',
   'OPENINGS_LOCKED', 'STRAIGHTEN_OFF', 'MAP_NOT_CHECKED',
   'COLOR_INVALID', 'TZ_INVALID', 'REQUEST_INVALID', 'SERVER_ERROR',
@@ -77,7 +78,8 @@ export interface ReasonText { key: string; params: Record<string, string | numbe
 /** Message key + numbers for a refusal. Unknown codes show the server-error text; a missing number never shows as
  * a placeholder (the reason's text without that number is chosen instead: `reason.X_short`). */
 export function reasonText(r: ReasonLike, now: Date, extra: Record<string, number> = {}): ReasonText {
-  const reason = (REASONS as readonly string[]).includes(r.reason) ? (r.reason as Reason) : 'SERVER_ERROR';
+  const known = (REASONS as readonly string[]).includes(r.reason);
+  const reason = known ? (r.reason as Reason) : 'SERVER_ERROR';
   const params: Record<string, string | number> = {};
   for (const [k, v] of Object.entries({ ...(r.params ?? {}), ...extra })) {
     if (typeof v === 'number' || typeof v === 'string') params[k] = v;
@@ -95,6 +97,22 @@ export function reasonText(r: ReasonLike, now: Date, extra: Record<string, numbe
 
 /** Reasons that need a new login (the screen goes back to the login). */
 export const isLoginReason = (reason: string) => reason === 'AUTH_REQUIRED' || reason === 'AUTH_INVALID' || reason === 'AUTH_EXPIRED';
+
+/** T-030 (security B1, pilot invite only): the engine refuses a valid login whose user is not invited. The engine's
+ * reason code (in REASONS, like every code in server/cloud/messages/en.json). */
+export const NOT_INVITED = 'NOT_INVITED';
+/** D-196: the engine refuses photo uploads (403) from an account that may not store raw photos yet (the privacy step
+ * is not done). Not a passing outage: the app never retries it, and a batch of photos stops at the first refusal. */
+export const UPLOAD_NOT_ALLOWED = 'UPLOAD_NOT_ALLOWED';
+/** A refusal after which the rest of a batch of photos is not sent (it would be refused the same way). */
+export const stopsUploads = (reason: string) => reason === UPLOAD_NOT_ALLOWED;
+
+/** What an engine refusal does to the login: null = nothing; else sign out, and the login screen shows `notice` (a
+ * login reason, `login.error.*`) or nothing (an expired login just asks to sign in again). */
+export function loginEnd(reason: string): { notice: 'NOT_INVITED' | null } | null {
+  if (reason === NOT_INVITED) return { notice: 'NOT_INVITED' };
+  return isLoginReason(reason) ? { notice: null } : null;
+}
 
 // ---------------------------------------------------------------- photo stages on the processing screen
 export type Stage = 'uploaded' | 'queued' | 'mapping' | 'mapped' | 'failed';
