@@ -1,8 +1,9 @@
 // npm run smoke – the app shell's core against a real local cloud engine, $0, synthetic kitchen only.
 // Starts server/cloud_app.py (AUTH_MODE=fake, fake map + render providers, in-memory data, temp storage) on
 // 127.0.0.1:RULER_SMOKE_PORT (8799), makes the synthetic photos (server/make_synthetic.py), runs smoke/*.smoke.ts,
-// stops the engine. Python: RULER_PYTHON, server/.venv, or the main checkout's server/.venv. No keys are read or needed.
+// stops the engine. T-031: also a second, invite-only engine on RULER_SMOKE_PORT + 1 (smoke/carpenter.smoke.ts). Python: RULER_PYTHON, server/.venv, or the main checkout's server/.venv. No keys are read or needed.
 import { spawn, spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -42,21 +43,36 @@ const env = {
   MAX_PHOTOS_PER_PROJECT: '8', CAP_USER_DAILY_MAPS: cap, PYTHONIOENCODING: 'utf-8',
   STRAIGHTEN_PREVIEW: 'stub',                                  // T-023: the "align fronts" step's stub, flag on
 };
-const eng = spawn(py, ['-m', 'uvicorn', 'cloud_app:app', '--host', '127.0.0.1', '--port', port, '--log-level', 'warning'],
-  { cwd: server, env, stdio: ['ignore', 'inherit', 'inherit'] });
-const stop = () => { try { eng.kill(); } catch { /* already gone */ } };
+// T-031: a second engine as the pilot runs it, invite only (INVITES=list, fake login only): the carpenter is invited
+// and may upload photos (D-196 flag); a second invited login may not upload; any other login is not invited.
+// Its own storage folder and port (RULER_SMOKE_PORT + 1); the same cap. Fresh ids every run.
+const invitePort = String(Number(port) + 1);
+const carpenter = randomUUID();
+const noUpload = randomUUID();
+const inviteEnv = {
+  ...env, LOCAL_STORAGE_DIR: join(tmp, 'storage-invite'),
+  INVITES: 'list', INVITE_ALLOWLIST: `${carpenter},${noUpload}`, RAW_UPLOAD_ALLOWLIST: carpenter,
+};
+const start = (p, e) => spawn(py, ['-m', 'uvicorn', 'cloud_app:app', '--host', '127.0.0.1', '--port', p, '--log-level', 'warning'],
+  { cwd: server, env: e, stdio: ['ignore', 'inherit', 'inherit'] });
+const engines = [start(port, env), start(invitePort, inviteEnv)];
+const stop = () => { for (const e of engines) { try { e.kill(); } catch { /* already gone */ } } };
 process.on('exit', () => { stop(); rmSync(tmp, { recursive: true, force: true }); });
 
 const url = `http://127.0.0.1:${port}`;
-let up = false;
-for (let i = 0; i < 60 && !up; i++) {
-  try { up = (await fetch(`${url}/api/v1/health`)).ok; } catch { await new Promise((r) => setTimeout(r, 500)); }
+const inviteUrl = `http://127.0.0.1:${invitePort}`;
+for (const u of [url, inviteUrl]) {
+  let up = false;
+  for (let i = 0; i < 60 && !up; i++) {
+    try { up = (await fetch(`${u}/api/v1/health`)).ok; } catch { await new Promise((r) => setTimeout(r, 500)); }
+  }
+  if (!up) { console.error(`smoke: the engine at ${u} did not start`); stop(); process.exit(1); }
 }
-if (!up) { console.error('smoke: the engine did not start'); stop(); process.exit(1); }
 
 const vitest = spawnSync(process.execPath, [join(web, 'node_modules', 'vitest', 'vitest.mjs'), 'run', '--config', 'vitest.smoke.config.ts'], {
   cwd: web, stdio: 'inherit',
-  env: { ...process.env, RULER_SMOKE_URL: url, RULER_SMOKE_PHOTO: join(tmp, 'syn1.jpg'), RULER_SMOKE_SMALL: join(tmp, 'syn1-small.jpg'), RULER_SMOKE_CAP: cap },
+  env: { ...process.env, RULER_SMOKE_URL: url, RULER_SMOKE_PHOTO: join(tmp, 'syn1.jpg'), RULER_SMOKE_SMALL: join(tmp, 'syn1-small.jpg'), RULER_SMOKE_CAP: cap,
+    RULER_SMOKE_INVITE_URL: inviteUrl, RULER_SMOKE_CARPENTER: carpenter, RULER_SMOKE_NO_UPLOAD: noUpload },
 });
 stop();
 process.exit(vitest.status ?? 1);
