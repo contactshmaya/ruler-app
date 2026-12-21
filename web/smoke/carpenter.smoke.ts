@@ -58,6 +58,7 @@ let firstJob = '';
 let firstPhoto = '';
 const jobs: string[] = [];
 const photos: string[] = [];
+let noUploadJob = '';          // the other invited login's job: it must outlive the carpenter's account delete
 
 describe('T-031 carpenter end to end (invite-only local engine, synthetic kitchen, $0)', () => {
   it('the engine runs as the pilot: invite only, maps and render on (fake providers)', async () => {
@@ -146,12 +147,15 @@ describe('T-031 carpenter end to end (invite-only local engine, synthetic kitche
       expect(new TextDecoder().decode(b.slice(0, 5))).toBe('%PDF-');
       expect(b.length).toBeGreaterThan(1000);
     }
-    // the order sheet with mm stays locked without a signed final quote (D-113): refused with its reason, no PDF
-    const ask = { final_quote_signed: false, scale: null, units: 'mm', measures: {} } as never;
+    // the order sheet with mm is off on this engine (D-113: the route stays off until the server can check a signed
+    // final quote), so even a request that says "signed" with a scale is refused: 501 ELEVATION_MM_OFF, no PDF
+    // (T-032, QA T-031 finding 1: one exact status and reason, as test_e2e_carpenter.py)
+    const ask = { final_quote_signed: true, scale: { front_id: 'U1', width_mm: 600 }, units: 'mm', measures: {} } as never;
     const { path, body } = client.elevationMmPdf(firstPhoto, 'he', ask);
     const r = await fetch(URL_ + path, { method: 'POST', headers: { ...(await client.authHeaders()), 'Content-Type': 'application/json' }, body });
-    expect(r.status).toBeGreaterThanOrEqual(400);
-    expect(['ELEVATION_MM_OFF', 'ELEVATION_MM_LOCKED']).toContain((await r.json()).reason);
+    expect(r.status).toBe(501);
+    expect(r.headers.get('content-type')).not.toContain('application/pdf');
+    expect((await r.json()).reason).toBe('ELEVATION_MM_OFF');
   });
 
   it('7a. NOT_INVITED: a login that is not on the invite list is refused at once and sent back to login, with the reason', async () => {
@@ -177,6 +181,7 @@ describe('T-031 carpenter end to end (invite-only local engine, synthetic kitche
     expect(s.getState().refusal).toBeNull();
     const p = await s.getState().createProject('Synthetic kitchen (no upload)');
     expect(p).toBeTruthy();
+    noUploadJob = p!.project_id;
     const posts = () => sent.filter((x) => x.user === NO_UPLOAD && x.method === 'POST' && x.path.split('?')[0]!.endsWith('/photos'));
     expect(await s.getState().upload(PHOTO, 'image/jpeg', { allowSmall: false, longSide: 1800 })).toBe(false);
     const r = s.getState().refusal!;
@@ -266,5 +271,60 @@ describe('T-031 carpenter end to end (invite-only local engine, synthetic kitche
     await expect(client.me()).rejects.toMatchObject({ reason: 'AUTH_INVALID', status: 401 });
     // deleting again is safe (a half-finished delete can be finished)
     await expect(client.deleteMe()).resolves.toBeUndefined();
+    await expect(client.me()).rejects.toMatchObject({ reason: 'AUTH_INVALID', status: 401 });
+    // T-032 (QA T-031 finding 3): the other invited login is untouched – still invited, its job still there
+    const other = clientFor(NO_UPLOAD);
+    expect((await other.projects()).map((x) => x.project_id)).toEqual([noUploadJob]);
+    expect((await other.me()).user_id).toBe(NO_UPLOAD);
+  });
+
+  // T-032 (QA T-031 finding 3): what the Python test checks after a delete, seen from the web side. The invite-only
+  // engine refuses the old token (above), so the rows are checked on the open local engine (INVITES=off, the same code
+  // path): there the old token still passes the login check, so every read shows what is left of the account.
+  it('6b. delete account (open engine): photos, maps, renders and jobs gone; billing kept; other login kept; a second delete is safe', async () => {
+    const OPEN = process.env.RULER_SMOKE_URL!;
+    const user = crypto.randomUUID(), otherUser = crypto.randomUUID();
+    const openFor = (u: string) => createCloudClient({ root: '/api/v1', token: async () => fakeToken(u), lang: () => 'en',
+      http: async (url, init) => fetch(OPEN + url, { method: init?.method, headers: init?.headers, body: init?.body as never }) });
+    const c = openFor(user);
+    const s = createShellStore({ client: c, kv, uuid: () => crypto.randomUUID(), sleep: (ms) => new Promise((r) => setTimeout(r, ms)), pollMs: 200 });
+    const st6 = () => s.getState();
+    await st6().loadLimits();
+    const p = await st6().createProject('Synthetic kitchen (delete)');
+    expect(await st6().upload(PHOTO, 'image/jpeg', { allowSmall: false, longSide: 1800 })).toBe(true);
+    const ph = st6().project!.photos[0]!.photo_id;
+    await st6().openProject(p!.project_id);
+    await st6().startMaps();
+    expect(st6().maps[ph]).toBe(1);
+    await st6().preview(ph, '#2F3E4E');
+    const render = st6().previews[ph]!.job!;
+    expect(render.status).toBe('done');
+    const get = async (path: string) => (await fetch(OPEN + path, { headers: await c.authHeaders() })).status;
+    expect([await get(c.photoImagePath(ph)), await get(c.jobImagePath(render.job_id))]).toEqual([200, 200]);
+    const otherJob = (await openFor(otherUser).createProject('Synthetic kitchen (other login)', false)).project_id;
+    kvData.set(`ruler.quote.${user}.job.${p!.project_id}`, '{}');
+
+    const r = await deleteAccount({
+      client: c,
+      clearDevice: async () => { accountDeviceKeys([...kvData.keys()], user).forEach((k) => kvData.delete(k)); },
+      signOut: async () => {},
+    });
+    expect(r).toEqual({ ok: true, deviceCleared: true });
+    expect([...kvData.keys()].filter((k) => k.includes(user))).toEqual([]);
+    const gone = async () => {
+      expect(await c.projects()).toEqual([]);                                             // jobs
+      await expect(c.project(p!.project_id)).rejects.toMatchObject({ reason: 'NOT_FOUND', status: 404 });
+      expect(await get(c.photoImagePath(ph))).toBe(404);                                    // photo file + row
+      expect(await c.getMap(ph)).toBeNull();                                                // maps
+      expect(await get(c.jobImagePath(render.job_id))).toBe(404);                           // render file + job row
+    };
+    await gone();
+    // billing records stay (no user data): today's map still counts against the daily cap
+    expect((await c.me()).limits.maps_left_today).toBe(CAP - 1);
+    // the other login is untouched
+    expect((await openFor(otherUser).projects()).map((x) => x.project_id)).toEqual([otherJob]);
+    // a second delete (a retry after a half-finished one) is safe and leaves nothing behind
+    await expect(c.deleteMe()).resolves.toBeUndefined();
+    await gone();
   });
 });

@@ -39,3 +39,8 @@ server/vendor/yuval/agent/materials/
 
 # G-017: local DB backups before destructive migrations (never committed)
 backups/
+
+# T-032: Playwright output (screenshots / traces of failed browser tests; synthetic data only, never committed)
+web/e2e-results/
+web/playwright-report/
+web/blob-report/
