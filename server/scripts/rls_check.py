@@ -158,7 +158,7 @@ def compare_privileges(expected: dict, actual: dict, allowed=ALLOWED_DIFFERENCES
 
 def privileges_main(path, expected_path=EXPECTED_PRIVILEGES, out=print) -> int:
     try:
-        with open(expected_path, encoding="utf-8") as f:
+        with open(expected_path, encoding="utf-8-sig") as f:   # a BOM (PowerShell Set-Content -Encoding utf8) is fine
             expected = normalize_matrix(json.load(f))
     except (OSError, ValueError) as e:
         out(f"privilege check not run: expected file unreadable ({type(e).__name__}: {e})")
@@ -167,7 +167,7 @@ def privileges_main(path, expected_path=EXPECTED_PRIVILEGES, out=print) -> int:
         if path == "-":
             actual = normalize_matrix(json.load(sys.stdin))
         else:
-            with open(path, encoding="utf-8") as f:
+            with open(path, encoding="utf-8-sig") as f:
                 actual = normalize_matrix(json.load(f))
     except (OSError, ValueError) as e:
         out(f"privilege check not run: matrix file unreadable ({type(e).__name__}: {e})")

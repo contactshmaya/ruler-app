@@ -247,6 +247,30 @@ class TestCountryMigrationText(unittest.TestCase):
         self.assertIn("create policy profiles_read_own on public.profiles for select to authenticated", core)
 
 
+class TestExplicitGrantsMigrationText(unittest.TestCase):
+    """T-030 join: every engine function in expected_privileges.json is granted by 20261220000003_explicit_grants.sql,
+    and each one from the T-030 migrations (20261220000001 / 000002) is also in its order guard."""
+
+    def test_every_engine_function_granted_and_guarded(self):
+        import json
+        import re
+        mig = os.path.join(os.path.dirname(SERVER), "supabase", "migrations")
+        with open(os.path.join(mig, "20261220000003_explicit_grants.sql"), encoding="utf-8") as f:
+            sql = " ".join(re.sub(r"--[^\n]*", "", f.read()).split()).lower()
+        with open(rls_check.EXPECTED_PRIVILEGES, encoding="utf-8-sig") as f:
+            names = {k.split(".", 1)[1].split("(")[0] for k in json.load(f) if k.startswith("function:public.engine_")}
+        self.assertEqual(len(names), 12)
+        guard = sql.split("do $$", 1)[1].split("end $$", 1)[0]
+        for t030 in ("20261220000001_reserve_v2_env_caps.sql", "20261220000002_pilot_invites.sql"):
+            with open(os.path.join(mig, t030), encoding="utf-8") as f:
+                made = set(re.findall(r"create or replace function public\.(engine_\w+)\(", f.read().lower()))
+            for name in made - {"engine_reserve"}:          # engine_reserve: same signature as before, granted above
+                self.assertIn(f"to_regprocedure('public.{name}(", guard, name)
+        for name in names:
+            self.assertIn(f"grant execute on function public.{name}(", sql, name)
+            self.assertTrue(re.search(rf"grant execute on function public\.{name}\([^;]*\) to service_role;", sql), name)
+
+
 class TestNoFalsePass(RlsCheckCase):
     def test_broken_token_is_inconclusive_not_a_pass(self):           # finding 2
         for who in ("A", "B"):
@@ -318,7 +342,7 @@ class PrivilegeMatrixCase(unittest.TestCase):
                             if o.split(":")[1].split(".")[0] in ("billing", "access")))
         self.assertIn("table:access.invites", self.expected)
         engine = [o for o in self.expected if o.startswith("function:public.engine_")]
-        self.assertEqual(len(engine), 11)       # 6 earlier + 2 reserve v2 (20261220000001) + 3 invites (20261220000002)
+        self.assertEqual(len(engine), 12)       # 6 earlier + 2 reserve v2 (20261220000001) + 4 invites (20261220000002)
         self.assertTrue(all(self.expected[o]["service_role"] == {"EXECUTE"} and not self.expected[o]["anon"]
                             and not self.expected[o]["authenticated"] for o in engine))
 
@@ -326,6 +350,18 @@ class PrivilegeMatrixCase(unittest.TestCase):
         code, text = self.run_file(self.actual)
         self.assertEqual(code, 0, text)
         self.assertIn("privilege check OK", text)
+
+    def test_utf8_bom_file_passes(self):    # PowerShell `Set-Content -Encoding utf8` writes a BOM
+        path = os.path.join(self.tmp.name, "matrix_bom.json")
+        with open(path, "wb") as f:
+            f.write(b"\xef\xbb\xbf" + self.json.dumps(self.actual).encode("utf-8"))
+        lines = []
+        self.assertEqual(rls_check.privileges_main(path, out=lines.append), 0, lines)
+        self.assertIn("privilege check OK", "\n".join(lines))
+        self.actual["table:public.photos"]["anon"] = ["SELECT"]          # a BOM file is still compared, not waved through
+        with open(path, "wb") as f:
+            f.write(b"\xef\xbb\xbf" + self.json.dumps(self.actual).encode("utf-8"))
+        self.assertEqual(rls_check.privileges_main(path, out=lines.append), 1)
 
     def test_connector_row_shape_passes(self):
         code, text = self.run_file([{"matrix": self.actual}])

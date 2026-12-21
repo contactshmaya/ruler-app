@@ -6,7 +6,8 @@
 --   - SELECT / INSERT / UPDATE / DELETE for `service_role` on those tables and EXECUTE on the engine_* functions
 --     (the engine could not work at all): the 6 of the earlier migrations, the 2 of
 --     20261220000001_reserve_v2_env_caps.sql (engine_reserve_v2, engine_spend_status_v2) and the 3 invite functions of
---     20261220000002_pilot_invites.sql (engine_access, engine_may_upload_raw, engine_forget_invite).
+--     20261220000002_pilot_invites.sql (engine_access, engine_may_upload_raw, engine_mark_invite_delete,
+--     engine_forget_invite).
 -- Order: runs after 20261220000001 and 20261220000002; if their functions are missing it stops with a clear message
 -- (nothing granted, the whole migration rolls back).
 -- This migration grants exactly what DEV has, so production = DEV. `server/scripts/rls_check.py privileges` compares a
@@ -46,6 +47,7 @@ begin
   end if;
   if to_regprocedure('public.engine_access(uuid)') is null
      or to_regprocedure('public.engine_may_upload_raw(uuid)') is null
+     or to_regprocedure('public.engine_mark_invite_delete(uuid)') is null
      or to_regprocedure('public.engine_forget_invite(uuid)') is null then
     raise exception 'explicit_grants: invite functions missing - apply 20261220000002_pilot_invites.sql first';
   end if;
@@ -55,4 +57,5 @@ grant execute on function public.engine_reserve_v2(uuid, uuid, uuid, text, text,
 grant execute on function public.engine_spend_status_v2(uuid, text, boolean, int, numeric, numeric) to service_role;
 grant execute on function public.engine_access(uuid) to service_role;
 grant execute on function public.engine_may_upload_raw(uuid) to service_role;
+grant execute on function public.engine_mark_invite_delete(uuid) to service_role;
 grant execute on function public.engine_forget_invite(uuid) to service_role;

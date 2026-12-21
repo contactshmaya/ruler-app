@@ -7,7 +7,7 @@ import en from '../messages/en.json';
 import { accountDeviceKeys, deleteAccount } from './core/account';
 import { AUTH_ERRORS, authErrorFrom, loginErrorText, AuthError } from './core/auth';
 import { createCloudClient, EngineError, type CloudHttp, type CloudHttpInit, type CloudClient } from './core/cloud';
-import { loginEnd, NOT_INVITED, PENDING_REASONS, REASONS, reasonText, stopsUploads, UPLOAD_NOT_ALLOWED } from './core/shell';
+import { loginEnd, NOT_INVITED, REASONS, reasonText, stopsUploads, UPLOAD_NOT_ALLOWED } from './core/shell';
 import { createShellStore, type Kv } from './core/shellStore';
 import { createSupabaseAuth } from './adapters/auth';
 import { removeDeviceKeys } from './adapters/storage';
@@ -188,9 +188,9 @@ describe('D-196: photo upload not open for this account yet (UPLOAD_NOT_ALLOWED)
   const kv: Kv = { get: () => null, set: () => {}, del: () => {} };
 
   it('its own text in both languages (not the server-error text); the same for NOT_INVITED', () => {
-    for (const r of PENDING_REASONS) {
+    for (const r of [NOT_INVITED, UPLOAD_NOT_ALLOWED]) {
       expect(reasonText({ reason: r }, new Date()).key).toBe(`reason.${r}`);
-      expect((REASONS as readonly string[]).includes(r)).toBe(false);   // moves into REASONS with the engine's messages file
+      expect((REASONS as readonly string[]).includes(r)).toBe(true);   // T-030 join: the engine's messages file has it
     }
     expect(en.reason.UPLOAD_NOT_ALLOWED).toMatch(/upload/i);
     expect(en.reason.UPLOAD_NOT_ALLOWED).toMatch(/privacy/);
