@@ -19,8 +19,64 @@ export function accountDeviceKeys(keys: readonly string[], userId: string): stri
     const scoped = USER_SCOPED_PREFIXES.find((p) => k.startsWith(p));
     if (!scoped) return true;
     const owner = k.slice(scoped.length).split('.')[0];
-    return owner === userId || owner === 'none';   // 'none': quote keys written while no login was known
+    if (owner !== 'none') return owner === userId;
+    // 'none': quote keys written while no login was active. Tied to the device's last login (T-035): only that
+    // account's delete removes them; untied ones (no login known when written) go with any login's delete, as before.
+    const tied = orphanOwner(k);
+    return tied === null || tied === userId;
   });
+}
+
+// ---------------------------------------------------------------- T-035 item 1: orphan quotes (D-201 "nothing lost")
+// A quote save that runs after the login is gone (e.g. expiry mid-edit) has no account. It is written under
+// `ruler.quote.none.<last login>.<name>` (the account that last logged in on this device, LAST_LOGIN_KEY), so it is
+// tied to that account, and moved into `ruler.quote.<that account>.` at its next login. Another login never reads it
+// (it only reads its own prefix) and never adopts it (only keys tied to its own id move). With no login ever known
+// the old untied form `ruler.quote.none.<name>` stays.
+
+/** The device key that holds the id of the account that last logged in on this device. */
+export const LAST_LOGIN_KEY = 'ruler.lastLogin';
+const QUOTE_PREFIX = 'ruler.quote.';
+const NONE_PREFIX = `${QUOTE_PREFIX}none.`;
+/** First name part of an untied orphan key (the quote store's own names: settings, job.<id>, pin, pinTries). */
+const QUOTE_NAMES = new Set(['settings', 'job', 'pin', 'pinTries']);
+
+/** The key a quote value goes to when no login is active: tied to the last login if one is known. */
+export function orphanQuoteKey(lastLogin: string | null, name: string): string {
+  return lastLogin ? `${NONE_PREFIX}${lastLogin}.${name}` : `${NONE_PREFIX}${name}`;
+}
+
+/** For an orphan quote key: the account it is tied to, or null when untied. undefined: not an orphan key. */
+export function orphanOwner(key: string): string | null | undefined {
+  if (!key.startsWith(NONE_PREFIX)) return undefined;
+  const first = key.slice(NONE_PREFIX.length).split('.')[0] ?? '';
+  return QUOTE_NAMES.has(first) ? null : first;
+}
+
+/** The orphan keys tied to `userId` and where each goes (`ruler.quote.<userId>.<name>`). Untied keys and keys tied to
+ * another account are never picked. */
+export function orphanMoves(keys: readonly string[], userId: string): { from: string; to: string; name: string }[] {
+  if (!userId || userId === 'none' || QUOTE_NAMES.has(userId)) return [];
+  const tied = `${NONE_PREFIX}${userId}.`;
+  return keys.filter((k) => k.startsWith(tied)).map((k) => {
+    const name = k.slice(tied.length);
+    return { from: k, to: `${QUOTE_PREFIX}${userId}.${name}`, name };
+  });
+}
+
+/** Which value the account keeps when an orphan moves in. Job quotes and settings: the orphan (it was saved after
+ * everything under the account's own prefix: orphans move in at each login of that account). The price-screen code:
+ * the account's own if it has one. Wrong-code count: the stricter (later wait, then more fails), so moving never
+ * shortens a wait. */
+export function mergedOrphanValue(name: string, orphan: string, account: string | null): string {
+  if (account === null) return orphan;
+  if (name === 'pin') return account || orphan;
+  if (name === 'pinTries') {
+    const read = (v: string): [number, number] => { try { const t = JSON.parse(v) as { fails?: unknown; until?: unknown }; return [Number(t.until) || 0, Number(t.fails) || 0]; } catch { return [0, 0]; } };
+    const [ou, of] = read(orphan), [au, af] = read(account);
+    return ou > au || (ou === au && of > af) ? orphan : account;
+  }
+  return orphan;
 }
 
 // D-201 (owner 2026-12-21): logout, expiry and an engine refusal keep every login's job quotes whole on the device

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import i18next from 'i18next';
 import he from '../messages/he.json';
 import en from '../messages/en.json';
-import { accountDeviceKeys } from './core/account';
+import { accountDeviceKeys, LAST_LOGIN_KEY, mergedOrphanValue, orphanMoves, orphanOwner, orphanQuoteKey } from './core/account';
 import { EngineError, type CloudClient } from './core/cloud';
 import { formatTime } from './core/dates';
 import { emptyJobQuote, type JobQuote } from './core/quoteFlow';
@@ -14,7 +14,7 @@ import { createQuoteStore } from './core/quoteStore';
 import { loginEnd, reasonText, UPLOAD_NOT_ALLOWED } from './core/shell';
 import { createShellStore, type Kv } from './core/shellStore';
 import { createDeviceQuoteBackend } from './adapters/quoteStore';
-import { deviceKeys, removeDeviceKeys } from './adapters/storage';
+import { deviceKeys, lastLogin, noteLogin, removeDeviceKeys } from './adapters/storage';
 // @ts-expect-error -- no Node types in this web project; vitest runs in Node
 import { readFileSync } from 'node:fs';
 
@@ -102,25 +102,216 @@ describe('D-201: device quotes stay whole per login; another login on the device
     expect(other.size).toBe(1);
   });
 
-  it('the wiring: no login → memory only; logout keeps the device quotes; account delete still clears them', () => {
+  // T-035 item 4: the wiring as it runs, not its source text. The app's own singletons (ui/quote/deps.ts: the quote store
+  // and device backend; ui/shell/deps.ts: the fake login of dev / local builds, the engine client) on a stub device
+  // store, with the engine answered by a stub fetch. The shell's no-session effect (Shell.tsx → forgetOpenQuoteHere)
+  // is run here by hand; in a real browser it is covered by e2e carpenter steps 6c-6e.
+  it('behaviour: logout and a login that ended keep A\'s quote whole for A only; an orphan save waits for A; account delete', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', async (url: string, init?: { method?: string }) => {
+      const method = init?.method ?? 'GET';
+      calls.push(`${method} ${url.replace(/^.*\/api\/v1/, '')}`);
+      if (method === 'DELETE' && url.endsWith('/me')) return new Response(null, { status: 204 });
+      const job = /\/projects\/([^/?]+)$/.exec(url);
+      if (method === 'GET' && job) return Response.json({ project_id: job[1], job_number: 1, title: 'Synthetic kitchen', training_consent: false, created_at: '', photos: [] });
+      return Response.json({ reason: 'NOT_FOUND' }, { status: 404 });
+    });
+    const { auth, shellStore } = await import('./ui/shell/deps');
+    shellStore.setState({ country: 'IL' });                             // the account's country (GET /me in the app)
+    const { quoteStore, signOutAndForget, forgetOpenQuoteHere, deleteAccountHere } = await import('./ui/quote/deps');
+    const { noteLogin } = await import('./adapters/storage');
+    expect(auth.mode).toBe('fake');
+    const login = async (email: string) => { const s = await auth.verifyCode(email, '123456'); noteLogin(s.userId); return s.userId; };   // + the shell's login effect
+    const q = () => quoteStore.getState();
+    const prefix = (u: string) => [...mem].filter(([k]) => k.startsWith(`ruler.quote.${u}.`));
+
+    // A: a quote with the customer's name, signature and site note, saved through the real store
+    const A = await login('carpenter-a@example.test');
+    await q().openJob('j1', TEXTS);
+    expect(q().error).toBeNull();
+    await q().update((x) => ({ ...x, siteNote: NOTE, signed: SIGNED }));
+    const aKey = `ruler.quote.${A}.job.j1`;
+    const saved = mem.get(aKey)!;
+    expect(JSON.parse(saved)).toMatchObject({ siteNote: NOTE, signed: SIGNED });
+    const aKeys = new Map(prefix(A));
+
+    // 1. the logout button: true, the login is gone, the open quote left memory, A's device keys byte-identical
+    expect(await signOutAndForget()).toBe(true);
+    expect(await auth.session()).toBeNull();
+    expect(q().quote).toBeNull();
+    expect(q().job).toBeNull();
+    expect(new Map(prefix(A))).toEqual(aKeys);
+
+    // 2. B logs in on the same device: B's store shows nothing of A's; A's keys unchanged
+    const B = await login('carpenter-b@example.test');
+    expect(B).not.toBe(A);
+    await q().openJob('j1', TEXTS);
+    expect(q().quote!.signed).toBeUndefined();
+    expect(q().quote!.siteNote).toBeUndefined();
+    expect(JSON.stringify(q())).not.toMatch(CUSTOMER);
+    await q().update((x) => ({ ...x, siteNote: 'B note' }));
+    expect(prefix(B).length).toBeGreaterThan(0);
+    for (const [k, v] of prefix(B)) expect(v, k).not.toMatch(CUSTOMER);
+    expect(new Map(prefix(A))).toEqual(aKeys);
+
+    // 3. B's login ends from outside (expiry / NOT_INVITED: the shell signs out, its effect runs forgetOpenQuoteHere)
+    await auth.signOut();
+    forgetOpenQuoteHere();
+    expect(q().quote).toBeNull();
+    expect(new Map(prefix(A))).toEqual(aKeys);
+    expect(prefix(B).length).toBeGreaterThan(0);
+
+    // 4. A back in: the quote whole, customer details included; then A's login expires mid-edit and a save lands with
+    //    no login: tied to A (the device's last login), not to anyone else
+    expect(await login('carpenter-a@example.test')).toBe(A);
+    await q().openJob('j1', TEXTS);
+    expect(q().quote).toEqual(JSON.parse(saved));
+    await auth.signOut();                                                // expired: the store still has the quote open
+    await q().update((x) => ({ ...x, siteNote: `${NOTE} (after expiry)` }));
+    const orphan = `ruler.quote.none.${A}.job.j1`;
+    expect(JSON.parse(mem.get(orphan)!)).toMatchObject({ siteNote: `${NOTE} (after expiry)`, signed: SIGNED });
+    expect(mem.get(aKey)).toBe(saved);
+    forgetOpenQuoteHere();
+
+    // 5. B logs in first: B never sees or adopts A's orphan; it waits
+    expect(await login('carpenter-b@example.test')).toBe(B);
+    await q().openJob('j1', TEXTS);
+    expect(JSON.stringify(q())).not.toMatch(CUSTOMER);
+    expect(mem.has(orphan)).toBe(true);
+    for (const [k, v] of prefix(B)) expect(v, k).not.toMatch(CUSTOMER);
+    await signOutAndForget();
+
+    // 6. A logs in: the orphan moves into A's prefix (the newer save wins); A sees it; no orphan left
+    expect(await login('carpenter-a@example.test')).toBe(A);
+    expect(mem.has(orphan)).toBe(false);
+    await q().openJob('j1', TEXTS);
+    expect(q().quote).toMatchObject({ siteNote: `${NOTE} (after expiry)`, signed: SIGNED });
+    expect([...mem.keys()].filter((k) => k.startsWith('ruler.quote.none.'))).toEqual([]);
+
+    // 7. account delete (engine says yes): A's device data goes, B's stays
+    const bKeys = new Map(prefix(B));
+    expect(await deleteAccountHere()).toEqual({ ok: true, deviceCleared: true });
+    expect(calls).toContain('DELETE /me');
+    expect(deviceKeys().filter((k) => k.includes(A))).toEqual([]);
+    expect(new Map(prefix(B))).toEqual(bKeys);
+    expect(bKeys.size).toBeGreaterThan(0);
+    expect(await auth.session()).toBeNull();
+  });
+
+  it('the shell wiring (no login → memory only, every login noted) and the T-033 strip gone', () => {
     const code = (f: string) => (readFileSync(new URL(f, import.meta.url), 'utf8') as string).replace(/\r\n/g, '\n');
     const shell = code('./ui/shell/Shell.tsx');
+    // kept from T-034 (the Shell's effects need a browser: e2e 6c-6e run them); the deps.ts body checks became the
+    // behaviour test above
     expect(shell).toMatch(/useEffect\(\(\) => \{ if \(session === null\) forgetOpenQuoteHere\(\); \}, \[session\]\);/);
-    // the engine's login end (expiry, NOT_INVITED …) only signs out and sets no session (→ the effect above)
     expect(shell).toMatch(/const end = refusal \? loginEnd\(refusal\.reason\) : null;\s*if \(!end\) return;\s*void auth\.signOut\(\); setSession\(null\);/);
-    const deps = code('./ui/quote/deps.ts');
-    const fn = (name: string) => { const s = deps.slice(deps.indexOf(name)); return s.slice(0, s.indexOf('\n}\n') + 2); };
-    const forgetOpen = fn('export function forgetOpenQuoteHere');
-    expect(forgetOpen).toMatch(/quoteStore\.getState\(\)\.forgetInMemory\(\);/);
-    const signOut = fn('export async function signOutAndForget');
-    expect(signOut).toMatch(/forgetOpenQuoteHere\(\);\s*await auth\.signOut\(\);/);
-    for (const f of [forgetOpen, signOut]) expect(f).not.toMatch(/\.forget\(\)|forgetJobs|removeDeviceKeys|deviceKv|localStorage|rewrite/);
-    const del = fn('export async function deleteAccountHere');
-    expect(del).toMatch(/await quoteStore\.getState\(\)\.forget\(\);\s*if \(userId\) removeDeviceKeys\(\(keys\) => accountDeviceKeys\(keys, userId\)\);/);
-    // the T-033 strip is gone everywhere
+    expect(shell).toMatch(/useEffect\(\(\) => \{ if \(session\) noteLogin\(session\.userId\); \}, \[session\]\);/);
     for (const f of ['./ui/shell/Shell.tsx', './ui/quote/deps.ts', './core/account.ts', './adapters/storage.ts']) {
       expect(code(f)).not.toMatch(/withoutCustomerData|rewriteDeviceKeys|jobQuoteKeys|forgetCustomerDataHere/);
     }
+  });
+});
+
+// ---------------------------------------------------------------- T-035 item 1: orphan quotes tied to the last login
+describe('T-035 item 1: a quote saved with no login is tied to the device\'s last login and moves in at its next login', () => {
+  beforeEach(() => { mem.clear(); vi.stubGlobal('localStorage', ls); });
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('core: the orphan key, its owner, the moves (only the same account\'s), never another account\'s', () => {
+    expect(orphanQuoteKey(ME, 'job.j1')).toBe(`ruler.quote.none.${ME}.job.j1`);
+    expect(orphanQuoteKey(null, 'job.j1')).toBe('ruler.quote.none.job.j1');          // no login ever known: untied
+    expect(orphanOwner(`ruler.quote.none.${ME}.settings`)).toBe(ME);
+    for (const k of ['ruler.quote.none.job.j1', 'ruler.quote.none.settings', 'ruler.quote.none.pin', 'ruler.quote.none.pinTries']) expect(orphanOwner(k)).toBeNull();
+    expect(orphanOwner(`ruler.quote.${ME}.job.j1`)).toBeUndefined();
+    const keys = [`ruler.quote.none.${ME}.job.j1`, `ruler.quote.none.${ME}.settings`, `ruler.quote.none.${OTHER}.job.j2`, 'ruler.quote.none.job.j3',
+      `ruler.quote.${OTHER}.job.j1`, LAST_LOGIN_KEY];
+    expect(orphanMoves(keys, ME)).toEqual([
+      { from: `ruler.quote.none.${ME}.job.j1`, to: `ruler.quote.${ME}.job.j1`, name: 'job.j1' },
+      { from: `ruler.quote.none.${ME}.settings`, to: `ruler.quote.${ME}.settings`, name: 'settings' },
+    ]);
+    expect(orphanMoves(keys, OTHER).map((m) => m.from)).toEqual([`ruler.quote.none.${OTHER}.job.j2`]);
+    for (const odd of ['', 'none', 'job', 'settings']) expect(orphanMoves(keys, odd)).toEqual([]);
+  });
+
+  it('core: merge – job and settings take the newer orphan; the code keeps the account\'s; the wrong-code wait never shrinks', () => {
+    expect(mergedOrphanValue('job.j1', 'new', 'old')).toBe('new');
+    expect(mergedOrphanValue('settings', 'new', 'old')).toBe('new');
+    expect(mergedOrphanValue('job.j1', 'new', null)).toBe('new');
+    expect(mergedOrphanValue('pin', 'orphanPin', 'accountPin')).toBe('accountPin');
+    expect(mergedOrphanValue('pin', 'orphanPin', '')).toBe('orphanPin');            // cleared code: the orphan's
+    const t = (fails: number, until: number) => JSON.stringify({ fails, until });
+    expect(mergedOrphanValue('pinTries', t(1, 0), t(5, 9000))).toBe(t(5, 9000));
+    expect(mergedOrphanValue('pinTries', t(6, 9999), t(5, 9000))).toBe(t(6, 9999));
+    expect(mergedOrphanValue('pinTries', t(3, 0), t(1, 0))).toBe(t(3, 0));
+    expect(mergedOrphanValue('pinTries', 'broken', t(1, 0))).toBe(t(1, 0));
+  });
+
+  it('device: no login → saves tied to the last login; another login first leaves them; the same login takes them', async () => {
+    let user: string | null = null;
+    const b = createDeviceQuoteBackend(async () => user);
+    await b.saveJob('j0', signedQuote());                                   // no login ever on this device: untied (as before)
+    expect(mem.has('ruler.quote.none.job.j0')).toBe(true);
+    user = ME; await b.saveJob('j1', { ...emptyJobQuote(), siteNote: 'first' });
+    expect(lastLogin()).toBe(ME);
+    user = null;                                                           // ME's login expired mid-edit
+    await b.saveJob('j1', signedQuote());
+    await b.saveSettings({ business: 'Synthetic Carpentry' } as never);
+    expect(Object.keys(Object.fromEntries(mem)).filter((k) => k.startsWith(`ruler.quote.none.${ME}.`)).sort())
+      .toEqual([`ruler.quote.none.${ME}.job.j1`, `ruler.quote.none.${ME}.settings`]);
+    // OTHER logs in first: reads nothing of ME's, adopts nothing; ME's orphans wait (and stay tied to ME)
+    noteLogin(OTHER); user = OTHER;
+    expect(await b.loadJob('j1')).toBeNull();
+    expect(await b.loadSettings()).toBeNull();
+    expect(mem.has(`ruler.quote.none.${ME}.job.j1`)).toBe(true);
+    expect(deviceKeys().filter((k) => k.startsWith(`ruler.quote.${OTHER}.`))).toEqual([]);
+    // OTHER's own login ends and a save lands: tied to OTHER now, not to ME
+    user = null; await b.saveJob('j5', emptyJobQuote());
+    expect(mem.has(`ruler.quote.none.${OTHER}.job.j5`)).toBe(true);
+    // ME logs in: only ME's orphans move in (the newer one wins over ME's older copy)
+    noteLogin(ME); user = ME;
+    expect(await b.loadJob('j1')).toEqual(signedQuote());
+    expect(await b.loadSettings()).toEqual({ business: 'Synthetic Carpentry' });
+    expect(deviceKeys().filter((k) => k.startsWith(`ruler.quote.none.${ME}.`))).toEqual([]);
+    expect(mem.has(`ruler.quote.none.${OTHER}.job.j5`)).toBe(true);
+    expect(mem.has('ruler.quote.none.job.j0')).toBe(true);                  // untied: no account can be named for it
+  });
+
+  it('device: the first quote use under a login moves its orphans in, even before the shell noted the login', async () => {
+    let user: string | null = ME;
+    const b = createDeviceQuoteBackend(async () => user);
+    await b.saveJob('j1', emptyJobQuote());
+    user = null; await b.saveJob('j1', signedQuote());
+    user = ME;
+    expect(await b.loadJob('j1')).toEqual(signedQuote());
+    expect(mem.has(`ruler.quote.none.${ME}.job.j1`)).toBe(false);
+  });
+
+  it('device: a move that cannot be written keeps the orphan (nothing lost) and is tried again at the next login', () => {
+    mem.set(`ruler.quote.none.${ME}.job.j1`, 'orphan');
+    const set = ls.setItem;
+    ls.setItem = (k: string, v: string) => { if (k.startsWith(`ruler.quote.${ME}.`)) throw Object.assign(new Error('full'), { name: 'QuotaExceededError' }); set(k, v); };
+    try { noteLogin(ME); } finally { ls.setItem = set; }
+    expect(mem.get(`ruler.quote.none.${ME}.job.j1`)).toBe('orphan');
+    expect(mem.has(`ruler.quote.${ME}.job.j1`)).toBe(false);
+    noteLogin(ME);
+    expect(mem.get(`ruler.quote.${ME}.job.j1`)).toBe('orphan');
+    expect(mem.has(`ruler.quote.none.${ME}.job.j1`)).toBe(false);
+  });
+
+  it('account delete: removes this login\'s tied orphans and untied ones; another account\'s tied orphans stay', () => {
+    const keys = [`ruler.quote.none.${ME}.job.j1`, `ruler.quote.none.${OTHER}.job.j2`, 'ruler.quote.none.job.j3', `ruler.quote.${ME}.pin`,
+      `ruler.quote.${OTHER}.pin`, LAST_LOGIN_KEY];
+    expect(accountDeviceKeys(keys, ME)).toEqual([`ruler.quote.none.${ME}.job.j1`, 'ruler.quote.none.job.j3', `ruler.quote.${ME}.pin`, LAST_LOGIN_KEY]);
+    expect(accountDeviceKeys(keys, OTHER)).toEqual([`ruler.quote.none.${OTHER}.job.j2`, 'ruler.quote.none.job.j3', `ruler.quote.${OTHER}.pin`, LAST_LOGIN_KEY]);
+  });
+});
+
+// ---------------------------------------------------------------- T-035 item 2: the no-time daily-limit text (D-200)
+describe('T-035 item 2: the no-time USER_DAILY text names Israel time (D-200), he and en', () => {
+  it('says midnight Israel time, not the account\'s time zone', () => {
+    expect(en.reason.USER_DAILY_short).toMatch(/midnight Israel time/);
+    expect(he.reason.USER_DAILY_short).toMatch(/בחצות לפי שעון ישראל/);
+    for (const m of [he, en]) expect(m.reason.USER_DAILY_short).not.toMatch(/account's time zone|אזור הזמן של החשבון/);
   });
 });
 
