@@ -288,6 +288,9 @@ export default function EditorCanvas({ store, photoUrl, fitSignal, idOf = (id) =
       <canvas
         ref={canvas}
         className="editor-canvas"
+        // the view state for tests and tools: 'loading' (no image yet), 'fit' (image decoded, the fitted view drawn),
+        // 'moved' (zoomed / panned since) – T-033: the browser test waits for 'fit' instead of a fixed time
+        data-view={!img ? 'loading' : view === lastFit.current.view ? 'fit' : 'moved'}
         style={{ width: size.w, height: size.h, cursor: s.tool === 'add' || s.tool === 'copy' || s.tool === 'fill' ? 'crosshair' : 'default' }}
         onPointerDown={onDown}
         onPointerMove={onMove}

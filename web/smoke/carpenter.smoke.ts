@@ -225,8 +225,10 @@ describe('T-031 carpenter end to end (invite-only local engine, synthetic kitche
     expect(Date.parse(r.resetsAt!)).toBe(Date.parse(resetAt));
     const now = new Date();
     expect(Date.parse(r.resetsAt!)).toBeGreaterThan(now.getTime());
-    const t = reasonText(r, now);
+    // T-030 item 10: on the account's clock (the engine's default zone, Asia/Jerusalem): the reset is its midnight
+    const t = reasonText(r, now, {}, { who: 'IL', tz: 'Asia/Jerusalem', deviceZone: 'Asia/Jerusalem' });
     expect(t.key).toBe('reason.USER_DAILY');
+    expect(t.params.time).toBe('00:00');
     expect(hasText(t.key)).toBe(true);
     const mins = Number(t.params.hours) * 60 + Number(t.params.minutes);
     expect(mins).toBeGreaterThanOrEqual(0);

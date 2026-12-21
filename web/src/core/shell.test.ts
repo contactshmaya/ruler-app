@@ -29,9 +29,12 @@ describe('work image size (D-37)', () => {
 
 describe('reason texts (D-13)', () => {
   const now = new Date('2026-12-16T15:48:00Z');
-  it('USER_DAILY: hours and minutes until the reset, with the limit', () => {
-    const r = reasonText({ reason: 'USER_DAILY', resetsAt: '2026-12-16T22:00:00Z', params: { limit: 20 } }, now);
-    expect(r).toEqual({ key: 'reason.USER_DAILY', params: { limit: 20, hours: 6, minutes: 12 } });
+  it('USER_DAILY: hours and minutes until the reset, with the limit (T-030 item 10: and the reset time on the account clock)', () => {
+    const r = reasonText({ reason: 'USER_DAILY', resetsAt: '2026-12-16T22:00:00Z', params: { limit: 20 } }, now, {},
+      { who: 'IL', tz: 'Asia/Jerusalem', deviceZone: 'Asia/Jerusalem' });
+    expect(r).toEqual({ key: 'reason.USER_DAILY', params: { limit: 20, hours: 6, minutes: 12, time: '00:00' } });
+    // without the account's clock no time can be told: the text without it, never a fixed 00:00
+    expect(reasonText({ reason: 'USER_DAILY', resetsAt: '2026-12-16T22:00:00Z', params: { limit: 20 } }, now).key).toBe('reason.USER_DAILY_short');
   });
   it('a missing number picks the text without it (never a bare placeholder)', () => {
     expect(reasonText({ reason: 'USER_DAILY', params: { limit: 20 } }, now).key).toBe('reason.USER_DAILY_short');

@@ -5,7 +5,7 @@ import { createStore } from 'zustand/vanilla';
 import { EngineError, type CloudClient, type Health, type Job, type Limits, type Project } from './cloud';
 import { isCountry, type Country } from './locale';
 import type { LoginNote } from './auth';
-import { jobOpen, NOT_INVITED, limitAckKey, limitDay, limitWarning, overLimitAckKey, photoCount, photoOrder, pollJob, type ReasonLike } from './shell';
+import { jobOpen, NOT_INVITED, limitAckKey, limitDay, limitWarning, overLimitAckKey, photoCount, photoOrder, pollJob, stopsUploads, UPLOAD_NOT_ALLOWED, type ReasonLike } from './shell';
 
 /** T-025: what the shell keeps on the device for a photo (request ids of its map and preview). */
 export const photoDeviceKeys = (photoId: string) => [requestKey('auto_map', photoId), requestKey('render', photoId)];
@@ -55,6 +55,11 @@ export interface ShellState {
   /** T-030: the login ended (not invited, account deleted): the login screen's note until the next login try. A note
    * is set only when the login ends, so the shell signs out when one appears. */
   loginNote: LoginNote | null;
+  /** T-030 item 10 (D-13): the account's time zone (GET /me `tz`): reset times are shown on its clock. Null = not read. */
+  tz: string | null;
+  /** Vera T-030 web QA: the engine refused photo uploads for this login (UPLOAD_NOT_ALLOWED). From then on no upload is
+   * sent (photos waiting as too small included): each try is refused here with the same reason. Reset at logout. */
+  uploadsClosed: boolean;
 }
 
 export interface ShellActions {
@@ -165,6 +170,8 @@ export function createShellStore(d: ShellDeps) {
       country: null,
       account: 'idle',
       loginNote: null,
+      tz: null,
+      uploadsClosed: false,
 
       async loadProjects() {
         let list: Project[];
@@ -295,6 +302,10 @@ export function createShellStore(d: ShellDeps) {
       async upload(bytes, contentType, o) {
         const p = get().project;
         if (!p) return false;
+        if (get().uploadsClosed) {   // already refused for this login: nothing more is sent
+          set({ refusal: { at: 'upload', reason: UPLOAD_NOT_ALLOWED } });
+          return false;
+        }
         if (photoCount(p.photos.length).full) {
           set({ refusal: { at: 'upload', reason: 'PHOTO_LIMIT', params: { max: photoCount(0).max } } });
           return false;
@@ -309,7 +320,8 @@ export function createShellStore(d: ShellDeps) {
           if (cur) counted({ ...cur, photos });
           return true;
         } catch (e) {
-          set({ busy: false, refusal: refusal(e, 'upload', undefined, { long_side: o.longSide }) });
+          set({ busy: false, refusal: refusal(e, 'upload', undefined, { long_side: o.longSide }),
+            ...(e instanceof EngineError && stopsUploads(e.reason) ? { uploadsClosed: true } : {}) });
           return false;
         }
       },
@@ -387,7 +399,7 @@ export function createShellStore(d: ShellDeps) {
       async loadLimits() {
         try {
           const me = await d.client.me();
-          set({ userId: me.user_id, limits: me.limits, limitWarn: warnFor(me.limits, me.user_id),
+          set({ userId: me.user_id, limits: me.limits, limitWarn: warnFor(me.limits, me.user_id), tz: me.tz || null,
             country: isCountry(me.country) ? me.country : null, account: 'ready' });
         } catch (e) {   // no quota read: nothing shown; a reached limit still comes back as USER_DAILY
           if (get().account === 'idle') set({ account: 'failed' });
@@ -399,7 +411,7 @@ export function createShellStore(d: ShellDeps) {
       async setCountry(c) {
         try {
           const me = await d.client.updateMe({ country: c });
-          set({ country: isCountry(me.country) ? me.country : c, account: 'ready' });
+          set({ country: isCountry(me.country) ? me.country : c, account: 'ready', ...(me.tz ? { tz: me.tz } : {}) });
           return null;
         } catch (e) {
           return e instanceof EngineError ? e.reason : 'SERVER_ERROR';

@@ -3,6 +3,8 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { buildAuthMode } from './src/core/auth.ts';
 import { buildFlags } from './src/core/flags.ts';
+import { metaCsp } from './src/core/csp.ts';
+import { productionHeaders } from './scripts/vercel-headers.mjs';
 
 // Build-time app settings (not secrets; app-CLAUDE §2: only VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY carry VITE_).
 //   AUTH_MODE    fake (default for dev and local builds, D-105) | supabase. A production build (`npm run build`)
@@ -32,8 +34,22 @@ export default defineConfig(({ command, mode }) => {
     console.error(`\n  ${(e as Error).message}\n`);
     process.exit(1);
   }
+  // T-030 item 9: every build carries its own CSP meta tag (core/csp.ts layer 2: connect-src = this build's Supabase
+  // project + engine origin); the hosted headers (web/vercel.json, layer 1) are also sent by `vite preview`, so the
+  // e2e run proves the app works under both. Not in dev: the dev server needs inline scripts for hot reload.
+  let csp: string;
+  try {
+    csp = metaCsp({ supabaseUrl: env.VITE_SUPABASE_URL, engineRoot });
+  } catch (e) {
+    console.error(`\n  ${(e as Error).message}\n`);   // names the setting, never its value
+    process.exit(1);
+  }
   return {
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), {
+    name: 'ruler-csp-meta',
+    apply: 'build',
+    transformIndexHtml: () => [{ tag: 'meta', attrs: { 'http-equiv': 'Content-Security-Policy', content: csp }, injectTo: 'head-prepend' }],
+  }],
   envDir,
   define: {
     __AUTH_MODE__: JSON.stringify(auth.authMode),
@@ -58,7 +74,7 @@ export default defineConfig(({ command, mode }) => {
       },
     },
   },
-  preview: { host: '127.0.0.1' },
+  preview: { host: '127.0.0.1', headers: productionHeaders() },
   test: { include: ['src/**/*.test.ts'] },
   };
 });
