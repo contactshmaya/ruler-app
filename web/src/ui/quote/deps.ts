@@ -1,5 +1,7 @@
 // The quote screens' single store: the engine client of the shell + the device stub for quote data (adapters/quoteStore.ts).
 import { createDeviceQuoteBackend } from '../../adapters/quoteStore';
+import { removeDeviceKeys } from '../../adapters/storage';
+import { accountDeviceKeys, deleteAccount, type DeleteAccountResult } from '../../core/account';
 import { saveFeedback } from '../../adapters/feedback';
 import { createCloudEditorApi } from '../../core/cloudEditor';
 import { createEditorRegistry } from '../../core/editorRegistry';
@@ -54,4 +56,24 @@ export async function signOutAndForget(): Promise<boolean> {
   editorApis.clear();
   await auth.signOut();
   return true;
+}
+
+/** T-030 (app-CLAUDE §6, privacy B1): delete the account and all its data. The engine deletes first; only after its
+ * yes do this login's device copies go (quotes, signatures, settings, code, request ids, feedback outbox, measurer
+ * lock, editor stores in memory), then the login ends. A refusal keeps everything (core/account.ts). */
+export async function deleteAccountHere(): Promise<DeleteAccountResult> {
+  const userId = (await auth.session().catch(() => null))?.userId ?? null;
+  return deleteAccount({
+    client,
+    async clearDevice() {
+      lockPrice();
+      clearMeasurerAtLogin();
+      quoteEditors.clear();
+      editorApis.clear();
+      await quoteStore.getState().forget();
+      if (userId) removeDeviceKeys((keys) => accountDeviceKeys(keys, userId));
+      else throw new Error('NO_SESSION');   // unknown login: its keys can't be told apart, the screen says so
+    },
+    signOut: () => auth.signOut(),
+  });
 }

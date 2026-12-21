@@ -90,7 +90,7 @@ export function Stepper({ job, on, photos, firstPhoto, quoteStep: wanted = 'pric
 export function ReasonBanner({ r, extra, children }: { r: ReasonLike; extra?: Record<string, number>; children?: ReactNode }) {
   const { t } = useTranslation();
   const rt = reasonText(r, new Date(), extra);
-  const limit = ['USER_DAILY', 'APP_DAILY', 'APP_MONTHLY', 'KILL', 'AUTO_MAP_OFF', 'RENDER_OFF', 'PHOTO_TOO_SMALL'].includes(r.reason);
+  const limit = ['USER_DAILY', 'APP_DAILY', 'APP_MONTHLY', 'KILL', 'AUTO_MAP_OFF', 'RENDER_OFF', 'PHOTO_TOO_SMALL', 'UPLOAD_NOT_ALLOWED'].includes(r.reason);
   return (
     <div className={`banner ${limit ? 'banner-warn' : 'banner-err'}`} role={limit ? 'status' : 'alert'} data-reason={r.reason}>
       {limit ? <Clock size={20} /> : <AlertTriangle size={20} />}

@@ -23,8 +23,13 @@ export interface Auth {
 export const AUTH_ERRORS = [
   'EMAIL_INVALID', 'CODE_INVALID', 'NOT_CONFIGURED', 'UNAVAILABLE', 'OFFLINE', 'RATE_LIMIT_EMAIL', 'TOO_MANY_TRIES',
   'EMAIL_NOT_ALLOWED', 'LOGIN_OFF', 'ACCOUNT_BLOCKED', 'UNEXPECTED',
+  'NOT_INVITED',   // T-030: signed in, but the engine refused the login as not invited (engine reason NOT_INVITED)
 ] as const;
 export type AuthErrorCode = (typeof AUTH_ERRORS)[number];
+
+/** T-030: what the login screen says when the login ended without the logout button: why the app signed out (a login
+ * reason, e.g. NOT_INVITED) or that the account was deleted (and whether this device's copies could go too). */
+export type LoginNote = { error: AuthErrorCode } | { info: 'deleted' | 'deletedDeviceLeft' };
 export class AuthError extends Error {
   constructor(public code: AuthErrorCode, public params: Record<string, number> = {}) { super(code); }
 }
@@ -56,7 +61,12 @@ export function authErrorFrom(e: unknown, step: 'send' | 'verify'): AuthError {
     }
     case 'over_request_rate_limit': return new AuthError('TOO_MANY_TRIES');
     case 'signup_disabled': case 'email_address_not_authorized': case 'user_not_found': return new AuthError('EMAIL_NOT_ALLOWED');
-    case 'email_provider_disabled': case 'otp_disabled': case 'provider_disabled': return new AuthError('LOGIN_OFF');
+    // T-030: with shouldCreateUser false, an email without an account is refused as otp_disabled "Signups not allowed
+    // for otp" (invite only); otp_disabled without that text is the email-code login being switched off
+    case 'otp_disabled':
+      return typeof f.message === 'string' && /sign[- ]?ups? not allowed/i.test(f.message)
+        ? new AuthError('EMAIL_NOT_ALLOWED') : new AuthError('LOGIN_OFF');
+    case 'email_provider_disabled': case 'provider_disabled': return new AuthError('LOGIN_OFF');
     case 'user_banned': return new AuthError('ACCOUNT_BLOCKED');
     case 'request_timeout': case 'hook_timeout': case 'hook_timeout_after_retry': case 'unexpected_failure':
       return new AuthError('UNAVAILABLE');

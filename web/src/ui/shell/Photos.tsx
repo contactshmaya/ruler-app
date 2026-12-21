@@ -8,7 +8,7 @@ import { Archive, ArchiveRestore, Camera, ChevronRight, Info, Trash2 } from 'luc
 import { go } from '../../adapters/nav';
 import { toWorkImage, type WorkImage } from '../../adapters/photo';
 import { formatDay } from '../../core/dates';
-import { MIN_LONG_SIDE, photoCount } from '../../core/shell';
+import { MIN_LONG_SIDE, photoCount, stopsUploads } from '../../core/shell';
 import { useCountry } from '../quote/common';
 import { forgetJobHere, forgetPhotoHere } from '../quote/deps';
 import { client, shellStore } from './deps';
@@ -40,7 +40,11 @@ export default function Photos({ job }: { job: string }) {
       try {
         const w = await toWorkImage(f);
         if (w.longSide < MIN_LONG_SIDE) setSmall((x) => [...x, w]);
-        else await shellStore.getState().upload(w.bytes, w.contentType, { allowSmall: false, longSide: w.longSide });
+        else if (!await shellStore.getState().upload(w.bytes, w.contentType, { allowSmall: false, longSide: w.longSide })
+          && stopsUploads(shellStore.getState().refusal?.reason ?? '')) {
+          setWorking(0);   // D-196: uploads are not open for this account: the rest of the batch is not sent
+          break;
+        }
       } catch {
         setBad(true);
       }

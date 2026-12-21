@@ -15,6 +15,7 @@ import { shellStore } from '../shell/deps';
 import { ReasonBanner, TopBar } from '../shell/parts';
 import { CurText, defaultTexts, NumField, RateField, Seg, SetTaxRateNote, useCountry, useFmt, useLocalSettings, usePhone, TaxRateField } from './common';
 import { quoteBackend, quoteStore } from './deps';
+import DeleteAccount from './DeleteAccount';
 import Gate from './Gate';
 import { lockPrice, unlockPrice, usePriceLock } from './lock';
 import './quote.css';
@@ -234,6 +235,10 @@ function SettingsBody() {
               {s.gate === 'pin' && <button type="button" className="btn btn-outline" onClick={() => setNewPin(true)}>{t('quote.settings.newPin')}</button>}
             </Frow>
           </div>
+
+          {/* T-030 (app-CLAUDE §6): delete the account and all its data, two steps (this button, then the confirm) */}
+          <h3 className="section-h">{t('account.title')}</h3>
+          <div className="list-card"><DeleteAccount /></div>
         </div>
       </div>
       {newPin && <NewPin onDone={() => setNewPin(false)} />}

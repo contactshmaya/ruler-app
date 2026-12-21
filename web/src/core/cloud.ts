@@ -49,6 +49,9 @@ export interface CloudClient {
   me(): Promise<Me>;
   /** Change my profile (T-018: the account's country; display only, never any stored money). */
   updateMe(u: MeUpdate): Promise<Me>;
+  /** T-030 (app-CLAUDE §6, privacy B1): delete the account and all its data on the engine (jobs, photos, maps,
+   * renders, training copies and the login itself). Cannot be undone. */
+  deleteMe(): Promise<void>;
   projects(): Promise<Project[]>;
   project(id: string): Promise<Project>;
   createProject(title: string, trainingConsent: boolean): Promise<Project>;
@@ -130,6 +133,7 @@ export function createCloudClient(o: CloudClientOptions): CloudClient {
     health: () => call('/health', {}, false),
     me: () => call('/me'),
     updateMe: (u) => call('/me', json('PUT', u)),
+    deleteMe: () => call('/me', { method: 'DELETE' }),
     projects: () => call('/projects'),
     project: (id) => call(`/projects/${enc(id)}`),
     createProject: (title, trainingConsent) => call('/projects', json('POST', { title, training_consent: trainingConsent })),
