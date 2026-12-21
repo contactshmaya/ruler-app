@@ -8,8 +8,15 @@
   Over a count → 429 RATE_<ACTION> with when it ends (resets_at, minutes).
 - InFlight: at most N at the same time per key (parallel photo uploads per user → 429 UPLOADS_BUSY). The slot is
   given back on every path (success, refusal, error) by the caller's `finally`.
+- Early answers on the photo upload (T-033 join): the upload route answers some requests before it reads the body
+  (UPLOAD_NOT_ALLOWED, NOT_INVITED, AUTH_*, RATE_UPLOAD, UPLOADS_BUSY, NOT_FOUND, PHOTO_LIMIT, a repeated request id).
+  A server that answers and closes with body bytes still unread makes a proxy (vite preview, a hosting edge) give the
+  browser a reset / 502 instead of the answer. So before such an answer goes out, BodyLimit reads the rest of the
+  body and drops it (never kept, never logged), up to the upload limit and DRAIN_S seconds; past either it stops and
+  the answer goes out with `Connection: close`. Every other route's body is already read whole by BodyLimit.
 All state is in this process (the engine runs one process, railway.json numReplicas 1, --workers 1). Logs: ids only.
 """
+import asyncio
 import json
 import math
 import threading
@@ -84,8 +91,11 @@ class BodyLimit:
     body after the login (and counts it again); every other body is read here, counted, at most `max_bytes`, and
     then handed to the route as one piece."""
 
-    def __init__(self, app, *, max_bytes: int, upload_max_bytes: int, upload, log=None):
+    DRAIN_S = 30.0       # longest wait for the rest of an upload body before an early answer (then Connection: close)
+
+    def __init__(self, app, *, max_bytes: int, upload_max_bytes: int, upload, log=None, drain_s: float | None = None):
         self.app, self.max_bytes, self.upload_max_bytes, self.upload, self.log = app, max_bytes, upload_max_bytes, upload, log
+        self.drain_s = self.DRAIN_S if drain_s is None else drain_s
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
@@ -103,7 +113,7 @@ class BodyLimit:
             if n > limit:
                 return await self._refuse(scope, send, reason, limit)
         if upload:
-            return await self.app(scope, receive, send)
+            return await self._upload(scope, receive, send, limit)
         chunks, size = [], 0
         while True:
             msg = await receive()
@@ -126,6 +136,49 @@ class BodyLimit:
             return await receive()
 
         return await self.app(scope, replay, send)
+
+    async def _upload(self, scope, receive, send, limit: int):
+        """The upload route reads its own body. If it answers before the body is complete (an early refusal, a
+        repeat), the rest is read here first and dropped, at most up to `limit` bytes in all and `drain_s` seconds;
+        past either, nothing more is read and the answer says Connection: close."""
+        st = {"size": 0, "done": False, "gone": False}
+
+        async def counted():
+            msg = await receive()
+            if msg["type"] == "http.request":
+                st["size"] += len(msg.get("body", b""))
+                st["done"] = not msg.get("more_body", False)
+            else:                                       # http.disconnect: the client left
+                st["gone"] = True
+            return msg
+
+        async def drained(message):
+            if message["type"] == "http.response.start" and not st["done"] and not st["gone"]:
+                if not await self._drain(counted, st, limit):
+                    keep = [(k, v) for k, v in message.get("headers", []) if k.lower() != b"connection"]
+                    message = {**message, "headers": [*keep, (b"connection", b"close")]}
+                    if self.log:
+                        self.log.info("upload answered %s before its body ended: rest not read, connection closed",
+                                      message.get("status"))
+            await send(message)
+
+        return await self.app(scope, counted, drained)
+
+    async def _drain(self, counted, st, limit: int) -> bool:
+        """Read and drop the rest of the body. True when it ended (or the client left) within the limits."""
+        loop = asyncio.get_running_loop()
+        end = loop.time() + self.drain_s
+        while not st["done"] and not st["gone"]:
+            if st["size"] > limit:
+                return False
+            left = end - loop.time()
+            if left <= 0:
+                return False
+            try:
+                await asyncio.wait_for(counted(), left)       # the chunk is dropped here: not kept, not logged
+            except asyncio.TimeoutError:
+                return False
+        return st["size"] <= limit
 
     async def _refuse(self, scope, send, reason: str, limit: int):
         headers = dict(scope.get("headers") or [])

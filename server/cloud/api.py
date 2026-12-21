@@ -690,7 +690,8 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
                                                            "screen's tick is the job's training_consent)"),
                            allow_small: bool = Query(False, description="Use a < 1600 px photo anyway (D-37; logged)"),
                            p: Profile = Depends(current_user), _rate: None = Depends(rate("upload")),
-                           _slot: None = Depends(upload_slot)):       # T-030: counted + one slot, body not read yet
+                           _slot: None = Depends(upload_slot, scope="function")):    # T-030: one slot, body not read yet
+        # T-033 join: scope="function" returns the slot when this function ends, before BodyLimit drains the body
         await run_in_threadpool(check_raw_upload, p.user_id)       # D-196, first: nothing stored, body not read
         rid = _uuid_or("REQUEST_ID_INVALID", request_id)
         project_id = _id(project_id)                 # T-033: not a UUID → 404
