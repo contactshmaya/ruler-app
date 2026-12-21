@@ -1,0 +1,320 @@
+/* Quote screens (T-016b) on top of shell.css; from the approved mockups (design/2026-12-13_design-system, q-*.html,
+   assets/quote.css). Logical properties only (RTL first). Targets ≥ 44 px. Nothing behind :hover. */
+.shell .quote-screen { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.shell .actionbar { display: flex; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-4);
+  padding-block-end: calc(var(--s-2) + env(safe-area-inset-bottom)); background: var(--c-surface); border-block-start: 1px solid var(--c-border); }
+.shell .btn-block { width: 100%; }
+.shell h3 { font-size: var(--fs-body); margin: 0; font-weight: 650; }
+.shell .help { font-size: var(--fs-cap); color: var(--c-text-2); }
+[dir="ltr"] .ltr-flip { transform: scaleX(-1); }
+
+/* layout: main column + side column; one column under 1200 px */
+.shell .qgrid { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: var(--s-4); align-items: start; max-width: 1240px; margin-inline: auto; }
+.shell .qgrid.doc { grid-template-columns: minmax(0, 1fr) 380px; }
+.shell .qgrid.el { grid-template-columns: minmax(0, 1fr) 300px; margin-block-end: var(--s-4); }
+.shell .sticky { position: sticky; inset-block-start: 0; }
+@media (max-width: 1199px) { .shell .qgrid, .shell .qgrid.doc, .shell .qgrid.el { grid-template-columns: minmax(0, 1fr); } .shell .sticky { position: static; } }
+
+/* quote sub-flow bar (neutral words, D-131) */
+.shell .qflow { display: flex; gap: 6px; align-items: center; padding: var(--s-2) var(--s-4); background: var(--c-surface-2);
+  border-block-end: 1px solid var(--c-border); overflow-x: auto; }
+.shell .qflow button { display: inline-flex; align-items: center; gap: 6px; min-height: var(--t-min); padding-inline: var(--s-3);
+  border-radius: var(--r-full); border: 0; background: transparent; font: inherit; font-size: var(--fs-label); font-weight: 500; color: var(--c-text-2); cursor: pointer; white-space: nowrap; }
+.shell .qflow button.on { background: var(--c-surface); color: var(--c-text); box-shadow: var(--e-1); outline: 2px solid var(--c-primary); }
+.shell .qflow button.done { color: var(--c-success); }
+.shell .qflow button[disabled] { color: var(--c-text-3); opacity: .6; cursor: default; }
+
+/* carpenter-only band (charcoal, never purple: purple = estimate / preview) */
+.shell .private-band { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-2) var(--s-4); background: #2B2A27; color: #fff; flex-wrap: wrap; }
+.shell .private-band b { font-size: var(--fs-body); }
+
+/* segmented control */
+.shell .seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: var(--r-sm); background: var(--c-surface-2); flex-wrap: wrap; }
+.shell .seg button { min-height: 42px; min-width: 44px; padding-inline: var(--s-3); border-radius: 8px; border: 0; background: transparent;
+  font: inherit; font-size: var(--fs-label); font-weight: 500; color: var(--c-text-2); cursor: pointer; }
+.shell .seg button.on { background: var(--c-surface); color: var(--c-text); box-shadow: var(--e-1); }
+.shell .seg-dark { background: #4A4842; } .shell .seg-dark button { color: #fff; } .shell .seg-dark button.on { background: #fff; color: #1B1A18; }
+
+/* number with a unit */
+.shell .unit-input { display: inline-flex; align-items: center; border: 1.5px solid var(--c-border-strong); border-radius: var(--r-sm);
+  background: var(--c-surface); min-height: var(--t-std); overflow: hidden; }
+.shell .unit-input input { border: 0; font: inherit; font-size: var(--fs-body); padding-inline: var(--s-3); background: transparent; color: var(--c-text);
+  direction: ltr; text-align: end; font-variant-numeric: tabular-nums; min-height: 44px; }
+.shell .unit-input .u { padding-inline: var(--s-3); color: var(--c-text-2); background: var(--c-surface-2); align-self: stretch; display: grid; place-items: center; font-size: var(--fs-label); white-space: nowrap; }
+.shell .input.narrow { width: 110px; }
+.shell .field > .unit-input, .shell .vstack > .unit-input, .shell .field > .mm { align-self: flex-start; }
+/* signed numbers read left to right inside Hebrew (−614.00, +1.9 %, 3.61 → 3.68) */
+.shell .ledger td.v .num, .shell .var .num, .shell .chk .num { direction: ltr; }
+
+/* ledger */
+.shell .ledger { width: 100%; border-collapse: collapse; font-size: var(--fs-label); }
+.shell .ledger td { padding: 10px var(--s-3); border-block-end: 1px solid var(--c-border); vertical-align: middle; }
+.shell .ledger td.v { text-align: end; white-space: nowrap; }
+.shell .ledger .why { display: block; font-size: var(--fs-cap); color: var(--c-text-3); }
+.shell .ledger tr.sub td { font-weight: 650; background: var(--c-surface-2); }
+.shell .ledger tr.pkg td { font-weight: 700; font-size: var(--fs-body); background: var(--c-primary-soft); color: var(--c-on-primary-soft); }
+.shell .ledger tr.strong td:first-child { font-weight: 650; }
+.shell .ledger tr.total-row td { font-size: var(--fs-title); font-weight: 700; border-block-start: 2px solid var(--c-text); }
+.shell .ledger.big td { padding-block: 12px; }
+
+/* banners and chips used here */
+.shell .banner-ok { background: var(--c-success-soft); border-color: color-mix(in srgb, var(--c-success) 30%, transparent); }
+.shell .banner-ok > svg { color: var(--c-success); }
+.shell .chip-tap { min-height: var(--t-min); border: 1.5px solid var(--c-border); background: var(--c-surface); cursor: pointer; font: inherit; font-size: var(--fs-label); }
+.shell .chip-tap.on { border-color: var(--c-primary); background: var(--c-primary-soft); color: var(--c-on-primary-soft); }
+.shell .chip.sm { min-height: 20px; font-size: 11px; padding: 0 6px; }
+.shell .estv { color: var(--c-estimate); font-variant-numeric: tabular-nums; direction: ltr; unicode-bidi: isolate; display: inline-block; }
+/* T-009d r3: width × height runs in the page's direction (numbers isolated by core/numbers.ts sizeText): width read first in Hebrew too */
+.shell .estv.wh { direction: inherit; }
+.shell .tabs { margin-block-end: var(--s-3); }
+
+/* list rows */
+.shell .li.static { cursor: default; }
+.shell .kind { display: inline-grid; place-items: center; min-width: 30px; height: 30px; padding-inline: 4px; border-radius: 8px; font-weight: 700; font-size: var(--fs-label); flex: none; background: var(--c-surface-2); color: var(--c-text); }
+.shell .k-door { background: #D4E6F4; } .shell .k-drawer { background: #FFFFFF; border: 1.5px solid var(--c-border-strong); }
+.shell .k-panel { background: #F5E6EF; } .shell .k-plinth { background: #9ED9C4; }
+
+/* private screen */
+.shell .ov { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-3); }
+.shell .ov .changed { color: var(--c-primary); font-size: var(--fs-cap); }
+/* a quote line's text: one line on wide screens, it grows with its text where the row is narrow */
+.shell textarea.input.line-text { min-height: var(--t-std); resize: none; field-sizing: content; padding-block: 11px; line-height: 1.4; overflow: hidden; }
+.shell .xrow { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--s-2); align-items: center; }
+.shell .chk { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; font-size: var(--fs-label); }
+.shell .bigin { display: inline-flex; align-items: center; border: 2px solid var(--c-primary); border-radius: var(--r-md); min-height: 72px; overflow: hidden; background: var(--c-surface); }
+.shell .bigin input { border: 0; font: inherit; font-size: 34px; font-weight: 700; width: 220px; padding-inline: var(--s-4); direction: ltr; text-align: end; background: transparent; color: var(--c-text); font-variant-numeric: tabular-nums; }
+.shell .bigin .u { align-self: stretch; display: grid; place-items: center; padding-inline: var(--s-4); background: var(--c-primary-soft); color: var(--c-on-primary-soft); font-size: 22px; font-weight: 650; }
+.shell .t.lbl { min-width: 72px; font-weight: 500; }
+@media (max-width: 599px) { .shell .ov { grid-template-columns: 1fr 1fr; } .shell .bigin input { width: 150px; font-size: 28px; } }
+
+/* gate */
+.shell .dlg-gate { width: min(400px, 100%); text-align: center; align-items: center; max-height: 94dvh; overflow: auto; }
+.shell .pin-dots { display: flex; gap: 14px; justify-content: center; direction: ltr; }
+.shell .pin-dots i { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--c-text-2); }
+.shell .pin-dots i.f { background: var(--c-text); border-color: var(--c-text); }
+.shell .pin-dots.wrong i { border-color: var(--c-danger); }
+.shell .pin-msg { min-height: 20px; color: var(--c-danger); font-size: var(--fs-label); }
+.shell .pinpad { display: grid; grid-template-columns: repeat(3, 72px); gap: 12px; justify-content: center; direction: ltr; }
+.shell .pinpad button { height: 64px; border-radius: var(--r-md); border: 0; background: var(--c-surface-2); font: inherit; font-size: 24px; font-weight: 600; color: var(--c-text); cursor: pointer; display: grid; place-items: center; }
+.shell .ghost { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: var(--s-6); }
+.shell .ghost .card { min-height: 320px; }
+.shell .blurred { filter: blur(10px) saturate(.6); pointer-events: none; user-select: none; }
+@media (max-width: 599px) { .shell .ghost { grid-template-columns: 1fr; } .shell .pinpad { grid-template-columns: repeat(3, 64px); } .shell .pinpad button { height: 56px; } }
+
+/* scale */
+.shell .cv { position: relative; background: #262626; border-radius: var(--r-md); padding: var(--s-2); }
+.shell .cv .tag { position: absolute; inset-block-start: var(--s-3); inset-inline-start: var(--s-3); }
+.shell .scale-svg { display: block; width: 100%; height: min(62dvh, 640px); touch-action: none; user-select: none; }
+.shell .scale-svg .fr { fill: rgba(86, 180, 233, .18); stroke: #56B4E9; stroke-width: 2; cursor: pointer; }
+.shell .scale-svg .fr.on { fill: rgba(245, 184, 0, .35); stroke: var(--c-select); stroke-width: 4; }
+.shell .scale-svg .fr-label { fill: #fff; stroke: #000; stroke-width: 4px; paint-order: stroke; font-weight: 700; text-anchor: middle; pointer-events: none; }
+.shell .scale-svg .tile-pt { fill: #56B4E9; stroke: #fff; stroke-width: 3; pointer-events: none; }
+.shell .scale-svg .tile-ln { stroke: #56B4E9; stroke-width: 4; pointer-events: none; }
+.shell .step-n { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--c-primary); color: #fff; font-weight: 700; font-size: 14px; flex: none; }
+.shell .step-n.opt { background: var(--c-surface-3); color: var(--c-text); }
+.shell .res { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; font-size: var(--fs-label); align-items: center; }
+
+/* customer estimate */
+.shell .doc-h { display: flex; gap: var(--s-3); align-items: center; }
+.shell .logo { width: 48px; height: 48px; flex: none; border-radius: var(--r-sm); background: var(--c-surface-2); display: grid; place-items: center; font-weight: 800; font-size: var(--fs-cap); }
+.shell .pics { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.shell .pics figure { margin: 0; }
+.shell .pics img, .shell .pics .ph-empty { width: 100%; height: 110px; object-fit: cover; border-radius: var(--r-sm); display: block; background: var(--c-surface-3); }
+.shell .pics figcaption { font-size: var(--fs-cap); color: var(--c-text-2); margin-block-start: 4px; }
+.shell .elev-link { display: flex; align-items: center; gap: var(--s-3); text-align: start; font: inherit; color: inherit; cursor: pointer; min-height: 72px; }
+.shell .sigpad { position: relative; height: 180px; border: 2px dashed var(--c-border-strong); border-radius: var(--r-md); background: var(--c-surface); touch-action: none; user-select: none; }
+.shell .sigpad svg { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; }
+.shell .sigpad path, .shell .sig-done path { fill: none; stroke: #1B1A18; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.shell .sigpad .line { position: absolute; inset-inline: 24px; inset-block-end: 44px; border-block-end: 1.5px solid var(--c-text-3); }
+.shell .sigpad .hint { position: absolute; inset-inline-start: 24px; inset-block-end: 14px; font-size: var(--fs-cap); color: var(--c-text-3); }
+.shell .sig-done { width: 100%; height: 120px; border-radius: var(--r-sm); background: var(--c-surface-2); }
+.shell .terms:empty { display: none; }
+
+/* measurer sheet */
+.shell .tw { overflow-x: auto; padding: 0; }
+.shell .table { width: 100%; border-collapse: collapse; font-size: var(--fs-label); }
+.shell .table th { text-align: start; padding: var(--s-2) var(--s-3); color: var(--c-text-2); font-weight: 500; border-block-end: 1px solid var(--c-border); white-space: nowrap; }
+.shell .table td { height: 64px; padding-inline: var(--s-3); border-block-end: 1px solid var(--c-border); }
+.shell .grp td { background: var(--c-surface-2); font-weight: 650; height: 48px; }
+.shell .same { font-size: var(--fs-cap); color: var(--c-on-primary-soft); background: var(--c-primary-soft); border-radius: var(--r-full); padding: 2px 8px; white-space: nowrap; }
+.shell .rem { font-size: var(--fs-cap); color: var(--c-text-2); }
+/* T-020 r2 (owner-eye 1): "Copy to same size" wraps inside its cell instead of being clipped by the sideways scroll */
+.shell .mtable .copy-btn { white-space: normal; text-align: start; line-height: 1.2; min-height: 44px; max-width: 150px; }
+.shell .mm .unit-input { border-color: var(--c-border-strong); }
+.shell .mm.filled .unit-input { border-color: var(--c-success); background: var(--c-success-soft); }
+.shell .mm.copied .unit-input { border-color: var(--c-primary); background: var(--c-primary-soft); }
+/* T-020 r4: the error look – an out-of-range size box, and a refused rate box (the same red as the tax-rate box) */
+.shell .mm.bad .unit-input, .shell .mat .unit-input:has(input[aria-invalid]) { border-color: var(--c-danger); background: var(--c-danger-soft); }
+.shell .var { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 6px 10px; font-size: var(--fs-label); align-items: baseline; }
+.shell .var .h { color: var(--c-text-3); font-size: var(--fs-cap); }
+.shell .toast.hstack { flex-wrap: nowrap; }
+/* the quote screens' toast sits above the bottom action bar, never on its buttons */
+.shell .quote-screen .toast { inset-block-end: calc(88px + env(safe-area-inset-bottom)); }
+.shell .toast .btn { background: transparent; color: #fff; border-color: #fff; }
+
+/* elevation: legend fills = the drawing's fills (§11.3-1) */
+.shell .sheet-paper { background: #fff; border: 1px solid var(--c-border); border-radius: var(--r-md); padding: var(--s-4); box-shadow: var(--e-1); display: flex; flex-direction: column; gap: var(--s-3); }
+.shell .elev { width: 100%; height: auto; max-height: 64dvh; display: block; }
+.shell .elev rect[class^="sw-"] { stroke: #1B1A18; stroke-width: 2; }
+.shell .sw-door { fill: #D4E6F4; background: #D4E6F4; } .shell .sw-drawer { fill: #FFFFFF; background: #FFFFFF; }
+.shell .sw-plinth { fill: #9ED9C4; background: #9ED9C4; } .shell .sw-panel { fill: #F5E6EF; background: #F5E6EF; }
+.shell .sw-glass { fill: #EEF5F8; background: #EEF5F8; } .shell .sw-other { fill: #EEECE7; background: #EEECE7; }
+.shell .sw.sw-counter { background: #EEECE7; height: 10px; align-self: center; }   /* the countertop: a strip, like in the drawing */
+.shell .elev .counter { fill: #EEECE7; stroke: #1B1A18; stroke-width: .004; }
+.shell .elev .hole { fill: none; stroke: #1B1A18; stroke-width: 2; stroke-dasharray: 8 6; }
+.shell .elev .wm { fill: rgba(0, 0, 0, .07); font-weight: 700; }
+.shell .elev .lbl { fill: #1B1A18; font-weight: 700; text-anchor: middle; }
+@media (max-width: 599px) { .shell .elev .lbl-thin { display: none; } }
+.shell .cnt { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px 10px; align-items: center; font-size: var(--fs-label); }
+.shell .sw { display: inline-grid; place-items: center; min-width: 26px; height: 26px; padding-inline: 3px; border-radius: 7px; border: 1.5px solid #1B1A18; color: #1B1A18; font-size: 13px; font-weight: 700; }
+
+/* settings */
+.shell .set { max-width: 900px; margin-inline: auto; display: flex; flex-direction: column; gap: var(--s-2); }
+.shell .section-h { margin-block-start: var(--s-4); }
+.shell .list-card { background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--r-md); box-shadow: var(--e-1); }
+.shell .frow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto); gap: var(--s-3) var(--s-4); align-items: center; padding: var(--s-3) var(--s-4);
+  border-block-end: 1px solid var(--c-border); min-height: 68px; }
+.shell .frow:last-child { border-block-end: 0; }
+.shell .frow .t { font-weight: 500; }
+.shell .frow .ctl { display: flex; gap: var(--s-2); align-items: center; justify-content: flex-end; flex-wrap: wrap; }
+.shell .frow .tax-rate .field-err { text-align: end; }   /* T-019 r7: under the controls, which end the row */
+.shell .mats { display: grid; grid-template-columns: 1fr 1fr; }
+.shell .mat { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; gap: var(--s-3); align-items: center; padding: 8px var(--s-4); border-block-end: 1px solid var(--c-border); min-height: 60px; }
+.shell .mat:nth-child(odd) { border-inline-end: 1px solid var(--c-border); }
+.shell .mat .mat-err { grid-column: 2 / -1; }   /* T-020 r2: a refused rate's message, under the name and the box */
+.shell .mat .no { color: var(--c-text-3); text-align: center; font-size: var(--fs-label); }
+.shell .mat.empty .input { border-style: dashed; }
+.shell .ms { display: grid; grid-template-columns: minmax(0, 1fr) auto 48px; gap: var(--s-2); align-items: center; }
+.shell .ms.ms2 { grid-template-columns: minmax(0, 1fr) 48px; }
+@media (max-width: 1199px) { .shell .mats { grid-template-columns: 1fr; } .shell .mat:nth-child(odd) { border-inline-end: 0; } }
+@media (max-width: 599px) {
+  .shell .frow { grid-template-columns: minmax(0, 1fr); } .shell .frow .ctl { justify-content: flex-start; }
+  .shell .frow .tax-rate .field-err { text-align: start; }   /* T-019 r7: the controls start the line on a phone */
+  /* phone: a line's text gets the whole row, its amount and remove button go under it */
+  .shell .xrow { grid-template-columns: minmax(0, 1fr) auto; } .shell .xrow > .input:first-child { grid-column: 1 / -1; }
+  .shell .xrow > textarea.line-text { min-height: var(--t-std); } .shell .xrow > .unit-input { justify-self: start; }
+  /* phone: the measuring table becomes one card per part, the sizes stacked under its name */
+  .shell .mtable thead { display: none; }
+  .shell .mtable, .shell .mtable tbody { display: block; }
+  .shell .mtable tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s-2) var(--s-3);
+    padding: var(--s-3); border-block-end: 1px solid var(--c-border); }
+  .shell .mtable td { display: block; height: auto; padding: 0; border: 0; }
+  .shell .mtable td:first-child, .shell .mtable td:nth-child(2), .shell .mtable td:nth-child(5), .shell .mtable tr.grp td { grid-column: 1 / -1; }
+  .shell .mtable tr.grp { padding-block: var(--s-2); }
+  .shell .mtable td[data-h]::before { content: attr(data-h); display: block; color: var(--c-text-2); font-size: var(--fs-label); margin-block-end: var(--s-1); }
+  .shell .mtable td:nth-child(5):empty { display: none; }
+  /* phone: the header keeps one row on the quote screens (the title gives way) */
+  .shell .quote-screen .topbar { flex-wrap: nowrap; padding-inline: var(--s-3); }
+  .shell .quote-screen .topbar h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .shell .quote-screen .topbar .btn { padding-inline: var(--s-2); flex-shrink: 0; }
+  .shell .ledger tr.total-row td { font-size: var(--fs-body); }
+}
+
+/* the estimate as PDF through the print sheet: only the page itself. T-019 r3: the selectors start at html body so
+   they beat the screen rules whatever order the style sheets load in (shell.css loaded after this file used to win and
+   the app bar, the language button and Feedback printed: mixed languages on a customer page) */
+@media print {
+  /* the app's screen frame (100dvh, overflow hidden, flex columns) would clip the page after the first sheet: in print
+     it flows, so a long estimate goes on to page 2 */
+  html:root, html body, html body #root { height: auto; overflow: visible; }
+  html body .shell, html body .shell .quote-screen { display: block; height: auto; overflow: visible; background: #fff; }
+  html body .shell .qgrid.doc { display: block; }
+  html body .shell .qgrid.doc > * + * { margin-block-start: var(--s-4); }
+  html body .shell .topbar, html body .shell .actionbar, html body .shell .stepper, html body .shell .qflow,
+  html body .shell .sigpad + .hstack, html body .shell .scrim, html body .shell .toast, html body .shell .no-print { display: none; }
+  html body .shell .content { overflow: visible; }
+  html body .shell .card { box-shadow: none; }
+  /* a card is never cut across pages (Letter and A4): it moves whole to the next page */
+  html body .shell .card, html body .shell .pics figure, html body .shell .ledger tr, html body .shell .sigpad,
+  html body .shell .sig-done { break-inside: avoid; page-break-inside: avoid; }
+  /* the signature area prints as a box to sign on paper: the pad's frame and line, without the finger hint */
+  html body .shell .sigpad { border-style: solid; }
+  html body .shell .sigpad .hint { display: none; }
+}
+
+/* the currency sign at label size: a readable glyph and size (owner's eye 12-17, the UI font's shekel sign is tiny there) */
+.shell .cur { font-family: Arial, 'Segoe UI', sans-serif; font-size: 1.3em; font-weight: 600; line-height: 1; vertical-align: -0.05em; }
+.shell .cur-text { white-space: nowrap; }
+
+/* D-159: the Openings tab (addendum 2026-12-18 mockup): schematic fronts + inspector, light theme */
+.shell .qflow .qbadge { display: inline-block; min-width: 22px; padding: 0 6px; border-radius: var(--r-full); background: var(--c-warning-soft);
+  color: var(--c-warning); font-size: var(--fs-cap); font-weight: 700; text-align: center; }
+.shell .actionbar .warnline { flex: 1 1 260px; color: var(--c-warning); font-size: var(--fs-label); line-height: 1.35; }
+.shell .chip-unset { background: none; border: 1.5px dashed var(--c-border-strong); color: var(--c-text-2); }
+.shell .qgrid.op { grid-template-columns: minmax(0, 1fr) 360px; }
+@media (max-width: 1199px) { .shell .qgrid.op { grid-template-columns: minmax(0, 1fr); } }
+.shell .op-counts { flex-wrap: wrap; gap: var(--s-2); margin-block-end: var(--s-3); }
+.shell .op-svg { display: block; width: 100%; height: auto; max-height: 62dvh; touch-action: manipulation; }
+.shell .op-front { cursor: pointer; }
+.shell .op-panel { display: flex; flex-direction: column; gap: var(--s-4); }
+.shell .op-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+.shell .op-head h2 { margin: 0; font-size: var(--fs-title); }
+.shell .op-head .op-size { width: 100%; }
+.shell .op-block { display: flex; flex-direction: column; gap: var(--s-2); }
+.shell .op-block .hstack { gap: var(--s-2); align-items: center; }
+.shell .op-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-2); }
+.shell .op-btn { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 72px; padding: 4px;
+  border: 1px solid var(--c-border-strong); border-radius: var(--r-sm); background: var(--c-surface); color: var(--c-text);
+  font: inherit; font-size: var(--fs-label); line-height: 1.15; cursor: pointer; }
+.shell .op-btn.on { background: var(--c-select); color: var(--c-on-select); border-color: var(--c-select); font-weight: 700; }
+.shell .op-btn.guess { outline: 2px dashed var(--c-warning); outline-offset: 1px; }
+.shell .op-btn.planned { border-style: dashed; color: var(--c-text-3); cursor: default; }
+.shell .op-btn small { font-size: var(--fs-cap); }
+.shell .op-seg { display: flex; width: 100%; flex-wrap: nowrap; }
+.shell .op-seg button { flex: 1; min-width: 0; min-height: 44px; padding-inline: 4px; }
+.shell .op-seg.unset { outline: 1.5px dashed var(--c-border-strong); outline-offset: 1px; }
+.shell .op-n { min-width: 2em; text-align: center; font-size: var(--fs-title); }
+.shell .op-cup { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); font-size: var(--fs-label); }
+.shell .op-cupv { min-width: 96px; justify-content: flex-end; font-variant-numeric: tabular-nums; }
+.shell .op-cupin { width: 96px; text-align: end; }
+.shell .op-wide { width: 100%; white-space: normal; }
+/* O3 (interim) + F22: Hebrew keeps the Latin codes; a short key, one code per row (quote.codesNote, empty in English) */
+.shell .codes-note { margin: 0; font-size: var(--fs-cap); color: var(--c-text-2); }
+.shell .codes-note p { margin: 0 0 var(--s-1); }
+.shell .codes-key { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-4); }
+.shell .codes-key li { display: inline-flex; gap: var(--s-2); align-items: center; white-space: nowrap; }
+.shell .codes-key b { min-width: 1.6em; text-align: center; background: var(--c-surface-3); border-radius: 4px; color: var(--c-text); }
+.shell .codes-err { padding-block-start: var(--s-3); }
+/* T-019 r8: the job-save banner lines up with the cards below it (the content's padding, the quote grid's width) */
+.shell .job-save-err { padding: var(--s-3) var(--s-4) 0; max-width: calc(1240px + 2 * var(--s-4)); width: 100%; margin-inline: auto; box-sizing: border-box; }
+.shell .job-save-err .banner { align-items: center; }
+/* T-019 r10 (D-163): the customer's "Tax not included" line under the total: plain small text (r11: 13 px on screen,
+   the print keeps the caption size) */
+.shell .ledger .tax-not-included td { font-size: var(--fs-cap); color: var(--c-text-2); font-weight: 400; padding-block-start: var(--s-1); border: 0; }
+@media screen { .shell .ledger .tax-not-included td { font-size: 13px; } }
+/* T-009d: the row guessed with no floor cue – soft note + W / B (44 pt taps, wraps on a phone) */
+.shell .row-guess { flex-wrap: wrap; gap: var(--s-2) var(--s-3); align-items: center; margin-block: var(--s-2); }
+.shell .row-guess .seg button { min-height: 44px; min-width: 88px; }
+/* F15: Same for N similar and Confirm · next stay in view at the bottom of the screen while the inspector scrolls */
+.shell .op-walk { position: sticky; inset-block-end: 0; z-index: 1; margin-inline: calc(-1 * var(--s-4)); margin-block-end: calc(-1 * var(--s-4));
+  padding: var(--s-3) var(--s-4); background: var(--c-surface); border-block-start: 1px solid var(--c-border); border-end-start-radius: var(--r-md); border-end-end-radius: var(--r-md); }
+@media (max-width: 599px) {
+  /* F21: on the phone only Confirm · next is pinned, and only once the card fills the screen (its header scrolled
+     away): two pinned buttons sat right under the header and cut the opening buttons */
+  .shell .op-walk { position: static; display: contents; }
+  .shell .op-filled .op-walk .btn-primary { position: sticky; inset-block-end: var(--s-2); z-index: 1; box-shadow: 0 2px 10px rgb(0 0 0 / 0.18); }
+  .shell .op-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .shell .op-btn { min-height: 64px; font-size: var(--fs-cap); }
+  .shell .op-btn.planned { display: none; }
+  .shell .actionbar .warnline { flex-basis: 100%; font-size: var(--fs-cap); }
+  .shell .actionbar:has(.warnline) { flex-wrap: wrap; }
+}
+
+/* T-020 (D-161): inch boxes on US quotes. While a box has focus a row of fraction chips (≥ 44 px targets) floats under
+   it (a fixed layer placed from the box); one tap sets the fraction. Fractions always read left to right (dir=ltr on the row).
+   r2: one row on a tablet (eighths or sixteenths, never wrapped); on a phone a clean 2-row grid (columns set in common.tsx).
+   The box keeps the layer's height as padding under itself, so the next row moves down and stays reachable. */
+.shell .inch-field { position: relative; display: inline-flex; flex-direction: column; align-items: flex-start; }
+.shell .inch-field input[aria-invalid] { color: var(--c-danger); }
+.shell .frac-row { position: fixed; z-index: 30;   /* top / left (or right in Hebrew) / max-width set from the box (common.tsx) */
+  display: flex; flex-wrap: nowrap; gap: 6px; padding: 6px; width: max-content; max-width: calc(100vw - 16px);
+  background: var(--c-surface); border: 1px solid var(--c-border-strong); border-radius: var(--r-sm); box-shadow: 0 4px 14px rgb(0 0 0 / 0.14); }
+.shell .frac { min-width: 44px; min-height: 44px; padding-inline: 6px; border: 1.5px solid var(--c-border-strong); border-radius: var(--r-sm);
+  background: var(--c-surface-2); color: var(--c-text); font: inherit; font-size: var(--fs-body); font-variant-numeric: tabular-nums; user-select: none; touch-action: manipulation; }
+.shell .frac-row.grid { display: grid; }
+/* while a box's chips are open its row aligns to the top, so the layer under the box never covers the row's own
+   "Copy to same size" (the row's other cells sit above the layer) */
+.shell .mtable tr:has(.inch-field.open) > td { vertical-align: top; padding-block-start: 8px; }
+.shell .frac-row.grid .frac { padding-inline: 2px; }
+.shell .frac-more { background: var(--c-surface); border-style: dashed; }
+.shell .frac-more[aria-pressed="true"] { border-style: solid; border-color: var(--c-primary); background: var(--c-primary-soft); }

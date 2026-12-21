@@ -1,0 +1,40 @@
+{
+  "name": "ruler-web",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/deps-check.mjs && vite --host 127.0.0.1 --port 5173 --strictPort",
+    "build": "node scripts/deps-check.mjs && tsc -p tsconfig.json --noEmit && vite build && node ../scripts/privacy-check.mjs --dir dist --prod",
+    "build:local": "node scripts/deps-check.mjs && tsc -p tsconfig.json --noEmit && vite build --mode localtest && node ../scripts/privacy-check.mjs --dir dist",
+    "test": "node scripts/deps-check.mjs && vitest run",
+    "check:core": "tsc -p tsconfig.core.json --noEmit",
+    "check": "node scripts/deps-check.mjs && node scripts/native-tags.mjs && npm run check:core && tsc -p tsconfig.json --noEmit && vitest run",
+    "check:native": "node scripts/native-tags.mjs",
+    "check:deps": "node scripts/deps-check.mjs",
+    "smoke": "node scripts/deps-check.mjs && node scripts/smoke.mjs",
+    "check:prodbundle": "node scripts/deps-check.mjs && node scripts/prod-bundle-check.mjs",
+    "e2e": "node scripts/deps-check.mjs && node scripts/e2e.mjs"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "2.119.0",
+    "i18next": "26.7.1",
+    "lucide-react": "1.66.0",
+    "react": "19.1.10",
+    "react-dom": "19.1.10",
+    "react-i18next": "17.1.11",
+    "zod": "4.6.7",
+    "zustand": "5.0.16"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@tailwindcss/vite": "4.3.4",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.2.1",
+    "tailwindcss": "4.3.4",
+    "typescript": "7.0.2",
+    "vite": "8.3.5",
+    "vitest": "5.1.0"
+  }
+}

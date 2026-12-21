@@ -1,0 +1,479 @@
+"""Supabase adapters (D-95 packages): data (PostgREST), storage (Storage API), spend guard (RPC to engine_* functions).
+
+The engine uses the project's secret key, which bypasses RLS – so every query here adds the caller's user id itself
+(architecture §3), exactly like InMemoryRepo. SQL: supabase/migrations/2026121400000{1,2,3}_*.sql.
+Errors: network trouble / 5xx / 429 → SupabaseUnavailable (an OSError: jobs retry $0 steps, the API answers
+ENGINE_DOWN, the spend guard fails closed). Other 4xx → SupabaseError. The key is never logged or put in errors.
+"""
+import json
+import re
+import uuid
+from datetime import datetime, timedelta, timezone, tzinfo
+from urllib.parse import quote
+
+import httpx
+
+from .errors import ApiError
+from .repo import Job, MapConflict, MapVersion, Photo, Profile, Project
+from .spend import Limits, Reservation
+from .storage import BUCKETS, _check
+
+
+class SupabaseUnavailable(OSError):
+    pass
+
+
+class SupabaseError(ValueError):
+    def __init__(self, status: int, code: str | None, message: str):
+        super().__init__(f"supabase {status} {code or ''}".strip())
+        self.status, self.code, self.message = status, code, message
+
+
+def _ts(v) -> datetime | None:
+    if v is None:
+        return None
+    if isinstance(v, datetime):
+        return v
+    return datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+
+
+def _iso(d: datetime | None):
+    return d.isoformat() if d else None
+
+
+class SupabaseClient:
+    def __init__(self, url: str, secret_key: str, *, timeout: float = 10.0, transport=None):
+        if not url or not secret_key:
+            raise ValueError("SUPABASE_URL and SUPABASE_SECRET_KEY are needed")
+        headers = {"apikey": secret_key}
+        if secret_key.startswith("eyJ"):                     # a legacy JWT-shaped key also goes in Authorization
+            headers["Authorization"] = f"Bearer {secret_key}"
+        self.http = httpx.Client(base_url=url.rstrip("/"), headers=headers, timeout=timeout, transport=transport)
+
+    def close(self):
+        self.http.close()
+
+    def _send(self, method, path, **kw) -> httpx.Response:
+        try:
+            r = self.http.request(method, path, **kw)
+        except httpx.HTTPError as e:
+            raise SupabaseUnavailable(type(e).__name__) from None
+        if r.status_code >= 500 or r.status_code == 429:
+            raise SupabaseUnavailable(f"supabase {r.status_code}")
+        return r
+
+    @staticmethod
+    def _fail(r: httpx.Response):
+        try:
+            body = r.json()
+        except ValueError:
+            body = {}
+        if not isinstance(body, dict):
+            body = {}
+        raise SupabaseError(r.status_code, body.get("code") or body.get("error"),
+                            str(body.get("message") or body.get("msg") or ""))
+
+    # -- PostgREST
+    def select(self, table, params) -> list[dict]:
+        r = self._send("GET", f"/rest/v1/{table}", params=params)
+        if r.status_code != 200:
+            self._fail(r)
+        return r.json()
+
+    def insert(self, table, row, *, on_conflict=None, resolution=None) -> list[dict]:
+        prefer = ["return=representation"] + ([f"resolution={resolution}"] if resolution else [])
+        params = {"on_conflict": on_conflict} if on_conflict else None
+        r = self._send("POST", f"/rest/v1/{table}", params=params, json=row, headers={"Prefer": ",".join(prefer)})
+        if r.status_code not in (200, 201):
+            self._fail(r)
+        return r.json() if r.content else []
+
+    def update(self, table, params, values) -> list[dict]:
+        r = self._send("PATCH", f"/rest/v1/{table}", params=params, json=values,
+                       headers={"Prefer": "return=representation"})
+        if r.status_code not in (200, 204):
+            self._fail(r)
+        return r.json() if r.content else []
+
+    def delete(self, table, params) -> None:
+        r = self._send("DELETE", f"/rest/v1/{table}", params=params)
+        if r.status_code not in (200, 204):
+            self._fail(r)
+
+    def rpc(self, fn, args):
+        r = self._send("POST", f"/rest/v1/rpc/{fn}", json=args)
+        if r.status_code not in (200, 204):
+            self._fail(r)
+        return r.json() if r.content else None
+
+    # -- Storage
+    def obj_path(self, bucket, key) -> str:
+        return f"/storage/v1/object/{bucket}/{quote(key)}"
+
+
+# ---------------------------------------------------------------- data
+def eq(v) -> str:
+    return f"eq.{v}"
+
+
+class SupabaseRepo:
+    def __init__(self, client: SupabaseClient):
+        self.c = client
+
+    @staticmethod
+    def _profile(r):
+        return Profile(r["user_id"], r["tz"], r["lang"], r.get("country"))
+
+    @staticmethod
+    def _project(r):
+        # closed_at: engine_core; photos_purged_at: migration 20261219000001 (read with .get: a database without it
+        # yet still lists jobs)
+        return Project(r["id"], r["user_id"], r["title"], r["training_consent"], _ts(r["created_at"]), r["job_number"],
+                       _ts(r.get("closed_at")), _ts(r.get("photos_purged_at")), int(r.get("map_tries_deleted") or 0))
+
+    @staticmethod
+    def _photo(r):
+        return Photo(r["id"], r["user_id"], r["project_id"], r["width"], r["height"], r["small_override"],
+                     r["request_id"], _ts(r["created_at"]))
+
+    @staticmethod
+    def _map(r):
+        return MapVersion(r["photo_id"], r["user_id"], r["version"], r["source"], r["map"], _ts(r["saved_at"]))
+
+    @staticmethod
+    def _job(r):
+        return Job(id=r["id"], user_id=r["user_id"], kind=r["kind"], request_id=r["request_id"],
+                   fingerprint=r["fingerprint"], photo_id=r["photo_id"], params=r["params"] or {}, status=r["status"],
+                   attempts=r["attempts"], result=r["result"], error=r["error"], ledger_id=r["ledger_id"],
+                   created_at=_ts(r["created_at"]), started_at=_ts(r["started_at"]), finished_at=_ts(r["finished_at"]))
+
+    @staticmethod
+    def _job_row(j: Job) -> dict:
+        return {"id": j.id, "user_id": j.user_id, "kind": j.kind, "request_id": j.request_id,
+                "fingerprint": j.fingerprint, "photo_id": j.photo_id, "params": j.params, "status": j.status,
+                "attempts": j.attempts, "result": j.result, "error": j.error, "ledger_id": j.ledger_id,
+                "created_at": _iso(j.created_at), "started_at": _iso(j.started_at), "finished_at": _iso(j.finished_at)}
+
+    def _one(self, table, params, conv):
+        rows = self.c.select(table, {**params, "limit": "1"})
+        return conv(rows[0]) if rows else None
+
+    def get_profile(self, user_id):
+        return self._one("profiles", {"user_id": eq(user_id)}, self._profile)
+
+    def put_profile(self, p):
+        row = {"user_id": p.user_id, "tz": p.tz, "lang": p.lang, "updated_at": datetime.now(timezone.utc).isoformat()}
+        if p.country is not None:          # T-018 (migration 20261218000001): only sent once chosen, so a database
+            row["country"] = p.country     # without the column yet still takes a first login
+        self.c.insert("profiles", row, on_conflict="user_id", resolution="merge-duplicates")
+
+    def add_project(self, p):
+        """One call: the next per-account job number (profiles.jobs_created, never reused) + the row (migration
+        20261217000002_job_numbers.sql)."""
+        n = self.c.rpc("engine_add_project", {"p_id": p.id, "p_user": p.user_id, "p_title": p.title,
+                                              "p_consent": p.training_consent, "p_created": _iso(p.created_at)})
+        return Project(p.id, p.user_id, p.title, p.training_consent, p.created_at, int(n))
+
+    def get_project(self, user_id, project_id):
+        return self._one("projects", {"id": eq(project_id), "user_id": eq(user_id)}, self._project)
+
+    def list_projects(self, user_id):
+        return [self._project(r) for r in self.c.select("projects", {"user_id": eq(user_id), "order": "created_at.asc"})]
+
+    def set_training_consent(self, user_id, project_id, consent):
+        rows = self.c.update("projects", {"id": eq(project_id), "user_id": eq(user_id)},
+                             {"training_consent": bool(consent)})
+        return self._project(rows[0]) if rows else None
+
+    def add_photo(self, p):
+        self.c.insert("photos", {"id": p.id, "user_id": p.user_id, "project_id": p.project_id, "width": p.width,
+                                 "height": p.height, "small_override": p.small_override, "request_id": p.request_id,
+                                 "created_at": _iso(p.created_at)})
+
+    def get_photo(self, user_id, photo_id):
+        return self._one("photos", {"id": eq(photo_id), "user_id": eq(user_id)}, self._photo)
+
+    def photo_by_request(self, user_id, request_id):
+        return self._one("photos", {"user_id": eq(user_id), "request_id": eq(request_id)}, self._photo)
+
+    def list_photos(self, user_id, project_id):
+        return [self._photo(r) for r in self.c.select(
+            "photos", {"user_id": eq(user_id), "project_id": eq(project_id), "order": "created_at.asc"})]
+
+    def latest_map(self, user_id, photo_id):
+        return self._one("map_versions", {"photo_id": eq(photo_id), "user_id": eq(user_id), "order": "version.desc"},
+                         self._map)
+
+    def get_map(self, user_id, photo_id, version):
+        return self._one("map_versions", {"photo_id": eq(photo_id), "user_id": eq(user_id), "version": eq(int(version))},
+                         self._map)
+
+    def save_map(self, user_id, photo_id, source, map_doc, base_version):
+        try:
+            rows = self.c.rpc("engine_save_map", {"p_user": user_id, "p_photo": photo_id, "p_source": source,
+                                                  "p_map": map_doc, "p_base": base_version})
+        except SupabaseError as e:
+            m = re.match(r"MAP_CONFLICT:(\d+)", e.message or "")
+            if m:
+                raise MapConflict(int(m.group(1)))
+            if e.message == "NOT_FOUND":
+                raise KeyError("photo")
+            raise
+        row = rows[0]
+        return MapVersion(photo_id, user_id, row["version"], source, map_doc, _ts(row["saved_at"]))
+
+    def add_job_or_existing(self, job):
+        rows = self.c.insert("jobs", self._job_row(job), on_conflict="user_id,kind,request_id",
+                             resolution="ignore-duplicates")
+        if rows:
+            return self._job(rows[0]), True
+        return self.job_by_request(job.user_id, job.kind, job.request_id), False
+
+    def job_by_request(self, user_id, kind, request_id):
+        return self._one("jobs", {"user_id": eq(user_id), "kind": eq(kind), "request_id": eq(request_id)}, self._job)
+
+    def get_job(self, user_id, job_id):
+        return self._one("jobs", {"id": eq(job_id), "user_id": eq(user_id)}, self._job)
+
+    def auto_map_jobs(self, user_id, photo_id):
+        return [self._job(r) for r in self.c.select(
+            "jobs", {"user_id": eq(user_id), "kind": eq("auto_map"), "photo_id": eq(photo_id)})]
+
+    def update_job(self, job):
+        row = self._job_row(job)
+        for k in ("id", "user_id", "kind", "request_id", "fingerprint", "photo_id", "created_at"):
+            row.pop(k)
+        self.c.update("jobs", {"id": eq(job.id), "user_id": eq(job.user_id)}, row)
+
+    # -- T-025: delete a photo / a job (rows; the API deletes the files first)
+    def delete_photo(self, user_id, photo_id):
+        if self.get_photo(user_id, photo_id) is None:
+            return False
+        self.c.delete("photos", {"id": eq(photo_id), "user_id": eq(user_id)})        # cascades to map versions, jobs
+        return True
+
+    def delete_project(self, user_id, project_id):
+        if self.get_project(user_id, project_id) is None:
+            return False
+        self.c.delete("projects", {"id": eq(project_id), "user_id": eq(user_id)})    # cascades to photos, maps, jobs
+        return True
+
+    # -- T-025: close / retention (cloud/retention.py)
+    def set_closed(self, user_id, project_id, when, only_if_open=False, reset_purge=False):
+        params = {"id": eq(project_id), "user_id": eq(user_id)}
+        if only_if_open:
+            params["closed_at"] = "is.null"
+        values = {"closed_at": _iso(when), **({"photos_purged_at": None} if reset_purge else {})}
+        rows = self.c.update("projects", params, values)
+        return self._project(rows[0]) if rows else None
+
+    def open_projects_created_before(self, before):
+        """Engine-only, every user: open jobs older than `before` (inactivity candidates)."""
+        return [self._project(r) for r in self.c.select("projects", {
+            "closed_at": "is.null", "created_at": f"lt.{_iso(before)}", "order": "created_at.asc"})]
+
+    def purge_candidates(self, closed_before):
+        """Engine-only, every user: closed on or before `closed_before`, no training tick, photos not yet purged."""
+        return [self._project(r) for r in self.c.select("projects", {
+            "closed_at": f"lte.{_iso(closed_before)}", "training_consent": "eq.false", "photos_purged_at": "is.null",
+            "order": "closed_at.asc"})]
+
+    def mark_photos_purged(self, user_id, project_id, when, closed_at):
+        """One conditional PATCH (QA M1): matches only while still closed with this closed_at, un-ticked, unmarked."""
+        rows = self.c.update("projects", {"id": eq(project_id), "user_id": eq(user_id), "closed_at": eq(_iso(closed_at)),
+                                          "training_consent": "eq.false", "photos_purged_at": "is.null"},
+                             {"photos_purged_at": _iso(when)})
+        return bool(rows)
+
+    def last_activity(self, user_id, project_id):
+        """The newest of: the job's creation, its photos, their map versions and their background jobs."""
+        pr = self.get_project(user_id, project_id)
+        if pr is None:
+            return None
+        times = [pr.created_at]
+        for ph in self.list_photos(user_id, project_id):
+            times.append(ph.created_at)
+            mv = self.latest_map(user_id, ph.id)
+            if mv:
+                times.append(mv.saved_at)
+            for r in self.c.select("jobs", {"user_id": eq(user_id), "photo_id": eq(ph.id), "order": "created_at.desc",
+                                            "limit": "1"}):
+                times += [_ts(r.get("created_at")), _ts(r.get("finished_at"))]
+        return max(t for t in times if t is not None)
+
+    # -- T-033
+    def add_map_tries_deleted(self, user_id, project_id, n):
+        """projects.map_tries_deleted += n (migration 20261221000001), as a compare-and-set PATCH so two deletes at
+        once can't lose a count. The column missing (migration not applied) → error: the photo delete fails closed."""
+        for _ in range(5):
+            rows = self.c.select("projects", {"id": eq(project_id), "user_id": eq(user_id),
+                                              "select": "id,map_tries_deleted", "limit": "1"})
+            if not rows:
+                return False
+            old = rows[0].get("map_tries_deleted")
+            if old is None:
+                raise SupabaseError(500, None, "projects.map_tries_deleted missing")
+            if self.c.update("projects", {"id": eq(project_id), "user_id": eq(user_id),
+                                          "map_tries_deleted": eq(int(old))}, {"map_tries_deleted": int(old) + int(n)}):
+                return True
+        raise SupabaseError(409, None, "projects.map_tries_deleted busy")
+
+    def open_jobs_created_before(self, before):
+        """Engine-only, every user: queued / running jobs made before `before` (lost by a restart?)."""
+        out = []
+        for status in ("queued", "running"):
+            out += [self._job(r) for r in self.c.select("jobs", {"status": eq(status), "created_at": f"lt.{_iso(before)}",
+                                                                 "order": "created_at.asc"})]
+        return sorted(out, key=lambda j: j.created_at)
+
+    def delete_user(self, user_id):
+        self.c.delete("projects", {"user_id": eq(user_id)})          # cascades to photos, map versions, jobs
+        self.c.delete("profiles", {"user_id": eq(user_id)})
+
+
+# ---------------------------------------------------------------- storage
+class SupabaseStorage:
+    """Private buckets; object name = <owner>/<path>. Same path checks as LocalDiskStorage."""
+
+    def __init__(self, client: SupabaseClient):
+        self.c = client
+
+    def _key(self, bucket, owner, path) -> str:
+        _check(bucket, owner, path)
+        return f"{owner}/{path}"
+
+    def put(self, bucket, owner, path, data: bytes) -> None:
+        r = self.c._send("POST", self.c.obj_path(bucket, self._key(bucket, owner, path)), content=data,
+                         headers={"Content-Type": "image/jpeg", "x-upsert": "true", "Cache-Control": "no-store"})
+        if r.status_code not in (200, 201):
+            self.c._fail(r)
+
+    def get(self, bucket, owner, path) -> bytes | None:
+        r = self.c._send("GET", self.c.obj_path(bucket, self._key(bucket, owner, path)))
+        if r.status_code == 200:
+            return r.content
+        if r.status_code in (400, 404):                    # Storage answers 400 "not_found" for a missing object
+            return None
+        self.c._fail(r)
+
+    def signed_url(self, bucket, owner, path, seconds: int = 600) -> str:
+        """A link the browser can open for ≤ 10 min (app-CLAUDE §3). Never logged."""
+        seconds = max(1, min(int(seconds), 600))
+        r = self.c._send("POST", f"/storage/v1/object/sign/{bucket}/{quote(self._key(bucket, owner, path))}",
+                         json={"expiresIn": seconds})
+        if r.status_code != 200:
+            self.c._fail(r)
+        return str(self.c.http.base_url).rstrip("/") + "/storage/v1" + r.json()["signedURL"]
+
+    def _list(self, bucket, prefix) -> list[str]:
+        names, offset = [], 0
+        while True:
+            r = self.c._send("POST", f"/storage/v1/object/list/{bucket}",
+                             json={"prefix": prefix, "limit": 1000, "offset": offset})
+            if r.status_code != 200:
+                self.c._fail(r)
+            items = r.json()
+            for it in items:
+                full = f"{prefix}{it['name']}"
+                if it.get("id") is None:                   # a folder
+                    names += self._list(bucket, full + "/")
+                else:
+                    names.append(full)
+            if len(items) < 1000:
+                return names
+            offset += 1000
+
+    def _delete(self, bucket, names) -> int:
+        for i in range(0, len(names), 500):
+            r = self.c._send("DELETE", f"/storage/v1/object/{bucket}", json={"prefixes": names[i:i + 500]})
+            if r.status_code != 200:
+                self.c._fail(r)
+        return len(names)
+
+    def delete(self, bucket, owner, path) -> int:
+        """Delete one object (e.g. one photo's training copy). Returns how many Storage says it deleted (0 or 1)."""
+        r = self.c._send("DELETE", f"/storage/v1/object/{bucket}", json={"prefixes": [self._key(bucket, owner, path)]})
+        if r.status_code != 200:
+            self.c._fail(r)
+        body = r.json() if r.content else []
+        return len(body) if isinstance(body, list) else 0
+
+    def delete_prefix(self, bucket, owner, prefix) -> int:
+        """Delete every object under `<owner>/<prefix>/` in one bucket (e.g. one job's training copies)."""
+        return self._delete(bucket, self._list(bucket, self._key(bucket, owner, prefix) + "/"))
+
+    def delete_owner(self, owner: str) -> int:
+        uuid.UUID(owner)
+        return sum(self._delete(bucket, self._list(bucket, f"{owner}/")) for bucket in BUCKETS)
+
+
+# ---------------------------------------------------------------- spend guard
+def tz_name(tz: tzinfo) -> str:
+    """A name Postgres understands. Fixed whole-hour offsets map to Etc/GMT∓N (note: sign is inverted there)."""
+    key = getattr(tz, "key", None)
+    if key:
+        return key
+    off = tz.utcoffset(None) if tz is not timezone.utc else timedelta(0)
+    if off is None or off == timedelta(0):
+        return "UTC"
+    hours, rest = divmod(off.total_seconds(), 3600)
+    if rest:
+        raise ValueError("only whole-hour fixed offsets can be sent to the database")
+    return f"Etc/GMT{'-' if hours > 0 else '+'}{abs(int(hours))}"
+
+
+class SupabaseSpendGuard:
+    """Calls public.engine_reserve_v2 / engine_settle / engine_spend_status_v2 (migration 20261220000001). Limits live
+    in billing.limits (the owner changes them with SQL). T-030 (billing review B2): the engine's own env settings
+    (`env`: SPEND_KILL_SWITCH, CAP_*) apply too, the stricter one wins. SPEND_KILL_SWITCH=on refuses KILL here, before
+    any database call (so also with the database down); the CAP_* values go with every call as p_env_* and the SQL
+    uses the lower of each pair."""
+
+    def __init__(self, client: SupabaseClient, env: Limits | None = None):
+        self.c, self.env = client, env
+
+    def _env_args(self) -> dict:
+        e = self.env
+        if e is None:
+            return {}
+        return {"p_env_kill": bool(e.kill_switch), "p_env_user_maps": int(e.per_user_daily_maps),
+                "p_env_daily_usd": float(e.daily_usd), "p_env_monthly_usd": float(e.monthly_usd)}
+
+    def reserve(self, *, user_id, job_id, request_id, service, kind, est_usd, user_tz, now, grace=False) -> Reservation:
+        if self.env is not None and self.env.kill_switch:              # env first, fail closed (T-030)
+            raise ApiError("KILL")
+        args = {"p_user": user_id, "p_job": job_id, "p_request": request_id, "p_service": service, "p_kind": kind,
+                "p_est": est_usd, "p_user_tz": tz_name(user_tz), **self._env_args()}
+        if grace:   # D-151: only sent for a started job past the daily count (migration 20261217000001 adds p_grace)
+            args["p_grace"] = True
+        res = self.c.rpc("engine_reserve_v2", args)
+        if not isinstance(res, dict):
+            raise SupabaseUnavailable("engine_reserve: unexpected answer")   # fail closed
+        if res.get("refused"):
+            params = {"limit": res["limit"]} if res.get("limit") is not None else {}
+            raise ApiError(res["refused"], _ts(res.get("resets_at")), **params)
+        return Reservation(str(res["ledger_id"]), int(res["maps_left_today"]), _ts(res["user_resets_at"]),
+                           bool(res["repeated"]))
+
+    def settle(self, ledger_id, actual_usd, ok, now) -> None:
+        if ledger_id:
+            self.c.rpc("engine_settle", {"p_ledger": ledger_id, "p_actual": float(actual_usd), "p_ok": bool(ok)})
+
+    def expire_stale(self, now, max_age: timedelta = timedelta(hours=1)) -> int:
+        """T-033: open reservations older than max_age → failed at their estimate (engine_expire_stale; run by the
+        engine's maintenance thread, cloud/maintenance.py)."""
+        n = self.c.rpc("engine_expire_stale", {"p_max_age": f"{int(max_age.total_seconds())} seconds"})
+        return int(n or 0)
+
+    def status(self, *, user_id, user_tz, now) -> dict:
+        if user_id is None and self.env is not None and self.env.kill_switch:   # /health shows KILL even with the DB down
+            return {"paused": "KILL", "paused_until": None}
+        res = self.c.rpc("engine_spend_status_v2", {"p_user": user_id, "p_user_tz": tz_name(user_tz),
+                                                     **self._env_args()})
+        if not isinstance(res, dict):
+            raise SupabaseUnavailable("engine_spend_status: unexpected answer")
+        out = {"paused": res.get("paused"), "paused_until": _iso(_ts(res.get("paused_until")))}
+        if user_id is not None:
+            out.update(maps_left_today=int(res["maps_left_today"]), maps_per_day=int(res["maps_per_day"]),
+                       maps_reset_at=_iso(_ts(res["maps_reset_at"])))
+        return out

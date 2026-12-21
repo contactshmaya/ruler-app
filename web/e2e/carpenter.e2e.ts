@@ -1,0 +1,328 @@
+// T-032 (D-198): one carpenter's day in a real browser (Chromium, tablet 1366 × 1024 landscape), Hebrew (RTL) and English,
+// on the built app with the test login against the local invite-only engine (scripts/e2e.mjs: fake login, fake map
+// and render providers, in-memory data, $0, the synthetic kitchen only). Each language is one login, its steps in order:
+//  1 login → country → code → job list   2 new job → photo upload   3 map editor: drag one side (two corners), saved
+//  4 colour preview (render)   5 pricing settings behind the code   6 quote: scale → price (code gate) → customer
+//  estimate → print (window.print) → PDF of the print view   6b-6e (D-201) the customer signs; logout, expiry and
+//  NOT_INVITED keep the quote whole; another login on the device sees none of it; the same account sees it again   7 delete account → login screen says it was deleted
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { readPdf } from './pdf';
+import {
+  BASE, CAP, corners, COUNTRY, cspGuard, DEVICE_TZ, emailLogin, engine, exact, firstLoginSetup, fitScale, fitToScreen, knownUser, LANGS,
+  LOCALE, msg, openLogin, PHOTO, PIN, typePin, USERS, watchCsp, WRONG_PIN, type MapJson,
+} from './helpers';
+
+for (const lang of LANGS) {
+  test.describe(`carpenter day in a real browser (${lang})`, () => {
+    test.describe.configure({ mode: 'serial' });
+    const user = USERS[lang].carpenter;
+    const email = `carpenter-${lang}@e2e.invalid`;
+    const second = USERS[lang].second;                 // D-201: another login on the same device (steps 6c, 7)
+    const emailB = `second-${lang}@e2e.invalid`;
+    const jobName = lang === 'he' ? 'מטבח סינתטי' : 'Synthetic kitchen';
+    let ctx: BrowserContext;
+    let page: Page;
+    let job = '';
+    let photo = '';
+    let csp: string[] = [];
+    const t = (key: string, params?: Record<string, string | number>) => msg(lang, key, params);
+    const btn = (key: string, params?: Record<string, string | number>) => page.getByRole('button', { name: exact(t(key, params)) });
+
+    test.beforeAll(async ({ browser }) => {
+      ctx = await browser.newContext({ baseURL: BASE, locale: LOCALE[lang], timezoneId: DEVICE_TZ[lang], viewport: { width: 1366, height: 1024 } });
+      await watchCsp(ctx);                    // T-030 item 9: the app runs under the production CSP, no violation allowed
+      // the print sheet can't be driven in a test: window.print is counted instead (the PDF comes from page.pdf below)
+      await ctx.addInitScript(() => { (window as unknown as { __prints: number }).__prints = 0; window.print = () => { (window as unknown as { __prints: number }).__prints++; }; });
+      page = await ctx.newPage();
+      csp = cspGuard(page);
+    });
+    test.afterEach(() => { expect(csp, 'CSP violations').toEqual([]); });
+    test.afterAll(async () => { await ctx?.close(); });
+
+    test('1. login (fake) → country → code set twice → an empty job list', async () => {
+      await openLogin(page, lang);
+      await knownUser(page, email, user);
+      await emailLogin(page, lang, email);
+      await firstLoginSetup(page, lang, user);
+      await expect(page.getByText(t('shell.jobs.empty'))).toBeVisible();
+      const me = await engine(page.request, user, 'GET', '/me');
+      expect(me.status).toBe(200);
+      expect(me.body).toMatchObject({ country: COUNTRY[lang], limits: { maps_left_today: CAP } });
+      expect((await engine(page.request, user, 'GET', '/projects')).body).toEqual([]);
+    });
+
+    test('2. new job → upload a synthetic photo → it is stored and shown', async () => {
+      await btn('shell.jobs.new').click();
+      await page.getByRole('textbox', { name: t('shell.newJob.name') }).fill(jobName);
+      await btn('shell.newJob.create').click();
+      await expect(page).toHaveURL(/#\/jobs\/[A-Za-z0-9_-]+\/photos$/);
+      job = page.url().match(/#\/jobs\/([A-Za-z0-9_-]+)\/photos$/)![1]!;
+      await expect(page.getByRole('heading', { level: 1, name: exact(jobName) })).toBeVisible();
+      await page.locator('input[type=file]').setInputFiles(PHOTO);
+      await expect(page.locator('.photos .ph img')).toHaveCount(1);
+      await expect(page.getByText(t('shell.photos.count', { n: 1, min: 5, max: 8 }), { exact: true })).toBeVisible();
+      const p = await engine(page.request, user, 'GET', `/projects/${job}`);
+      expect(p.status).toBe(200);
+      expect(p.body).toMatchObject({ title: jobName });
+      const photos = (p.body as unknown as { photos: { photo_id: string }[] }).photos;
+      expect(photos).toHaveLength(1);
+      photo = photos[0]!.photo_id;
+    });
+
+    test('3. map: the automatic map appears; one side dragged with the pointer moves two corners and is saved', async () => {
+      await page.getByRole('navigation', { name: t('shell.steps.title') }).getByRole('button', { name: new RegExp(t('shell.steps.map')) }).click();
+      const card = page.locator('article.job');
+      await expect(card).toHaveAttribute('data-stage', 'mapped', { timeout: 30_000 });
+      await expect(card).toContainText(t('shell.stage.mapped'));
+      const before = await engine(page.request, user, 'GET', `/photos/${photo}/map`);
+      expect(before.status).toBe(200);
+      expect(before.body).toMatchObject({ version: 1 });
+      const m0 = (before.body as unknown as { map: MapJson }).map;
+      expect(m0.fronts.length).toBeGreaterThanOrEqual(4);
+
+      await card.getByRole('button', { name: new RegExp(t('shell.processing.openMap')) }).click();
+      await expect(page).toHaveURL(new RegExp(`#/jobs/${job}/photo/${photo}/map$`));
+      const canvas = page.locator('canvas.editor-canvas');
+      await expect(canvas).toBeVisible();
+      await expect(page.getByText(`${t('top.edits', { n: 0 })} · ${t('save.saved')}`)).toBeVisible();   // the map is open
+      await expect(canvas).toHaveAttribute('data-view', 'fit');   // the work image is decoded and the fitted view drawn
+      const box = (await canvas.boundingBox())!;
+      // the first front's first side: pressed at its middle, dragged 24 screen px across it (pointer events)
+      const f = m0.fronts[0]!;
+      const side = m0.lines[f.sides[0]!]!;
+      const mid: [number, number] = [(side[0][0] + side[1][0]) / 2, (side[0][1] + side[1][1]) / 2];
+      const len = Math.hypot(side[1][0] - side[0][0], side[1][1] - side[0][1]);
+      const n: [number, number] = [-(side[1][1] - side[0][1]) / len, (side[1][0] - side[0][0]) / len];
+      const at = fitToScreen(box, mid);
+      const DRAG = 24;
+      await page.mouse.move(at[0], at[1]);
+      await page.mouse.down();
+      for (let i = 1; i <= 6; i++) await page.mouse.move(at[0] + (n[0] * DRAG * i) / 6, at[1] + (n[1] * DRAG * i) / 6);
+      await page.mouse.up();
+      // the top bar: one edit, saved (the save state is the store's own)
+      await expect(page.getByText(`${t('top.edits', { n: 1 })} · ${t('save.saved')}`)).toBeVisible();
+
+      const after = await engine(page.request, user, 'GET', `/photos/${photo}/map`);
+      expect(after.body).toMatchObject({ version: 2 });
+      const m1 = (after.body as unknown as { map: MapJson }).map;
+      const c0 = corners(m0, f.id), c1 = corners(m1, f.id);
+      const moved = c0.map((p, i) => Math.hypot(c1[i]![0] - p[0], c1[i]![1] - p[1]));
+      const want = DRAG / fitScale(box);                  // the drag in image px
+      expect(moved.filter((d) => d < 0.5)).toHaveLength(2);                       // two corners stay
+      const went = moved.filter((d) => d >= 0.5);
+      expect(went).toHaveLength(2);                                               // the side's two corners moved
+      for (const d of went) expect(Math.abs(d - want)).toBeLessThanOrEqual(want * 0.15 + 1);
+      expect(m1.fronts.map((x) => x.id)).toEqual(m0.fronts.map((x) => x.id));     // nothing else changed shape
+    });
+
+    test('4. colour preview: the fake renderer paints it and the image is labelled preview', async () => {
+      await btn('shell.steps.preview').click();
+      await expect(page).toHaveURL(new RegExp(`#/jobs/${job}/photo/${photo}/preview$`));
+      await btn('shell.preview.make').click();
+      const tag = page.locator('[data-label="preview"]');
+      await expect(tag).toBeVisible({ timeout: 30_000 });
+      await expect(tag).toHaveText(t('label.preview'));
+      await expect(page.locator('.stage img')).toHaveAttribute('src', /^blob:/);
+    });
+
+    test('5. pricing settings open only with the code (a wrong code is refused); a material and the business name are saved', async () => {
+      await btn('shell.back').click();          // preview → processing
+      await btn('shell.back').click();          // processing → job list
+      await expect(page.getByRole('heading', { level: 1, name: exact(t('shell.jobs.title')) })).toBeVisible();
+      await btn('quote.settings.open').click();
+      await expect(page.getByRole('heading', { name: exact(t('quote.gate.title')) })).toBeVisible();
+      await expect(page.getByRole('heading', { level: 1, name: exact(t('quote.settings.title')) })).toHaveCount(0);
+      await typePin(page, WRONG_PIN);
+      await expect(page.locator('.pin-msg')).toHaveText(t('quote.gate.wrong'));
+      await expect(page.getByRole('heading', { level: 1, name: exact(t('quote.settings.title')) })).toHaveCount(0);
+      await typePin(page, PIN);
+      await expect(page.getByRole('heading', { level: 1, name: exact(t('quote.settings.title')) })).toBeVisible();
+      await page.getByRole('textbox', { name: exact(t('quote.settings.business')) }).fill(BUSINESS);
+      await page.getByRole('textbox', { name: exact(t('quote.settings.materialName', { n: 1 })) }).fill(MATERIAL);
+      const unit = t(`quote.settings.perUnit.${lang === 'he' ? 'm2' : 'ft2'}`);
+      await page.getByRole('textbox', { name: exact(t('quote.settings.rate', { unit, n: 1 })) }).fill(RATE[lang]);
+      await expect(page.locator('[data-save="saved"]')).toBeVisible();
+      await expect(page.locator('[data-save="invalid"], [data-save="failed"]')).toHaveCount(0);
+    });
+
+    test('6. quote: scale → price behind the code → customer estimate → print → the PDF of the print view, labelled estimate', async () => {
+      await btn('shell.back').click();
+      await page.getByRole('button', { name: new RegExp(jobName) }).click();
+      await expect(page).toHaveURL(new RegExp(`#/jobs/${job}/photos$`));
+      await page.getByRole('navigation', { name: t('shell.steps.title') }).getByRole('button', { name: new RegExp(t('shell.steps.quote')) }).click();
+      // a calculated quote starts with the scale: one front and its real width
+      await expect(page).toHaveURL(new RegExp(`#/jobs/${job}/quote/scale$`));
+      await expect(page.getByText(t('quote.scale.none'))).toBeVisible();
+      await page.locator('svg.scale-svg polygon[data-front]').first().click({ force: true });
+      await expect(page.getByText(t('quote.scale.none'))).toHaveCount(0);
+      const width = page.locator('aside .field input').first();
+      await width.fill(WIDTH[lang]);
+      await width.press('Tab');
+      await btn('quote.scale.next').click();
+      // the price screen is behind the code (default gate): a wrong code keeps it shut
+      await expect(page).toHaveURL(new RegExp(`#/jobs/${job}/quote/price$`));
+      await expect(page.getByRole('heading', { name: exact(t('quote.gate.title')) })).toBeVisible();
+      await typePin(page, WRONG_PIN);
+      await expect(page.locator('.pin-msg')).toHaveText(t('quote.gate.wrong'));
+      await expect(btn('quote.price.showCustomer')).toHaveCount(0);
+      await typePin(page, PIN);
+      await expect(btn('quote.price.showCustomer')).toBeEnabled();
+      await btn('quote.price.showCustomer').click();
+
+      // the customer's estimate: labelled estimate, one total, final price after measuring
+      await expect(page).toHaveURL(new RegExp(`#/jobs/${job}/quote/estimate$`));
+      await expect(page.getByRole('heading', { level: 2, name: exact(t('quote.estimate.titleCalc')) })).toBeVisible();
+      await expect(page.locator('.doc-h .chip-est')).toHaveText(t('quote.est'));
+      const totalRow = page.locator('tr.total-row');
+      await expect(totalRow.locator('td').first()).toHaveText(t('quote.estimate.total'));
+      const total = (await totalRow.locator('td.v').innerText()).trim();
+      expect(total).toMatch(/\d[\d,]*\.\d\d/);
+      expect(Number(total.replace(/[^\d.]/g, ''))).toBeGreaterThan(0);
+      await expect(page.getByText(t('quote.estimate.finalAfter'))).toBeVisible();
+
+      // the PDF button opens the print sheet (window.print, counted here)
+      await page.getByRole('button', { name: exact(t('quote.estimate.pdf')) }).click();
+      expect(await page.evaluate(() => (window as unknown as { __prints: number }).__prints)).toBe(1);
+      // the print view: the page itself, without the app's bars
+      await page.emulateMedia({ media: 'print' });
+      await expect(page.locator('.topbar')).toBeHidden();
+      await expect(page.locator('.actionbar')).toBeHidden();
+      await expect(totalRow).toBeVisible();
+      const pdf = readPdf(await page.pdf({ preferCSSPageSize: true, printBackground: true }));
+      await page.emulateMedia({ media: 'screen' });
+      // pages on the quote's paper: A4 for an Israeli quote, Letter for a US one (T-019)
+      expect(pdf.pages.length).toBeGreaterThanOrEqual(1);
+      const paper = lang === 'he' ? { width: 595, height: 842 } : { width: 612, height: 792 };
+      for (const p of pdf.pages) {
+        expect(Math.abs(p.width - paper.width)).toBeLessThan(1.5);
+        expect(Math.abs(p.height - paper.height)).toBeLessThan(1.5);
+      }
+      // the quote's text and figures, labelled estimate (Chromium writes Hebrew runs in visual order: checked either way)
+      const has = (s: string) => pdf.text.includes(s) || pdf.text.includes([...s].reverse().join(''));
+      for (const s of [t('quote.estimate.titleCalc'), t('quote.est'), t('quote.estimate.total'), t('quote.estimate.finalAfter'),
+        total, BUSINESS, MATERIAL, jobName]) expect(has(s), `PDF text has «${s}»`).toBe(true);
+      // only the page: no app bars, buttons or anything of the login
+      for (const s of [t('feedback.button'), t('lang.other'), t('shell.steps.quote'), t('quote.estimate.back'), email, user]) {
+        expect(has(s), `PDF text has no «${s}»`).toBe(false);
+      }
+    });
+
+    // D-201: logout, expiry and an engine refusal keep the device quote whole (customer name + signature), tied to the
+    // account: another login on this device never sees it, the same account sees it again
+    const quoteKey = () => `ruler.quote.${user}.job.${job}`;
+    const stored = () => page.evaluate((k) => localStorage.getItem(k), quoteKey());
+    let signedCopy = '';
+    async function backAsA() {
+      await knownUser(page, email, user);
+      await emailLogin(page, lang, email);
+      // the same account: its code is still on the device (no code setup), the job list opens
+      await expect(page.getByRole('heading', { level: 1, name: exact(t('shell.jobs.title')) })).toBeVisible();
+      await page.evaluate((j) => { location.hash = `#/jobs/${j}/quote/estimate`; }, job);
+      await expect(page.locator('.signer')).toHaveText(CUSTOMER);
+      await expect(page.locator('svg.sig-done path')).toHaveAttribute('d', /^M/);
+      expect(await stored()).toBe(signedCopy);
+    }
+    async function atLogin() {
+      await expect(page.getByRole('heading', { name: exact(t('login.title')) })).toBeVisible();
+      expect(await page.evaluate(() => localStorage.getItem('ruler.fake.current'))).toBeNull();
+      expect(await stored()).toBe(signedCopy);                         // nothing stripped, nothing removed
+    }
+
+    test('6b. the customer signs the estimate: name + signature, kept on the device under this login', async () => {
+      await expect(page).toHaveURL(new RegExp(`#/jobs/${job}/quote/estimate$`));
+      await page.getByRole('textbox', { name: t('quote.estimate.fullName') }).fill(CUSTOMER);
+      const pad = page.getByRole('img', { name: exact(t('quote.estimate.sigArea')) });
+      const b = (await pad.boundingBox())!;
+      await page.mouse.move(b.x + b.width * 0.2, b.y + b.height * 0.6);
+      await page.mouse.down();
+      for (let i = 1; i <= 6; i++) await page.mouse.move(b.x + b.width * (0.2 + i * 0.1), b.y + b.height * (0.6 - (i % 2) * 0.2));
+      await page.mouse.up();
+      await page.getByRole('checkbox', { name: t('quote.estimate.agree') }).check();
+      await btn('quote.estimate.signBtn').click();
+      await expect(page.locator('.signer')).toHaveText(CUSTOMER);
+      await expect(page.locator('svg.sig-done path')).toHaveAttribute('d', /^M/);
+      await expect.poll(async () => (JSON.parse((await stored()) ?? '{}') as { signed?: { name?: string } }).signed?.name).toBe(CUSTOMER);
+      signedCopy = (await stored())!;
+      expect((JSON.parse(signedCopy) as { signed: { strokes: unknown[] } }).signed.strokes.length).toBeGreaterThan(0);
+    });
+
+    test('6c. logout keeps the quote whole; another login (B) on this device sees none of it', async () => {
+      await page.evaluate(() => { location.hash = '#/jobs'; });
+      await page.getByRole('button', { name: t('shell.signOut') }).click();
+      await atLogin();
+      // B: a fresh account on the same device
+      await knownUser(page, emailB, second);
+      await emailLogin(page, lang, emailB);
+      await firstLoginSetup(page, lang, second);
+      await expect(page.getByText(t('shell.jobs.empty'))).toBeVisible();
+      await expect(page.getByText(CUSTOMER)).toHaveCount(0);
+      // even A's job address: the engine refuses it to B, and nothing of A's quote is shown
+      await page.evaluate((j) => { location.hash = `#/jobs/${j}/quote/estimate`; }, job);
+      await expect(page.locator('[data-reason="NOT_FOUND"]')).toBeVisible();
+      await expect(page.locator('.signer')).toHaveCount(0);
+      await expect(page.getByText(CUSTOMER)).toHaveCount(0);
+      const mine = await page.evaluate((u) => Object.keys(localStorage).filter((k) => k.startsWith(`ruler.quote.${u}.`))
+        .map((k) => localStorage.getItem(k) ?? ''), second);
+      expect(mine.length).toBeGreaterThan(0);                              // B's own code and settings
+      for (const v of mine) expect(v).not.toContain(CUSTOMER);
+      expect(await stored()).toBe(signedCopy);                             // A's copy untouched by B's visit
+      await page.evaluate(() => { location.hash = '#/jobs'; });
+      await page.getByRole('button', { name: t('shell.signOut') }).click();
+      await atLogin();
+    });
+
+    test('6d. the same account (A) logs back in: the quote is whole, customer name and signature included', async () => {
+      await backAsA();
+    });
+
+    test('6e. expiry (AUTH_EXPIRED) and an engine refusal (NOT_INVITED) end the login; A back in sees the quote whole', async () => {
+      const ends = [
+        { reason: 'AUTH_EXPIRED', status: 401, path: /\/cloud\/api\/v1\/projects$/, to: '#/jobs' },
+        { reason: 'NOT_INVITED', status: 403, path: /\/cloud\/api\/v1\/me$/, to: '#/jobs' },
+      ];
+      for (const e of ends) {
+        // the engine's answer for this one login, as the real engine sends it (reason code + message)
+        const match = (u: URL) => e.path.test(u.pathname);
+        await page.route(match, (r) => r.fulfill({ status: e.status, contentType: 'application/json',
+          body: JSON.stringify({ reason: e.reason, message: e.reason, resets_at: null }) }));
+        await page.evaluate((to) => { location.hash = to; }, e.to);
+        await atLogin();
+        if (e.reason === 'NOT_INVITED') await expect(page.getByRole('alert')).toHaveText(t('login.error.NOT_INVITED'));
+        await page.unroute(match);
+        await backAsA();
+      }
+    });
+
+    test('7. delete account: code → settings → tick + red button → the login screen says everything was deleted', async () => {
+      await page.evaluate(() => { location.hash = '#/settings/quote'; });
+      await expect(page.getByRole('heading', { name: exact(t('quote.gate.title')) })).toBeVisible();
+      await typePin(page, PIN);
+      await page.locator('[data-account="delete"]').click();
+      const dlg = page.locator('[data-confirm="account"]');
+      await expect(dlg.getByRole('heading', { name: exact(t('account.confirmTitle')) })).toBeVisible();
+      const yes = dlg.getByRole('button', { name: exact(t('account.yes')) });
+      await expect(yes).toBeDisabled();
+      await dlg.getByRole('checkbox', { name: t('account.understand') }).check();
+      await expect(yes).toBeEnabled();
+      await yes.click();
+      await expect(page.getByRole('heading', { name: exact(t('login.title')) })).toBeVisible();
+      await expect(page.locator('[data-login-note="deleted"]')).toHaveText(t('login.notice.deleted'));
+      // the engine: the old login is refused (the account and its invite are gone); nothing of it stays on this device
+      const me = await engine(page.request, user, 'GET', '/me');
+      expect(me.status).toBe(401);
+      expect(me.body).toMatchObject({ reason: 'AUTH_INVALID' });
+      const keys = await page.evaluate(() => Object.keys(localStorage));
+      expect(keys.filter((k) => k.includes(user) || k.startsWith('ruler.quote.none.'))).toEqual([]);
+      // the only quote data left on the device is the other login's (B, step 6c): an account delete keeps it
+      const left = keys.filter((k) => k.startsWith('ruler.quote.'));
+      expect(left.length).toBeGreaterThan(0);
+      expect(left.filter((k) => !k.startsWith(`ruler.quote.${second}.`))).toEqual([]);
+    });
+  });
+}
+
+const BUSINESS = 'Synthetic Carpentry';
+const CUSTOMER = 'Synthetic Customer';
+const MATERIAL = 'Synthetic board';
+const RATE: Record<'he' | 'en', string> = { he: '500', en: '50' };          // per m² (IL) / per sq ft (US)
+const WIDTH: Record<'he' | 'en', string> = { he: '600', en: '24' };         // mm (IL) / inches (US)

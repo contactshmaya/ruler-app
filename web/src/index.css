@@ -1,0 +1,9 @@
+@import "tailwindcss";
+
+/* app-CLAUDE §6a: no page zoom / pull-to-refresh; 100dvh; safe areas; no text selection on the editor and buttons */
+html, body, #root { height: 100dvh; width: 100vw; margin: 0; overflow: hidden; overscroll-behavior: none; }
+/* D-80: two-finger pinch zooms the photo only, never the page (panels may still scroll up / down) */
+html, body, #root { touch-action: pan-x pan-y; }
+body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); box-sizing: border-box; }
+button, .no-select { user-select: none; -webkit-user-select: none; }
+.editor-canvas { touch-action: none; user-select: none; -webkit-user-select: none; display: block; }

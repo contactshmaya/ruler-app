@@ -1,0 +1,89 @@
+{
+  "title": "Kitchen elevation",
+  "title_mm": "Kitchen elevation – with sizes",
+  "note": "Elevation – not to scale. Fill in dimensions on site.",
+  "note_mm": "Sizes worked out from the measured front. Each front shows its order size – the estimate snapped to a standard size – with the size measured from the photo beside it when it differs; chain dimensions rounded to {step} {unit}. All are estimates: the measurer confirms every size before any order.",
+  "note_in": "Sizes worked out from the measured front. Each front shows its order size to 1/16\": the size typed on the measuring sheet, else the size measured from the photo (not matched to a standard size); chain dimensions to 1/16\" too. Sizes from the photo are estimates: the measurer confirms every size before any order.",
+  "note_mm_typed": "Each front shows its order size: the size typed on the measuring sheet, else the estimate snapped to a standard size, with the size measured from the photo beside it when it differs; chain dimensions rounded to {step} {unit}. Sizes from the photo are estimates: the measurer confirms every size before any order.",
+  "unit": "mm",
+  "logo": "Your logo",
+  "wall": "Wall",
+  "walls": [
+    "A",
+    "B",
+    "C",
+    "D",
+    "E",
+    "F"
+  ],
+  "date": "Date",
+  "page": "Page {n} of {total}",
+  "legend_title": "Legend",
+  "codes": [
+    [
+      "W",
+      "Wall"
+    ],
+    [
+      "T",
+      "Tall"
+    ],
+    [
+      "B",
+      "Base"
+    ],
+    [
+      "P",
+      "Panel"
+    ],
+    [
+      "G",
+      "Glass"
+    ]
+  ],
+  "codes_note": "",
+  "qty": [
+    "",
+    "Doors",
+    "Drawers",
+    "Panels",
+    "Total",
+    "Units*"
+  ],
+  "kitchen": "Kitchen",
+  "nd": "(not drawn)",
+  "qnote": "Quantities from the photo – hidden fronts are not counted.",
+  "unote": "*Units (cabinets) – rough estimate: two adjacent equal doors may be one cabinet or two.",
+  "ct": "Countertop",
+  "pl": "Toe kick",
+  "fridge": "Fridge",
+  "oven": "Oven",
+  "open": "Appliance / open",
+  "skipped": "Wall not drawn – photographed at a sharp angle. Take one more photo facing it.",
+  "no_scale": "No sizes on this wall: no measured front on it, and none linked by “same size as”.",
+  "neutral_title": "Kitchen",
+  "fixed": "Fixed",
+  "qty_hinges": "Hinges",
+  "qty_handles": "Handles",
+  "leg": {
+    "fill_door": "Door",
+    "fill_drawer": "Drawer",
+    "fill_kick": "Toe kick",
+    "apex": "Apex = hinge side",
+    "lift": "Lift-up (opens upwards)",
+    "cup": "Hinge cup, mm from the edge",
+    "cup_in": "Hinge cup, inches from the edge",
+    "bar": "Bar handle",
+    "knob": "Knob",
+    "profile": "Grip profile",
+    "push": "Push to open",
+    "guess": "Not confirmed"
+  },
+  "measured_front": "Measured front {front} = {width} {unit}",
+  "measured_front_in": "Measured front {front} = {size}",
+  "from_photo": "from photo {size}",
+  "push_mark": "P",
+  "unconfirmed_one": "1 front not confirmed: {list}",
+  "unconfirmed_other": "{n} fronts not confirmed: {list}",
+  "handle_not_set": "Handle not set: {list}"
+}

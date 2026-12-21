@@ -1,0 +1,82 @@
+// Processing: every photo's automatic map, with its stage; any refusal shows the exact reason, when it ends and what
+// still works (D-13). A photo without an automatic map can always be opened and marked by hand.
+import { useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
+import { useStore } from 'zustand';
+import { Check, Eye, PenLine, RotateCcw } from 'lucide-react';
+import { go } from '../../adapters/nav';
+import { photoStage, type Stage } from '../../core/shell';
+import { client, shellStore } from './deps';
+import { EngineImage, ReasonBanner, Stepper, TopBar } from './parts';
+
+const CHIP: Record<Stage, string> = { uploaded: '', queued: 'chip-info', mapping: 'chip-info', mapped: 'chip-ok', failed: 'chip-err' };
+
+export default function Processing({ job }: { job: string }) {
+  const { t } = useTranslation();
+  const s = useStore(shellStore);
+
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      await shellStore.getState().loadHealth();
+      await shellStore.getState().openProject(job);
+      if (alive) await shellStore.getState().startMaps();
+    })();
+    return () => { alive = false; };
+  }, [job]);
+
+  const p = s.project?.project_id === job ? s.project : null;
+  const photos = p?.photos ?? [];
+  const stages = photos.map((ph) => photoStage(s.maps[ph.photo_id] != null, s.jobs[ph.photo_id]));
+  const done = stages.filter((x) => x === 'mapped').length;
+  const am = s.health?.auto_map;
+
+  return (
+    <>
+      <TopBar title={p?.title || t('shell.processing.title')} screen="processing" context={{ job }} onBack={() => go({ name: 'jobs' })} />
+      <Stepper job={job} on="map" photos={photos.length} firstPhoto={photos[0]?.photo_id} />
+      <div className="content">
+        <div className="wrap">
+          <div className="card vstack">
+            <div className="hstack">
+              <h2>{t('shell.processing.heading')}</h2><span className="spacer" />
+              <span className="muted num">{t('shell.processing.done', { n: done, total: photos.length })}</span>
+            </div>
+            <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={photos.length} aria-valuenow={done}>
+              <i style={{ width: `${photos.length ? (100 * done) / photos.length : 0}%` }} />
+            </div>
+          </div>
+          {am && !am.available && am.reason && <ReasonBanner r={{ reason: am.reason, resetsAt: am.paused_until }} />}
+          {s.refusal && s.refusal.at !== 'jobs' && !(am && !am.available && s.refusal.reason === am.reason) && <ReasonBanner r={s.refusal} />}
+          {photos.map((ph, i) => {
+            const st = stages[i]!;
+            const j = s.jobs[ph.photo_id];
+            const err = st === 'failed' ? j?.error : null;
+            return (
+              <article key={ph.photo_id} className="card job" data-stage={st}>
+                <div className="thumb"><EngineImage path={client.photoImagePath(ph.photo_id)} alt={t('shell.photo', { n: i + 1 })} /></div>
+                <div className="vstack" style={{ gap: 6 }}>
+                  <strong>{t('shell.photo', { n: i + 1 })}</strong>
+                  <span className={`chip ${CHIP[st]}`} style={{ alignSelf: 'flex-start' }}>
+                    {st === 'mapped' ? <Check size={16} /> : st === 'queued' || st === 'mapping' ? <span className="spin" /> : null}
+                    {t(`shell.stage.${st}`)}
+                  </span>
+                  {err && <ReasonBanner r={{ reason: err.reason, resetsAt: err.resets_at, params: err.params }} />}
+                </div>
+                <div className="acts">
+                  {st === 'failed' && <button type="button" className="btn btn-outline" onClick={() => void s.retryMap(ph.photo_id)}>
+                    <RotateCcw size={18} />{t('shell.processing.retry')}</button>}
+                  <button type="button" className={`btn ${st === 'mapped' ? 'btn-primary' : 'btn-outline'}`}
+                    disabled={st === 'queued' || st === 'mapping'} onClick={() => go({ name: 'editor', job, photo: ph.photo_id })}>
+                    <PenLine size={18} />{t(st === 'mapped' ? 'shell.processing.openMap' : 'shell.processing.markByHand')}</button>
+                  <button type="button" className="btn btn-outline" disabled={st !== 'mapped'}
+                    onClick={() => go({ name: 'preview', job, photo: ph.photo_id })}><Eye size={18} />{t('shell.steps.preview')}</button>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      </div>
+    </>
+  );
+}

@@ -1,0 +1,1002 @@
+"""Engines behind adapters: the automatic map (paid) and the recolour render ($0).
+
+Automatic map
+- `AgentMapProvider` (in `ai_provider.py`, T-011): the Claude agent maps of `Ruler/tests/run_t7_agent_maps.py`
+  (our copy of Yuval's agent in `vendor/yuval/agent/`). Not ready (→ AUTO_MAP_OFF) until RULER_RELAY (the D-172
+  budget relay; then no key is read) or ANTHROPIC_API_KEY is set.
+- `FakeMapProvider` – $0, development / tests / staging only (refused in production): finds light rectangles in the
+  photo (works on the synthetic kitchen) and returns them as a map. A recorded-response stand-in, not an engine.
+
+Render
+- `YuvalRenderEngine` – Yuval's renderer (D-18, D-105): our copy of `export_web.render_job` under
+  server/vendor/yuval/agent/ (SOURCES.md), changed to also return the final array and its paint mask, so the job
+  runner runs assert_no_bleed on the array before encoding. Rendered at the photo's own size (no resize), slab,
+  default handles. Glass and fronts left out of the quote are taken out of the map first (owner 2026-11-29, I6).
+  Textures / colour library from RENDER_ASSETS_DIR (never in git). One render at a time, each in its own process
+  (the engine keeps module-level caches and switches); a render past its time is stopped and the lock freed.
+  The engine gets an allow-listed map (`engine_map`), and its paint mask is cut to D-47 (fronts ∪ named extra
+  areas + 3 px) computed from that map. Inside that, a front's paint ends at most 1 px past the map's line
+  (`edge_limit`, D-115: one pixel out rather than an old-colour rim in); the bleed check still uses D-47. On outer
+  edges that last pixel is paint and photo mixed by coverage (`soften_edges`, fix4: soft edges like the photo's).
+  Along a narrow light strip between fronts the edge is re-mixed by the photo's own coverage (`strip_edges`,
+  t010-strip: no stair steps, no old-colour rows, the strip's own rows not painted over).
+- Both engines: the part of a front hidden behind another front (`behind`, I8) is never painted (`keep_hidden`).
+  When the covering front is painted too, its face comes from a second render without the hidden front, so the
+  hidden front's estimated edges and joint lines never land on it (`covered_by_painted`).
+- The render process gets an allow-listed environment (`child_env`): no keys, no service settings.
+- Open doors (D-108): a door's `state` + `leaf` reach the engine; the inside of the open door (its leaf near the door,
+  `leaf_areas`) is a D-47 area.
+- `FakeRenderEngine` – $0 flat recolour inside the front quads (keeps the photo's light), for tests and staging.
+Every engine returns (out_bgr, paint_mask, info); the job runner refuses the render if any pixel outside the mask
+changed (engine/qa.assert_no_bleed, app-CLAUDE §0).
+"""
+import json
+import os
+import pickle
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from dataclasses import dataclass
+from typing import Protocol
+
+import cv2
+import numpy as np
+
+from engine.quads import quads
+
+
+class NotConfigured(RuntimeError):
+    pass
+
+
+class ProviderError(RuntimeError):
+    """The paid service failed. `cost_usd` = what it charged anyway (often 0)."""
+
+    def __init__(self, what: str, cost_usd: float = 0.0):
+        super().__init__(what)
+        self.cost_usd = cost_usd
+
+
+@dataclass
+class MapResult:
+    map: dict
+    cost_usd: float
+    info: dict
+
+
+class MapProvider(Protocol):
+    name: str
+    service: str
+    ready: bool
+    def auto_map(self, image_bgr: np.ndarray) -> MapResult: ...
+
+
+class RenderEngine(Protocol):
+    name: str
+    ready: bool
+    def render(self, image_bgr: np.ndarray, map_doc: dict, color_hex: str) -> tuple[np.ndarray, np.ndarray, dict]: ...
+
+
+class OffMapProvider:
+    name, service, ready = "off", "none", False
+
+    def auto_map(self, image_bgr):
+        raise NotConfigured("AUTO_MAP_PROVIDER=off")
+
+
+class FakeMapProvider:
+    name, service, ready = "fake", "fake", True
+
+    def __init__(self, cost_usd: float = 0.0, min_area_frac: float = 0.004):
+        self.cost_usd, self.min_area_frac = cost_usd, min_area_frac
+
+    def auto_map(self, image_bgr):
+        g = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2GRAY)
+        bright = (g > 215).astype(np.uint8)
+        n, _, st, _ = cv2.connectedComponentsWithStats(bright)
+        H, W = g.shape
+        lines, fronts = {}, []
+        boxes = sorted((tuple(int(v) for v in st[i][:4]) for i in range(1, n)
+                        if st[i][4] >= self.min_area_frac * H * W), key=lambda b: (b[1], b[0]))
+        for i, (x, y, w, h) in enumerate(boxes, 1):
+            t, r, b, l = f"T{i}", f"R{i}", f"B{i}", f"L{i}"
+            lines[t] = [[0.0, float(y)], [float(W), float(y)]]
+            lines[b] = [[0.0, float(y + h)], [float(W), float(y + h)]]
+            lines[l] = [[float(x), 0.0], [float(x), float(H)]]
+            lines[r] = [[float(x + w), 0.0], [float(x + w), float(H)]]
+            # synthetic fixture: a front clearly wider than high is a drawer (T-009c, so the screens show drawers)
+            fronts.append({"id": f"F{i}", "type": "front", "kind": "drawer" if w > 1.8 * h else "door", "sides": [t, r, b, l]})
+        return MapResult({"lines": lines, "fronts": fronts}, self.cost_usd, {"fronts": len(fronts)})
+
+
+def hex_to_bgr(color_hex: str) -> tuple[int, int, int]:
+    h = color_hex.lstrip("#")
+    return int(h[4:6], 16), int(h[2:4], 16), int(h[0:2], 16)
+
+
+def paints(front: dict) -> bool:
+    """Glass is never recoloured (owner 2026-11-29). D-96: a front left out of the quote is painted only when it is
+    "paint, don't quote" (not_quoted 'paint_only'); "the client keeps it" and old maps' plain quote false are not."""
+    if front.get("type", "front") not in ("front", "panel") or front.get("kind") == "glass":
+        return False
+    return front.get("quote", True) is not False or front.get("not_quoted") == "paint_only"
+
+
+def glass_painted(f: dict) -> bool:
+    """Engine contract (Ruler T10 RESULT.md, 12-19): glass (type or kind glass) is painted with quote true, or with
+    quote false + not_quoted 'paint_only'; never with no quote or 'not_replaced'."""
+    return "glass" in (f.get("type"), f.get("kind")) and (
+        f.get("quote") is True or (f.get("quote") is False and f.get("not_quoted") == "paint_only"))
+
+
+def included_glass_painted(map_doc: dict) -> dict:
+    """T-024 (D-178, the app's `glass` flag): a copy of the map where each glass front the engine contract paints
+    (`glass_painted`) is a solid front of its kind (door / drawer / panel), so `paints` and `engine_map` paint it like
+    any other front (a paint-only one loses its quote marks in this copy only, so `engine_map` keeps it). Other glass
+    is left as it is (never painted)."""
+    def solid(f: dict) -> dict:
+        if not glass_painted(f):
+            return f
+        kind = f.get("kind") if f.get("kind") in ("drawer", "panel") else "door"
+        # Eddie's frame-only glass paint (pane mask) will replace this whole-front paint
+        g = {**f, "type": "panel" if kind == "panel" else "front", "kind": kind}
+        if g.get("quote") is False:
+            g.pop("quote")
+            g.pop("not_quoted", None)
+        return g
+    return {**map_doc, "fronts": [solid(f) for f in map_doc.get("fronts", [])]}
+
+
+class FakeRenderEngine:
+    name, ready = "fake", True
+
+    def render(self, image_bgr, map_doc, color_hex):
+        H, W = image_bgr.shape[:2]
+        mask = np.zeros((H, W), np.uint8)
+        q = quads({"lines": map_doc["lines"], "fronts": [f for f in map_doc["fronts"] if paints(f)]})
+        for poly in q.values():
+            cv2.fillPoly(mask, [np.round(poly).astype(np.int32)], 1)
+        mask = cv2.erode(mask, np.ones((3, 3), np.uint8)).astype(bool)
+        out = image_bgr.copy()
+        if mask.any():
+            lab = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2LAB).astype(np.float32)
+            tgt = cv2.cvtColor(np.uint8([[hex_to_bgr(color_hex)]]), cv2.COLOR_BGR2LAB).astype(np.float32)[0, 0]
+            Lm = float(np.median(lab[..., 0][mask]))
+            rec = lab.copy()
+            rec[..., 0] = np.clip(tgt[0] + (lab[..., 0] - Lm), 0, 255)
+            rec[..., 1], rec[..., 2] = tgt[1], tgt[2]
+            rec_bgr = cv2.cvtColor(rec.astype(np.uint8), cv2.COLOR_LAB2BGR)
+            out[mask] = rec_bgr[mask]
+        out, mask, hidden_px = keep_hidden(image_bgr, out, mask, map_doc)
+        return out, mask, {"painted_px": int(mask.sum()), "fronts": len(q), "hidden_px": hidden_px}
+
+
+class OffRenderEngine:
+    name, ready = "off", False
+
+    def render(self, image_bgr, map_doc, color_hex):
+        raise NotConfigured("RENDER_ENGINE=off")
+
+
+YUVAL_AGENT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "vendor", "yuval", "agent")
+_YUVAL_LOCK = threading.Lock()
+
+
+class RenderTimeout(RuntimeError):
+    """The render did not finish in time; its process was stopped (the job runner answers TIMEOUT)."""
+
+
+def _yuval_engine():
+    if YUVAL_AGENT not in sys.path:
+        sys.path.insert(0, YUVAL_AGENT)                  # Yuval's modules import each other by plain name
+    import export_web                                    # noqa: E402 – our copy (vendor/yuval/agent)
+    return export_web
+
+
+# The map as the renderer gets it is an ALLOW-LIST (qa-auditor T-010): only what the render needs and what D-47
+# names. Everything else a saved map may carry is dropped, because the engine widens its paint mask for it:
+# `repairs` (any polygon), a top-level `_leaves` (the engine builds its own from the fronts), `config.seams` (a seam
+# band of any width), `merge` (two fronts joined into one bigger one), `config` as a whole (the API renders slab with
+# default handles). Kept: lines; fronts (their geometry and the labels the look reads); a door's `state` + `leaf`
+# (D-108: the inside of an open door is a D-47 area - only a well-formed leaf, and the paint mask is cut to the leaf
+# near its own door, see LEAF_REACH); `surfaces` (D-47's named strips / plinths); `occluders` and `fixed_lines` (they
+# only keep paint off / keep lines still).
+ENGINE_TOP_KEYS = ("lines", "fronts", "fixed_lines", "surfaces", "occluders")
+ENGINE_FRONT_KEYS = ("id", "type", "kind", "group", "sides", "quote", "facing", "finish", "plinth", "state", "leaf")
+ENGINE_SURFACE_KEYS = ("id", "type", "kind", "finish", "plinth", "poly", "holes")
+DOOR_STATES = ("closed", "ajar", "open", "missing")
+# An open door's leaf counts as D-47's "inside of an open door" only near its own door: within one door width left /
+# right of the door's box and a quarter of its height above / below (a door swings about its hinge, so its leaf as
+# photographed never reaches further). Leaf pixels past that keep the photo.
+LEAF_REACH = (1.0, 0.25)
+
+
+def _leaf_ok(lf) -> bool:
+    if not isinstance(lf, (list, tuple)) or not 3 <= len(lf) <= 64:
+        return False
+    try:
+        return all(len(pt) == 2 and all(np.isfinite(float(v)) for v in pt) for pt in lf)
+    except (TypeError, ValueError):
+        return False
+
+
+def _engine_front(f: dict) -> dict:
+    g = {k: f[k] for k in ENGINE_FRONT_KEYS if k in f}
+    if g.get("state") not in DOOR_STATES:
+        g.pop("state", None)
+    if g.get("state") not in ("ajar", "open") or not _leaf_ok(g.get("leaf")):
+        g.pop("leaf", None)
+    if g.get("state") in ("ajar", "open") and "leaf" not in g:
+        g.pop("state")                                    # an open door without a usable leaf: drawn as photographed
+    return g
+
+
+def engine_map(map_doc: dict, drop=()) -> dict:
+    """The map as the renderer gets it (allow-list above). Fronts that must not be painted (glass, out of the quote)
+    are left out, and so are the fronts in `drop`."""
+    fronts = [_engine_front(f) for f in map_doc["fronts"]
+              if "glass" not in (f.get("type"), f.get("kind")) and f.get("quote", True) is not False
+              and f.get("id") not in drop]
+    out = {k: map_doc[k] for k in ENGINE_TOP_KEYS if k in map_doc}
+    out["fronts"] = fronts
+    if isinstance(out.get("surfaces"), list):
+        out["surfaces"] = [{k: s[k] for k in ENGINE_SURFACE_KEYS if k in s} for s in out["surfaces"] if isinstance(s, dict)]
+    return out
+
+
+def leaf_areas(shape, spec) -> np.ndarray:
+    """D-108 / D-47: the inside of each open door = its leaf polygon, cut to LEAF_REACH around its own door."""
+    H, W = shape[:2]
+    m = np.zeros((H, W), bool)
+    q = {f.get("id"): np.asarray(f["quad"], float) for f in spec.get("fronts", []) if f.get("quad") is not None}
+    for lf in spec.get("_leaves") or []:
+        qd = q.get(lf.get("id"))
+        if qd is None:
+            continue
+        x0, y0 = qd.min(axis=0)
+        x1, y1 = qd.max(axis=0)
+        dx, dy = LEAF_REACH[0] * (x1 - x0), LEAF_REACH[1] * (y1 - y0)
+        box = np.zeros((H, W), bool)
+        box[max(0, int(np.floor(y0 - dy))):max(0, int(np.ceil(y1 + dy)) + 1),
+            max(0, int(np.floor(x0 - dx))):max(0, int(np.ceil(x1 + dx)) + 1)] = True
+        one = _raster(shape, [lf["poly"]], 4).reshape(H, 4, W, 4).any(axis=(1, 3))
+        m |= one & box
+    return m
+
+
+def covered_by_painted(map_doc: dict, shape, s: int = 4):
+    """I8, the other case: a painted front behind a front that is painted too. The engine draws the hidden front's
+    estimated edges and joint lines across the covering front's face; there the render must come from a map without
+    the hidden front. Returns (ids of the hidden fronts, mask of the covering fronts' faces outside the hidden fronts'
+    visible parts) or None."""
+    fronts = map_doc.get("fronts") or []
+    by_id = {f.get("id"): f for f in fronts}
+    pairs = [(f, [g for g in (f.get("behind") or []) if g != f.get("id") and g in by_id and paints(by_id[g])])
+             for f in fronts if paints(f) and f.get("behind")]
+    pairs = [(f, cov) for f, cov in pairs if cov]
+    if not pairs:
+        return None
+    def quad(f):
+        try:
+            return quads({"lines": map_doc["lines"], "fronts": [f]})[f["id"]]
+        except (KeyError, TypeError, ValueError, np.linalg.LinAlgError):
+            return None
+    cover = np.zeros((shape[0] * s, shape[1] * s), bool)
+    visible = np.zeros_like(cover)
+    ids = []
+    for f, cov in pairs:
+        qf, qc = quad(f), [quad(by_id[g]) for g in cov]
+        qc = [c for c in qc if c is not None]
+        if qf is None or not qc:
+            continue
+        ids.append(f["id"])
+        c = _raster(shape, qc, s)
+        cover |= c
+        visible |= _raster(shape, [qf], s) & ~c
+    if not ids:
+        return None
+    face = cover.reshape(shape[0], s, shape[1], s).any(axis=(1, 3)) \
+        & ~visible.reshape(shape[0], s, shape[1], s).any(axis=(1, 3))
+    return ids, face
+
+
+def _raster(shape, polys, s=4):
+    """Polygons -> boolean mask at s x the image size (for exact covered / visible maths before downsampling)."""
+    H, W = shape[:2]
+    m = np.zeros((H * s, W * s), np.uint8)
+    for p in polys:
+        cv2.fillPoly(m, [np.round(np.asarray(p, float) * s).astype(np.int32)], 1)
+    return m.astype(bool)
+
+
+def signed_dist_polys(shape, polys, reach: float) -> np.ndarray:
+    """Signed distance of each pixel centre (pixel i centred on coordinate i, OpenCV's convention) to the union of the
+    polygons, in px: negative inside, positive outside. Computed only within `reach` + 1 px of each polygon's box;
+    +inf elsewhere. Outside the polygons it is the exact distance to the nearest outline."""
+    H, W = shape[:2]
+    sd = np.full((H, W), np.inf)
+    for p in polys:
+        p = np.asarray(p, float).reshape(-1, 2)
+        if len(p) < 3 or not np.isfinite(p).all():
+            continue
+        x0, y0 = np.floor(p.min(axis=0) - reach - 1).astype(int)
+        x1, y1 = np.ceil(p.max(axis=0) + reach + 1).astype(int)
+        x0, y0, x1, y1 = max(x0, 0), max(y0, 0), min(x1, W - 1), min(y1, H - 1)
+        if x1 < x0 or y1 < y0:
+            continue
+        ys, xs = np.mgrid[y0:y1 + 1, x0:x1 + 1].astype(float)
+        d = np.full(xs.shape, np.inf)
+        for a, b in zip(p, np.roll(p, -1, axis=0)):    # distance to each side (segment)
+            v = b - a
+            t = np.clip(((xs - a[0]) * v[0] + (ys - a[1]) * v[1]) / max(float(v @ v), 1e-12), 0.0, 1.0)
+            d = np.minimum(d, np.hypot(xs - a[0] - t * v[0], ys - a[1] - t * v[1]))
+        inside = np.zeros(xs.shape, np.uint8)
+        cv2.fillPoly(inside, [np.round((p - [x0, y0]) * 16).astype(np.int32)], 1, cv2.LINE_8, 4)
+        win = sd[y0:y1 + 1, x0:x1 + 1]
+        np.minimum(win, np.where(inside > 0, -d, d), out=win)
+    return sd
+
+
+def near_polys(shape, polys, reach: float) -> np.ndarray:
+    """Pixels whose centre (pixel i centred on coordinate i, OpenCV's convention) lies inside a polygon or at most
+    `reach` px from its outline."""
+    return signed_dist_polys(shape, polys, reach) <= reach + 1e-9
+
+
+EDGE_SOFT_OUT_PX = 1.0  # fix4: the paint area = the front grown by this (D-115: paint up to 1 px past the line)
+EDGE_SD_REACH = 9.0    # one signed distance map per render (speed follow-up), reach = the widest user (lift: 9 px)
+EDGE_JOINT_PX = 7      # gaps narrower than this between painted areas are joints: never blended (= RULER_EDGE close_px)
+
+
+def soften_edges(image_bgr, out, mask, fronts_q, named=None, grow=EDGE_SOFT_OUT_PX, sd=None):
+    """T-010 fix4 (owner 2026-12-15): soft outer edges like the photo's (its 20-80 % edge width is 0.5-0.75 px; a hard
+    pixel edge is 0.1-0.5 px), by sub-pixel coverage. On a front's OUTER edge (no other painted front / named area
+    within EDGE_JOINT_PX across it), a pixel just outside the map line becomes paint x c + photo x (1 - c), where
+    c = the share of the pixel (1 x 1 px box around its centre) inside the paint area = the front grown by `grow` px
+    (D-115: paint up to 1 px past the line), i.e. c = clip(grow + 0.5 - d, 0, 1) for the centre's distance d past the
+    line. Inside the line and up to grow - 0.5 px out the paint stays full (no old-colour rim); the next pixel fades
+    (20-80 % width 0.6 px). Only pixels inside the paint mask change, and only toward the photo: the area that may
+    change never grows (bleed stays 0). Joints between fronts are left as they are. `sd` = a shared
+    signed_dist_polys of the same fronts with reach >= grow + 1 (same values where they matter). Returns (out, px)."""
+    if not fronts_q:
+        return out, 0
+    H, W = image_bgr.shape[:2]
+    if sd is None:
+        sd = signed_dist_polys(image_bgr.shape, fronts_q, grow + 1)
+    ring = mask & (sd > grow - 0.5) & (sd <= grow + 1e-9)   # the front's own last pixel, not a named area's band
+    if not ring.any():
+        return out, 0
+    body = sd <= 0
+    if named is not None:
+        body = body | named
+    k = np.ones((EDGE_JOINT_PX, EDGE_JOINT_PX), np.uint8)
+    joint = cv2.morphologyEx(body.astype(np.uint8), cv2.MORPH_CLOSE, k) > 0
+    ring &= ~joint
+    if not ring.any():
+        return out, 0
+    cov = np.clip(grow + 0.5 - sd[ring], 0.0, 1.0)[:, None]
+    res = out.copy()
+    o, ph = out[ring].astype(np.float32), image_bgr[ring].astype(np.float32)
+    res[ring] = np.clip(np.round(ph + cov * (o - ph)), 0, 255).astype(np.uint8)
+    return res, int(ring.sum())
+
+
+EDGE_LIFT_IN_PX = 3.0      # fix5: how far inside a front's line dark leftovers are lifted
+EDGE_LIFT_PAINT_L = (110.0, 160.0)  # fix5: paint luma where lifting starts / is full (dark paint: no change)
+EDGE_LIFT_RAMP = (4.0, 24.0)        # fix5: a pixel this much darker (luma) than the paint / the outside: none / full
+EDGE_LIFT_MAX = 0.9                 # fix5: never replace a pixel fully (keeps some of the photo's fine texture)
+
+
+def _local_mean(values, valid, k):
+    """Mean of `values` (H x W x C float) over the valid pixels in a k x k box (or a (width, height) box); (mean,
+    weight share)."""
+    k = (k, k) if np.isscalar(k) else tuple(k)
+    w = cv2.boxFilter(valid.astype(np.float32), -1, k, normalize=True, borderType=cv2.BORDER_CONSTANT)
+    v = values * valid[..., None]
+    s = cv2.boxFilter(v.astype(np.float32), -1, k, normalize=True, borderType=cv2.BORDER_CONSTANT)
+    if s.ndim == 2:
+        s = s[..., None]
+    return s / np.maximum(w, 1e-6)[..., None], w
+
+
+def lift_light_edges(image_bgr, out, mask, fronts_q, reach=EDGE_LIFT_IN_PX, sd=None):
+    """T-010 fix5 (owner 2026-12-15, D-128): on LIGHT paint, dark leftovers of the old colour near a front's outer edge
+    (and under a strip) show; Yuval's shrink-and-enlarge blur mixes them into the paint. Here, only inside the paint
+    mask and only for pixels whose centre is at most `reach` px inside the map line (up to 0.5 px past it, the last
+    fully painted pixel), a pixel darker than the local paint is pulled toward the local paint colour:
+        new = out + w x (paint - out),  w = gate(paint luma) x min(ramp(paint - L), ramp(outside - L)) x EDGE_LIFT_MAX
+    paint = mean of the rendered paint 4-9 px inside (15 x 15 box), outside = mean of the photo 1.5-5 px past the line
+    outside the mask (11 x 11 box). gate = 0 at paint luma <= 110 (dark paint: nothing changes), 1 at >= 160. The
+    pixel must also be darker than what lies beyond the edge: a dark gap / joint line or a shadow beyond the edge is
+    real and stays; where nothing lies beyond (fronts touching) nothing changes. Only pixels inside the mask change
+    (bleed stays 0.00 %); nothing paints outward. `sd` = a shared signed_dist_polys of the same fronts with
+    reach >= EDGE_SD_REACH. Returns (out, px changed by > 0.5 luma)."""
+    if not fronts_q or not mask.any():
+        return out, 0
+    if sd is None:
+        sd = signed_dist_polys(image_bgr.shape, fronts_q, EDGE_SD_REACH)
+    band = mask & (sd >= -reach - 1e-9) & (sd <= 0.5)
+    if not band.any():
+        return out, 0
+    L = lambda a: cv2.cvtColor(a, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    of = out.astype(np.float32)
+    paint_src = mask & (sd <= -4.0) & (sd >= -9.0)
+    paint, pw = _local_mean(of, paint_src, 15)
+    outside_src = (~mask) & (sd >= 1.5) & (sd <= 5.0)
+    outside, ow = _local_mean(L(image_bgr)[..., None], outside_src, 11)
+    band &= (pw > 1e-3) & (ow > 1e-3)
+    if not band.any():
+        return out, 0
+    ys, xs = np.nonzero(band)
+    p = paint[ys, xs]                                                   # local paint colour (BGR)
+    pl = p @ np.array([0.114, 0.587, 0.299], np.float32)                # its luma
+    lo = L(out)[ys, xs]
+    ol = outside[ys, xs, 0]
+    ramp = lambda d: np.clip((d - EDGE_LIFT_RAMP[0]) / (EDGE_LIFT_RAMP[1] - EDGE_LIFT_RAMP[0]), 0.0, 1.0)
+    gate = np.clip((pl - EDGE_LIFT_PAINT_L[0]) / (EDGE_LIFT_PAINT_L[1] - EDGE_LIFT_PAINT_L[0]), 0.0, 1.0)
+    w = (gate * np.minimum(ramp(pl - lo), ramp(ol - lo)) * EDGE_LIFT_MAX)[:, None]
+    if not (w > 0).any():
+        return out, 0
+    o = of[ys, xs]
+    new = np.clip(np.round(o + w * (p - o)), 0, 255).astype(np.uint8)
+    res = out.copy()
+    res[ys, xs] = new
+    moved = np.abs(new.astype(np.float32) - o).max(1) > 0.5
+    return res, int(moved.sum())
+
+
+STRIP_IN_PX = (2.5, 4.0)   # t010-strip: pixels this far inside a front's line: fully / not at all re-mixed
+STRIP_GAP_SD = 1.0         # t010-strip: strip (gap) reference pixels lie at least this far from every front's line
+STRIP_MIN_CONTRAST = 40.0  # t010-strip: the strip must be this much lighter (luma) than the old front beside it
+STRIP_BOX = 15             # t010-strip: box (px) of the local strip / old-front / paint references
+STRIP_MIN_WIDTH_PX = 3.0   # t010-strip: the photo's strip must be at least this wide (a lit joint gap is ~1-2 px)
+STRIP_SIDE_SHARE = 0.5     # t010-move2: a front side is a strip side when strip-edge pixels lie along >= this share
+STRIP_JOINT_KEEP_PX = 3.0  # t010-move2: within this of a front's other sides, a pixel darker than the old front is a
+                           # joint gap: paint x the photo's darkness ratio (the gap stays dark, as in the photo)
+STRIP_LIGHT_PX = (12.0, 16.0)   # t010-move2: light beside a strip follows the photo fully to 12 px, fading out at 16
+STRIP_LIGHT_REF_PX = 4.0   # t010-move2: the reference rows lie STRIP_LIGHT_PX[1] .. + this from the strip side
+STRIP_LIGHT_BOX = 21       # t010-move2: box (px) of the per-row light references along the strip
+STRIP_LIGHT_FROM_PX = 2.5  # t010-move2: rows nearer the strip hold its blur: strip_edges' re-mix handles them
+STRIP_LIGHT_GAIN_MAX = 1.5  # t010-move2: sanity cap of the lift (a ratio of local means; the hp10 dips need <= 1.35)
+STRIP_LIGHT_PHOTO_ROWS = 3.0   # t010-move2: the photo's row reference takes this many rows either side (grain)
+
+
+def _seg_frame(a, b, inside_pt, x, y):
+    """Coordinates of pixel centres (x, y) against segment a->b: t (0..1 along it) and d (px, + toward inside_pt)."""
+    v = b - a
+    ln = max(float(np.hypot(*v)), 1e-9)
+    n = np.array([-v[1], v[0]]) / ln
+    if float(np.dot(inside_pt - a, n)) < 0:
+        n = -n
+    t = ((x - a[0]) * v[0] + (y - a[1]) * v[1]) / (ln * ln)
+    d = (x - a[0]) * n[0] + (y - a[1]) * n[1]
+    return t, d
+
+
+def _seg_dist(a, b, x, y):
+    v = b - a
+    t = np.clip(((x - a[0]) * v[0] + (y - a[1]) * v[1]) / max(float(v @ v), 1e-12), 0.0, 1.0)
+    return np.hypot(x - a[0] - t * v[0], y - a[1] - t * v[1])
+
+
+def _strip_sides(fronts_q, strip_px, shape):
+    """t010-move2: [(front index, front quad, side index)] of the sides that run along a qualifying strip: strip-edge pixels
+    (`strip_px`, the pixels strip_edges re-mixes) within 4.5 px of >= STRIP_SIDE_SHARE of the side's length."""
+    H, W = shape[:2]
+    near = cv2.dilate(strip_px.astype(np.uint8), np.ones((9, 9), np.uint8)) > 0
+    out = []
+    for fi, q in enumerate(fronts_q or []):
+        q = np.asarray(q, float).reshape(-1, 2)
+        if len(q) < 3 or not np.isfinite(q).all():
+            continue
+        for i in range(len(q)):
+            a, b = q[i], q[(i + 1) % len(q)]
+            n = int(max(np.hypot(*(b - a)), 1.0))
+            s = np.linspace(0.0, 1.0, n + 1)
+            px = np.clip(np.round(a[0] + s * (b[0] - a[0])).astype(int), 0, W - 1)
+            py = np.clip(np.round(a[1] + s * (b[1] - a[1])).astype(int), 0, H - 1)
+            if near[py, px].mean() >= STRIP_SIDE_SHARE:
+                out.append((fi, q, i))
+    return out
+
+
+def _strip_relight(image_bgr, out, mask, sides):
+    """t010-move2 (owner-eye review h, hp10 spots a / b green, D-137): beside a strip, the engine shades the new front
+    in a soft band 3-15 px deep (green: luma x0.73-0.83 against the rows 16-20 px in) that the photo does not have -
+    the photo is x0.89-1.02 there. Here that band is lifted to the PHOTO's light: per front side along a strip, per
+    1 px row at depth k from the side, with local means along the side (STRIP_LIGHT_BOX; pixels >= 3 px from the
+    front's other sides; the photo's row mean over +-STRIP_LIGHT_PHOTO_ROWS rows, against its wood grain):
+        gain = clip(min(photo_k / photo_ref, 1) / (render_k / render_ref), 1, STRIP_LIGHT_GAIN_MAX)
+                                                                     ref = rows STRIP_LIGHT_PX[1] .. + REF_PX deep
+    applied to the render (all channels), fully up to STRIP_LIGHT_PX[0] deep and fading to none at STRIP_LIGHT_PX[1].
+    Lift only (never darker than the engine) and never above the photo's own reference level (no light the photo
+    does not show, D-137); a band the photo really has stays. Only mask pixels inside the front change.
+    Returns (out, changed mask)."""
+    H, W = out.shape[:2]
+    L = lambda a: cv2.cvtColor(a, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    lp, lo = L(image_bgr), L(out)
+    r0, r1 = STRIP_LIGHT_PX
+    rr = r1 + STRIP_LIGHT_REF_PX
+    gain = np.ones((H, W), np.float32)
+    done = np.zeros((H, W), bool)
+    B = STRIP_LIGHT_BOX
+    for _fi, q, i in sides:
+        a, b = q[i], q[(i + 1) % len(q)]
+        c = q.mean(axis=0)
+        across = 2 * int(np.ceil(rr)) + 1                     # the box: STRIP_LIGHT_BOX along the side, and deep
+        kb = (B, across) if abs(b[0] - a[0]) >= abs(b[1] - a[1]) else (across, B)   # enough to reach the ref rows
+        min_w = 8.0 / (B * across)                            # >= 8 px of a row in the box
+        x0, y0 = np.floor(q.min(axis=0)).astype(int)
+        x1, y1 = np.ceil(q.max(axis=0)).astype(int)
+        x0, y0, x1, y1 = max(x0, 0), max(y0, 0), min(x1, W - 1), min(y1, H - 1)
+        if x1 <= x0 or y1 <= y0:
+            continue
+        ys, xs = np.mgrid[y0:y1 + 1, x0:x1 + 1].astype(np.float64)
+        t, d = _seg_frame(a, b, c, xs, ys)
+        inside = np.zeros(xs.shape, np.uint8)
+        cv2.fillPoly(inside, [np.round((q - [x0, y0]) * 16).astype(np.int32)], 1, cv2.LINE_8, 4)
+        others = np.full(xs.shape, np.inf)
+        for j in range(len(q)):
+            if j != i:
+                others = np.minimum(others, _seg_dist(q[j], q[(j + 1) % len(q)], xs, ys))
+        mk = mask[y0:y1 + 1, x0:x1 + 1]
+        base = (inside > 0) & mk & (t >= 0.0) & (t <= 1.0)
+        stat = base & (others >= 3.0)
+        wp, wo = lp[y0:y1 + 1, x0:x1 + 1, None], lo[y0:y1 + 1, x0:x1 + 1, None]
+        ref = stat & (d >= r1) & (d < rr)
+        pref, w_ref = _local_mean(wp, ref, kb)
+        oref, _ = _local_mean(wo, ref, kb)
+        g = np.ones(xs.shape, np.float32)
+        zone = base & (d >= STRIP_LIGHT_FROM_PX) & (d < r1) & ~done[y0:y1 + 1, x0:x1 + 1]
+        for k in range(int(np.ceil(STRIP_LIGHT_FROM_PX)), int(np.ceil(r1)) + 1):
+            row = stat & (d >= k - 0.5) & (d < k + 0.5)
+            if not row.any():
+                continue
+            prow = stat & (d >= max(k - STRIP_LIGHT_PHOTO_ROWS, STRIP_LIGHT_FROM_PX)) & \
+                (d < k + STRIP_LIGHT_PHOTO_ROWS + 0.5)
+            pk, w_k = _local_mean(wp, prow, kb)
+            ok_, _ = _local_mean(wo, row, kb)
+            sel = zone & (d >= k - 0.5) & (d < k + 0.5) & (w_k > min_w) & (w_ref > min_w)
+            target = np.minimum(pk[..., 0] / np.maximum(pref[..., 0], 1e-3), 1.0)   # the photo's light, <= its ref
+            have = ok_[..., 0] / np.maximum(oref[..., 0], 1e-3)                    # the render's
+            gk = np.clip(target / np.maximum(have, 1e-3), 1.0, STRIP_LIGHT_GAIN_MAX)  # lift only, never darken
+            g[sel] = gk[sel]
+        wd = np.clip((r1 - d) / (r1 - r0), 0.0, 1.0)
+        gz = np.where(zone, 1.0 + wd * (g - 1.0), 1.0).astype(np.float32)
+        win = gain[y0:y1 + 1, x0:x1 + 1]
+        win[zone] = gz[zone]
+        done[y0:y1 + 1, x0:x1 + 1] |= zone
+    ch = done & mask & (np.abs(gain - 1.0) > 1e-4)
+    if not ch.any():
+        return out, ch
+    res = out.copy()
+    res[ch] = np.clip(np.round(out[ch].astype(np.float32) * gain[ch][:, None]), 0, 255).astype(np.uint8)
+    return res, ch & (res != out).any(axis=2)
+
+
+def _strip_joint_dist(sides, shape):
+    """t010-move2: the distance to the nearest NON-strip side (a joint or an outer side) of the fronts that have a
+    strip side, within 4 px of those sides; inf elsewhere."""
+    H, W = shape[:2]
+    jd = np.full((H, W), np.inf)
+    keep = {(fi, i) for fi, _q, i in sides}
+    fronts = {fi: q for fi, q, _i in sides}
+    for fi, q in fronts.items():
+        for j in range(len(q)):
+            if (fi, j) in keep:
+                continue
+            a, b = q[j], q[(j + 1) % len(q)]
+            x0 = int(max(np.floor(min(a[0], b[0])) - 4, 0)); x1 = int(min(np.ceil(max(a[0], b[0])) + 4, W - 1))
+            y0 = int(max(np.floor(min(a[1], b[1])) - 4, 0)); y1 = int(min(np.ceil(max(a[1], b[1])) + 4, H - 1))
+            if x1 < x0 or y1 < y0:
+                continue
+            ys, xs = np.mgrid[y0:y1 + 1, x0:x1 + 1].astype(np.float64)
+            win = jd[y0:y1 + 1, x0:x1 + 1]
+            np.minimum(win, _seg_dist(a, b, xs, ys), out=win)
+    return jd
+
+
+def strip_edges(image_bgr, out, mask, fronts_q, named=None, sd=None):
+    """t010-strip (owner-eye review f, hp10 rule C4): a front's edge along a narrow unpainted strip (a light
+    decorative strip or trim between two fronts, narrower than EDGE_JOINT_PX, so soften_edges leaves it alone) is
+    re-mixed by the PHOTO's own sub-pixel coverage instead of the map line's hard pixel steps.
+    Why: the engine fills a front's quad at pixel centres, so along a long, slightly slanted line its paint ends in
+    1 px stair steps (one step every 1/slope px); where the map line is up to a pixel or two off the real edge, the
+    strip's rows under the paint are covered (grey / green blocks on the strip) and old-colour rows between the line
+    and the real edge stay (dark pieces that start and stop at the steps). The engine's joint shading also draws a
+    dark band on the front along the strip that the photo does not show (D-137).
+    How: per pixel of the paint mask from STRIP_IN_PX[1] px inside the line to 1 px past it (D-115: never further
+    out), with local references S = the strip's photo colour (unpainted gap pixels >= STRIP_GAP_SD px from every
+    line, lighter half), D = the old front's photo colour (3-7 px inside), P = the rendered paint (4-9 px inside):
+        c = clip((S - photo) / (S - D), 0, 1)        (the old front's share of the pixel, from the photo)
+        new = photo + c x (P - D)                     (the old front's share becomes paint, the strip's share stays)
+    blended in with weight max(1 - c, ramp(depth)): strip pixels always, front pixels fully up to STRIP_IN_PX[0]
+    inside, fading to none at STRIP_IN_PX[1]. Only where S is at least STRIP_MIN_CONTRAST lighter than D and the
+    photo's strip is at least STRIP_MIN_WIDTH_PX wide (strip share summed over a STRIP_BOX box / STRIP_BOX): dark
+    joint gaps and thin lit joint gaps keep the engine's joint lines; a strip the photo cannot tell from the front is
+    left alone. Only
+    pixels inside the mask change (bleed stays 0.00 %); a darker spot in the photo stays darker by the same amount
+    (no brightening beyond the photo's own light). `sd` = the shared signed_dist_polys (reach >= 9). Returns
+    (out, px changed by > 0.5).
+    t010-move2 (owner-eye review h): on the sides of the fronts that run along such a strip, first `_strip_relight`
+    lifts the engine's soft dark band beside the strip (3-16 px in) to the photo's own light there (lift only, never
+    above the photo's reference rows, never darker); then, within STRIP_JOINT_KEEP_PX of a front's other sides, a pixel
+    darker than the old front is a joint gap running into the strip: paint x (photo / D), so the gap stays as dark as
+    the photo's (and as the engine's own joint line above it on hp10) instead of turning a light grey patch (paint -
+    a fixed amount)."""
+    if not fronts_q or not mask.any():
+        return out, 0
+    if sd is None:
+        sd = signed_dist_polys(image_bgr.shape, fronts_q, EDGE_SD_REACH)
+    body = sd <= 0
+    if named is not None:
+        body = body | named
+    k = np.ones((EDGE_JOINT_PX, EDGE_JOINT_PX), np.uint8)
+    gap = (cv2.morphologyEx(body.astype(np.uint8), cv2.MORPH_CLOSE, k) > 0) & ~body
+    unpainted = ~(out != image_bgr).any(axis=2)
+    cand = gap & unpainted & (sd >= STRIP_GAP_SD) & np.isfinite(sd)
+    band = mask & (sd >= -STRIP_IN_PX[1]) & (sd <= 1.0 + 1e-9)
+    if not cand.any() or not band.any():
+        return out, 0
+    L = lambda a: cv2.cvtColor(a, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    lp = L(image_bgr)
+    pf = image_bgr.astype(np.float32)
+    s1, sw = _local_mean(lp[..., None], cand, STRIP_BOX)          # strip: mean, then the mean of its lighter half
+    cand2 = cand & (lp >= s1[..., 0] - 1e-3)
+    S, sw2 = _local_mean(lp[..., None], cand2, STRIP_BOX)
+    dsrc = (sd <= -3.0) & (sd >= -7.0)
+    D, dw = _local_mean(pf, dsrc, STRIP_BOX)
+    psrc = mask & (sd <= -4.0) & (sd >= -9.0)
+    P, pw = _local_mean(out.astype(np.float32), psrc, STRIP_BOX)
+    band &= (sw2 > 1e-3) & (dw > 1e-3) & (pw > 1e-3)
+    if not band.any():
+        return out, 0
+    Dmap = D @ np.array([0.114, 0.587, 0.299], np.float32)
+    share = np.clip((lp - Dmap) / np.maximum(S[..., 0] - Dmap, 1.0), 0.0, 1.0)   # the strip's share of each pixel
+    near = (gap | band) & (sw2 > 1e-3) & (dw > 1e-3) & (S[..., 0] - Dmap >= STRIP_MIN_CONTRAST)
+    width = cv2.boxFilter((share * near).astype(np.float32), -1, (STRIP_BOX, STRIP_BOX), normalize=False,
+                          borderType=cv2.BORDER_CONSTANT) / STRIP_BOX    # strip px per px of edge in the box
+    ys, xs = np.nonzero(band)
+    Dl = Dmap[ys, xs]
+    Sl = S[ys, xs, 0]
+    ok = (Sl - Dl >= STRIP_MIN_CONTRAST) & (width[ys, xs] >= STRIP_MIN_WIDTH_PX)
+    if not ok.any():
+        return out, 0
+    ys, xs, Dl, Sl = ys[ok], xs[ok], Dl[ok], Sl[ok]
+    base_out = out
+    strip_px = np.zeros(mask.shape, bool)
+    strip_px[ys, xs] = True
+    sides = _strip_sides(fronts_q, strip_px, image_bgr.shape)
+    if sides:                                                           # t010-move2: light beside the strip, joints
+        out, lit = _strip_relight(image_bgr, out, mask, sides)
+        if lit.any():
+            P, pw = _local_mean(out.astype(np.float32), psrc, STRIP_BOX)
+    c = np.clip((Sl - lp[ys, xs]) / (Sl - Dl), 0.0, 1.0)[:, None]
+    matte = pf[ys, xs] + c * (P[ys, xs] - D[ys, xs])
+    if sides:                                       # t010-move2: a joint gap that runs into the strip stays a gap:
+        jd = _strip_joint_dist(sides, image_bgr.shape)                  # paint x the photo's own darkness there,
+        gapd = (jd[ys, xs] <= STRIP_JOINT_KEEP_PX) & (lp[ys, xs] < Dl)  # not paint minus a fixed amount (grey)
+        if gapd.any():
+            r = (lp[ys, xs][gapd] / np.maximum(Dl[gapd], 1.0))[:, None]
+            matte[gapd] = P[ys, xs][gapd] * r
+    depth = np.clip((sd[ys, xs] + STRIP_IN_PX[1]) / (STRIP_IN_PX[1] - STRIP_IN_PX[0]), 0.0, 1.0)[:, None]
+    w = np.maximum(1.0 - c, depth)
+    o = out[ys, xs].astype(np.float32)
+    new = np.clip(np.round(o + w * (matte - o)), 0, 255).astype(np.uint8)
+    res = out.copy()
+    res[ys, xs] = new
+    moved = np.abs(res.astype(np.float32) - base_out.astype(np.float32)).max(axis=2) > 0.5
+    return res, int(moved.sum())
+
+
+OCC_ON_FRONT_SHARE = 0.7   # = render._tighten_occluders: an occluder with >= this share on one front hangs on it
+
+
+def standing_occluders(shape, occluders, fronts_q) -> np.ndarray | None:
+    """T-010 fix5 (hp15): the pixels of occluders that STAND in front of the cabinets (a person, a chair: less than
+    OCC_ON_FRONT_SHARE of the occluder lies on any one front). The engine never paints them (render.py: "things
+    standing before the cabinets are never touched"), but its joint lines (`_edge_profile`) and Ruler patch 3's shade
+    lines run along the map's front edges straight across them. Occluders hanging on a front (a towel, a traced
+    handle) are left to the engine, which paints their old-colour part on purpose. None when there are none."""
+    H, W = shape[:2]
+    fq = []
+    for q in fronts_q or []:
+        q = np.asarray(q, float).reshape(-1, 2)
+        if len(q) and np.isfinite(q).all():
+            fq.append((np.round(q * 16).astype(np.int32), _poly_box(q, H, W)))
+    keep = np.zeros((H, W), bool)
+    for o in occluders or []:
+        try:
+            p = np.asarray(o, float).reshape(-1, 2)
+        except (TypeError, ValueError):
+            continue
+        if len(p) < 3 or not np.isfinite(p).all():
+            continue
+        ob = _poly_box(p, H, W)                   # speed (T-010 follow-up): draw only inside the boxes, not full-size
+        if ob is None:
+            continue
+        ox0, oy0, ox1, oy1 = ob
+        om = _fill_in_box(np.round(p * 16).astype(np.int32), ob)
+        area = int(om.sum())
+        if area < 30:
+            continue
+        best = 0
+        for q16, fb in fq:
+            if fb is None:
+                continue
+            x0, y0, x1, y1 = max(ox0, fb[0]), max(oy0, fb[1]), min(ox1, fb[2]), min(oy1, fb[3])
+            if x1 < x0 or y1 < y0:                # the boxes do not meet: no shared pixel
+                continue
+            fm = _fill_in_box(q16, (x0, y0, x1, y1))
+            best = max(best, int((om[y0 - oy0:y1 - oy0 + 1, x0 - ox0:x1 - ox0 + 1] & fm).sum()))
+        if best < OCC_ON_FRONT_SHARE * area:
+            keep[oy0:oy1 + 1, ox0:ox1 + 1] |= om > 0
+    return keep if keep.any() else None
+
+
+def _poly_box(p, H, W):
+    """Inclusive pixel box (x0, y0, x1, y1) holding every pixel cv2.fillPoly can set for polygon p, cut to the image;
+    None when it lies outside. One pixel of slack on each side (fillPoly's rounding never reaches further)."""
+    x0, y0 = np.floor(p.min(axis=0)).astype(int) - 1
+    x1, y1 = np.ceil(p.max(axis=0)).astype(int) + 1
+    x0, y0, x1, y1 = max(int(x0), 0), max(int(y0), 0), min(int(x1), W - 1), min(int(y1), H - 1)
+    return None if x1 < x0 or y1 < y0 else (x0, y0, x1, y1)
+
+
+def _fill_in_box(p16, box):
+    """cv2.fillPoly of a 4-bit fixed-point polygon (p16 = round(p x 16)), drawn only inside `box` (inclusive pixel box):
+    the same pixels as a full-size fillPoly cut to the box (a whole-pixel shift does not change the rasterisation)."""
+    x0, y0, x1, y1 = box
+    m = np.zeros((y1 - y0 + 1, x1 - x0 + 1), np.uint8)
+    cv2.fillPoly(m, [p16 - np.array([x0 * 16, y0 * 16], np.int32)], 1, cv2.LINE_8, 4)
+    return m
+
+
+def hidden_mask(map_doc: dict, shape, s: int = 4):
+    """I8: a painted front's part behind a front named in its `behind` list is never painted, and neither is the face
+    of that covering front (else the estimated, hidden edges of the front behind it would draw their 3 px band and
+    joint lines onto it). So: every covering front's quad, minus the visible part of the painted fronts. Any pixel
+    even partly in it counts. None when nothing is hidden."""
+    fronts = map_doc.get("fronts") or []
+    if not any(f.get("behind") for f in fronts if paints(f)):
+        return None
+    q = {}
+    for f in fronts:
+        try:
+            q[f["id"]] = quads({"lines": map_doc["lines"], "fronts": [f]})[f["id"]]
+        except (KeyError, TypeError, ValueError, np.linalg.LinAlgError):
+            continue
+    covered = np.zeros((shape[0] * s, shape[1] * s), bool)
+    visible = np.zeros_like(covered)
+    for f in fronts:
+        if not paints(f) or f.get("id") not in q:
+            continue
+        own = _raster(shape, [q[f["id"]]], s)
+        cov = _raster(shape, [q[g] for g in (f.get("behind") or []) if g in q and g != f["id"]], s)
+        covered |= cov
+        visible |= own & ~cov
+    hid = covered & ~visible
+    if not hid.any():
+        return None
+    return hid.reshape(shape[0], s, shape[1], s).any(axis=(1, 3))
+
+
+def keep_hidden(image_bgr, out, mask, map_doc):
+    """Puts the photo back on the hidden parts (I8) and takes them out of the paint mask. Returns (out, mask, px)."""
+    hid = hidden_mask(map_doc, image_bgr.shape)
+    if hid is None:
+        return out, mask, 0
+    out = out.copy()
+    out[hid] = image_bgr[hid]
+    return out, mask & ~hid, int(hid.sum())
+
+
+def _yuval_render_job(args):
+    return _yuval_engine().render_job(args)
+
+
+_CHILD_KEYS = ("after_raw", "paint_mask", "error", "engine", "handles", "seconds", "raw_diff_outside", "warning")
+_CHILD_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "render_child.py")
+
+# The render process gets an ALLOW-LISTED environment (qa-auditor T-010): only what Python, numpy / OpenCV and the
+# render need. Never a key or a service setting: names that look like one are refused even if listed here.
+CHILD_ENV_KEYS = (
+    "PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "TEMP", "TMP", "TMPDIR", "HOME",
+    "USERPROFILE", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "TZ",
+    "RENDER_ASSETS_DIR", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "OPENCV_LOG_LEVEL",
+)
+_CHILD_ENV_DENY = ("KEY", "SECRET", "TOKEN", "PASSWORD", "PASSWD", "CREDENTIAL", "SUPABASE", "ANTHROPIC", "FAL_",
+                   "GEMINI", "OPENAI", "STRIPE", "DATABASE", "JWT")
+
+
+def child_env(parent=None) -> dict:
+    """The render process's environment: allow-listed names only, none that looks like a secret."""
+    parent = os.environ if parent is None else parent
+    up = {k.upper(): k for k in parent}
+    env = {}
+    for name in CHILD_ENV_KEYS:
+        k = up.get(name)
+        if k is not None and not any(d in name for d in _CHILD_ENV_DENY):
+            env[k] = parent[k]
+    env["PYTHONIOENCODING"] = "utf-8"
+    return env
+
+
+def _run_child(target, args, deadline: float) -> dict:
+    """Runs target(args) in its own process (python -I, allow-listed environment), so a render that runs past its
+    time can be stopped (and the lock freed) and the render never sees the server's keys."""
+    with tempfile.TemporaryDirectory(prefix="render_ipc_", ignore_cleanup_errors=True) as ipc:
+        job, ans = os.path.join(ipc, "job.pkl"), os.path.join(ipc, "answer.pkl")
+        with open(job, "wb") as fh:
+            pickle.dump((list(sys.path), target.__module__, target.__qualname__, args, _CHILD_KEYS), fh,
+                        protocol=pickle.HIGHEST_PROTOCOL)
+        p = subprocess.Popen([sys.executable, "-I", _CHILD_SCRIPT, job, ans], env=child_env(),
+                             cwd=ipc, stdin=subprocess.DEVNULL)
+        try:
+            while True:
+                if os.path.exists(ans):
+                    break
+                if p.poll() is not None:
+                    if os.path.exists(ans):
+                        break
+                    raise RuntimeError(f"render process ended without an answer (exit {p.returncode})")
+                if time.monotonic() >= deadline:
+                    raise RenderTimeout("render timed out")
+                time.sleep(0.05)
+            with open(ans, "rb") as fh:
+                status, payload = pickle.load(fh)
+            if status != "ok":
+                raise RuntimeError(f"render failed ({payload})")
+            return payload
+        finally:
+            if p.poll() is None:
+                p.kill()                                 # a timed-out render is stopped, not left holding the lock
+            try:
+                p.wait(10)
+            except subprocess.TimeoutExpired:
+                pass
+
+
+class YuvalRenderEngine:
+    name, ready = "yuval", True
+    style, quality, grow, margin = "slab", 95, 3, 16    # grow 3 px = D-47 (fronts + named extra areas + 3 px)
+    EDGE_OUT_PX = 1                                     # D-115: paint may go 1 px past a front's edge, no further
+    target = staticmethod(_yuval_render_job)            # tests swap in a stand-in
+
+    def __init__(self, timeout_s: float = 90.0):
+        self.timeout_s = float(timeout_s)
+
+    def _areas(self, shape, map_path):
+        """(fronts, named): the fronts = every pixel the map's quads touch (no anti-alias spill); named = the extra
+        areas of render.extra_mask (strips, plinths, surfaces) ∪ the inside of open doors (leaf near the door, D-108).
+        Both from the map we hand the engine."""
+        _yuval_engine()
+        from geom import load                            # noqa: E402 – our copy (vendor/yuval/agent)
+        from render import extra_mask                    # noqa: E402
+        spec = load(map_path)
+        spec.pop("config", None)                         # no seam band (allow-list drops it already)
+        s = 4
+        q = [f["quad"] for f in spec["fronts"] if f.get("type", "front") == "front" and f.get("quad") is not None]
+        fronts = _raster(shape, q, s).reshape(shape[0], s, shape[1], s).any(axis=(1, 3))
+        named = np.zeros(shape[:2], bool)
+        ex = extra_mask(shape, spec)
+        if ex is not None:
+            named |= ex
+        named |= leaf_areas(shape, spec)
+        return fronts, named, q
+
+    def d47_mask(self, shape, map_path, areas=None):
+        """D-47: (fronts ∪ named extra areas ∪ open-door insides) grown by 3 px. The bleed gate's area – never wider."""
+        fronts, named, _ = areas or self._areas(shape, map_path)
+        g = 2 * self.grow + 1
+        return cv2.dilate((fronts | named).astype(np.uint8), np.ones((g, g), np.uint8)) > 0
+
+    def edge_limit(self, shape, map_path, areas=None, sd=None):
+        """D-115: a front's paint reaches its edge and goes at most EDGE_OUT_PX (1 px) past it (pixel centre within
+        1 px of the map's line); the named areas keep their D-47 band. Always inside d47_mask. `sd` = a shared
+        signed_dist_polys of the fronts with reach >= EDGE_OUT_PX (equal values up to reach + 1 px)."""
+        fronts, named, q = areas or self._areas(shape, map_path)
+        g = 2 * self.grow + 1
+        near = near_polys(shape, q, self.EDGE_OUT_PX) if sd is None else sd <= self.EDGE_OUT_PX + 1e-9
+        lim = near \
+            | (cv2.dilate(named.astype(np.uint8), np.ones((g, g), np.uint8)) > 0)
+        return lim & self.d47_mask(shape, map_path, (fronts, named, q))
+
+    def _one(self, tmp, map_name, color_hex, W, deadline):
+        return _run_child(self.target, (tmp, color_hex, self.style, W, self.quality, self.grow, self.margin,
+                                        map_name, None), deadline)
+
+    def _checked(self, r, image_bgr):
+        out, mask = r.get("after_raw"), r.get("paint_mask")
+        if r.get("error") or out is None or mask is None:
+            raise RuntimeError("render failed")
+        if out.shape != image_bgr.shape or mask.shape != image_bgr.shape[:2]:
+            raise RuntimeError("render size changed")
+        return out, mask.astype(bool)
+
+    def render(self, image_bgr, map_doc, color_hex):
+        deadline = time.monotonic() + self.timeout_s
+        H, W = image_bgr.shape[:2]
+        cov = covered_by_painted(map_doc, image_bgr.shape)
+        with tempfile.TemporaryDirectory(prefix="render_", ignore_cleanup_errors=True) as tmp:
+            ok, buf = cv2.imencode(".png", image_bgr)    # lossless; the engine decodes by content, not by name
+            if not ok:
+                raise RuntimeError("photo encode failed")
+            with open(os.path.join(tmp, "work.jpg"), "wb") as fh:
+                fh.write(buf.tobytes())
+            mp = os.path.join(tmp, "map_final.json")
+            with open(mp, "w", encoding="utf-8") as fh:
+                json.dump(engine_map(map_doc), fh)
+            areas = self._areas(image_bgr.shape, mp)
+            allowed = self.d47_mask(image_bgr.shape, mp, areas)
+            sd = signed_dist_polys(image_bgr.shape, areas[2], max(EDGE_SD_REACH, self.EDGE_OUT_PX))   # once per render
+            limit = self.edge_limit(image_bgr.shape, mp, areas, sd)
+            if cov is not None:                          # I8: the covering front's face without the hidden lines
+                with open(os.path.join(tmp, "map_cover.json"), "w", encoding="utf-8") as fh:
+                    json.dump(engine_map(map_doc, drop=cov[0]), fh)
+            if not _YUVAL_LOCK.acquire(timeout=max(0.0, deadline - time.monotonic())):
+                raise RenderTimeout("render queue")
+            try:
+                r = self._one(tmp, "map_final.json", color_hex, W, deadline)
+                r2 = self._one(tmp, "map_cover.json", color_hex, W, deadline) if cov is not None else None
+            finally:
+                _YUVAL_LOCK.release()
+        out, mask = self._checked(r, image_bgr)
+        cover_px = 0
+        if r2 is not None:
+            out2, mask2 = self._checked(r2, image_bgr)
+            face = cov[1]
+            out = out.copy()
+            out[face] = out2[face]
+            mask = mask.copy()
+            mask[face] = mask2[face]
+            back = face & ~mask                          # never more than the second render's own mask
+            out[back] = image_bgr[back]
+            cover_px = int(face.sum())
+        wide = mask & ~allowed                           # D-47: never wider than fronts ∪ named areas + 3 px
+        if wide.any():                                   # (e.g. the engine snapped a line past the map's line)
+            out = out.copy()
+            out[wide] = image_bgr[wide]
+            mask = mask & allowed
+        far = mask & ~limit                              # D-115: a front's paint ends 1 px past its edge
+        if far.any():
+            out = out.copy()
+            out[far] = image_bgr[far]
+            mask = mask & limit
+        occ = standing_occluders(image_bgr.shape, map_doc.get("occluders"), areas[2])   # fix5: no lines on people
+        occ_px = 0
+        if occ is not None and (mask & occ).any():
+            occ_px = int((mask & occ).sum())
+            out = out.copy()
+            out[occ] = image_bgr[occ]
+            mask = mask & ~occ
+        out, lift_px = lift_light_edges(image_bgr, out, mask, areas[2], sd=sd)   # fix5: light paint, dark leftovers
+        out, soft_px = soften_edges(image_bgr, out, mask, areas[2], areas[1], sd=sd)   # fix4: soft outer edges
+        out, strip_px = strip_edges(image_bgr, out, mask, areas[2], areas[1], sd=sd)   # t010-strip: strip edges
+        out, mask, hidden_px = keep_hidden(image_bgr, out, mask, map_doc)
+        info = {k: r.get(k) for k in ("engine", "handles", "seconds", "raw_diff_outside", "warning")}
+        info.update(painted_px=int(mask.sum()), d47_clipped_px=int(wide.sum()), edge_cut_px=int(far.sum()),
+                    hidden_px=hidden_px, cover_px=cover_px, edge_soft_px=soft_px, edge_lift_px=lift_px, edge_strip_px=strip_px, occluder_px=occ_px)
+        return out, mask, info
+
+
+def make_map_provider(kind: str, settings=None) -> MapProvider:
+    if kind == "agent":
+        from .ai_provider import AgentMapProvider
+        return AgentMapProvider.from_settings(settings) if settings is not None else AgentMapProvider()
+    return {"off": OffMapProvider, "fake": FakeMapProvider}[kind]()
+
+
+def make_render_engine(kind: str, timeout_s: float = 90.0) -> RenderEngine:
+    if kind == "yuval":
+        return YuvalRenderEngine(timeout_s)
+    return {"off": OffRenderEngine, "fake": FakeRenderEngine}[kind]()
+
+
+def __getattr__(name):                     # `providers.AgentMapProvider` without a circular import
+    if name == "AgentMapProvider":
+        from .ai_provider import AgentMapProvider
+        return AgentMapProvider
+    raise AttributeError(name)

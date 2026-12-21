@@ -1,0 +1,15 @@
+{
+  "$comment": "Standard front sizes for the snap of estimated sizes (Yuval 2026-12-17, answer 8(a)): a width or height near a standard cabinet size becomes that size minus the gap between fronts; fronts that look identical get one size. Data only: web/src/core/sizes.ts reads it. PROVISIONAL: every value is a common rule of thumb until Yuval confirms it; the US values wait for a US fronter (Q15).",
+  "status": "provisional",
+  "gap_mm": 3,
+  "near_mm": 12,
+  "same_mm": 10,
+  "widths_mm": [150, 200, 250, 300, 350, 400, 450, 500, 550, 600, 700, 800, 900, 1000, 1200],
+  "heights_mm": [140, 180, 280, 360, 450, 600, 700, 720, 900, 1200, 1400],
+  "us": {
+    "status": "provisional – no US fronter yet (Q15); not used until inches are shown",
+    "gap_in": 0.125,
+    "widths_in": [9, 12, 15, 18, 21, 24, 27, 30, 33, 36],
+    "heights_in": [12, 15, 18, 24, 30, 36, 42]
+  }
+}

@@ -1,0 +1,16 @@
+# Docker build context = repo root; only the engine and the map schema go into the image.
+*
+!server/
+!schema/
+server/.venv/
+server/**/__pycache__/
+server/tests/
+server/.openapi-tmp/
+server/make_synthetic.py
+server/run.ps1
+**/*.jpg
+**/*.jpeg
+**/*.png
+**/*.heic
+**/*.webp
+**/.env*

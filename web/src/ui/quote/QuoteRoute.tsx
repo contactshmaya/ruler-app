@@ -1,0 +1,77 @@
+// Step 4 of a job, "quote": scale → price (behind the gate, or the simple quote) → the customer's estimate → measuring,
+// plus the numbered drawing. The customer's estimate has no step bar and no flow bar (§11.3-6).
+import { useEffect, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Settings as Gear } from 'lucide-react';
+import { go } from '../../adapters/nav';
+import { openingCounts, quoteChrome, quoteCountry, withQuoteUnits, type QuoteStep } from '../../core/quoteFlow';
+import { ReasonBanner, Stepper, TopBar } from '../shell/parts';
+import { JobSaveBanner, QuoteFlow, quoteWord, retryJobSave, useJobQuote } from './common';
+import Elevation from './Elevation';
+import Estimate from './Estimate';
+import Gate from './Gate';
+import { lockPrice, unlockPrice, usePriceLock } from './lock';
+import Measure from './Measure';
+import Openings from './Openings';
+import EndMeasuring from './EndMeasuring';
+import { useMeasurer } from './measurer';
+import Price from './Price';
+import Scale from './Scale';
+import Simple from './Simple';
+import './quote.css';
+
+export default function QuoteRoute({ job, step: asked }: { job: string; step: QuoteStep }) {
+  const { t } = useTranslation();
+  const jq = useJobQuote(job);
+  const unlocked = usePriceLock();
+  const firstPhoto = jq.photos[0]?.photo_id ?? null;
+  // measurer mode (D-131, D-146): from the measuring step on, a device lock: no price tab, no pricing gear, no price
+  // step and no customer estimate on any screen, until the carpenter's code ends it (EndMeasuring) or the login ends
+  const measurer = useMeasurer(asked);
+  const chrome = quoteChrome(jq.kind, measurer, asked, jq.q ? !!jq.q.signed : null);   // D-159 gate in core
+  const step = chrome.show;
+  useEffect(() => { if (step !== asked) go({ name: 'quote', job, step }); }, [step, asked, job]);
+  const customer = step === 'estimate';
+  useEffect(() => { if (step !== 'price') lockPrice(); }, [step]);
+  // the calculated quote starts with the scale (D-111)
+  useEffect(() => {
+    if (!jq.loading && step === 'price' && jq.kind === 'calculated' && jq.q && jq.maps.length && !Object.keys(jq.q.scales).length) {
+      go({ name: 'quote', job, step: 'scale' });
+    }
+  }, [jq.loading, step, jq.kind, jq.q, jq.maps.length, job]);
+  const leave = () => (firstPhoto ? go({ name: 'preview', job, photo: firstPhoto }) : go({ name: 'jobs' }));
+
+  let body: ReactNode = <div className="content"><span className="spin" /></div>;
+  if (jq.error) body = <div className="content"><div className="wrap"><ReasonBanner r={{ reason: jq.error }} /></div></div>;
+  else if (!jq.loading && jq.s && jq.q && jq.fronts) {
+    // T-020: every job screen shows the area in the quote's own unit (m² / sq ft); rates stay per m²
+    const p = { job, s: withQuoteUnits(jq.s, jq.q), q: jq.q, maps: jq.maps, fronts: jq.fronts.fronts, update: jq.update };
+    if (step === 'scale') body = <Scale {...p} measurer={measurer} />;
+    else if (step === 'price') {
+      body = jq.kind === 'simple' ? <Simple {...p} firstPhoto={firstPhoto} />
+        : unlocked ? <Price {...p} />
+        : <><div className="content"><div className="ghost blurred" aria-hidden="true"><div className="card" /><div className="card" /></div></div>
+          <Gate mode={jq.s.gate} onOpen={unlockPrice} onCancel={leave} /></>;
+    } else if (step === 'estimate') body = <Estimate {...p} title={jq.title} kind={jq.kind} firstPhoto={firstPhoto} />;
+    else if (step === 'measure') body = <Measure {...p} measurer={measurer} />;
+    else if (step === 'openings') body = <Openings job={job} q={jq.q} maps={jq.maps} kind={jq.kind} measurer={measurer} update={jq.update} />;
+    else body = <Elevation job={job} maps={jq.maps} kind={jq.kind} measurer={measurer} country={quoteCountry(jq.q)} />;
+  }
+
+  return (
+    <div className="quote-screen">
+      <TopBar title={customer ? t(quoteWord('quote.flow.estimate', jq.kind)) : t('shell.steps.quote')} screen={`quote-${step}`} context={{ job }}
+        onBack={customer ? undefined : leave}>
+        {!customer && measurer && <EndMeasuring onEnded={() => { unlockPrice('pin'); go({ name: 'quote', job, step: 'price' }); }} />}
+        {!customer && chrome.gear && <button type="button" className="btn btn-outline" aria-label={t('quote.settings.title')} onClick={() => go({ name: 'quoteSettings' })}><Gear size={20} /></button>}
+      </TopBar>
+      {!customer && <Stepper job={job} on="quote" photos={jq.photos.length} firstPhoto={firstPhoto ?? undefined} quoteStep={chrome.quoteStep} />}
+      {!customer && jq.q && jq.s && <QuoteFlow job={job} kind={jq.kind} on={step} locked={chrome.locked} measurer={measurer}
+        badge={{ openings: openingCounts(jq.maps).toCheck }} />}
+      {!customer && !jq.error && jq.codesError && (
+        <div className="wrap codes-err"><ReasonBanner r={{ reason: jq.codesError }}><span>{t('quote.codesLocal')}</span></ReasonBanner></div>)}
+      {!jq.error && <JobSaveBanner save={jq.jobSave} onRetry={retryJobSave(jq.update)} />}
+      {body}
+    </div>
+  );
+}

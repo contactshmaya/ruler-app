@@ -1,0 +1,16 @@
+# Local engine server for the map editor (owner-approved D-54, 2026-12-03). Exact pins; full tree in requirements.lock.txt
+fastapi==0.162.0
+uvicorn==0.54.0
+numpy==2.5.4
+opencv-contrib-python-headless==5.0.0.93
+pillow==13.0.0
+# Cloud engine API (owner-approved D-95, 2026-12-14). Each the newest stable release published before 2026-11-14.
+httpx==0.28.1
+PyJWT[crypto]==2.15.1
+cryptography==50.0.2
+anthropic==2.8.0
+pillow-heif==1.8.1
+reportlab==5.1.0
+tzdata==2026.6
+# LGPL-3.0 – the one licence exception (owner D-103, 2026-12-14). Unmodified, server-side only. See docs/licences.md.
+python-bidi==0.6.12

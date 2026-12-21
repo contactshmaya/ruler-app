@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ruler-app/map.schema.json",
+  "title": "Ruler kitchen map (lines + fronts)",
+  "description": "Single map schema of the repo. web/src/core/schema.ts (Zod) mirrors it; web test schema.test.ts keeps them in step. Unknown keys are allowed and kept (config, seams, occluders, notes ...).",
+  "type": "object",
+  "required": ["lines", "fronts"],
+  "$defs": {
+    "handle": {
+      "type": "object", "required": ["type"],
+      "description": "elevation (b): handle of a front (or the kitchen's default, handle_default). place = along the opening edge on doors, center (top centre) on drawers. profile = the separate aluminium grip profile (Yuval answer 2), never front area. length_mm / offset_mm are planned (Q4). Missing = the kitchen default, else the defaults in schema/hinge-rules.json",
+      "properties": {
+        "type": { "type": "string", "enum": ["none", "knob", "bar", "profile", "push"] },
+        "place": { "type": "string", "enum": ["top", "middle", "bottom", "center"] },
+        "length_mm": { "type": "number", "minimum": 0, "maximum": 3000 },
+        "offset_mm": { "type": "number", "minimum": 0, "maximum": 3000 }
+      }
+    }
+  },
+  "properties": {
+    "lines": {
+      "type": "object",
+      "description": "name -> two points [[x1,y1],[x2,y2]] in photo pixels; a line is infinite, corners are intersections",
+      "additionalProperties": {
+        "type": "array", "minItems": 2, "maxItems": 2,
+        "items": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number" } }
+      }
+    },
+    "fronts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "sides"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "type": { "type": "string", "description": "front | panel | glass | plinth | opening | appliance | frame | recess | filler" },
+          "kind": { "type": "string", "description": "door | drawer | panel | glass | ... D-178 (T-024): type or kind glass = a glass front, not painted and not quoted unless quote is true (the carpenter's Include)" },
+          "group": { "type": "string" },
+          "sides": { "type": "array", "minItems": 4, "maxItems": 4, "items": { "type": "string" }, "description": "[top, right, bottom, left] line names" },
+          "quote": { "type": "boolean", "description": "in the quote; missing = in the quote if it is a door, drawer or panel (owner 2026-12-05, I6). D-178 (T-024): on glass (type or kind glass), true = the carpenter included it (painted and quoted); missing = out" },
+          "glass_hint": { "type": "object", "required": ["glass", "score"], "properties": { "glass": { "type": "boolean" }, "score": { "type": "number", "minimum": 0, "maximum": 1 }, "why": { "type": "object" } }, "description": "T-024: the engine's glass suggestion for this front, the shape of engine.glass suggest_glass (Ruler T10 RESULT.md) minus the id: glass = the engine thinks it is glass, score 0..1, why = the engine's measurements (free form). Read-only for the app: glass true is shown as a hint, applied only by the carpenter's tap (it sets type glass), never automatically" },
+          "not_quoted": { "type": "string", "enum": ["paint_only", "not_replaced"], "description": "D-96, with quote false on a door, drawer or panel: paint_only = a real front that can't be quoted from this photo (painted, not quoted); not_replaced = the client keeps it (not painted, not quoted). Missing with quote false = not_replaced (maps from before D-96). Not a front (appliance etc.) is the type, never this field" },
+          "behind": { "type": "array", "items": { "type": "string" }, "description": "ids of fronts standing in front of this one: the covered part is estimated and never painted (I8)" },
+          "checked": { "type": "boolean", "description": "the carpenter confirmed a part not fully seen in the photo (outside it or behind another front) (I9)" },
+          "sink": { "type": "boolean", "description": "the part right under the sink (rule I13: fixed cover panel / doors by default)" },
+          "own_size": { "type": "boolean", "description": "quoted at its own size, not the same size as its column partner (rule I14)" },
+          "size_like": { "type": "string", "description": "id of another front: this one is quoted at that front's size (owner 2026-12-12, e.g. a part partly hidden)" },
+          "opening": { "type": "string", "enum": ["hinge_left", "hinge_right", "lift_up", "drop_down", "drawer", "fixed"], "description": "elevation (b): how the front opens, seen from the front of the kitchen; physical left / right, never mirrored. hinge_left = hinges on the left edge. Only on a door, drawer or panel. drop_down is planned. Missing = no symbol" },
+          "opening_src": { "type": "string", "enum": ["guess", "set"], "description": "guess = written by the guess rules in web/src/core/openings.ts (shown with a ?), set = the carpenter set or confirmed it (never overwritten). Missing = guess" },
+          "set_by": { "type": "string", "enum": ["carpenter", "measurer"], "description": "D-159: who last set or confirmed this front's opening, hinges or handle (the measurer may set openings on the measuring step, sizes only). Missing = not recorded (a guess, or set before D-159)" },
+          "hinges": { "type": "integer", "minimum": 0, "maximum": 6, "description": "number of hinges, only with hinge_left / hinge_right / lift_up. Missing = the default by height in schema/hinge-rules.json" },
+          "hinge_cups": {
+            "type": "array", "maxItems": 6,
+            "description": "each cup centre from one edge of the front, mm; side-hinged: cup 1 from top, the rest from bottom; lift-up: from left / right. Length = hinges. Missing = the default positions (schema/hinge-rules.json)",
+            "items": {
+              "type": "object", "required": ["edge", "mm"],
+              "properties": {
+                "edge": { "type": "string", "enum": ["top", "bottom", "left", "right"] },
+                "mm": { "type": "number", "minimum": 0, "maximum": 3000 }
+              }
+            }
+          },
+          "handle": { "$ref": "#/$defs/handle" }
+        }
+      }
+    },
+    "handle_default": { "$ref": "#/$defs/handle" },
+    "row_override": { "type": "string", "enum": ["W", "B"], "description": "T-009d: on a map without row groups, the type a person set for the row the app guessed with no floor cue (one row, no drawer, no plinth under it, no tall unit level with it): W = wall row, B = base row. Changes only that guessed row, never a row with a cue. Missing = the guess (W), shown with a soft note" },
+    "fixed_lines": { "type": "array", "items": { "type": "string" } },
+    "no_plinth": { "type": "boolean", "description": "the carpenter says this kitchen has no plinth to map (rule I11)" },
+    "quote_moved_out": { "type": "array", "items": { "type": "string" }, "description": "D-119: ids of appliance / other parts (frame, recess) that had quote true in an older map; the migration removed the mark (they are never quoted) and lists them here so the carpenter adds that work as extra lines (D-89). Kept as data; not shown in the editor (D-139)" },
+    "owner_checked": { "type": "string", "description": "ISO time the owner marked this map as checked and right (D-70, D-77); cleared by any later edit; only checked maps count as reference" },
+    "carpenter_checked": { "type": "string", "description": "ISO time the carpenter pressed \"finish\" on this map (D-177, T-023 r2); cleared by any later edit. Owner- or carpenter-checked maps may be aligned (\"align fronts\", D-176); it does not make a map a reference (D-70)" },
+    "tile_plinth": { "type": "boolean", "description": "the plinth is cut in line with the floor tiles: a tile plinth, not replaced and not mapped (rule I12)" },
+    "seams": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["line", "edges"],
+        "properties": {
+          "line": { "type": "string" },
+          "edges": { "type": "object", "additionalProperties": { "type": "string" } },
+          "gap_px": { "type": "number" }
+        }
+      }
+    }
+  }
+}
