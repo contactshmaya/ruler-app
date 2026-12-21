@@ -129,7 +129,7 @@ class SupabaseRepo:
         # closed_at: engine_core; photos_purged_at: migration 20261219000001 (read with .get: a database without it
         # yet still lists jobs)
         return Project(r["id"], r["user_id"], r["title"], r["training_consent"], _ts(r["created_at"]), r["job_number"],
-                       _ts(r.get("closed_at")), _ts(r.get("photos_purged_at")))
+                       _ts(r.get("closed_at")), _ts(r.get("photos_purged_at")), int(r.get("map_tries_deleted") or 0))
 
     @staticmethod
     def _photo(r):
@@ -301,6 +301,31 @@ class SupabaseRepo:
                 times += [_ts(r.get("created_at")), _ts(r.get("finished_at"))]
         return max(t for t in times if t is not None)
 
+    # -- T-033
+    def add_map_tries_deleted(self, user_id, project_id, n):
+        """projects.map_tries_deleted += n (migration 20261221000001), as a compare-and-set PATCH so two deletes at
+        once can't lose a count. The column missing (migration not applied) → error: the photo delete fails closed."""
+        for _ in range(5):
+            rows = self.c.select("projects", {"id": eq(project_id), "user_id": eq(user_id),
+                                              "select": "id,map_tries_deleted", "limit": "1"})
+            if not rows:
+                return False
+            old = rows[0].get("map_tries_deleted")
+            if old is None:
+                raise SupabaseError(500, None, "projects.map_tries_deleted missing")
+            if self.c.update("projects", {"id": eq(project_id), "user_id": eq(user_id),
+                                          "map_tries_deleted": eq(int(old))}, {"map_tries_deleted": int(old) + int(n)}):
+                return True
+        raise SupabaseError(409, None, "projects.map_tries_deleted busy")
+
+    def open_jobs_created_before(self, before):
+        """Engine-only, every user: queued / running jobs made before `before` (lost by a restart?)."""
+        out = []
+        for status in ("queued", "running"):
+            out += [self._job(r) for r in self.c.select("jobs", {"status": eq(status), "created_at": f"lt.{_iso(before)}",
+                                                                 "order": "created_at.asc"})]
+        return sorted(out, key=lambda j: j.created_at)
+
     def delete_user(self, user_id):
         self.c.delete("projects", {"user_id": eq(user_id)})          # cascades to photos, map versions, jobs
         self.c.delete("profiles", {"user_id": eq(user_id)})
@@ -433,6 +458,12 @@ class SupabaseSpendGuard:
     def settle(self, ledger_id, actual_usd, ok, now) -> None:
         if ledger_id:
             self.c.rpc("engine_settle", {"p_ledger": ledger_id, "p_actual": float(actual_usd), "p_ok": bool(ok)})
+
+    def expire_stale(self, now, max_age: timedelta = timedelta(hours=1)) -> int:
+        """T-033: open reservations older than max_age → failed at their estimate (engine_expire_stale; run by the
+        engine's maintenance thread, cloud/maintenance.py)."""
+        n = self.c.rpc("engine_expire_stale", {"p_max_age": f"{int(max_age.total_seconds())} seconds"})
+        return int(n or 0)
 
     def status(self, *, user_id, user_tz, now) -> dict:
         if user_id is None and self.env is not None and self.env.kill_switch:   # /health shows KILL even with the DB down

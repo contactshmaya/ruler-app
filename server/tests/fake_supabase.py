@@ -8,7 +8,7 @@ tested InMemorySpendGuard. Every request is recorded, so tests can check that us
 import copy
 import json
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 import httpx
@@ -184,8 +184,12 @@ class FakeSupabase:
                 return self._json(409, {"code": "23505", "message": "duplicate key"})
             self.tables["projects"].append({"id": a["p_id"], "user_id": a["p_user"], "title": a["p_title"],
                                             "training_consent": a["p_consent"], "created_at": a["p_created"],
-                                            "job_number": n})
+                                            "job_number": n,
+                                            "map_tries_deleted": 0})   # T-033 column default (20261221000001)
             return self._json(200, n)
+        if fn == "engine_expire_stale":             # T-033: run by the engine's maintenance thread
+            secs = int(str(a["p_max_age"]).split()[0])
+            return self._json(200, self.guard.expire_stale(now, timedelta(seconds=secs)))
         if fn == "engine_access":                   # T-030, same contract as the SQL function (20261220000002)
             email = self.auth_users.get(a["p_user"])
             return self._json(200, "no_user" if email is None else

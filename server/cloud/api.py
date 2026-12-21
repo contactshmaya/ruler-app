@@ -9,6 +9,7 @@ import re
 import threading
 import time
 import uuid
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -30,6 +31,7 @@ from . import openings as OP
 from .elevation_pdf import MAX_MM, MIN_MM, ElevationTimeout, FontMissing, ScaleInvalid, TooManyFronts, build_pdf
 from .errors import ApiError, pick_lang
 from .jobs import JobRunner, photo_path, render_path
+from .maintenance import Maintenance
 from .mapdoc import MapInvalid, validate_map
 from .photos import clean_photo
 from .providers import make_map_provider, make_render_engine
@@ -68,7 +70,8 @@ class ServiceState(BaseModel):
 class Health(BaseModel):
     ok: bool
     api: str
-    env: str
+    env: str | None = Field(None, description="The engine's RULER_ENV outside production; null in production (T-033: "
+                                              "no environment detail on the open route)")
     auto_map: ServiceState
     render: ServiceState
     straighten: ServiceState | None = Field(None, description="T-023: the \"align fronts\" preview step (D-176); "
@@ -297,11 +300,25 @@ def _uuid_or(reason: str, s: str) -> str:
         raise ApiError(reason)
 
 
+def _id(s: str) -> str:
+    """T-033 (security nit N1): a row id from a path or body that is not a UUID can't be anyone's row → 404, before
+    the database sees it (it used to answer 500 and fill the error log)."""
+    return _uuid_or("NOT_FOUND", s)
+
+
+def _cap_tries(jobs) -> int:
+    """D-151 cap: the automatic-map jobs that count against the job's cap – every grace try (failed ones too, each was
+    paid) and every accepted (not failed) map within the limit."""
+    return sum(1 for j in jobs if (j.params or {}).get("grace") or j.status != "failed")
+
+
 def create_app(settings: Settings | None = None, *, repo=None, storage=None, spend=None, map_provider=None,
                render_engine=None, verifier: Verifier | None = None, clock=None, sleep=time.sleep, straightener=None,
                supabase_transport=None, jwk_client=None, accounts=None) -> FastAPI:
     s = settings or Settings.from_env()
     s.check_login_mode()          # also for settings built in code: no fake login outside development / test (T-027)
+    s.check_auto_map()            # T-033: no automatic maps on real photos before blur + consent check
+    s.check_web_origins()         # T-033: CORS origins required and checked in production
     clock = clock or (lambda: datetime.now(timezone.utc))
     sb = None
     if "supabase" in (s.data_mode, s.spend_mode, s.storage_mode) and None in (repo, storage, spend):
@@ -325,12 +342,24 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
     runner = JobRunner(repo=repo, storage=storage, spend=spend, map_provider=map_provider,
                        render_engine=render_engine, settings=s, clock=clock, sleep=sleep, straightener=straightener)
     submit_lock = threading.Lock()
+    maintenance = Maintenance(repo=repo, storage=storage, spend=spend, runner=runner, settings=s, clock=clock)
 
-    app = FastAPI(title="Ruler engine API", version=API_VERSION,
+    @asynccontextmanager
+    async def lifespan(_app):
+        maintenance.start()          # T-033: MAINTENANCE_INTERVAL_S > 0 (off for RULER_ENV=test unless set)
+        try:
+            yield
+        finally:
+            maintenance.stop()
+
+    prod = s.env == "production"     # T-033 (security nit N2): no interactive docs / schema route in production
+    app = FastAPI(title="Ruler engine API", version=API_VERSION, lifespan=lifespan,
+                  docs_url=None if prod else "/docs", redoc_url=None if prod else "/redoc",
+                  openapi_url=None if prod else "/openapi.json",
                   description="Cloud engine for the Ruler carpenter app (architecture §1a). Errors carry a reason "
                               "code and, where known, when the limit ends (D-13).")
     app.state.runner, app.state.repo, app.state.spend, app.state.storage = runner, repo, spend, storage
-    app.state.accounts = accounts
+    app.state.accounts, app.state.maintenance = accounts, maintenance
     if s.cors_origins:
         app.add_middleware(CORSMiddleware, allow_origins=list(s.cors_origins), allow_credentials=False,
                            allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
@@ -437,7 +466,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             return resolve_tz(s.default_user_tz)
 
     def own_photo(p: Profile, photo_id: str) -> Photo:
-        ph = repo.get_photo(p.user_id, photo_id)
+        ph = repo.get_photo(p.user_id, _id(photo_id))
         if ph is None:
             raise ApiError("NOT_FOUND")
         return ph
@@ -469,7 +498,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             sr = ServiceState(available=False, reason="STRAIGHTEN_OFF")
         else:
             sr = ServiceState(available=render_engine.ready, reason=None if render_engine.ready else "RENDER_OFF")
-        return Health(ok=guard_ok, api=API_VERSION, env=s.env, auto_map=am, render=rd, straighten=sr)
+        return Health(ok=guard_ok, api=API_VERSION, env=None if prod else s.env, auto_map=am, render=rd, straighten=sr)
 
     @app.get("/api/v1/me", response_model=Me, responses=ERRORS, tags=["account"],
              summary="My profile and automatic maps left today")
@@ -505,6 +534,9 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
     def delete_me(user_id: str = Depends(token_user)):
         n = storage.delete_owner(user_id)
         repo.delete_user(user_id)
+        # T-033 (server QA 8): a render that was being written while the files went has no row now and would stay;
+        # a second sweep after the rows removes it (a render written after this finds its photo row gone, jobs.py)
+        n += storage.delete_owner(user_id)
         accounts.delete(user_id)
         with access_lock:
             access_ok.pop(user_id, None)
@@ -546,6 +578,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
 
     @app.get("/api/v1/projects/{project_id}", response_model=ProjectOut, responses=ERRORS, tags=["projects"])
     def get_project(project_id: str, p: Profile = Depends(current_user)):
+        project_id = _id(project_id)                 # T-033: not a UUID → 404
         pr = repo.get_project(p.user_id, project_id)
         if pr is None:
             raise ApiError("NOT_FOUND")
@@ -555,6 +588,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
                summary="Set the job's photo-use tick (un-ticking deletes its training copies) and / or close or open it again "
                        "(a closed job's photos are deleted later unless ticked, D-17)")
     def update_project(project_id: str, body: ProjectUpdate, p: Profile = Depends(current_user)):
+        project_id = _id(project_id)                 # T-033: not a UUID → 404
         if body.training_consent is None and body.closed is None:
             raise ApiError("REQUEST_INVALID", detail="body")
         pr = repo.get_project(p.user_id, project_id)
@@ -587,6 +621,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
     @app.delete("/api/v1/projects/{project_id}", status_code=204, responses=ERRORS, tags=["projects"],
                 summary="Delete a job: its photos, renders, training copies, maps and map / preview jobs (owner only)")
     def delete_project(project_id: str, p: Profile = Depends(current_user)):
+        project_id = _id(project_id)                 # T-033: not a UUID → 404
         pr = repo.get_project(p.user_id, project_id)
         if pr is None:
             raise ApiError("NOT_FOUND")
@@ -614,6 +649,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
                            p: Profile = Depends(current_user)):
         await run_in_threadpool(check_raw_upload, p.user_id)       # D-196, first: nothing stored, body not read
         rid = _uuid_or("REQUEST_ID_INVALID", request_id)
+        project_id = _id(project_id)                 # T-033: not a UUID → 404
         pr = repo.get_project(p.user_id, project_id)
         if pr is None:
             raise ApiError("NOT_FOUND")
@@ -672,6 +708,11 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
         except Exception as e:                     # noqa: BLE001 – ids and the error type only in the log
             log.error("photo %s delete: files failed: %s", ph.id, type(e).__name__)
             raise ApiError("SERVER_ERROR")
+        # T-033 (D-151): its automatic-map tries stay counted on the job before the rows go (a failure here stops the
+        # delete: never a free grace; sending the delete again finishes it)
+        tries = _cap_tries(repo.auto_map_jobs(p.user_id, ph.id))
+        if tries:
+            repo.add_map_tries_deleted(p.user_id, ph.project_id, tries)
         repo.delete_photo(p.user_id, ph.id)
         log.info("photo %s deleted, %d objects", ph.id, n)
         return Response(status_code=204)
@@ -815,21 +856,21 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
         so the first accepted map of the day was made before the limit was hit.
         Cap (attempts, not successes): the job's accepted non-grace maps plus EVERY grace attempt (also failed ones,
         each was paid) must stay under MAX_PHOTOS_PER_PROJECT (8). The photo itself must have no accepted map (no
-        second map of a photo past the limit); a failed grace map may be tried again only while the cap allows."""
+        second map of a photo past the limit); a failed grace map may be tried again only while the cap allows.
+        T-033 (billing review 3): the tries of the job's DELETED photos still count (projects.map_tries_deleted, added
+        by DELETE /photos/{id}), so deleting and re-uploading a photo never gives the grace back."""
         today = now.astimezone(tz).date()
         mine = repo.auto_map_jobs(p.user_id, ph.id)
         if any(j.status != "failed" for j in mine):
             return False
-        started, used = False, 0
+        pr = repo.get_project(p.user_id, ph.project_id)
+        started, used = False, (pr.map_tries_deleted if pr else 0)
         for x in repo.list_photos(p.user_id, ph.project_id):
-            for j in (mine if x.id == ph.id else repo.auto_map_jobs(p.user_id, x.id)):
-                grace = bool((j.params or {}).get("grace"))
-                if grace:
-                    used += 1                                         # every grace try counts, failed or not
-                elif j.status != "failed":
-                    used += 1
-                    if x.id != ph.id and j.created_at and j.created_at.astimezone(tz).date() == today:
-                        started = True
+            jobs = mine if x.id == ph.id else repo.auto_map_jobs(p.user_id, x.id)
+            used += _cap_tries(jobs)                                  # every grace try counts, failed or not
+            if x.id != ph.id and any(not (j.params or {}).get("grace") and j.status != "failed" and j.created_at
+                                     and j.created_at.astimezone(tz).date() == today for j in jobs):
+                started = True
         return started and used < s.max_photos_per_project
 
     @app.post("/api/v1/jobs/auto-map", response_model=JobOut, status_code=202, responses=ERRORS, tags=["jobs"],
@@ -940,6 +981,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
     @app.get("/api/v1/jobs/{job_id}", response_model=JobOut, responses=ERRORS, tags=["jobs"],
              summary="Job status (poll until done / failed; a failure carries the exact reason)")
     def get_job(request: Request, job_id: str, p: Profile = Depends(current_user)):
+        job_id = _id(job_id)                         # T-033: not a UUID → 404
         j = repo.get_job(p.user_id, job_id)
         if j is None:
             raise ApiError("NOT_FOUND")
@@ -948,6 +990,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
     @app.get("/api/v1/jobs/{job_id}/image", responses={**ERRORS, 200: {"content": {"image/jpeg": {}}}},
              response_class=Response, tags=["jobs"], summary="A finished render (owner only)")
     def get_job_image(job_id: str, p: Profile = Depends(current_user)):
+        job_id = _id(job_id)                         # T-033: not a UUID → 404
         j = repo.get_job(p.user_id, job_id)
         if j is None or j.kind != "render" or j.status != "done":
             raise ApiError("NOT_FOUND")

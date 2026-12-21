@@ -21,7 +21,8 @@ Files without a photo row (none are made by the engine; see the upload / delete-
 the purge's: they are left to a later orphan sweep.
 
 Idempotent: a purged job is never picked again (`photos_purged_at` set), an auto-closed job is closed once. Logs carry
-ids and counts only. Run daily: `server/scripts/retention_purge.py` (see its docstring for the schedule proposal).
+ids and counts only. Run by the engine's maintenance thread (cloud/maintenance.py, T-033); by hand or as a dry run:
+`server/scripts/retention_purge.py`.
 """
 import calendar
 import logging
