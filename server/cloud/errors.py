@@ -20,6 +20,8 @@ STATUS = {
     "ELEVATION_TOO_FEW": 422, "ELEVATION_FAILED": 422, "ELEVATION_FONT_MISSING": 503,
     "ELEVATION_MM_LOCKED": 403, "ELEVATION_MM_OFF": 501, "ELEVATION_TOO_MANY": 422, "ELEVATION_SCALE_REQUIRED": 422, "ELEVATION_SCALE_INVALID": 422,
     "AUTH_REQUIRED": 401, "AUTH_INVALID": 401, "AUTH_EXPIRED": 401,
+    "NOT_INVITED": 403,                     # T-030: pilot = invite only (login fine, email not on the invite list)
+    "UPLOAD_NOT_ALLOWED": 403,              # D-196: customer photo upload only for flagged accounts (until blur)
     "NOT_FOUND": 404,
     "PHOTO_TOO_SMALL": 422, "PHOTO_TOO_LARGE": 413, "PHOTO_TYPE": 415, "PHOTO_LIMIT": 409,
     "CONSENT_REQUIRED": 422, "REQUEST_ID_REUSED": 409, "REQUEST_ID_INVALID": 422,

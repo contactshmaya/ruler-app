@@ -103,6 +103,18 @@ class TestCatchesEachHole(RlsCheckCase):
     def test_delete_file(self):
         self.hole("delete", "deleted A's photos object")
 
+    def test_invite_list_reachable(self):                             # T-030: access.invites (emails)
+        self.hole("invites_open", "read access.invites")
+        self.assertIn("inserted into access.invites", self.text)
+        self.assertIn("anon read access.invites", self.text)
+        self.assertNotIn("@example.com", self.text)
+
+    def test_invite_functions_checked(self):                          # T-030: engine_access / engine_forget_invite
+        self.assertEqual(self.run_check(), 0, self.text)
+        for fn in ("engine_access", "engine_may_upload_raw", "engine_mark_invite_delete", "engine_forget_invite"):
+            self.assertTrue(any(r in ("authenticated", "anon") and p == f"/rest/v1/rpc/{fn}"
+                                for r, _, p in self.fake.calls), fn)
+
     def test_cross_country_write(self):                               # T-018
         self.hole("country:other", "set A's country")
         self.assertIn("set B's country", self.text)                   # both directions

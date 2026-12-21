@@ -20,6 +20,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
+from .accounts import MemoryAccounts, SupabaseAccounts
 from .auth import FakeVerifier, Identity, SupabaseVerifier, Verifier
 from .config import ConfigError, Settings, resolve_tz
 from .elevation import ElevationError, elevation_json
@@ -273,6 +274,18 @@ class JobOut(BaseModel):
 
 
 # ---------------------------------------------------------------- app factory
+ACCESS_CACHE_S = 60.0       # T-030: how long an "invited" answer is kept per user (removing an invite: ≤ 60 s)
+
+
+def _make_accounts(s: Settings, sb, transport):
+    """T-030: the invite check + account delete adapter. A real login (Supabase Auth) with the secret key → the
+    Supabase one (deletes the auth user too); the fake login → in memory (INVITE_ALLOWLIST when INVITES=list)."""
+    if s.invites == "supabase" or (s.auth_mode == "supabase" and s.supabase_url and s.supabase_secret_key):
+        return SupabaseAccounts(sb or SupabaseClient(s.supabase_url, s.supabase_secret_key, transport=transport))
+    return MemoryAccounts(s.invite_allowlist if s.invites == "list" else None,
+                          s.raw_upload_allowlist if s.invites == "list" else None)
+
+
 def _iso(d: datetime | None) -> str | None:
     return d.isoformat() if d else None
 
@@ -286,7 +299,7 @@ def _uuid_or(reason: str, s: str) -> str:
 
 def create_app(settings: Settings | None = None, *, repo=None, storage=None, spend=None, map_provider=None,
                render_engine=None, verifier: Verifier | None = None, clock=None, sleep=time.sleep, straightener=None,
-               supabase_transport=None, jwk_client=None) -> FastAPI:
+               supabase_transport=None, jwk_client=None, accounts=None) -> FastAPI:
     s = settings or Settings.from_env()
     s.check_login_mode()          # also for settings built in code: no fake login outside development / test (T-027)
     clock = clock or (lambda: datetime.now(timezone.utc))
@@ -305,6 +318,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
     map_provider = map_provider or make_map_provider(s.auto_map_provider, s)
     render_engine = render_engine or make_render_engine(s.render_engine, s.render_timeout_s)
     straightener = straightener or make_straightener(s.straighten_preview)      # T-023 (off | stub | engine)
+    accounts = accounts or _make_accounts(s, sb, supabase_transport)     # T-030: invite list + account delete
     if verifier is None:
         verifier = (SupabaseVerifier(s.supabase_url, s.supabase_jwt_secret, jwk_client=jwk_client)
                     if s.auth_mode == "supabase" else FakeVerifier())
@@ -316,6 +330,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
                   description="Cloud engine for the Ruler carpenter app (architecture §1a). Errors carry a reason "
                               "code and, where known, when the limit ends (D-13).")
     app.state.runner, app.state.repo, app.state.spend, app.state.storage = runner, repo, spend, storage
+    app.state.accounts = accounts
     if s.cors_origins:
         app.add_middleware(CORSMiddleware, allow_origins=list(s.cors_origins), allow_credentials=False,
                            allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
@@ -368,6 +383,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
         if not authorization or not authorization.lower().startswith("bearer "):
             raise ApiError("AUTH_REQUIRED")
         ident: Identity = verifier.verify(authorization[7:].strip())
+        check_access(ident.user_id)                       # T-030: invited users only, before any profile is made
         prof = repo.get_profile(ident.user_id)
         if prof is None:
             prof = Profile(ident.user_id, s.default_user_tz, pick_lang(request.headers.get("accept-language")))
@@ -375,6 +391,44 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
         request.state.lang = prof.lang if "accept-language" not in request.headers else \
             pick_lang(request.headers.get("accept-language"))
         return prof
+
+    # -- T-030: pilot = invite only (blocker 3) and account delete (blocker 4)
+    access_ok: dict[str, float] = {}                       # user id -> until (monotonic); "ok" answers only
+    access_lock = threading.Lock()
+
+    def check_access(user_id: str) -> None:
+        """INVITES=list / supabase: refuse a login whose user is not invited (NOT_INVITED, 403) or was deleted
+        (AUTH_INVALID). A yes is kept ACCESS_CACHE_S seconds; a no is never kept (a new invite works at once)."""
+        if s.invites == "off":
+            return
+        now = time.monotonic()
+        with access_lock:
+            if access_ok.get(user_id, 0.0) > now:
+                return
+        state = accounts.access(user_id)
+        if state == "no_user":
+            raise ApiError("AUTH_INVALID")
+        if state != "ok":
+            log.info("login refused: not invited user=%s", user_id)
+            raise ApiError("NOT_INVITED")
+        with access_lock:
+            access_ok[user_id] = now + ACCESS_CACHE_S
+
+    def check_raw_upload(user_id: str) -> None:
+        """D-196: until the blur (D-184) exists only flagged accounts (the owner's) may store a customer photo.
+        Asked on every upload (never cached), before the body is read. INVITES=off: no check (dev / test)."""
+        if s.invites == "off":
+            return
+        if not accounts.may_upload_raw(user_id):
+            log.info("photo upload refused: no raw-upload flag user=%s", user_id)
+            raise ApiError("UPLOAD_NOT_ALLOWED")
+
+    def token_user(authorization: str | None = Header(None)) -> str:
+        """The token's user id, without the invite check and without making a profile: DELETE /me only, so an
+        account can always be deleted (also a half-deleted one, or one that was never invited)."""
+        if not authorization or not authorization.lower().startswith("bearer "):
+            raise ApiError("AUTH_REQUIRED")
+        return verifier.verify(authorization[7:].strip()).user_id
 
     def user_tz(p: Profile):
         try:
@@ -440,10 +494,21 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
         return get_me(p)
 
     @app.delete("/api/v1/me", status_code=204, responses=ERRORS, tags=["account"],
-                summary="Delete my account data: projects, photos, maps, renders, jobs and training copies")
-    def delete_me(p: Profile = Depends(current_user)):
-        storage.delete_owner(p.user_id)
-        repo.delete_user(p.user_id)
+                summary="Delete my account: photos, renders, training copies, maps, jobs, projects, profile and the "
+                        "login itself (email, invite). Billing records stay (no user data). Safe to call again",
+                description="Files first, then rows, then the login account (Supabase Auth admin API, engine's secret "
+                            "key), then the invite row (last: if the login delete fails the user stays invited and "
+                            "can try again from the app). Each step is safe to repeat, so a call that failed half-way can be sent again with "
+                            "the same token: it answers 204 once everything is gone. Afterwards the same token is "
+                            "refused (AUTH_INVALID) wherever invites are checked; the app signs out and clears its "
+                            "device copies. Needs only a valid token (no invite check).")
+    def delete_me(user_id: str = Depends(token_user)):
+        n = storage.delete_owner(user_id)
+        repo.delete_user(user_id)
+        accounts.delete(user_id)
+        with access_lock:
+            access_ok.pop(user_id, None)
+        log.info("account deleted user=%s files=%s", user_id, n)
         return Response(status_code=204)
 
     def _project_out(pr: Project, photos=()) -> ProjectOut:
@@ -547,6 +612,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
                                                            "screen's tick is the job's training_consent)"),
                            allow_small: bool = Query(False, description="Use a < 1600 px photo anyway (D-37; logged)"),
                            p: Profile = Depends(current_user)):
+        await run_in_threadpool(check_raw_upload, p.user_id)       # D-196, first: nothing stored, body not read
         rid = _uuid_or("REQUEST_ID_INVALID", request_id)
         pr = repo.get_project(p.user_id, project_id)
         if pr is None:
