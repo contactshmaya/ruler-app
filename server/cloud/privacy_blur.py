@@ -6,7 +6,12 @@ The stored photo and the editor image are never touched. `cloud/ai_provider.py` 
 nothing when this module raises (fail closed, job reason BLUR_FAILED, $0).
 
 What is found (each box is pixelated and then heavily blurred, `blur_region`, the T-026 bench method):
-- people: OpenCV's built-in HOG people detector (`HOGDescriptor_getDefaultPeopleDetector`);
+- people: OpenCV's built-in HOG people detector (`HOGDescriptor_getDefaultPeopleDetector`), plus (T-039c) the YOLOX-S
+  object detector (`cv2.dnn`, model `server/models/object_detection_yolox_2022nov.onnx` from the official opencv_zoo,
+  Apache-2.0, source and hash in `server/models/SOURCES.md`), COCO class "person" only, score ≥ YOLOX_SCORE, own NMS.
+  It finds whole bodies with no visible face (a person seen from behind). Like YuNet it ALWAYS runs and fails closed:
+  read once (lazily), SHA-256 must equal YOLOX_SHA256, the net is built from those verified bytes; missing / changed /
+  unloadable → PersonModelError → BLUR_FAILED, nothing sent, $0. Its boxes join the HOG ones (padded by PAD_FRAC);
 - faces (T-039b): the YuNet face detector (`cv2.FaceDetectorYN`, model `server/models/face_detection_yunet_2023mar.onnx`
   from the official opencv_zoo, MIT, source and hash in `server/models/SOURCES.md`). It ALWAYS runs: the model file is
   read once (lazily), its SHA-256 must equal YUNET_SHA256, and the detector is built from those verified bytes (no
@@ -54,6 +59,17 @@ import numpy as np
 HOG_WORK_SIDE = 800            # long side the HOG detector runs at (people in kitchen photos are large)
 HOG_SCALE_STEP = 1.05          # image pyramid step
 HOG_MIN_WEIGHT = 0.5           # SVM score below this = not a person (kitchen edges give weak hits)
+
+# -- people (YOLOX-S, T-039c; always runs, fail closed)
+YOLOX_PATH = Path(__file__).resolve().parent.parent / "models" / "object_detection_yolox_2022nov.onnx"
+YOLOX_SHA256 = "c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063"   # opencv_zoo, 35,858,002 bytes
+YOLOX_SIDE = 640               # the model's fixed square input (letterboxed, pad value YOLOX_PAD)
+YOLOX_PAD = 114
+YOLOX_STRIDES = (8, 16, 32)
+YOLOX_PERSON = 0               # COCO class index of "person"
+YOLOX_SCORE = 0.3              # objectness × person score; bench (T-039 options, 2026-12-22): real people 0.79–0.94,
+                               # 0 false person boxes on 16 photos even at 0.25
+YOLOX_NMS = 0.45               # duplicate suppression (IoU) among the person boxes
 
 # -- faces (YuNet, T-039b; always runs, fail closed)
 YUNET_PATH = Path(__file__).resolve().parent.parent / "models" / "face_detection_yunet_2023mar.onnx"
@@ -294,6 +310,84 @@ def find_faces_yunet(rgb: np.ndarray) -> list:
     return [pad_box(b, W, H, FACE_PAD_FRAC) for b in yunet_boxes(det, cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))]
 
 
+class PersonModelError(RuntimeError):
+    """The YOLOX model is missing, has a different SHA-256 or does not load: the blur fails closed (BLUR_FAILED)."""
+
+
+_YOLOX = None                  # the net, built once from the verified model bytes
+_YOLOX_LOCK = threading.Lock()  # one net object: setInput + forward must not interleave between threads
+_YOLOX_GRID = None             # (grid cell xy, stride) per output row, built once
+
+
+def load_yolox(path=None, sha256: str = YOLOX_SHA256):
+    """The YOLOX-S net, from the model file only if its SHA-256 matches `sha256`. Cached after the first good load
+    (of the default path); raises PersonModelError otherwise (nothing cached, so a fixed file works on the next call)."""
+    global _YOLOX
+    if path is None and _YOLOX is not None:
+        return _YOLOX
+    p = Path(path or YOLOX_PATH)
+    try:
+        data = p.read_bytes()
+    except OSError:
+        raise PersonModelError("person model file missing") from None
+    if hashlib.sha256(data).hexdigest() != sha256:
+        raise PersonModelError("person model SHA-256 does not match the pinned value")
+    try:
+        net = cv2.dnn.readNetFromONNX(np.frombuffer(data, np.uint8))
+        if net is None or net.empty():
+            raise PersonModelError("person model does not load")
+    except cv2.error:
+        raise PersonModelError("person model does not load") from None
+    if path is None:
+        _YOLOX = net
+    return net
+
+
+def _yolox_grid() -> tuple[np.ndarray, np.ndarray]:
+    global _YOLOX_GRID
+    if _YOLOX_GRID is None:
+        g, st = [], []
+        for s in YOLOX_STRIDES:
+            n = YOLOX_SIDE // s
+            xv, yv = np.meshgrid(np.arange(n), np.arange(n))
+            g.append(np.stack((xv, yv), 2).reshape(-1, 2))
+            st.append(np.full((n * n, 1), s))
+        _YOLOX_GRID = (np.concatenate(g).astype(np.float32), np.concatenate(st).astype(np.float32))
+    return _YOLOX_GRID
+
+
+def yolox_boxes(net, rgb: np.ndarray, score: float = YOLOX_SCORE) -> list:
+    """Person boxes [x, y, w, h] (image pixels), score ≥ `score`, after NMS. One 640 px letterboxed pass in BGR order
+    (as the zoo model expects; RGB measured worse on the bench)."""
+    H, W = rgb.shape[:2]
+    r = min(YOLOX_SIDE / H, YOLOX_SIDE / W)
+    w, h = max(1, int(W * r)), max(1, int(H * r))
+    inp = np.full((YOLOX_SIDE, YOLOX_SIDE, 3), YOLOX_PAD, np.uint8)
+    inp[:h, :w] = cv2.resize(cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR), (w, h), interpolation=cv2.INTER_LINEAR)
+    blob = np.ascontiguousarray(np.transpose(inp, (2, 0, 1))[None].astype(np.float32))
+    with _YOLOX_LOCK:
+        net.setInput(blob)
+        out = net.forward(net.getUnconnectedOutLayersNames())[0][0]
+    grid, strides = _yolox_grid()
+    sc = out[:, 4] * out[:, 5 + YOLOX_PERSON]                             # objectness × person
+    keep = sc >= score
+    if not keep.any():
+        return []
+    o, s, g, st = out[keep], sc[keep], grid[keep], strides[keep]
+    xy = (o[:, :2] + g) * st
+    wh = np.exp(o[:, 2:4]) * st
+    b = np.concatenate([xy - wh / 2, wh], 1) / r
+    idx = cv2.dnn.NMSBoxes(b.tolist(), s.tolist(), score, YOLOX_NMS)
+    boxes = [clip_box(tuple(float(v) for v in b[i]), W, H) for i in np.array(idx).flatten()]
+    return [bx for bx in boxes if bx[2] > 0 and bx[3] > 0]
+
+
+def find_people_yolox(rgb: np.ndarray) -> list:
+    """Person boxes from YOLOX (padded later with every box). Raises PersonModelError without the verified model.
+    Tests may replace this function with a fake; nothing else skips it."""
+    return yolox_boxes(load_yolox(), rgb)
+
+
 def _edge_density(edges: np.ndarray, x0, y0, x1, y1) -> float:
     roi = edges[max(0, y0):max(0, y1), max(0, x0):max(0, x1)]
     return float(roi.mean()) / 255.0 if roi.size else 0.0
@@ -399,11 +493,13 @@ def detect(rgb: np.ndarray) -> dict:
     if not isinstance(rgb, np.ndarray) or rgb.ndim != 3 or rgb.shape[2] != 3 or rgb.dtype != np.uint8:
         raise ValueError("expected an RGB uint8 image")
     yfaces = find_faces_yunet(rgb)            # first: a missing / wrong model fails before any other work
+    ypeople = find_people_yolox(rgb)          # same for the person model (T-039c)
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
     hfaces, _haar = find_faces(gray)
     faces = merge_duplicates(list(yfaces) + list(hfaces))
+    people = list(ypeople) + list(find_people(gray))   # both kept: their union is blurred (near-copies merge at 0.9 later)
     pm = find_patches(gray)
-    return {"person": find_people(gray), "face": faces, "rect": find_rects(gray), "patch_mask": pm,
+    return {"person": people, "face": faces, "rect": find_rects(gray), "patch_mask": pm,
             "patch": mask_boxes(pm), "faces_checked": True}
 
 

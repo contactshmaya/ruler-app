@@ -26,6 +26,9 @@ RUN test -s fonts/NotoSansHebrew/NotoSansHebrew-Regular.ttf && test -s fonts/Not
 # the engine checks the same SHA-256 again before use and refuses to send a photo without it (BLUR_FAILED).
 RUN echo "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4  models/face_detection_yunet_2023mar.onnx" \
     | sha256sum -c -
+# Person model for the same blur (T-039c, YOLOX-S, Apache-2.0, server/models/SOURCES.md): same check, same fail-closed rule.
+RUN echo "c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063  models/object_detection_yolox_2022nov.onnx" \
+    | sha256sum -c -
 
 RUN useradd --system --uid 10001 --home /app ruler && mkdir -p /data && chown ruler /data
 USER ruler
