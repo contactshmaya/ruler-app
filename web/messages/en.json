@@ -784,9 +784,8 @@
     "scale": {
       "title": "Scale",
       "step1": "Step 1: measure one front",
-      "step1Hint": "Tap a front in the photo and type its real width.",
       "step2": "Step 2: a floor tile, to check",
-      "step2Locked": "Opens after step 1: choose a front and type its real width.",
+      "step2Locked": "Opens after step 1",
       "front": "Front",
       "selected": "{{label}} selected",
       "none": "No front selected",

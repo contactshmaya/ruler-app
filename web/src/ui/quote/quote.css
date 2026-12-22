@@ -63,6 +63,8 @@
 .shell .chip-tap { min-height: var(--t-min); border: 1.5px solid var(--c-border); background: var(--c-surface); cursor: pointer; font: inherit; font-size: var(--fs-label); }
 .shell .chip-tap.on { border-color: var(--c-primary); background: var(--c-primary-soft); color: var(--c-on-primary-soft); }
 .shell .chip.sm { min-height: 20px; font-size: 11px; padding: 0 6px; }
+/* T-043 FIX 1: the scale panel's "Mark a tile" is a full touch target (the base .chip height wins over .chip-tap) */
+.shell .chip-tap.tile-mark { min-height: var(--t-min); padding-inline: var(--s-3); }
 .shell .estv { color: var(--c-estimate); font-variant-numeric: tabular-nums; direction: ltr; unicode-bidi: isolate; display: inline-block; }
 /* T-009d r3: width × height runs in the page's direction (numbers isolated by core/numbers.ts sizeText): width read first in Hebrew too */
 .shell .estv.wh { direction: inherit; }
