@@ -41,6 +41,18 @@ def make_logo(w=1600, h=900, fmt="JPEG", alpha=False, exif=True, noise=False) ->
     return out.getvalue()
 
 
+def logo_files(case, owner) -> list[str]:
+    """The files in `<owner>/business/` of the photos bucket (local disk or the fake Supabase), as `business/<name>`."""
+    if case.SUPABASE:
+        return sorted(k.split("/", 1)[1] for (b, k) in case.fake.objects
+                      if b == "photos" and k.startswith(f"{owner}/business/"))
+    d = os.path.join(case.tmp, "photos", owner, "business")
+    return sorted(f"business/{f}" for f in os.listdir(d) if not f.endswith(".part")) if os.path.isdir(d) else []
+
+
+LOGO_NAME = re.compile(r"^business/logo-[0-9a-f]{16}\.(png|jpg)$")
+
+
 class CleanLogoTest(unittest.TestCase):
     def test_jpeg_scaled_and_exif_gone(self):
         data, fmt, w, h = clean_logo(make_logo())
@@ -112,18 +124,29 @@ class BusinessApiTest(ApiCase):
         im = Image.open(io.BytesIO(g.content))
         self.assertEqual(max(im.size), LOGO_LONG_SIDE)
         self.assertEqual(dict(im.getexif()), {})
+        first = self.app.state.repo.get_business(self.A).logo_path
+        self.assertEqual(logo_files(self, self.A), [first.split("/", 1)[1]])
+        self.assertRegex(first.split("/", 1)[1], LOGO_NAME)                 # T-040c: a new name per upload
+        self.assertTrue(first.endswith(".jpg"))
         # PNG with transparency replaces it: the JPEG file goes
         r = self.a.put("/api/v1/me/business/logo", content=make_logo(400, 200, fmt="PNG", alpha=True),
                        headers={"content-type": "image/png"})
         self.assertEqual(r.json()["logo_type"], "image/png")
-        st = self.app.state.storage
-        self.assertIsNone(st.get("photos", self.A, "business/logo.jpg"))
-        self.assertIsNotNone(st.get("photos", self.A, "business/logo.png"))
+        now = self.app.state.repo.get_business(self.A).logo_path
+        self.assertTrue(now.endswith(".png"))
+        self.assertEqual(logo_files(self, self.A), [now.split("/", 1)[1]])
         self.assertEqual(self.a.get("/api/v1/me/business/logo").headers["content-type"], "image/png")
+        # the same format again: a new name, the old file goes
+        self.a.put("/api/v1/me/business/logo", content=make_logo(400, 200, fmt="PNG", alpha=True),
+                   headers={"content-type": "image/png"})
+        third = self.app.state.repo.get_business(self.A).logo_path
+        self.assertNotEqual(third, now)
+        self.assertEqual(logo_files(self, self.A), [third.split("/", 1)[1]])
         r = self.a.delete("/api/v1/me/business/logo")
         self.assertEqual(r.json()["has_logo"], False)
-        self.assertIsNone(st.get("photos", self.A, "business/logo.png"))
+        self.assertEqual(logo_files(self, self.A), [])
         self.assertEqual(self.a.get("/api/v1/me/business/logo").status_code, 404)
+        self.assertEqual(self.a.delete("/api/v1/me/business/logo").json()["has_logo"], False)   # nothing to remove
 
     def test_logo_not_an_image(self):
         r = self.a.put("/api/v1/me/business/logo", content=b"not an image", headers={"content-type": "image/png"})
@@ -156,9 +179,14 @@ class BusinessApiTest(ApiCase):
     def test_account_delete_removes_details_and_logo(self):
         self.a.put("/api/v1/me/business", json={"name": "gone soon"})
         self.a.put("/api/v1/me/business/logo", content=make_logo(), headers={"content-type": "image/jpeg"})
+        # T-040c: also a stray older-form file and a second token file (e.g. left by an upload cut off midway)
+        st = self.app.state.storage
+        st.put("photos", self.A, "business/logo.png", b"old form")
+        st.put("photos", self.A, "business/logo-0123456789abcdef.jpg", b"stray")
+        self.assertEqual(len(logo_files(self, self.A)), 3)
         self.assertEqual(self.a.delete("/api/v1/me").status_code, 204)
         self.assertIsNone(self.app.state.repo.get_business(self.A))
-        self.assertIsNone(self.app.state.storage.get("photos", self.A, "business/logo.jpg"))
+        self.assertEqual(logo_files(self, self.A), [])
 
 
 class LogoRaceTest(ApiCase):
@@ -180,8 +208,8 @@ class LogoRaceTest(ApiCase):
         real = self.repo.put_business_details
 
         def details_after_logo(user_id, fields):
-            self.repo.set_business_logo(user_id, f"{user_id}/business/logo.jpg")
             self.app.state.storage.put("photos", user_id, "business/logo.jpg", clean_logo(make_logo())[0])
+            self.assertIsNotNone(self.repo.swap_business_logo(user_id, None, f"{user_id}/business/logo.jpg"))
             return real(user_id, fields)
         self.repo.put_business_details = details_after_logo
         try:
@@ -193,16 +221,16 @@ class LogoRaceTest(ApiCase):
 
     def test_details_land_while_logo_is_uploaded(self):
         """The logo request is under way (file stored); the details save's row write happens before the logo's."""
-        real = self.repo.set_business_logo
+        real = self.repo.swap_business_logo
 
-        def logo_after_details(user_id, logo_path):
+        def logo_after_details(user_id, expected, logo_path):
             self.repo.put_business_details(user_id, {"name": "New name", "tax_id": "512345678"})
-            return real(user_id, logo_path)
-        self.repo.set_business_logo = logo_after_details
+            return real(user_id, expected, logo_path)
+        self.repo.swap_business_logo = logo_after_details
         try:
             r = self.a.put("/api/v1/me/business/logo", content=make_logo(), headers={"content-type": "image/jpeg"})
         finally:
-            self.repo.set_business_logo = real
+            self.repo.swap_business_logo = real
         self.assertEqual(r.status_code, 200, r.content)
         self.assert_both_kept("New name")
         self.assertEqual(self.a.get("/api/v1/me/business").json()["tax_id"], "512345678")
@@ -220,19 +248,215 @@ class LogoRaceSupabaseTest(LogoRaceTest):
     SUPABASE = True
 
     def test_writes_send_only_their_columns(self):
-        """The upserts to business_profiles carry only their own columns (PostgREST ON CONFLICT DO UPDATE SET them)."""
+        """The details upsert carries only its columns (PostgREST ON CONFLICT DO UPDATE SET them). T-040c: the logo is
+        a conditional PATCH of logo_path only (filtered by user and the value read), after an insert of the bare row
+        that leaves an existing row alone (ignore-duplicates)."""
         self.fake.requests.clear()
         seen = []
         orig = self.fake.rest
 
         def spy(request, table, q, body):
-            if table == "business_profiles" and request.method == "POST":
-                seen.append(set(body))
+            if table == "business_profiles" and request.method in ("POST", "PATCH"):
+                seen.append((request.method, set(body), request.headers.get("prefer", ""), dict(q)))
             return orig(request, table, q, body)
         self.fake.rest = spy
         self.a.put("/api/v1/me/business", json={"phone": "050"})
         self.a.put("/api/v1/me/business/logo", content=make_logo(), headers={"content-type": "image/jpeg"})
-        self.assertEqual(seen, [{"user_id", "phone", "updated_at"}, {"user_id", "logo_path", "updated_at"}])
+        self.assertEqual([(m, b) for m, b, _, _ in seen], [("POST", {"user_id", "phone", "updated_at"}),
+                                                          ("POST", {"user_id"}),
+                                                          ("PATCH", {"logo_path", "updated_at"})])
+        self.assertIn("resolution=merge-duplicates", seen[0][2])
+        self.assertIn("resolution=ignore-duplicates", seen[1][2])
+        self.assertEqual(seen[2][3], {"user_id": f"eq.{self.A}", "logo_path": "is.null"})
+        first = self.repo.get_business(self.A).logo_path
+        seen.clear()
+        self.a.put("/api/v1/me/business/logo", content=make_logo(), headers={"content-type": "image/jpeg"})
+        self.assertEqual([(m, b) for m, b, _, _ in seen], [("PATCH", {"logo_path", "updated_at"})])
+        self.assertEqual(seen[0][3], {"user_id": f"eq.{self.A}", "logo_path": f"eq.{first}"})
+
+
+class LogoFilesRaceTest(ApiCase):
+    """T-040c (Vera's T-040b note): two logo uploads of different formats, or a delete during an upload. Each one is
+    run in the middle of the other – between its read of logo_path and its compare-and-set, and between its swap and
+    its removal of the replaced file. After each, logo_path names a stored file (GET 200) or is None after a delete
+    that won, and no file is left that logo_path doesn't name."""
+
+    PNG = dict(content=make_logo(300, 200, fmt="PNG", alpha=True), headers={"content-type": "image/png"})
+    JPG = dict(content=make_logo(600, 400), headers={"content-type": "image/jpeg"})
+
+    def setUp(self):
+        self.make()
+        self.repo, self.st = self.app.state.repo, self.app.state.storage
+        r = self.a.put("/api/v1/me/business/logo", **self.JPG)                 # a logo is there already
+        self.assertEqual(r.status_code, 200, r.content)
+        self.p0 = self.repo.get_business(self.A).logo_path
+
+    def assert_consistent(self, want_logo=None):
+        b = self.repo.get_business(self.A)
+        path = b.logo_path if b else None
+        files = logo_files(self, self.A)
+        g = self.a.get("/api/v1/me/business/logo")
+        if path is None:
+            self.assertEqual((g.status_code, files), (404, []))
+        else:
+            self.assertEqual(g.status_code, 200, path)
+            self.assertEqual(files, [path.split("/", 1)[1]])                   # the named file, nothing else
+            self.assertEqual(g.headers["content-type"], "image/png" if path.endswith(".png") else "image/jpeg")
+        if want_logo is not None:
+            self.assertEqual(path is not None, want_logo)
+        return path
+
+    def during_swap(self, action):
+        """Run `action` once, just before the first compare-and-set of the request under test."""
+        real, calls = self.repo.swap_business_logo, []
+
+        def hooked(user_id, expected, logo_path):
+            calls.append(expected)
+            if len(calls) == 1:
+                action()
+            return real(user_id, expected, logo_path)
+        self.repo.swap_business_logo = hooked
+        return lambda: setattr(self.repo, "swap_business_logo", real)
+
+    def during_drop(self, action):
+        """Run `action` once, after the request's swap and before it removes the file it replaced."""
+        real, done = self.st.delete, []
+
+        def hooked(bucket, owner, path):
+            if not done:
+                done.append(1)
+                action()
+            return real(bucket, owner, path)
+        self.st.delete = hooked
+        return lambda: setattr(self.st, "delete", real)
+
+    def other_upload(self, kw) -> int:
+        """A second request of the same user A at the same time."""
+        return self.a.put("/api/v1/me/business/logo", **kw).status_code
+
+    def test_two_uploads_other_lands_before_swap(self):
+        """PNG upload read p0; a JPEG upload swaps p0 -> its file and removes p0; the PNG's swap loses, reads again,
+        wins on the JPEG's path and removes that file. The PNG stands."""
+        undo = self.during_swap(lambda: self.assertEqual(self.other_upload(self.JPG), 200))
+        try:
+            r = self.a.put("/api/v1/me/business/logo", **self.PNG)
+        finally:
+            undo()
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()["logo_type"], "image/png")
+        self.assertTrue(self.assert_consistent(True).endswith(".png"))
+
+    def test_two_uploads_other_lands_after_swap(self):
+        """PNG upload swapped p0 -> its file; before it removes p0, a JPEG upload swaps the PNG away and removes it.
+        The PNG request then removes only p0 (never the JPEG that logo_path names now)."""
+        undo = self.during_drop(lambda: self.assertEqual(self.other_upload(self.JPG), 200))
+        try:
+            r = self.a.put("/api/v1/me/business/logo", **self.PNG)
+        finally:
+            undo()
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertTrue(self.assert_consistent(True).endswith(".jpg"))
+        self.assertNotEqual(self.repo.get_business(self.A).logo_path, self.p0)
+
+    def test_upload_loses_every_try(self):
+        """Other uploads win every one of the SWAP_TRIES tries: this upload removes its own file; the last winner
+        stands."""
+        from cloud.business import SWAP_TRIES
+        real, n, inner = self.repo.swap_business_logo, [], []
+
+        def hooked(user_id, expected, logo_path):
+            if inner:                                                         # the other upload's own swap
+                return real(user_id, expected, logo_path)
+            n.append(1)
+            if len(n) <= SWAP_TRIES:                                          # another upload lands each time
+                inner.append(1)
+                try:
+                    self.assertEqual(self.other_upload(self.JPG), 200)
+                finally:
+                    inner.clear()
+            return real(user_id, expected, logo_path)
+        self.repo.swap_business_logo = hooked
+        try:
+            r = self.a.put("/api/v1/me/business/logo", **self.PNG)
+        finally:
+            self.repo.swap_business_logo = real
+        self.assertEqual(len(n), SWAP_TRIES)                                  # then it gave up
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()["logo_type"], "image/jpeg")                 # the answer shows what is stored
+        self.assertTrue(self.assert_consistent(True).endswith(".jpg"))
+
+    def test_delete_lands_before_upload_swap(self):
+        """The upload read p0; a delete swaps p0 -> None and removes p0; the upload's swap loses, reads None and wins:
+        the new logo stands (the upload came last)."""
+        undo = self.during_swap(lambda: self.assertEqual(self.a.delete("/api/v1/me/business/logo").status_code, 200))
+        try:
+            r = self.a.put("/api/v1/me/business/logo", **self.PNG)
+        finally:
+            undo()
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertTrue(self.assert_consistent(True).endswith(".png"))
+
+    def test_delete_lands_after_upload_swap(self):
+        """The upload swapped p0 -> its file; a delete removes the new logo before the upload removes p0: no logo, no
+        file (the delete won)."""
+        undo = self.during_drop(lambda: self.assertEqual(self.a.delete("/api/v1/me/business/logo").status_code, 200))
+        try:
+            r = self.a.put("/api/v1/me/business/logo", **self.PNG)
+        finally:
+            undo()
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertIsNone(self.assert_consistent(False))
+
+    def test_upload_lands_during_delete(self):
+        """The delete read p0; an upload swaps p0 -> its file; the delete's swap loses, reads the new path and removes
+        it: no logo, no file (the delete came last)."""
+        undo = self.during_swap(lambda: self.assertEqual(self.other_upload(self.PNG), 200))
+        try:
+            r = self.a.delete("/api/v1/me/business/logo")
+        finally:
+            undo()
+        self.assertEqual((r.status_code, r.json()["has_logo"]), (200, False))
+        self.assertIsNone(self.assert_consistent(False))
+
+    def test_row_write_fails(self):
+        """The swap raises (database down): the new file goes, the old logo stands. If only the answer was lost (the
+        write landed), the file is kept – it is the logo now."""
+        from cloud.supabase import SupabaseUnavailable
+        real = self.repo.swap_business_logo
+
+        def down(user_id, expected, logo_path):
+            raise SupabaseUnavailable("down")
+
+        def answer_lost(user_id, expected, logo_path):
+            real(user_id, expected, logo_path)
+            raise SupabaseUnavailable("timeout")
+        for hook, moved in ((down, False), (answer_lost, True)):
+            before = self.repo.get_business(self.A).logo_path
+            self.repo.swap_business_logo = hook
+            try:
+                r = self.a.put("/api/v1/me/business/logo", **self.PNG)
+            finally:
+                self.repo.swap_business_logo = real
+            self.assertEqual((r.status_code, r.json()["reason"]), (503, "ENGINE_DOWN"), hook.__name__)
+            after = self.repo.get_business(self.A).logo_path
+            self.assertEqual(after != before, moved, hook.__name__)
+            files = logo_files(self, self.A)
+            self.assertIn(after.split("/", 1)[1], files, hook.__name__)
+            self.assertEqual(self.a.get("/api/v1/me/business/logo").status_code, 200, hook.__name__)
+            if not moved:
+                self.assertEqual(files, [after.split("/", 1)[1]])             # the new file went
+
+    def test_swap_is_compare_and_set(self):
+        self.assertIsNone(self.repo.swap_business_logo(self.A, None, f"{self.A}/business/logo-{'a' * 16}.png"))
+        self.assertIsNone(self.repo.swap_business_logo(self.A, f"{self.A}/business/logo.png", None))
+        self.assertEqual(self.repo.get_business(self.A).logo_path, self.p0)  # nothing changed
+        self.assertIsNone(self.repo.swap_business_logo(self.B, self.p0, None))   # B can't swap A's
+        self.assertIsNone(self.repo.get_business(self.B))
+        self.assertIsNone(self.repo.swap_business_logo(self.A, self.p0, None).logo_path)
+
+
+class LogoFilesRaceSupabaseTest(LogoFilesRaceTest):
+    SUPABASE = True
 
 
 class BusinessApiSupabaseTest(BusinessApiTest):
@@ -246,6 +470,31 @@ class BusinessApiSupabaseTest(BusinessApiTest):
         for m, q in hits:
             if m == "GET":
                 self.assertEqual(q.get("user_id"), f"eq.{self.A}")
+
+
+class LogoNamesMigrationTextTest(unittest.TestCase):
+    """T-040c: the new migration widens the logo_path check to the token names, still only the row's own folder."""
+
+    def test_check_allows_token_names_in_own_folder(self):
+        with open(MIGRATION.replace("20261222000002_business_profiles", "20261222000003_business_logo_names"),
+                  encoding="utf-8") as f:
+            sql = " ".join(re.sub(r"--[^\n]*", "", f.read()).split()).lower()
+        self.assertIn("alter table public.business_profiles drop constraint business_profiles_logo_path_check;", sql)
+        self.assertIn("alter table public.business_profiles add constraint business_profiles_logo_path_check check ( "
+                      "logo_path is null or logo_path ~ ('^' || user_id::text || "
+                      "'/business/logo(-[0-9a-f]{16})?\\.(png|jpg)$') );", sql)
+        for bad in ("grant ", "revoke ", "policy", "insert into", "update public"):
+            self.assertNotIn(bad, sql)
+        self.assertEqual(sql.count(";"), 2)                                    # the two statements, nothing else
+        # the same pattern on sample paths
+        uid = "00000000-0000-0000-0000-000000000001"
+        pat = re.compile("^" + uid + r"/business/logo(-[0-9a-f]{16})?\.(png|jpg)$")
+        for ok in (f"{uid}/business/logo.png", f"{uid}/business/logo.jpg", f"{uid}/business/logo-0123456789abcdef.png"):
+            self.assertTrue(pat.match(ok), ok)
+        for bad in ("00000000-0000-0000-0000-000000000002/business/logo.png", f"{uid}/business/logo-xyz.png",
+                    f"{uid}/business/logo-0123456789abcdef.gif", f"{uid}/other/logo.png",
+                    f"{uid}/business/logo-0123456789abcdef.png/x", f"{uid}/business/../logo.png"):
+            self.assertFalse(pat.match(bad), bad)
 
 
 class MigrationTextTest(unittest.TestCase):

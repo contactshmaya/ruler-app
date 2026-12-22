@@ -7,8 +7,14 @@ Routes (added to the app by `add_routes`, so api.py only gains one line):
   GET  /api/v1/me/business/logo   the stored (clean) logo
   DELETE /api/v1/me/business/logo
 Rows: table business_profiles (migration 20261222000002, RLS own row). The logo: private `photos` bucket at
-`<user_id>/business/logo.png|jpg` – the path is built here from the caller's id, never taken from a request. Account
-delete removes both (profile cascade + delete_owner).
+`<user_id>/business/logo-<token>.png|jpg` – the path is built here from the caller's id and a new random token, never
+taken from a request. Account delete removes both (profile cascade + delete_owner: every file of the account).
+
+T-040c (Vera): logo_path always names a stored file, also with two uploads or an upload and a delete at the same time.
+Each upload writes its own new file, then swaps logo_path by compare-and-set on the value it read (repo
+`swap_business_logo`; Supabase: one conditional PATCH). Only after a won swap is the file it replaced deleted – that
+name is never set again (tokens are unique), so it can't be the one logo_path names. A lost swap reads again and
+retries; after SWAP_TRIES lost swaps the other request's result stands and this upload's own file is deleted.
 
 Logo cleaning (as photos, app-CLAUDE §3): the header is read first (format, pixel count) before any pixel is decoded;
 then turned upright, scaled to a long side ≤ 1024 px and written as a NEW image – nothing of the original file (EXIF,
@@ -17,6 +23,7 @@ fits). Logs: ids and sizes only.
 """
 import io
 import logging
+import secrets
 import threading
 import warnings
 
@@ -38,10 +45,12 @@ LOGO_FORMATS = ("JPEG", "PNG", "HEIF")
 _decoding = threading.BoundedSemaphore(2)
 
 FIELDS = ("name", "phone", "email", "address", "tax_id")
+SWAP_TRIES = 3                          # T-040c: compare-and-set tries per request (each loss = another request won)
 
 
 def logo_key(fmt: str) -> str:
-    return f"business/logo.{'png' if fmt == 'PNG' else 'jpg'}"
+    """T-040c: a new object name per upload (16 hex characters of randomness), so a stored name is never reused."""
+    return f"business/logo-{secrets.token_hex(8)}.{'png' if fmt == 'PNG' else 'jpg'}"
 
 
 class BusinessIn(BaseModel):
@@ -119,6 +128,24 @@ def add_routes(app, *, repo, storage, current_user, errors: dict) -> None:
                            has_logo=bool(b.logo_path), logo_type=lt,
                            updated_at=b.updated_at.isoformat() if b.updated_at else None)
 
+    def swap_logo(user_id: str, new: str | None) -> tuple[BusinessProfile | None, str | None]:
+        """T-040c: read logo_path, then set it to `new` only if it is still what was read. → (the row after a won swap
+        or None after SWAP_TRIES lost ones, the path it replaced). Nothing to do (no logo, `new` None) counts as won."""
+        for _ in range(SWAP_TRIES):
+            cur = repo.get_business(user_id)
+            old = cur.logo_path if cur else None
+            if old is None and new is None:
+                return cur or BusinessProfile(user_id), None
+            saved = repo.swap_business_logo(user_id, old, new)
+            if saved is not None:
+                return saved, old
+        return None, None
+
+    def drop_replaced(user_id: str, old: str | None) -> None:
+        """Delete the file a won swap replaced: no longer named, and never named again (unique name). Own folder only."""
+        if old and old.startswith(f"{user_id}/business/"):
+            storage.delete("photos", user_id, old.split("/", 1)[1])
+
     def mine(p: Profile) -> BusinessProfile:
         return repo.get_business(p.user_id) or BusinessProfile(p.user_id)
 
@@ -145,13 +172,25 @@ def add_routes(app, *, repo, storage, current_user, errors: dict) -> None:
         data = await request.body()
         clean, fmt, w, h = await run_in_threadpool(clean_logo, data)
         key = logo_key(fmt)
-        await run_in_threadpool(storage.put, "photos", p.user_id, key, clean)
-        # T-040b: only logo_path is written (the details stay as they are, also if saved meanwhile)
-        saved = repo.set_business_logo(p.user_id, f"{p.user_id}/{key}")
-        other = logo_key("JPEG" if fmt == "PNG" else "PNG")  # PNG ↔ JPEG: the other file goes (if there is one) –
-        now = repo.get_business(p.user_id)                    # unless another upload has just made it the logo
-        if now is None or now.logo_path != f"{p.user_id}/{other}":
-            storage.delete("photos", p.user_id, other)
+        await run_in_threadpool(storage.put, "photos", p.user_id, key, clean)     # the file first, then the row
+        # T-040b: only logo_path is written (the details stay as they are). T-040c: by compare-and-set
+        try:
+            saved, old = await run_in_threadpool(swap_logo, p.user_id, f"{p.user_id}/{key}")
+        except Exception:
+            # the row write failed – or only its answer was lost (timeout): our file goes only if the row, read again,
+            # doesn't name it; if that read fails too it stays (named or an orphan until account delete, never a 404)
+            try:
+                now = await run_in_threadpool(repo.get_business, p.user_id)
+                if now is None or now.logo_path != f"{p.user_id}/{key}":
+                    await run_in_threadpool(storage.delete, "photos", p.user_id, key)
+            except Exception:
+                pass
+            raise
+        if saved is None:                                    # other requests won every try: theirs stands, ours goes
+            await run_in_threadpool(storage.delete, "photos", p.user_id, key)
+            log.info("business logo upload superseded user=%s", p.user_id)
+            return out(repo.get_business(p.user_id))
+        await run_in_threadpool(drop_replaced, p.user_id, old)
         log.info("business logo stored user=%s %dx%d %s bytes=%d", p.user_id, w, h, fmt, len(clean))
         return out(saved)
 
@@ -170,10 +209,10 @@ def add_routes(app, *, repo, storage, current_user, errors: dict) -> None:
     @app.delete("/api/v1/me/business/logo", response_model=BusinessOut, responses=errors, tags=["account"],
                 summary="Remove my logo")
     def delete_logo(p: Profile = Depends(current_user)):
-        b = mine(p)
-        if b.logo_path:
-            old = b.logo_path
-            b = repo.set_business_logo(p.user_id, None)       # T-040b: only logo_path
-            storage.delete("photos", p.user_id, old.split("/", 1)[1])
+        saved, old = swap_logo(p.user_id, None)              # T-040c: compare-and-set, as the upload
+        if saved is None:                                    # an upload won every try: its logo stands
+            return out(repo.get_business(p.user_id))
+        if old:
+            drop_replaced(p.user_id, old)
             log.info("business logo removed user=%s", p.user_id)
-        return out(b)
+        return out(saved)

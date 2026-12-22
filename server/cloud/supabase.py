@@ -353,7 +353,7 @@ class SupabaseRepo:
                                                                  "order": "created_at.asc"})]
         return sorted(out, key=lambda j: j.created_at)
 
-    # T-040 (migration 20261222000002_business_profiles.sql)
+    # T-040 (migration 20261222000002_business_profiles.sql; T-040c logo names: 20261222000003_business_logo_names.sql)
     @staticmethod
     def _business(r):
         return BusinessProfile(r["user_id"], r.get("name") or "", r.get("phone") or "", r.get("email") or "",
@@ -372,8 +372,18 @@ class SupabaseRepo:
     def put_business_details(self, user_id, fields):
         return self._write_business(user_id, business_detail_cols(fields))
 
-    def set_business_logo(self, user_id, logo_path):
-        return self._write_business(user_id, {"logo_path": logo_path})
+    def swap_business_logo(self, user_id, expected, logo_path):
+        """T-040c: compare-and-set in one statement – PATCH … WHERE user_id = me AND logo_path = expected (or IS NULL):
+        Postgres does the check and the write together, so of two writers that saw the same value only one changes
+        it. From "no logo" a missing row is made first (only user_id, ignore-duplicates: an existing row is left
+        as it is), then the same conditional PATCH."""
+        if expected is None:
+            self.c.insert("business_profiles", {"user_id": user_id}, on_conflict="user_id",
+                          resolution="ignore-duplicates")
+        rows = self.c.update("business_profiles",
+                             {"user_id": eq(user_id), "logo_path": "is.null" if expected is None else eq(expected)},
+                             {"logo_path": logo_path, "updated_at": datetime.now(timezone.utc).isoformat()})
+        return self._business(rows[0]) if rows else None
 
     def delete_user(self, user_id):
         self.c.delete("projects", {"user_id": eq(user_id)})          # cascades to photos, map versions, jobs
