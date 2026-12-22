@@ -105,11 +105,11 @@ class TestBlur(unittest.TestCase):
             self.assertIn(type(getattr(rep, f.name)), (int, bool), f.name)
         self.assertNotIn("[", rep.as_log())
 
-    def test_faces_checked_only_when_the_wheel_ships_cascades(self):
-        base = getattr(cv2.data, "haarcascades", "")
-        has = all(os.path.isfile(os.path.join(base, n)) for n in PB.FACE_CASCADES)
+    def test_faces_always_checked(self):
+        # T-039b: YuNet always runs (the Haar cascades only add to it when the wheel ships them); without the verified
+        # model the blur raises (tests/test_face_blur_t039b.py), so a report always says faces were checked.
         _, rep = PB.blur_for_provider(photo_on_wall())
-        self.assertEqual(rep.faces_checked, has)
+        self.assertTrue(rep.faces_checked)
 
     def test_bad_input_raises(self):
         for bad in (None, np.zeros((10, 10), np.uint8), np.zeros((10, 10, 3), np.float32)):

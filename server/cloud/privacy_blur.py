@@ -7,10 +7,16 @@ nothing when this module raises (fail closed, job reason BLUR_FAILED, $0).
 
 What is found (each box is pixelated and then heavily blurred, `blur_region`, the T-026 bench method):
 - people: OpenCV's built-in HOG people detector (`HOGDescriptor_getDefaultPeopleDetector`);
-- faces: the Haar cascades (frontal + profile) shipped in `cv2.data.haarcascades` – ONLY IF the installed wheel
-  has them. The pinned opencv-contrib-python-headless 5.0.0.93 ships NO cascade files (its `cv2/data/` holds only
-  `__init__.py`), so in this build faces are not looked for separately (`BlurReport.faces_checked` = False); people
-  are still found by HOG, and framed / printed photos by the rectangle step;
+- faces (T-039b): the YuNet face detector (`cv2.FaceDetectorYN`, model `server/models/face_detection_yunet_2023mar.onnx`
+  from the official opencv_zoo, MIT, source and hash in `server/models/SOURCES.md`). It ALWAYS runs: the model file is
+  read once (lazily), its SHA-256 must equal YUNET_SHA256, and the detector is built from those verified bytes (no
+  second read of the path). A missing file, a different hash or a load error raises FaceModelError, so the provider
+  sends nothing (BLUR_FAILED, $0) – in every environment; only a test that injects a fake detector skips the model.
+  It runs in YUNET_SIDES passes: the work image at up to 2016 px (faces from about 10 px) and a small copy (faces
+  that fill a large part of a close-up photo). Each face box is grown by FACE_PAD_FRAC (hair, ears, chin) and then,
+  like every box, by PAD_FRAC. Plus the Haar cascades (frontal + profile) in `cv2.data.haarcascades` ONLY IF the
+  installed wheel has them; the pinned opencv-contrib-python-headless 5.0.0.93 ships none (its `cv2/data/` holds
+  only `__init__.py`);
 - rectangle candidates for framed or printed photos, papers / bills and screens (see the heuristics below);
 - busy patches: small areas full of fine detail (print, handwriting, photo collages, screens, people in clutter).
   The rectangle step alone found 2 of 46 human-reviewed boxes on the 16 bench photos (T-026), because papers and
@@ -34,9 +40,12 @@ fewer than PATCH_MIN_CELLS busy cells are dropped (a handle, a knob), the rest a
 edge of a paper or a person next to the busy part) and only those cells are blurred, not their bounding box.
 Boxes are grown by PAD_FRAC before blurring (a photo's edge or a person's arm is not left sharp).
 """
+import hashlib
 import os
+import threading
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -45,6 +54,15 @@ import numpy as np
 HOG_WORK_SIDE = 800            # long side the HOG detector runs at (people in kitchen photos are large)
 HOG_SCALE_STEP = 1.05          # image pyramid step
 HOG_MIN_WEIGHT = 0.5           # SVM score below this = not a person (kitchen edges give weak hits)
+
+# -- faces (YuNet, T-039b; always runs, fail closed)
+YUNET_PATH = Path(__file__).resolve().parent.parent / "models" / "face_detection_yunet_2023mar.onnx"
+YUNET_SHA256 = "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"   # opencv_zoo, 232,589 bytes
+YUNET_SIDES = (2016, 640)      # long side of each pass: the full work image (small faces) + a small copy (close faces)
+YUNET_SCORE = 0.6              # lower than the zoo demo's 0.9: a missed face costs privacy, a false one only some blur
+YUNET_NMS = 0.3                # YuNet's own duplicate suppression (IoU)
+YUNET_TOP_K = 5000
+FACE_PAD_FRAC = 0.25           # a face box covers eyes to chin; grow it by this share on every side (hair, ears)
 
 # -- faces (Haar, only if the wheel ships the files)
 FACE_CASCADES = ("haarcascade_frontalface_default.xml", "haarcascade_profileface.xml")
@@ -86,7 +104,7 @@ class BlurReport:
     patches: int               # busy-patch groups blurred
     blurred: int               # boxes blurred after merging duplicates
     ms: int
-    faces_checked: bool        # False when the installed OpenCV has no Haar cascade files
+    faces_checked: bool        # True when the face detector ran (YuNet always runs; without it the blur raises)
 
     def as_log(self) -> str:
         return (f"people={self.people} faces={self.faces} rects={self.rects} patches={self.patches} blurred={self.blurred} "
@@ -216,6 +234,66 @@ def find_faces(gray: np.ndarray) -> tuple[list, bool]:
     return merge_duplicates(out), True
 
 
+class FaceModelError(RuntimeError):
+    """The YuNet model is missing, has a different SHA-256 or does not load: the blur fails closed (BLUR_FAILED)."""
+
+
+_YUNET = None                  # the detector, built once from the verified model bytes
+_YUNET_LOCK = threading.Lock()  # one detector object: setInputSize + detect must not interleave between threads
+
+
+def load_yunet(path=None, sha256: str = YUNET_SHA256):
+    """The YuNet detector, from the model file only if its SHA-256 matches `sha256`. Cached after the first good load
+    (of the default path); raises FaceModelError otherwise (nothing cached, so a fixed file works on the next call)."""
+    global _YUNET
+    if path is None and _YUNET is not None:
+        return _YUNET
+    if not hasattr(cv2, "FaceDetectorYN"):
+        raise FaceModelError("this OpenCV has no FaceDetectorYN")
+    p = Path(path or YUNET_PATH)
+    try:
+        data = p.read_bytes()
+    except OSError:
+        raise FaceModelError("face model file missing") from None
+    if hashlib.sha256(data).hexdigest() != sha256:
+        raise FaceModelError("face model SHA-256 does not match the pinned value")
+    try:
+        det = cv2.FaceDetectorYN.create("onnx", np.frombuffer(data, np.uint8), np.zeros(0, np.uint8), (320, 320),
+                                        YUNET_SCORE, YUNET_NMS, YUNET_TOP_K)
+    except cv2.error:
+        raise FaceModelError("face model does not load") from None
+    if path is None:
+        _YUNET = det
+    return det
+
+
+def yunet_boxes(det, bgr: np.ndarray) -> list:
+    """Raw YuNet face boxes [x, y, w, h] (image pixels) over the YUNET_SIDES passes, duplicates merged."""
+    H, W = bgr.shape[:2]
+    out, done = [], set()
+    for side in YUNET_SIDES:
+        s = min(1.0, side / max(H, W))
+        w, h = max(1, int(round(W * s))), max(1, int(round(H * s)))
+        if (w, h) in done or min(w, h) < 32:
+            continue
+        done.add((w, h))
+        img = bgr if s == 1.0 else cv2.resize(bgr, (w, h), interpolation=cv2.INTER_AREA)
+        with _YUNET_LOCK:
+            det.setInputSize((w, h))
+            _n, faces = det.detect(img)
+        for f in faces if faces is not None else []:
+            out.append(tuple(int(round(v)) for v in (f[0] / s, f[1] / s, f[2] / s, f[3] / s)))
+    return merge_duplicates([b for b in out if b[2] > 0 and b[3] > 0])
+
+
+def find_faces_yunet(rgb: np.ndarray) -> list:
+    """Face boxes, each grown by FACE_PAD_FRAC (clipped to the image). Raises FaceModelError without the verified
+    model. Tests may replace this function with a fake; nothing else skips it."""
+    det = load_yunet()
+    H, W = rgb.shape[:2]
+    return [pad_box(b, W, H, FACE_PAD_FRAC) for b in yunet_boxes(det, cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))]
+
+
 def _edge_density(edges: np.ndarray, x0, y0, x1, y1) -> float:
     roi = edges[max(0, y0):max(0, y1), max(0, x0):max(0, x1)]
     return float(roi.mean()) / 255.0 if roi.size else 0.0
@@ -320,11 +398,13 @@ def detect(rgb: np.ndarray) -> dict:
     "patch": the mask's part boxes, "faces_checked": bool}."""
     if not isinstance(rgb, np.ndarray) or rgb.ndim != 3 or rgb.shape[2] != 3 or rgb.dtype != np.uint8:
         raise ValueError("expected an RGB uint8 image")
+    yfaces = find_faces_yunet(rgb)            # first: a missing / wrong model fails before any other work
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
-    faces, checked = find_faces(gray)
+    hfaces, _haar = find_faces(gray)
+    faces = merge_duplicates(list(yfaces) + list(hfaces))
     pm = find_patches(gray)
     return {"person": find_people(gray), "face": faces, "rect": find_rects(gray), "patch_mask": pm,
-            "patch": mask_boxes(pm), "faces_checked": checked}
+            "patch": mask_boxes(pm), "faces_checked": True}
 
 
 def blur_for_provider(rgb: np.ndarray) -> tuple[np.ndarray, BlurReport]:
