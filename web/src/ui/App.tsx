@@ -1,5 +1,4 @@
 // @NATIVE_MIGRATION navigation: window keyboard shortcuts (undo / redo / nudge); native: on-screen buttons only (already present).
-// @NATIVE_MIGRATION navigation: window.location.search picks the editor version (D-97, ?edition=); native: build-time app config.
 // Layout (D-80): top bar (kitchen, map, undo / redo, finish) · start-side tool rail · photo with a view bar under it ·
 // end-side inspector (only what fits the selection) · Advanced drawer for the precision tools.
 import { fillsOf } from '../core/fill';
@@ -12,35 +11,23 @@ import {
   Languages, Layers, Magnet, Maximize, MessageSquare, MousePointer2, RectangleHorizontal, Redo2, RotateCcw, Rows2, Rows3,
   PaintBucket, Ruler, Scaling, SlidersHorizontal, Split, SquarePlus, Trash2, Undo2, X, ZoomIn,
 } from 'lucide-react';
-import { createApi, MAP_SOURCES, type Api, type MapSource } from '../core/api';
-import { createEditorStore, finishedNow, type EditorStore, type Tool } from '../core/store';
+import { MAP_SOURCES, type Api, type MapSource } from '../core/api';
+import { finishedNow, type EditorStore, type Tool } from '../core/store';
 import { frontKind, SETTABLE_KINDS } from '../core/ops';
 import { inQuote, neverQuoted, partsToCheck, sizeSettled } from '../core/quote';
 import { classChoices, quoteClass } from '../core/classes';
 import { glassHintOpen, glassHints, glassIncluded, glassOn, glassToggleFor, isGlass, kindKey, shownKind } from '../core/glass';
-import { editionFrom, featuresOf, messageFor, type Edition } from '../core/edition';
+import { featuresOf, messageFor, type Edition } from '../core/edition';
 import { appliancesOver, floorHints, isPlinth, missingAppliances, pairOf, sizePairs, towerGaps } from '../core/rules';
 import { canSplitSeam, nudgeAxis, seamGap, seamOf, splittableSeams } from '../core/seams';
 import { INSPECT_MARGINS } from '../core/view';
 import { displayIds } from '../core/frontIds';
 import { KIND_TINT } from './draw';
-import { browserHttp } from '../adapters/http';
 import { blockPageZoom } from '../adapters/pagezoom';
 import EditorCanvas from './EditorCanvas';
 import SetDialog from './SetDialog';
 import { setLang, type Lang } from './i18n';
 
-// The local editor (this PC's server, /api): made on first use, so the cloud app never builds it.
-let local: { api: Api; store: EditorStore; edition: Edition } | null = null;
-function localEditor() {
-  if (!local) {
-    const api = createApi(browserHttp);
-    // D-97: internal (every development option) or carpenter (only the carpenter's flow)
-    const edition = editionFrom(window.location.search);
-    local = { api, edition, store: createEditorStore(api, undefined, { preciseFor: featuresOf(edition).preciseFor }) };
-  }
-  return local;
-}
 // neutral swatches only (no supplier catalogue colours without permission)
 const SWATCHES: readonly (readonly [string, string])[] = [['#4f7a6a', 'green'], ['#2f3e4e', 'navy'], ['#e8e4da', 'cream'],
   ['#8a6f55', 'brown'], ['#b85c4a', 'brick'], ['#7d8590', 'grey']];
@@ -72,10 +59,6 @@ function RailBtn(p: { on?: boolean; disabled?: boolean; onClick: () => void; lab
       <span className="text-center">{p.label}</span>
     </button>
   );
-}
-
-export default function App() {
-  return <EditorScreen {...localEditor()} />;
 }
 
 export interface EditorProps {

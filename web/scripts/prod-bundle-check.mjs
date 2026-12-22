@@ -4,9 +4,11 @@
 //    check with --prod, which fails on any fake-login marker.
 // 2. Self-test: builds the local app (build:local mode, which keeps the test login) and expects the same check to
 //    FAIL on it, so a marker list that no longer matches the fake login cannot pass silently.
+// 3. T-038: the production bundle has no internal map editor: no LocalEditor chunk and none of the local editor API's
+//    paths (core/api.ts createApi: '/kitchens…', '/browse?path='); the self-test expects the local build to have them.
 // No keys are read; nothing is sent anywhere. Exit 1 on any failure.
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -44,6 +46,25 @@ function cspProblems(dir, settings) {
   return out;
 }
 
+// T-038: fingerprints of the internal map editor (ui/LocalEditor.tsx + core/api.ts createApi, the local server's API)
+const LOCAL_EDITOR_MARKERS = [/["'`]\/kitchens\b/, /\/browse\?path=/];
+function localEditorHits(dir) {
+  const out = [];
+  const walk = (d) => {
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+      const p = join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (/\.js$/.test(e.name)) {
+        if (/^LocalEditor[-.]/.test(e.name)) out.push(`local editor chunk ${e.name}`);
+        const text = readFileSync(p, 'utf8');
+        for (const re of LOCAL_EDITOR_MARKERS) if (re.test(text)) out.push(`local editor API marker ${re.source} in ${e.name}`);
+      }
+    }
+  };
+  walk(dir);
+  return out;
+}
+
 function build(mode, out, env) {
   const r = spawnSync(process.execPath, [vite, 'build', '--mode', mode, '--outDir', out, '--emptyOutDir', '--logLevel', 'warn'],
     { cwd: web, env: { ...base, ...env }, stdio: 'inherit' });
@@ -66,6 +87,10 @@ try {
     for (const x of csp) console.error(`prod-bundle check: CSP: ${x}`);
     if (csp.length) failed = true;
     else console.log('prod-bundle check: CSP meta OK (connect-src = self + Supabase project + engine origin; no inline or remote script)');
+    const ed = localEditorHits(prod);
+    for (const x of ed) console.error(`prod-bundle check: internal editor: ${x}`);
+    if (ed.length) failed = true;
+    else console.log('prod-bundle check: no internal map editor (no LocalEditor chunk, no local editor API path)');
   }
   const local = join(tmp, 'local');
   if (!build('localtest', local, {})) { console.error('prod-bundle check: the local build failed'); failed = true; }
@@ -75,9 +100,14 @@ try {
       console.error('prod-bundle check: FAILED – self-test: the markers no longer find the fake login in a local build');
       failed = true;
     } else console.log('prod-bundle check: self-test OK (the local build with the test login is flagged)');
+    const ed = localEditorHits(local);
+    if (!ed.some((x) => x.startsWith('local editor chunk')) || LOCAL_EDITOR_MARKERS.some((re) => !ed.some((x) => x.includes(re.source)))) {
+      console.error('prod-bundle check: FAILED – self-test: the internal-editor markers no longer find the editor in a local build');
+      failed = true;
+    } else console.log('prod-bundle check: self-test OK (the local build with the internal editor is flagged)');
   }
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }
 if (failed) process.exit(1);
-console.log('prod-bundle check: OK – no fake login in the production bundle');
+console.log('prod-bundle check: OK – no fake login and no internal map editor in the production bundle');
