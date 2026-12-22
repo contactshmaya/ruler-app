@@ -77,9 +77,13 @@ class TestKeyShape(unittest.TestCase):
             Settings.from_env({**PROD, "SUPABASE_SECRET_KEY": " \n"})
         self.assertIn("SUPABASE_SECRET_KEY", str(e.exception))
 
-    def test_not_checked_when_no_mode_uses_it(self):
-        s = Settings.from_env({**DEV, "SUPABASE_SECRET_KEY": GARBLED, "SUPABASE_URL": "ftp://nothing"})
-        self.assertEqual(s.data_mode, "memory")                     # memory + fake login: no Supabase client is made
+    def test_checked_even_when_no_mode_uses_it(self):
+        # T-037b (CTO): every variable the engine reads fails by name when garbled, even if no mode uses it yet (was
+        # T-037 test_not_checked_when_no_mode_uses_it, which allowed it; the rule was made stricter on purpose).
+        with self.assertRaises(ConfigError) as e:
+            Settings.from_env({**DEV, "SUPABASE_SECRET_KEY": GARBLED, "SUPABASE_URL": "ftp://" + MARK})
+        self.assertEqual([p.split(" ")[0] for p in e.exception.problems], ["SUPABASE_URL", "SUPABASE_SECRET_KEY"])
+        self.assertNotIn(MARK, str(e.exception))
 
     def test_checked_for_every_mode_that_uses_it(self):
         base = {**DEV, "AUTH_MODE": "fake", "SUPABASE_URL": URL, "SUPABASE_SECRET_KEY": GARBLED, "INVITES": "off"}
@@ -130,6 +134,102 @@ class TestCodeBuiltSettings(unittest.TestCase):
         SupabaseClient(URL, OK_JWT).close()
 
 
+class TestAllProblemsAtOnce(unittest.TestCase):
+    """T-037b (deploy cd08e13 showed a second garbled value only after the first was fixed): every problem is collected
+    and reported in one message, each by variable name + rule, never the value."""
+
+    # one garbled value per variable the engine reads (the 11 Railway variables it reads + the other settings)
+    GARBAGE = {
+        "RULER_ENV": "produc" + MARK, "AUTH_MODE": "supa base" + MARK, "DATA_MODE": "supabase\u2192" + MARK,
+        "SPEND_MODE": MARK, "STORAGE_MODE": "s3" + MARK, "AUTO_MAP_PROVIDER": "on" + MARK,
+        "RENDER_ENGINE": "yuval " + MARK, "STRAIGHTEN_PREVIEW": "true" + MARK,
+        "CORS_ORIGINS": "https://app.example.test/" + MARK, "SUPABASE_URL": "http s://" + MARK + ".supabase.co",
+        "SUPABASE_SECRET_KEY": GARBLED, "SUPABASE_JWT_SECRET": "abc\u2192" + MARK,
+        "SPEND_KILL_SWITCH": "yes" + MARK, "ELEVATION_MM_ENABLED": "1" + MARK, "ELEVATION_CUSTOMER_OPENINGS": MARK,
+        "INVITES": "all" + MARK, "MAX_UPLOAD_MB": "25MB" + MARK, "CAP_DAILY_USD": "nan", "JOB_WORKERS": "2.5",
+        "MAP_TIMEOUT_S": "inf", "MAX_BODY_KB": MARK, "RATE_PDF_PER_MIN": "ten" + MARK,
+        "MAINTENANCE_INTERVAL_S": "15m" + MARK, "RENDER_ASSETS_DIR": "/data/\x00" + MARK,
+        "LOCAL_STORAGE_DIR": "/data/\x07" + MARK, "ELEVATION_FONT_PATH": "/f\x00" + MARK,
+    }
+
+    def problems(self, env):
+        with self.assertRaises(ConfigError) as e:
+            Settings.from_env(env)
+        msg = str(e.exception)
+        self.assertNotIn(MARK, msg, "the error text holds part of a value")
+        self.assertNotIn("\n", msg)                                  # one line
+        return msg, e.exception.problems
+
+    def test_each_variable_fails_by_name(self):
+        for name, v in self.GARBAGE.items():
+            base = {**DEV} if name == "RULER_ENV" else {**PROD}
+            msg, probs = self.problems({**base, name: v})
+            self.assertEqual(len(probs), 1, (name, msg))
+            self.assertTrue(msg.startswith(name + " "), (name, msg))
+
+    def test_combination_values_fail_by_name(self):           # checked after the shapes: time zones, user id lists
+        for name, v in (("APP_TZ", "Mars/" + MARK), ("DEFAULT_USER_TZ", MARK), ("INVITE_ALLOWLIST", MARK)):
+            msg, _ = self.problems({**DEV, "INVITES": "list", name: v})
+            self.assertTrue(msg.startswith(name + " "), (name, msg))
+
+    def test_many_bad_values_one_message(self):
+        msg, probs = self.problems({**PROD, **self.GARBAGE, "RULER_ENV": "production"})
+        names = [p.split(" ")[0] for p in probs]
+        self.assertEqual(len(probs), len(self.GARBAGE) - 1, msg)       # RULER_ENV is fine here
+        self.assertEqual(set(names), set(self.GARBAGE) - {"RULER_ENV"})
+        self.assertTrue(msg.startswith(f"{len(probs)} settings problems: "), msg)
+
+    def test_the_incident_pair(self):                          # cd08e13: URL with whitespace at 4 + the old '→' key
+        msg, probs = self.problems({**PROD, "SUPABASE_URL": "http s://" + MARK, "SUPABASE_SECRET_KEY": GARBLED})
+        self.assertEqual(probs, ["SUPABASE_URL is not a Supabase project URL (whitespace inside at position 4)",
+                                 "SUPABASE_SECRET_KEY is not a Supabase secret key (non-ASCII character at position 10)"])
+
+    def test_combination_problems_all_together(self):
+        msg, probs = self.problems({**PROD, "AUTH_MODE": "fake", "STRAIGHTEN_PREVIEW": "stub",
+                                    "ELEVATION_MM_ENABLED": "on", "INVITES": "off"})
+        for name in ("AUTH_MODE=fake", "STRAIGHTEN_PREVIEW=stub", "ELEVATION_MM_ENABLED=on", "INVITES=off"):
+            self.assertTrue(any(p.startswith(name) for p in probs), (name, msg))
+
+    def test_trim_and_case(self):
+        s = Settings.from_env({**PROD, "RULER_ENV": " production\n", "DATA_MODE": "supabase ", "RENDER_ENGINE": "yuval",
+                               "STRAIGHTEN_PREVIEW": " engine", "CORS_ORIGINS": " https://app.example.test , ",
+                               "MAX_UPLOAD_MB": " 30 \n", "SPEND_KILL_SWITCH": "off\r\n"})
+        self.assertEqual((s.env, s.data_mode, s.render_engine, s.straighten_preview, s.cors_origins, s.max_upload_mb,
+                          s.kill_switch), ("production", "supabase", "yuval", "engine", (WEB,), 30.0, False))
+
+    def test_choices_are_case_sensitive(self):                 # lower case exactly (T-027: `Production` is refused)
+        for name, v in (("RULER_ENV", "Production"), ("DATA_MODE", "Supabase"), ("STRAIGHTEN_PREVIEW", "OFF")):
+            with self.assertRaises(ConfigError) as e:
+                Settings.from_env({**PROD, name: v})
+            self.assertTrue(str(e.exception).startswith(name + " must be one of"), str(e.exception))
+
+    def test_production_values_valid_today(self):              # the shapes the deployed engine uses keep passing
+        for extra in ({"RENDER_ENGINE": "yuval", "STRAIGHTEN_PREVIEW": "off", "AUTO_MAP_PROVIDER": "off"},
+                      {"RENDER_ENGINE": "off", "STRAIGHTEN_PREVIEW": "engine"},
+                      {"CORS_ORIGINS": WEB + ",https://ruler-app.vercel.app,https://x.test:8443"},
+                      {"SUPABASE_URL": "https://abcdefghijklmnop.supabase.co"}):
+            Settings.from_env({**PROD, **extra}, startup=True)
+
+    def test_dev_origins(self):
+        s = Settings.from_env({**DEV, "CORS_ORIGINS": "http://localhost:5173,http://192.168.1.20:5173,*"})
+        self.assertEqual(len(s.cors_origins), 3)
+        msg, _ = self.problems({**PROD, "CORS_ORIGINS": "http://localhost:5173"})
+        self.assertIn("CORS_ORIGINS", msg)
+
+    def test_railway_dockerfile_path_is_not_read(self):        # Railway's own build setting
+        self.assertEqual(Settings.from_env({**PROD, "RAILWAY_DOCKERFILE_PATH": "\u2192" + MARK}).env, "production")
+
+    def test_startup_adds_the_cors_check(self):
+        env = {k: v for k, v in PROD.items() if k != "CORS_ORIGINS"}
+        Settings.from_env(env)                                     # create_app checks CORS later ...
+        with self.assertRaises(ConfigError) as e:                  # ... start-up lists it with the rest at once
+            Settings.from_env({**env, "SUPABASE_URL": "http s://" + MARK}, startup=True)
+        self.assertEqual([p.split(" ")[0] for p in e.exception.problems], ["SUPABASE_URL", "CORS_ORIGINS"])
+        with self.assertRaises(ConfigError) as e:
+            Settings.from_env({**env, "AUTH_MODE": "fake"}, startup=True)
+        self.assertTrue(any(p.startswith("CORS_ORIGINS is required") for p in e.exception.problems), e.exception.problems)
+
+
 class TestStartUp(unittest.TestCase):
     """The real entry point (cloud_app.py, as uvicorn imports it): a bad key = exit code 1 and one clear log line naming
     the variable – no traceback, no value. Refusing (not a degraded start) keeps Railway on the last good deployment."""
@@ -154,6 +254,19 @@ class TestStartUp(unittest.TestCase):
         self.assertEqual(len(lines), 1, out[-400:])
         self.assertIn("CRITICAL cloud engine not started: SUPABASE_SECRET_KEY is not a Supabase secret key "
                       "(non-ASCII character at position 10)", lines[0])
+
+    def test_several_bad_values_one_line(self):                 # T-037b
+        r = self.start({"SUPABASE_URL": "http s://" + MARK, "SUPABASE_SECRET_KEY": GARBLED, "DATA_MODE": "x" + MARK,
+                        "CORS_ORIGINS": "https://a.test/" + MARK})
+        out = r.stdout + r.stderr
+        self.assertEqual(r.returncode, 1, out[-400:])
+        self.assertNotIn("Traceback", out)
+        self.assertNotIn(MARK, out)
+        lines = [ln for ln in out.splitlines() if "engine not started" in ln]
+        self.assertEqual(len(lines), 1, out[-400:])
+        self.assertIn("engine not started: 4 settings problems: ", lines[0])
+        for name in ("DATA_MODE", "CORS_ORIGINS", "SUPABASE_URL", "SUPABASE_SECRET_KEY"):
+            self.assertIn(name, lines[0])
 
     def test_good_key_starts(self):                                 # positive control: same command, good key
         r = self.start({})
