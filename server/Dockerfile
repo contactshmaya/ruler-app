@@ -22,6 +22,11 @@ COPY server/ /app/server/
 RUN test -s fonts/NotoSansHebrew/NotoSansHebrew-Regular.ttf && test -s fonts/NotoSansHebrew/NotoSansHebrew-Bold.ttf \
     && test -s fonts/NotoSansHebrew/OFL.txt
 
+# Face model for the provider blur (T-039b, MIT, server/models/SOURCES.md): the build fails if it is missing or changed;
+# the engine checks the same SHA-256 again before use and refuses to send a photo without it (BLUR_FAILED).
+RUN echo "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4  models/face_detection_yunet_2023mar.onnx" \
+    | sha256sum -c -
+
 RUN useradd --system --uid 10001 --home /app ruler && mkdir -p /data && chown ruler /data
 USER ruler
 
