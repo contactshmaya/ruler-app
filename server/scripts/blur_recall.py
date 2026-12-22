@@ -8,6 +8,9 @@ Prints numbers and photo file names only (never boxes as pictures, never pixels)
 A human box counts as COVERED when one detector box (after the same padding the blur uses) overlaps it with
 IoU ≥ COVER_IOU, or when the blurred area covers ≥ COVER_AREA of it. A detector box with no overlap with any human
 box counts as FALSE (blurred for nothing: often a cabinet front, a tile or an appliance; it can hide map detail).
+A human box marked `"not_identifying": true` (D-215, owner 2026-12-22: a fragment nobody can be identified from, e.g. a
+strip of clothing cut by the photo's edge) counts as COVERED whatever the detectors do; those boxes are listed
+separately ("not identifying: n").
 Exit 0 = done · 2 = refused.
 """
 import argparse
@@ -57,10 +60,14 @@ def score_photo(size, human: list, found: dict) -> dict:
     blurred = [b for _, b in det]
     mask = found.get("patch_mask")
     det += [("patch", tuple(b)) for b in found.get("patch", [])]           # patch parts: blurred as masks, not boxes
-    per = {}
+    per, not_ident = {}, 0
     for hb in human:
         c = per.setdefault(hb["category"], [0, 0])
         c[1] += 1
+        if hb.get("not_identifying") is True:                          # D-215: covered by the owner's decision
+            not_ident += 1
+            c[0] += 1
+            continue
         hit = any(PB.iou(hb["box"], b) >= COVER_IOU for b in blurred) or \
             covered_share(hb["box"], blurred, W, H, mask) >= COVER_AREA
         c[0] += int(hit)
@@ -68,7 +75,8 @@ def score_photo(size, human: list, found: dict) -> dict:
     for k, b in det:
         if not any(PB.iou(b, hb["box"]) > 0 for hb in human):
             false[k] += 1
-    return {"covered": per, "false": false, "detections": {k: len(found.get(k, [])) for k in DETECTOR_CATS}}
+    return {"covered": per, "false": false, "detections": {k: len(found.get(k, [])) for k in DETECTOR_CATS},
+            "not_identifying": not_ident}
 
 
 def blurred_share(size, human: list, found: dict) -> tuple[float, float]:
@@ -95,6 +103,7 @@ def run(images: Path, boxes_path: Path, out_fn=print, detect=PB.detect) -> int:
         return 2
     total_cov, total_false, total_det, ms = {}, {k: 0 for k in DETECTOR_CATS}, {k: 0 for k in DETECTOR_CATS}, 0
     faces_checked = None
+    not_ident = 0
     frac, outside = [], []
     for name in sorted(photos):
         p = Path(images) / name
@@ -118,18 +127,21 @@ def run(images: Path, boxes_path: Path, out_fn=print, detect=PB.detect) -> int:
             a = total_cov.setdefault(cat, [0, 0])
             a[0] += c
             a[1] += t
+        not_ident += r["not_identifying"]
         for k in DETECTOR_CATS:
             total_false[k] += r["false"][k]
             total_det[k] += r["detections"][k]
         cov = " ".join(f"{cat} {c}/{t}" for cat, (c, t) in sorted(r["covered"].items())) or "no human boxes"
+        ni = f"; not identifying {r['not_identifying']}" if r["not_identifying"] else ""
         out_fn(f"{name}: covered {cov}; detector boxes {sum(r['detections'].values())} "
-               f"(false {sum(r['false'].values())})")
+               f"(false {sum(r['false'].values())}){ni}")
     out_fn("")
     out_fn("category | human boxes covered / total")
     for cat, (c, t) in sorted(total_cov.items()):
         out_fn(f"{cat} | {c}/{t}")
     allc, allt = sum(v[0] for v in total_cov.values()), sum(v[1] for v in total_cov.values())
     out_fn(f"all | {allc}/{allt}")
+    out_fn(f"not identifying: {not_ident} (counted as covered, D-215)")
     out_fn("detector | boxes | false (no overlap with any human box)")
     for k in DETECTOR_CATS:
         out_fn(f"{k} | {total_det[k]} | {total_false[k]}")
