@@ -131,12 +131,10 @@ def add_routes(app, *, repo, storage, current_user, errors: dict) -> None:
              summary="Set my business name, phone, email, address and business / VAT number (fields left out keep "
                      "their value)")
     def put_business(body: BusinessIn, p: Profile = Depends(current_user)):
-        b = mine(p)
-        for k in FIELDS:
-            v = getattr(body, k)
-            if v is not None:
-                setattr(b, k, v.strip())
-        saved = repo.put_business(b)
+        # T-040b: only the fields sent, never logo_path – no read-modify-write of the row, so a logo upload running at
+        # the same time keeps its new logo
+        fields = {k: getattr(body, k).strip() for k in FIELDS if getattr(body, k) is not None}
+        saved = repo.put_business_details(p.user_id, fields) if fields else mine(p)
         log.info("business details saved user=%s", p.user_id)       # ids only, never the texts
         return out(saved)
 
@@ -146,14 +144,14 @@ def add_routes(app, *, repo, storage, current_user, errors: dict) -> None:
     async def put_logo(request: Request, p: Profile = Depends(current_user)):
         data = await request.body()
         clean, fmt, w, h = await run_in_threadpool(clean_logo, data)
-        b = mine(p)
         key = logo_key(fmt)
         await run_in_threadpool(storage.put, "photos", p.user_id, key, clean)
-        old = b.logo_path
-        b.logo_path = f"{p.user_id}/{key}"
-        saved = repo.put_business(b)
-        if old and old != b.logo_path:                     # PNG ↔ JPEG: the other file goes
-            storage.delete("photos", p.user_id, old.split("/", 1)[1])
+        # T-040b: only logo_path is written (the details stay as they are, also if saved meanwhile)
+        saved = repo.set_business_logo(p.user_id, f"{p.user_id}/{key}")
+        other = logo_key("JPEG" if fmt == "PNG" else "PNG")  # PNG ↔ JPEG: the other file goes (if there is one) –
+        now = repo.get_business(p.user_id)                    # unless another upload has just made it the logo
+        if now is None or now.logo_path != f"{p.user_id}/{other}":
+            storage.delete("photos", p.user_id, other)
         log.info("business logo stored user=%s %dx%d %s bytes=%d", p.user_id, w, h, fmt, len(clean))
         return out(saved)
 
@@ -174,8 +172,8 @@ def add_routes(app, *, repo, storage, current_user, errors: dict) -> None:
     def delete_logo(p: Profile = Depends(current_user)):
         b = mine(p)
         if b.logo_path:
-            storage.delete("photos", p.user_id, b.logo_path.split("/", 1)[1])
-            b.logo_path = None
-            b = repo.put_business(b)
+            old = b.logo_path
+            b = repo.set_business_logo(p.user_id, None)       # T-040b: only logo_path
+            storage.delete("photos", p.user_id, old.split("/", 1)[1])
             log.info("business logo removed user=%s", p.user_id)
         return out(b)

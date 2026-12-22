@@ -33,6 +33,11 @@ describe('T-040 item 4: business details', () => {
       .toEqual({ tax_id: '512345678' });
     expect(businessPatch(saved, { name: 'x'.repeat(130), phone: '050', email: '', address: '', tax_id: '' }).name).toHaveLength(120);
   });
+  it('T-040b: the details save never carries the logo (only the five text fields)', () => {
+    const saved = { ...emptyBusiness(), has_logo: true, logo_type: 'image/png' };
+    const p = businessPatch(saved, { name: 'a', phone: 'b', email: 'c', address: 'd', tax_id: 'e' });
+    expect(Object.keys(p).sort()).toEqual(['address', 'email', 'name', 'phone', 'tax_id']);
+  });
   it('the header: engine name first, the device name as fallback; empty lines left out', () => {
     expect(businessHeader(null, ' Old name ')).toEqual({ name: 'Old name', contact: [], address: '', taxId: null });
     const b = { ...emptyBusiness(), name: 'נגרות', phone: '050-0000000', email: '', address: 'רחוב 1', tax_id: '512345678' };

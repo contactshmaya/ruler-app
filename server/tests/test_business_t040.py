@@ -161,6 +161,80 @@ class BusinessApiTest(ApiCase):
         self.assertIsNone(self.app.state.storage.get("photos", self.A, "business/logo.jpg"))
 
 
+class LogoRaceTest(ApiCase):
+    """T-040b (Vera): a details save and a logo upload at the same time. Each step of one request is run in the middle
+    of the other (through the repo the routes use), both orders: the new logo and the new details both stay."""
+
+    def setUp(self):
+        self.make()
+        self.repo = self.app.state.repo
+        self.a.put("/api/v1/me/business", json={"name": "Old name"})
+
+    def assert_both_kept(self, name):
+        got = self.a.get("/api/v1/me/business").json()
+        self.assertEqual((got["name"], got["has_logo"], got["logo_type"]), (name, True, "image/jpeg"))
+        self.assertEqual(self.a.get("/api/v1/me/business/logo").status_code, 200)
+
+    def test_logo_lands_while_details_are_saved(self):
+        """The details request reads / writes; the logo upload's row write happens just before the details write."""
+        real = self.repo.put_business_details
+
+        def details_after_logo(user_id, fields):
+            self.repo.set_business_logo(user_id, f"{user_id}/business/logo.jpg")
+            self.app.state.storage.put("photos", user_id, "business/logo.jpg", clean_logo(make_logo())[0])
+            return real(user_id, fields)
+        self.repo.put_business_details = details_after_logo
+        try:
+            r = self.a.put("/api/v1/me/business", json={"name": "New name"})
+        finally:
+            self.repo.put_business_details = real
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assert_both_kept("New name")
+
+    def test_details_land_while_logo_is_uploaded(self):
+        """The logo request is under way (file stored); the details save's row write happens before the logo's."""
+        real = self.repo.set_business_logo
+
+        def logo_after_details(user_id, logo_path):
+            self.repo.put_business_details(user_id, {"name": "New name", "tax_id": "512345678"})
+            return real(user_id, logo_path)
+        self.repo.set_business_logo = logo_after_details
+        try:
+            r = self.a.put("/api/v1/me/business/logo", content=make_logo(), headers={"content-type": "image/jpeg"})
+        finally:
+            self.repo.set_business_logo = real
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assert_both_kept("New name")
+        self.assertEqual(self.a.get("/api/v1/me/business").json()["tax_id"], "512345678")
+
+    def test_details_write_never_takes_logo_path(self):
+        with self.assertRaises(ValueError):
+            self.repo.put_business_details(self.A, {"name": "x", "logo_path": f"{self.B}/business/logo.png"})
+        r = self.a.put("/api/v1/me/business", json={"name": "x", "logo_path": f"{self.B}/business/logo.png"})
+        self.assertEqual(r.status_code, 200)                          # an unknown field is ignored, never stored
+        self.assertFalse(r.json()["has_logo"])
+        self.assertIsNone(self.repo.get_business(self.A).logo_path)
+
+
+class LogoRaceSupabaseTest(LogoRaceTest):
+    SUPABASE = True
+
+    def test_writes_send_only_their_columns(self):
+        """The upserts to business_profiles carry only their own columns (PostgREST ON CONFLICT DO UPDATE SET them)."""
+        self.fake.requests.clear()
+        seen = []
+        orig = self.fake.rest
+
+        def spy(request, table, q, body):
+            if table == "business_profiles" and request.method == "POST":
+                seen.append(set(body))
+            return orig(request, table, q, body)
+        self.fake.rest = spy
+        self.a.put("/api/v1/me/business", json={"phone": "050"})
+        self.a.put("/api/v1/me/business/logo", content=make_logo(), headers={"content-type": "image/jpeg"})
+        self.assertEqual(seen, [{"user_id", "phone", "updated_at"}, {"user_id", "logo_path", "updated_at"}])
+
+
 class BusinessApiSupabaseTest(BusinessApiTest):
     SUPABASE = True
 
