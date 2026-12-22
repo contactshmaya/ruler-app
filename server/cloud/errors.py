@@ -22,6 +22,8 @@ STATUS = {
     "AUTH_REQUIRED": 401, "AUTH_INVALID": 401, "AUTH_EXPIRED": 401,
     "NOT_INVITED": 403,                     # T-030: pilot = invite only (login fine, email not on the invite list)
     "UPLOAD_NOT_ALLOWED": 403,              # D-196: customer photo upload only for flagged accounts (until blur)
+    "PROVIDER_CONSENT_REQUIRED": 403,       # T-039: automatic map without the carpenter's tap on the provider notice
+    "BLUR_FAILED": 500,                     # T-039: the privacy blur failed, the photo was not sent ($0)
     "NOT_FOUND": 404,
     "PHOTO_TOO_SMALL": 422, "PHOTO_TOO_LARGE": 413, "PHOTO_TYPE": 415, "PHOTO_LIMIT": 409,
     "CONSENT_REQUIRED": 422, "REQUEST_ID_REUSED": 409, "REQUEST_ID_INVALID": 422,

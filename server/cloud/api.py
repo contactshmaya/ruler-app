@@ -167,6 +167,11 @@ class MapOut(BaseModel):
 class AutoMapIn(BaseModel):
     photo_id: str
     request_id: str = Field(description="Client UUID; a repeat returns the same job and is charged once")
+    provider_consent: bool = Field(False, description="T-039 (D-209): the carpenter tapped the notice that a blurred "
+                                   "copy of this photo goes to the AI provider (Anthropic). False or missing → 403 "
+                                   "PROVIDER_CONSENT_REQUIRED, nothing reserved or sent")
+    consent_version: str | None = Field(None, max_length=40, description="Version of the notice text the carpenter "
+                                        "saw (the app sends its date, e.g. 2026-12-22); stored on the job")
 
 
 class RenderIn(BaseModel):
@@ -949,7 +954,9 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
               summary="Start an automatic map for a photo (paid: spend guard D-11; 429 = limit, with reason + reset)")
     def submit_auto_map(request: Request, response: Response, body: AutoMapIn, p: Profile = Depends(current_user)):
         rid = _uuid_or("REQUEST_ID_INVALID", body.request_id)
-        ph = own_photo(p, body.photo_id)
+        ph = own_photo(p, body.photo_id)                   # someone else's / no photo: 404 first (cross-user test)
+        if body.provider_consent is not True:          # T-039 (D-209): before any reservation, job or call
+            raise ApiError("PROVIDER_CONSENT_REQUIRED")
         tz = user_tz(p)
         with submit_lock:
             j = _existing(p, "auto_map", rid, ph.id)
@@ -981,6 +988,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
                 raise ApiError("REQUEST_ID_REUSED")      # covers a new paid call (the guard refuses this too)
             job = Job(job_id, p.user_id, "auto_map", rid, ph.id, ph.id,
                       {"est_usd": s.auto_map_est_usd, "small_override": ph.small_override,
+                       "provider_consent": True, "consent_version": body.consent_version,   # T-039, jobs.params
                        **({"grace": True} if over else {})},           # D-151: a grace try (counts against the cap)
                       ledger_id=res.ledger_id, created_at=clock())
             job, _ = repo.add_job_or_existing(job)

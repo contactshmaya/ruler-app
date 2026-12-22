@@ -71,6 +71,11 @@ for (const lang of LANGS) {
 
     test('3. map: the automatic map appears; one side dragged with the pointer moves two corners and is saved', async () => {
       await page.getByRole('navigation', { name: t('shell.steps.title') }).getByRole('button', { name: new RegExp(t('shell.steps.map')) }).click();
+      // T-039 (D-209): nothing is sent until the one-tap provider notice is answered
+      const notice = page.locator('[data-map-consent]');
+      await expect(notice).toContainText(t('shell.mapConsent.text'));
+      await notice.getByRole('button', { name: t('shell.mapConsent.send') }).click();
+      await expect(notice).toHaveCount(0);
       const card = page.locator('article.job');
       await expect(card).toHaveAttribute('data-stage', 'mapped', { timeout: 30_000 });
       await expect(card).toContainText(t('shell.stage.mapped'));

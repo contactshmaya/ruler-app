@@ -11,6 +11,7 @@ import { createShellStore, type Kv } from '../src/core/shellStore';
 import { createEditorStore } from '../src/core/store';
 import { reasonText } from '../src/core/shell';
 import { fakeToken } from '../src/core/auth';
+import { MAP_CONSENT_VERSION } from '../src/core/shell';
 
 const URL_ = process.env.RULER_SMOKE_URL!;
 const PHOTO = readFileSync(process.env.RULER_SMOKE_PHOTO!);
@@ -72,7 +73,7 @@ describe('app shell smoke (local cloud engine, synthetic kitchen)', () => {
   it('daily limit: a started job finishes past it (D-151, up to 8 photos, told once); a new job is refused with reason and reset', async () => {
     const job = st().project!.project_id;
     await st().openProject(job);
-    await st().startMaps();
+    await st().consentToMaps(MAP_CONSENT_VERSION);
     const mapped = Object.values(st().maps).filter((v) => v != null).length;
     expect(mapped).toBe(8);                                              // CAP (5) within the limit + 3 past it
     expect(st().refusal).toBeNull();
@@ -84,7 +85,7 @@ describe('app shell smoke (local cloud engine, synthetic kitchen)', () => {
     const p2 = await fresh.getState().createProject('Synthetic kitchen 2');
     expect(await fresh.getState().upload(PHOTO, 'image/jpeg', { allowSmall: false, longSide: 1800 })).toBe(true);
     await fresh.getState().openProject(p2!.project_id);
-    await fresh.getState().startMaps();
+    await fresh.getState().consentToMaps(MAP_CONSENT_VERSION);
     unmapped = fresh.getState().project!.photos[0]!.photo_id;
     expect(fresh.getState().overLimit).toBeNull();
     const r = fresh.getState().refusal!;
@@ -96,8 +97,8 @@ describe('app shell smoke (local cloud engine, synthetic kitchen)', () => {
     expect(Number(txt.params.hours) * 60 + Number(txt.params.minutes)).toBeLessThanOrEqual(24 * 60);
     // asking again for the same photos re-uses their request ids: no new job, no new charge
     const before = new Map(kvData);
-    await fresh.getState().startMaps();
-    await st().startMaps();
+    await fresh.getState().consentToMaps(MAP_CONSENT_VERSION);
+    await st().consentToMaps(MAP_CONSENT_VERSION);
     expect(new Map(kvData)).toEqual(before);
   });
 

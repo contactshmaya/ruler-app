@@ -16,11 +16,16 @@ FAKE_LOGIN_ENVS = ("development", "test")   # the only places AUTH_MODE=fake may
 REAL_DATA_ENVS = ("staging", "production")  # real carpenters' photos may be there
 
 # T-033 (T-030 item 11, privacy review F3): automatic maps send the work image to the AI provider. They stay OFF by
-# default everywhere, and AUTO_MAP_PROVIDER=agent is refused in staging / production until BOTH exist: the blur of
+# default everywhere, and AUTO_MAP_PROVIDER=agent is refused in staging / production unless BOTH exist: the blur of
 # personal data before any photo leaves us (D-184) and the per-photo consent check on the way to the provider. These
-# are code facts, not settings: flip one only in the change that builds it (with the privacy text naming the
-# provider and the owner's OK, review F3). Development / test keep `agent` for owner-approved paid runs (D-93).
-AUTO_MAP_PRECONDITIONS = {"blur": False, "consent_check": False}
+# are code facts, not settings. T-039 (D-209) built both and flipped them in the same change:
+# - blur: cloud/privacy_blur.py, run by AgentMapProvider on the work image; only the blurred copy is sent, a blur
+#   error sends nothing (BLUR_FAILED, $0);
+# - consent_check: POST /jobs/auto-map needs provider_consent=true (else 403 PROVIDER_CONSENT_REQUIRED, nothing
+#   reserved), stored in jobs.params with consent_version; the job runner and the provider check it again.
+# Turning `agent` on in production stays the owner's step (AUTO_MAP_PROVIDER in Railway, the key, the spend caps,
+# his OK on the privacy text naming the provider). Development / test keep `agent` for owner-approved paid runs (D-93).
+AUTO_MAP_PRECONDITIONS = {"blur": True, "consent_check": True}
 
 # T-036: in staging / production the renderer's assets (colour library + textures, never in git) are downloaded at
 # start-up from the private Supabase Storage bucket `render-assets` into this folder (inside the container), each file
@@ -387,7 +392,8 @@ class Settings:
         return self.render_engine == "yuval" and self.env in REAL_DATA_ENVS
 
     def check_auto_map(self) -> None:
-        """T-033 (item 11): no automatic maps on real photos before the blur and the consent check exist."""
+        """T-033 (item 11): no automatic maps on real photos unless the blur and the consent check exist (T-039: both
+        built, so this refuses only if a flag is ever set back to False)."""
         if self.auto_map_provider == "agent" and self.env in REAL_DATA_ENVS:
             missing = [k for k, ok in AUTO_MAP_PRECONDITIONS.items() if not ok]
             if missing:

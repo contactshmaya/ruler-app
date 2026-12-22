@@ -60,6 +60,26 @@ class ProviderError(RuntimeError):
         self.cost_usd = cost_usd
 
 
+class ConsentMissing(ProviderError):
+    """T-039: the job has no per-photo provider consent (`params.provider_consent` is not true). Raised before any
+    request, so it costs $0; job reason PROVIDER_CONSENT_REQUIRED."""
+
+    def __init__(self, what: str = "no provider consent"):
+        super().__init__(what, 0.0)
+
+
+class BlurFailed(ProviderError):
+    """T-039: the privacy blur (cloud/privacy_blur.py) raised. Nothing was sent ($0); job reason BLUR_FAILED."""
+
+    def __init__(self, what: str = "blur failed"):
+        super().__init__(what, 0.0)
+
+
+def has_provider_consent(job_params) -> bool:
+    """T-039 (D-209): the photo may go to the AI provider only with the carpenter's tap on the notice."""
+    return isinstance(job_params, dict) and job_params.get("provider_consent") is True
+
+
 @dataclass
 class MapResult:
     map: dict
@@ -71,7 +91,7 @@ class MapProvider(Protocol):
     name: str
     service: str
     ready: bool
-    def auto_map(self, image_bgr: np.ndarray) -> MapResult: ...
+    def auto_map(self, image_bgr: np.ndarray, job_params: dict | None = None) -> MapResult: ...
 
 
 class RenderEngine(Protocol):
@@ -83,7 +103,7 @@ class RenderEngine(Protocol):
 class OffMapProvider:
     name, service, ready = "off", "none", False
 
-    def auto_map(self, image_bgr):
+    def auto_map(self, image_bgr, job_params=None):
         raise NotConfigured("AUTO_MAP_PROVIDER=off")
 
 
@@ -93,7 +113,8 @@ class FakeMapProvider:
     def __init__(self, cost_usd: float = 0.0, min_area_frac: float = 0.004):
         self.cost_usd, self.min_area_frac = cost_usd, min_area_frac
 
-    def auto_map(self, image_bgr):
+    def auto_map(self, image_bgr, job_params=None):
+        # sends nothing anywhere, so no blur here (the blur runs in AgentMapProvider, before the only outside call)
         g = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2GRAY)
         bright = (g > 215).astype(np.uint8)
         n, _, st, _ = cv2.connectedComponentsWithStats(bright)

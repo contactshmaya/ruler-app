@@ -74,7 +74,7 @@ class TestRelaySwitch(unittest.TestCase):
         rec = Recorder(T.FakeClient(script))
         p = AgentMapProvider(env=env, sleep=lambda s: None)
         with mock.patch("anthropic.Anthropic", rec):
-            r = p.auto_map(self.img)
+            r = p.auto_map(self.img, T.CONSENT)
         return r, rec
 
     def test_relay_client_and_no_key_read(self):
@@ -104,7 +104,7 @@ class TestRelaySwitch(unittest.TestCase):
             return fc
         p = AgentMapProvider(env=Env({"RULER_RELAY": RELAY, "ANTHROPIC_API_KEY": T.KEY}), client_factory=factory,
                              sleep=lambda s: None)
-        p.auto_map(self.img)
+        p.auto_map(self.img, T.CONSENT)
         self.assertEqual(got, [(None, {"relay": RELAY, "task": "ruler-app-auto-map"})])
 
     def test_no_relay_key_path_unchanged(self):
@@ -128,7 +128,7 @@ class TestRelaySwitch(unittest.TestCase):
         self.assertFalse(AgentMapProvider(env={}).ready)
         self.assertFalse(AgentMapProvider(env={"RULER_TASK": "x", "RULER_RELAY": ""}).ready)
         with self.assertRaises(NotConfigured):
-            AgentMapProvider(env={"RULER_TASK": "x"}, client_factory=lambda key: None).auto_map(self.img)
+            AgentMapProvider(env={"RULER_TASK": "x"}, client_factory=lambda key: None).auto_map(self.img, T.CONSENT)
 
     def test_relay_402_through_the_sdk_is_a_budget_stop(self):
         """The real SDK client over a fake transport: one request, the relay's 402, no retry, $0."""
@@ -147,7 +147,7 @@ class TestRelaySwitch(unittest.TestCase):
         with mock.patch("anthropic.Anthropic", real_with_transport), \
                 self.assertLogs("ruler.engine.ai", logging.INFO) as logs, \
                 self.assertRaises(ProviderError) as cm:
-            p.auto_map(self.img)
+            p.auto_map(self.img, T.CONSENT)
         self.assertEqual(str(cm.exception), "agent stopped: relay_budget")
         self.assertEqual(cm.exception.cost_usd, 0.0)
         self.assertEqual(len(seen), 1)                                      # no retry (ours or the SDK's)
@@ -169,7 +169,7 @@ class TestRelaySwitch(unittest.TestCase):
         p = AgentMapProvider(env={"RULER_RELAY": RELAY}, client_factory=lambda key, **kw: fc, turn_retries=3,
                              sleep=lambda s: None)
         with self.assertRaises(ProviderError) as cm:
-            p.auto_map(self.img)
+            p.auto_map(self.img, T.CONSENT)
         self.assertEqual(str(cm.exception), "agent stopped: relay_budget")
         self.assertEqual(fc.calls, 2)                                       # the refused turn sent once
         self.assertAlmostEqual(cm.exception.cost_usd, T.turn_cost())        # only the answered turn costs
@@ -180,7 +180,7 @@ class TestRelaySwitch(unittest.TestCase):
             p = AgentMapProvider(env={"RULER_RELAY": RELAY}, client_factory=lambda key, **kw: fc, turn_retries=3,
                                  sleep=lambda s: None)
             with self.assertRaises(ProviderError) as cm:
-                p.auto_map(self.img)
+                p.auto_map(self.img, T.CONSENT)
             self.assertEqual(str(cm.exception), "agent stopped: api_error")
             self.assertEqual((fc.calls, cm.exception.cost_usd), (1, 0.0))
 

@@ -25,6 +25,8 @@
   "AUTH_EXPIRED": "Your login has expired. Please log in again; your work is saved.",
   "NOT_INVITED": "This email address hasn't been invited to Ruler yet, so it can't be used. Ask the Ruler team for an invite.",
   "UPLOAD_NOT_ALLOWED": "Photo uploads aren't open for this account yet. Your jobs, maps and quotes still work. Ask the Ruler team when uploads open.",
+  "PROVIDER_CONSENT_REQUIRED": "Automatic mapping needs your OK first: tap \"Send for mapping\" on the notice. Nothing was sent or charged. You can still mark fronts by hand.",
+  "BLUR_FAILED": "The photo could not be prepared for automatic mapping (the privacy blur failed), so it was not sent and nothing was charged. Mark the fronts by hand, or try automatic mapping again later.",
   "NOT_FOUND": "This item doesn't exist or isn't yours.",
   "PHOTO_TOO_SMALL": "This photo is {long_side} px on its long side; {min_side} px or more is needed. Take a bigger photo, or choose \"use it anyway\" (the result may have visual mistakes).",
   "PHOTO_TOO_LARGE": "This file is larger than {max_mb} MB. Send the reduced work image the app makes.",

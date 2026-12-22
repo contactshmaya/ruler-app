@@ -50,13 +50,26 @@ export function limitWarning(l: Limits | null, ackedDay: string | null, now: Dat
  * carpenter is told once per job and quota day. Device key per login and job; its value is the quota day. */
 export const overLimitAckKey = (userId: string, job: string) => `ruler.overLimit.${userId}.${job}`;
 
+// ---------------------------------------------------------------- provider notice (T-039, D-209)
+/** Version of the one-tap notice before automatic mapping (texts `shell.mapConsent.*`): sent with every automatic map
+ * and stored on the engine's job. A new notice text gets a new version. */
+export const MAP_CONSENT_VERSION = '2026-12-22';
+
+/** Photos that still need the carpenter's tap before their automatic map: no map yet, no open map job, no consent. */
+export function photosNeedingConsent(photoIds: readonly string[], maps: Record<string, number | null>,
+  jobs: Record<string, Job | undefined>, consent: Record<string, string>): string[] {
+  return photoIds.filter((id) => maps[id] == null && !jobOpen(jobs[id]) && !consent[id]);
+}
+
 // ---------------------------------------------------------------- reasons (D-13, app-CLAUDE §6)
 /** Every reason code the engine sends (server/cloud/errors.py); a test keeps the two lists and the texts in step. */
 export const REASONS = [
   'USER_DAILY', 'APP_DAILY', 'APP_MONTHLY', 'KILL', 'ENGINE_DOWN', 'PROVIDER_DOWN', 'AUTO_MAP_OFF', 'RENDER_OFF',
   'TIMEOUT', 'JOB_FAILED', 'RENDER_QA_FAILED', 'ELEVATION_TOO_FEW', 'ELEVATION_FAILED', 'ELEVATION_FONT_MISSING',
   'ELEVATION_MM_LOCKED', 'ELEVATION_MM_OFF', 'ELEVATION_TOO_MANY', 'ELEVATION_SCALE_REQUIRED', 'ELEVATION_SCALE_INVALID',
-  'AUTH_REQUIRED', 'AUTH_INVALID', 'AUTH_EXPIRED', 'NOT_INVITED', 'UPLOAD_NOT_ALLOWED', 'NOT_FOUND', 'PHOTO_TOO_SMALL',
+  'AUTH_REQUIRED', 'AUTH_INVALID', 'AUTH_EXPIRED', 'NOT_INVITED', 'UPLOAD_NOT_ALLOWED',
+  'PROVIDER_CONSENT_REQUIRED', 'BLUR_FAILED',                    // T-039 (D-209)
+  'NOT_FOUND', 'PHOTO_TOO_SMALL',
   'PHOTO_TOO_LARGE', 'PHOTO_TYPE',
   'PHOTO_LIMIT', 'CONSENT_REQUIRED', 'REQUEST_ID_REUSED', 'REQUEST_ID_INVALID', 'MAP_INVALID', 'MAP_CONFLICT',
   'OPENINGS_LOCKED', 'STRAIGHTEN_OFF', 'MAP_NOT_CHECKED',

@@ -344,9 +344,9 @@ class BlockingProvider(CountingProvider):
         self.gate = threading.Event()
         self.gate.set()
 
-    def auto_map(self, image_bgr):
+    def auto_map(self, image_bgr, job_params=None):
         self.gate.wait(10)
-        return super().auto_map(image_bgr)
+        return super().auto_map(image_bgr, job_params)
 
 
 class TestQueueCap(LimitsCase):

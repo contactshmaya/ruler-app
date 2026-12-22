@@ -3,6 +3,7 @@
   7  in-engine maintenance: lost jobs after a restart, stale reservations, retention; one run at a time; lifespan
   8  D-151 grace: delete + re-upload never gives the grace back (repro: fails on the old code)
   11 automatic maps: off by default everywhere; `agent` refused in staging / production until blur + consent check
+     (T-039 built both and flipped the flags: `agent` now starts in staging / production)
   12 nits: non-UUID ids → 404 before the database, no docs / env name in production, CORS checked in production
   QA 8 DELETE /me: a render that lands mid-delete is swept too
 Each API test runs twice: in memory and through the Supabase adapters (tests/fake_supabase.py).
@@ -235,21 +236,18 @@ class TestAutoMapStaysOff(unittest.TestCase):
             self.assertEqual((s.env, s.auto_map_provider), (name, "off"))
             self.assertFalse(__import__("cloud.providers", fromlist=["x"]).make_map_provider(s.auto_map_provider, s).ready)
 
-    def test_preconditions_not_built(self):
-        """Blur (D-184) and the consent check are not built: both flags are false in code (flip only with them)."""
-        self.assertEqual(C.AUTO_MAP_PRECONDITIONS, {"blur": False, "consent_check": False})
+    def test_preconditions_built(self):
+        """T-039 (D-209): blur (D-184, cloud/privacy_blur.py) and the consent check are built: both flags true in code."""
+        self.assertEqual(C.AUTO_MAP_PRECONDITIONS, {"blur": True, "consent_check": True})
 
-    def test_agent_refused_on_real_data_until_blur_and_consent(self):
+    def test_agent_starts_on_real_data_with_blur_and_consent(self):
         for name in ("staging", "production"):
-            with self.assertRaises(ConfigError) as e:
-                Settings.from_env({**self.ENVS[name], "AUTO_MAP_PROVIDER": "agent"})
-            self.assertIn("AUTO_MAP_PROVIDER=agent", str(e.exception))
-            self.assertIn("blur", str(e.exception))
-            self.assertIn("consent_check", str(e.exception))
-            with self.assertRaises(ConfigError):                               # settings built in code too
-                create_app(Settings(env=name, auth_mode="supabase", supabase_url="https://x.supabase.test",
-                                    supabase_jwt_secret="s", auto_map_provider="agent", app_tz="UTC",
-                                    default_user_tz="UTC", cors_origins=(WEB,)))
+            self.assertEqual(Settings.from_env({**self.ENVS[name], "AUTO_MAP_PROVIDER": "agent"}).auto_map_provider,
+                             "agent")
+            app = create_app(Settings(env=name, auth_mode="supabase", supabase_url="https://x.supabase.test",
+                                      supabase_jwt_secret="s", auto_map_provider="agent", app_tz="UTC",
+                                      default_user_tz="UTC", cors_origins=(WEB,)))   # settings built in code too
+            self.assertIsNotNone(app)
         for name in ("development", "test"):                                   # owner-approved paid dev runs (D-93)
             self.assertEqual(Settings.from_env({**self.ENVS[name], "AUTO_MAP_PROVIDER": "agent"}).auto_map_provider,
                              "agent")

@@ -38,6 +38,9 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from cloud.privacy_blur import blur_region  # noqa: E402,F401 – one blur method for the bench and the provider
+
 CATEGORIES = {
     "person": "person / face",
     "photo": "framed or printed photo",
@@ -106,21 +109,7 @@ def validate_boxes(doc: dict) -> None:
 
 
 # ---------------------------------------------------------------- blur
-def blur_region(img: np.ndarray, box) -> None:
-    """Irreversible: average into coarse blocks (the detail is gone), then a heavy Gaussian over the blocks.
-
-    Works in place on `img` (a COPY of the original). Block = max(12 px, short side / 6) so even a large face keeps no
-    more than ~6 × 6 colour cells; the blur hides the block edges."""
-    x, y, w, h = box
-    roi = img[y:y + h, x:x + w]
-    if roi.size == 0:
-        return
-    block = max(12, min(w, h) // 6)
-    sw, sh = max(1, w // block), max(1, h // block)
-    small = cv2.resize(roi, (sw, sh), interpolation=cv2.INTER_AREA)
-    pix = cv2.resize(small, (w, h), interpolation=cv2.INTER_NEAREST)
-    sigma = max(6.0, block / 2.0)
-    img[y:y + h, x:x + w] = cv2.GaussianBlur(pix, (0, 0), sigmaX=sigma, sigmaY=sigma, borderType=cv2.BORDER_REPLICATE)
+# blur_region moved to cloud/privacy_blur.py (T-039): the provider blur and this bench script share one method.
 
 
 def blur_image(img: np.ndarray, boxes) -> np.ndarray:

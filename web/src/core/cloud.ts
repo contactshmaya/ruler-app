@@ -72,7 +72,9 @@ export interface CloudClient {
   /** `openingsSigned`: the job's customer signed (D-159 core gate open), so the save may set openings and handles;
    * without it the engine refuses such a save (OPENINGS_LOCKED). */
   putMap(photoId: string, map: unknown, baseVersion: number | null, openingsSigned?: boolean): Promise<MapVersion>;
-  autoMap(photoId: string, requestId: string): Promise<Job>;
+  /** T-039 (D-209): only after the carpenter tapped the provider notice; `consentVersion` = the notice's version
+   * (MAP_CONSENT_VERSION). The engine refuses a map without it (PROVIDER_CONSENT_REQUIRED, nothing reserved or sent). */
+  autoMap(photoId: string, requestId: string, consentVersion: string): Promise<Job>;
   render(photoId: string, requestId: string, color: string, mapVersion?: number): Promise<Job>;
   /** T-023 (D-176 step 2, D-177 checked maps only): the "align fronts" preview of one map version. The engine's
    * contract is mirrored HERE only (today: POST /jobs/straighten, a render job whose result has mode 'straighten'). */
@@ -157,7 +159,8 @@ export function createCloudClient(o: CloudClientOptions): CloudClient {
     },
     putMap: (photoId, map, baseVersion, openingsSigned) => call(`/photos/${enc(photoId)}/map`,
       json('PUT', { map, base_version: baseVersion, ...(openingsSigned ? { openings_signed: true } : {}) })),
-    autoMap: (photoId, requestId) => call('/jobs/auto-map', json('POST', { photo_id: photoId, request_id: requestId })),
+    autoMap: (photoId, requestId, consentVersion) => call('/jobs/auto-map', json('POST',
+      { photo_id: photoId, request_id: requestId, provider_consent: true, consent_version: consentVersion })),
     // T-024 (D-178): with the glass flag on, the engine paints glass the carpenter included (quote: true)
     render: (photoId, requestId, color, mapVersion) => call('/jobs/render',
       json('POST', { photo_id: photoId, request_id: requestId, color, ...(mapVersion ? { map_version: mapVersion } : {}),

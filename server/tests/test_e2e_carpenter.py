@@ -82,7 +82,8 @@ class CarpenterCase(inv.InviteCase):
         return pid, r.json()["photo_id"]
 
     def map_photo(self, photo_id):
-        r = self.a.post("/api/v1/jobs/auto-map", json={"photo_id": photo_id, "request_id": base.rid()})
+        r = self.a.post("/api/v1/jobs/auto-map", json={"photo_id": photo_id, "request_id": base.rid(),
+                                                       "provider_consent": True, "consent_version": "2026-12-22"})
         if r.status_code == 202:
             self.drain()
         return r

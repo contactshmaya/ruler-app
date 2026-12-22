@@ -8,6 +8,7 @@ import { createShellStore, type Kv } from '../src/core/shellStore';
 import { createStraightenStore, straightenKey, straightenScreen } from '../src/core/straighten';
 import { buildFlags } from '../src/core/flags';
 import { fakeToken } from '../src/core/auth';
+import { MAP_CONSENT_VERSION } from '../src/core/shell';
 
 const URL_ = process.env.RULER_SMOKE_URL!;
 const PHOTO = readFileSync(process.env.RULER_SMOKE_PHOTO!);
@@ -45,7 +46,7 @@ describe('align fronts (T-023, flag on, stub engine)', () => {
     const p = await shell.getState().createProject('Synthetic kitchen – align');
     expect(await shell.getState().upload(PHOTO, 'image/jpeg', { allowSmall: false, longSide: 1800 })).toBe(true);
     await shell.getState().openProject(p!.project_id);
-    await shell.getState().startMaps();
+    await shell.getState().consentToMaps(MAP_CONSENT_VERSION);
     photo = shell.getState().project!.photos[0]!.photo_id;
     await str.getState().loadMap(photo);
     expect((await screen(photo)).out).toMatchObject({ show: true, enabled: false, why: 'needPreview' });

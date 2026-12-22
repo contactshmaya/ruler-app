@@ -8,7 +8,11 @@ import type { LoginNote } from './auth';
 import { jobOpen, NOT_INVITED, limitAckKey, limitDay, limitWarning, overLimitAckKey, photoCount, photoOrder, pollJob, stopsUploads, UPLOAD_NOT_ALLOWED, type ReasonLike } from './shell';
 
 /** T-025: what the shell keeps on the device for a photo (request ids of its map and preview). */
-export const photoDeviceKeys = (photoId: string) => [requestKey('auto_map', photoId), requestKey('render', photoId)];
+export const photoDeviceKeys = (photoId: string) => [requestKey('auto_map', photoId), requestKey('render', photoId),
+  mapConsentKey(photoId)];
+
+/** T-039 (D-209): the carpenter's tap on the provider notice for a photo; its value is the notice version. */
+export const mapConsentKey = (photoId: string) => `ruler.mapConsent.${photoId}`;
 
 /** Small key–value store on the device (adapters/storage.ts). */
 export interface Kv { get(k: string): string | null; set(k: string, v: string): void; del(k: string): void }
@@ -60,6 +64,9 @@ export interface ShellState {
   /** Vera T-030 web QA: the engine refused photo uploads for this login (UPLOAD_NOT_ALLOWED). From then on no upload is
    * sent (photos waiting as too small included): each try is refused here with the same reason. Reset at logout. */
   uploadsClosed: boolean;
+  /** T-039 (D-209): photo → version of the provider notice the carpenter tapped "Send for mapping" on (kept on the
+   * device per photo, so a reload re-attaches to its map job). A photo without it is never sent for automatic mapping. */
+  mapConsent: Record<string, string>;
 }
 
 export interface ShellActions {
@@ -80,8 +87,12 @@ export interface ShellActions {
   /** Upload one reduced work image; `allowSmall` = the carpenter chose "use it anyway" (D-37). */
   upload(bytes: Uint8Array, contentType: string, o: { allowSmall: boolean; longSide: number }): Promise<boolean>;
   loadHealth(): Promise<void>;
-  /** Start (or re-attach to) the automatic map of every photo without a map, then follow them to the end. */
+  /** Start (or re-attach to) the automatic map of every photo without a map THAT HAS THE CARPENTER'S CONSENT
+   * (`mapConsent`), then follow them to the end. Photos without consent are left alone (marked by hand or sent later). */
   startMaps(): Promise<void>;
+  /** T-039 (D-209): the carpenter tapped "Send for mapping" on the provider notice (`version` = MAP_CONSENT_VERSION):
+   * consent for every photo of the open job without a map or an open map job, then startMaps(). */
+  consentToMaps(version: string): Promise<void>;
   /** The carpenter asks again after a failed map: a new request id (one tap = at most one new charge). */
   retryMap(photoId: string): Promise<void>;
   preview(photoId: string, color: string): Promise<void>;
@@ -172,6 +183,7 @@ export function createShellStore(d: ShellDeps) {
       loginNote: null,
       tz: null,
       uploadsClosed: false,
+      mapConsent: {},
 
       async loadProjects() {
         let list: Project[];
@@ -232,7 +244,10 @@ export function createShellStore(d: ShellDeps) {
             const mv = await d.client.getMap(ph.photo_id);
             maps[ph.photo_id] = mv?.version ?? null;
           }));
-          set({ project: { ...p, photos: photoOrder(p.photos) }, maps: { ...get().maps, ...maps }, refusal: null });
+          const consent: Record<string, string> = {};
+          for (const ph of p.photos) { const v = d.kv.get(mapConsentKey(ph.photo_id)); if (v) consent[ph.photo_id] = v; }
+          set({ project: { ...p, photos: photoOrder(p.photos) }, maps: { ...get().maps, ...maps }, refusal: null,
+            mapConsent: { ...get().mapConsent, ...consent } });
           counted(p);
         } catch (e) { set({ refusal: refusal(e, 'project') }); }
       },
@@ -336,11 +351,13 @@ export function createShellStore(d: ShellDeps) {
         await Promise.all(p.photos.map(async (ph) => {
           const id = ph.photo_id;
           if (get().maps[id] != null || jobOpen(get().jobs[id])) return;
+          const version = get().mapConsent[id];
+          if (!version) return;                    // T-039: never sent without the carpenter's tap on the notice
           const key = requestKey('auto_map', id);
           let rid = d.kv.get(key);
           if (!rid) { rid = d.uuid(); d.kv.set(key, rid); }
           try {
-            const job = await d.client.autoMap(id, rid);
+            const job = await d.client.autoMap(id, rid, version);
             set({ jobs: { ...get().jobs, [id]: job } });
             mapsLeft(job.maps_left_today);
             if (job.over_daily_limit) overLimitFor(p.project_id);
@@ -350,6 +367,20 @@ export function createShellStore(d: ShellDeps) {
             set({ refusal: refusal(e, 'map', id) });
           }
         }));
+      },
+
+      async consentToMaps(version) {
+        const p = get().project;
+        if (!p) return;
+        const s = get();
+        const add: Record<string, string> = {};
+        for (const ph of p.photos) {
+          if (s.maps[ph.photo_id] != null || jobOpen(s.jobs[ph.photo_id])) continue;
+          add[ph.photo_id] = version;
+          d.kv.set(mapConsentKey(ph.photo_id), version);
+        }
+        set({ mapConsent: { ...get().mapConsent, ...add } });
+        await get().startMaps();
       },
 
       async retryMap(photoId) {

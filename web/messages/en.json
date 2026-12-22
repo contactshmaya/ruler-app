@@ -396,6 +396,8 @@
     "SERVER_ERROR": "Something went wrong on the server. Your work is saved. We've been notified.",
     "NOT_INVITED": "This app is invite-only for now, and this account isn't on the invite list. Ask the person who invited you, or contact us, to add your email.",
     "UPLOAD_NOT_ALLOWED": "Photo upload isn't open for this account yet. It opens after the privacy step is done; we'll let you know. Nothing was uploaded, and the app won't try again by itself. Your jobs are saved.",
+    "PROVIDER_CONSENT_REQUIRED": "Automatic mapping needs your OK first: tap \"Send for mapping\" on the notice. Nothing was sent or charged. You can still mark fronts by hand.",
+    "BLUR_FAILED": "The photo could not be prepared for automatic mapping (the privacy blur failed), so it was not sent and nothing was charged. Mark the fronts by hand, or try automatic mapping again later.",
     "REQUEST_INVALID": "The app sent something the server can't read. Update the app and try again; your work is saved.",
     "REQUEST_TOO_LARGE": "The app sent more than the server takes at once, so nothing from it was saved. Your saved work is unchanged; update the app and try again.",
     "PHOTO_PIXELS": "This photo has more than {{max}} million pixels, more than the server opens. Add the photo again through the app; your job and its other photos are unchanged.",
@@ -466,6 +468,13 @@
       "useAnyway": "Use it anyway",
       "uploadsClosed": "Not sent: photo uploads are not open for this account yet (see above).",
       "skip": "Skip this photo"
+    },
+    "mapConsent": {
+      "title": "Automatic mapping",
+      "text": "Automatic mapping sends a copy of the photo to Anthropic (an AI service) to mark the cabinet fronts. Before sending, we blur people, framed photos, papers and screens. Anthropic does not train models on it.",
+      "send": "Send for mapping",
+      "cancel": "Cancel",
+      "ask": "Automatic mapping"
     },
     "processing": {
       "title": "Map",
