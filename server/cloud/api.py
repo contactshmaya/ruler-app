@@ -49,6 +49,7 @@ API_VERSION = "1.0.0"
 log = logging.getLogger("ruler.engine.api")
 COLOR = re.compile(r"^#[0-9A-Fa-f]{6}$")
 UPLOAD_PATH = re.compile(r"^/api/v1/projects/[^/]+/photos/?$")     # T-030 item 5: the one body that may be big
+LOGIN_OK = "ruler.login_ok"     # T-035: set on the request scope once the login check passed (BodyLimit drain cap)
 JPEG_HEADERS = {"Cache-Control": "private, no-store"}
 PDF_HEADERS = {"Cache-Control": "private, no-store"}
 
@@ -336,7 +337,13 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
         spend = SupabaseSpendGuard(sb, env_limits) if s.spend_mode == "supabase" else InMemorySpendGuard(
             env_limits, resolve_tz(s.app_tz))
     map_provider = map_provider or make_map_provider(s.auto_map_provider, s)
-    render_engine = render_engine or make_render_engine(s.render_engine, s.render_timeout_s)
+    if render_engine is None:
+        assets = None
+        if s.downloads_render_assets:   # T-036: staging / production fetch the assets from the private bucket (fail closed)
+            from .render_assets import RenderAssets
+            assets = RenderAssets.from_settings(s, transport=supabase_transport)
+        render_engine = make_render_engine(s.render_engine, s.render_timeout_s, assets)
+    render_assets = getattr(render_engine, "assets", None)
     straightener = straightener or make_straightener(s.straighten_preview)      # T-023 (off | stub | engine)
     accounts = accounts or _make_accounts(s, sb, supabase_transport)     # T-030: invite list + account delete
     if verifier is None:
@@ -350,6 +357,8 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
     @asynccontextmanager
     async def lifespan(_app):
         maintenance.start()          # T-033: MAINTENANCE_INTERVAL_S > 0 (off for RULER_ENV=test unless set)
+        if render_assets is not None:
+            render_assets.start()    # T-036: background download + check; renderer RENDER_OFF until ready
         try:
             yield
         finally:
@@ -362,7 +371,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
                   description="Cloud engine for the Ruler carpenter app (architecture §1a). Errors carry a reason "
                               "code and, where known, when the limit ends (D-13).")
     app.state.runner, app.state.repo, app.state.spend, app.state.storage = runner, repo, spend, storage
-    app.state.accounts, app.state.maintenance = accounts, maintenance
+    app.state.accounts, app.state.maintenance, app.state.render_assets = accounts, maintenance, render_assets
     # T-030 items 5 + 6: request limits (cloud/limits.py). Body size before the login (inside CORS, so a refusal
     # still reaches the app with its reason); per-user rates and parallel uploads; the job queue cap in submit.
     s.check_limits()
@@ -373,7 +382,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
     app.state.uploads = InFlight(s.uploads_per_user)
     app.add_middleware(BodyLimit, max_bytes=s.max_body_kb * 1024, upload_max_bytes=int(s.max_upload_mb * 1024 * 1024),
                        upload=lambda sc: sc.get("method") == "POST" and UPLOAD_PATH.match(sc.get("path", "")) is not None,
-                       log=log)
+                       trusted=lambda sc: sc.get(LOGIN_OK) is True, log=log)
     if s.cors_origins:
         app.add_middleware(CORSMiddleware, allow_origins=list(s.cors_origins), allow_credentials=False,
                            allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
@@ -435,6 +444,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             raise ApiError("AUTH_REQUIRED")
         ident: Identity = verifier.verify(authorization[7:].strip())
         check_access(ident.user_id)                       # T-030: invited users only, before any profile is made
+        request.scope[LOGIN_OK] = True                    # T-035: BodyLimit may drain this upload's body in full
         prof = repo.get_profile(ident.user_id)
         if prof is None:
             prof = Profile(ident.user_id, s.default_user_tz, pick_lang(request.headers.get("accept-language")))
@@ -757,18 +767,22 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
     def delete_photo(photo_id: str, p: Profile = Depends(current_user)):
         ph = own_photo(p, photo_id)
         prefix = f"{ph.project_id}/{ph.id}"
+        # T-035 (QA F1): first check, without changing anything, that the database step below can run (database up,
+        # migration 20261221000002 applied). If not: 500 and NOTHING is deleted (row and files stay). Files then go
+        # before the rows (T-025: a failed file delete keeps the rows, the carpenter can try again).
+        repo.delete_photo_keep_tries(p.user_id, ph.id, 0, check=True)
         try:
             n = storage.delete_prefix("photos", p.user_id, prefix) + storage.delete_prefix("renders", p.user_id, prefix)
             n += delete_training_copy(storage, p.user_id, ph.project_id, ph.id)
         except Exception as e:                     # noqa: BLE001 – ids and the error type only in the log
             log.error("photo %s delete: files failed: %s", ph.id, type(e).__name__)
             raise ApiError("SERVER_ERROR")
-        # T-033 (D-151): its automatic-map tries stay counted on the job before the rows go (a failure here stops the
-        # delete: never a free grace; sending the delete again finishes it)
+        # T-033 (D-151): its automatic-map tries stay counted on the job when the rows go (a failure here stops the
+        # delete: never a free grace; sending the delete again finishes it). T-035: the row delete and the add are one
+        # step that adds only when it deleted the row, so a retried or parallel delete never counts the tries twice.
         tries = _cap_tries(repo.auto_map_jobs(p.user_id, ph.id))
-        if tries:
-            repo.add_map_tries_deleted(p.user_id, ph.project_id, tries)
-        repo.delete_photo(p.user_id, ph.id)
+        if not repo.delete_photo_keep_tries(p.user_id, ph.id, tries):
+            log.info("photo %s already deleted by another request: tries not added again", ph.id)
         log.info("photo %s deleted, %d objects", ph.id, n)
         return Response(status_code=204)
 

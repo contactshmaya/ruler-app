@@ -12,7 +12,8 @@ Render
   server/vendor/yuval/agent/ (SOURCES.md), changed to also return the final array and its paint mask, so the job
   runner runs assert_no_bleed on the array before encoding. Rendered at the photo's own size (no resize), slab,
   default handles. Glass and fronts left out of the quote are taken out of the map first (owner 2026-11-29, I6).
-  Textures / colour library from RENDER_ASSETS_DIR (never in git). One render at a time, each in its own process
+  Textures / colour library from RENDER_ASSETS_DIR (never in git; staging / production: downloaded at start-up from
+  the private bucket and checked, cloud/render_assets.py, T-036 – not ready until every file matches). One render at a time, each in its own process
   (the engine keeps module-level caches and switches); a render past its time is stopped and the lock freed.
   The engine gets an allow-listed map (`engine_map`), and its paint mask is cut to D-47 (fronts ∪ named extra
   areas + 3 px) computed from that map. Inside that, a front's paint ends at most 1 px past the map's line
@@ -824,7 +825,7 @@ def child_env(parent=None) -> dict:
     return env
 
 
-def _run_child(target, args, deadline: float) -> dict:
+def _run_child(target, args, deadline: float, extra_env: dict | None = None) -> dict:
     """Runs target(args) in its own process (python -I, allow-listed environment), so a render that runs past its
     time can be stopped (and the lock freed) and the render never sees the server's keys."""
     with tempfile.TemporaryDirectory(prefix="render_ipc_", ignore_cleanup_errors=True) as ipc:
@@ -832,7 +833,9 @@ def _run_child(target, args, deadline: float) -> dict:
         with open(job, "wb") as fh:
             pickle.dump((list(sys.path), target.__module__, target.__qualname__, args, _CHILD_KEYS), fh,
                         protocol=pickle.HIGHEST_PROTOCOL)
-        p = subprocess.Popen([sys.executable, "-I", _CHILD_SCRIPT, job, ans], env=child_env(),
+        env = child_env()
+        env.update(extra_env or {})                      # T-036: the downloaded assets folder (RENDER_ASSETS_DIR)
+        p = subprocess.Popen([sys.executable, "-I", _CHILD_SCRIPT, job, ans], env=env,
                              cwd=ipc, stdin=subprocess.DEVNULL)
         try:
             while True:
@@ -860,13 +863,22 @@ def _run_child(target, args, deadline: float) -> dict:
 
 
 class YuvalRenderEngine:
-    name, ready = "yuval", True
+    name = "yuval"
     style, quality, grow, margin = "slab", 95, 3, 16    # grow 3 px = D-47 (fronts + named extra areas + 3 px)
     EDGE_OUT_PX = 1                                     # D-115: paint may go 1 px past a front's edge, no further
     target = staticmethod(_yuval_render_job)            # tests swap in a stand-in
 
-    def __init__(self, timeout_s: float = 90.0):
+    def __init__(self, timeout_s: float = 90.0, assets=None):
         self.timeout_s = float(timeout_s)
+        self.assets = assets            # T-036: cloud/render_assets.RenderAssets (staging / production) or None (dev)
+
+    @property
+    def ready(self) -> bool:
+        """T-036: with an asset gate, ready only once every asset matches the bucket's manifest (fail closed)."""
+        return self.assets is None or self.assets.ready
+
+    def child_extra_env(self) -> dict:
+        return self.assets.child_env() if self.assets is not None else {}
 
     def _areas(self, shape, map_path):
         """(fronts, named): the fronts = every pixel the map's quads touch (no anti-alias spill); named = the extra
@@ -906,7 +918,7 @@ class YuvalRenderEngine:
 
     def _one(self, tmp, map_name, color_hex, W, deadline):
         return _run_child(self.target, (tmp, color_hex, self.style, W, self.quality, self.grow, self.margin,
-                                        map_name, None), deadline)
+                                        map_name, None), deadline, self.child_extra_env())
 
     def _checked(self, r, image_bgr):
         out, mask = r.get("after_raw"), r.get("paint_mask")
@@ -989,9 +1001,9 @@ def make_map_provider(kind: str, settings=None) -> MapProvider:
     return {"off": OffMapProvider, "fake": FakeMapProvider}[kind]()
 
 
-def make_render_engine(kind: str, timeout_s: float = 90.0) -> RenderEngine:
+def make_render_engine(kind: str, timeout_s: float = 90.0, assets=None) -> RenderEngine:
     if kind == "yuval":
-        return YuvalRenderEngine(timeout_s)
+        return YuvalRenderEngine(timeout_s, assets)
     return {"off": OffRenderEngine, "fake": FakeRenderEngine}[kind]()
 
 

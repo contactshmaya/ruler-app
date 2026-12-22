@@ -1,10 +1,11 @@
 """RULER-APP (ours, not Yuval's): where the renderer's image / colour assets live.
 
-`colors/` (shade library, Formex web scrape) and `materials/` (textures, ~45 MB) are never in git (app-CLAUDE §1,
-Formex scrape not in the app until Formex agrees). They are read from the folder in RENDER_ASSETS_DIR. When it is
-not set, development falls back to the local Ruler copy of Yuval's delivery 08 (git-ignored, outside this repo).
-Production: the assets will come from Supabase Storage into a local folder at start-up (not built yet); until then
-RENDER_ENGINE=yuval in production needs RENDER_ASSETS_DIR set by the owner.
+`colors/` (shade library, Formex web scrape) and `materials/` (textures, ~45 MB) are never in git (app-CLAUDE §1).
+They are read from the folder in RENDER_ASSETS_DIR. When it is not set, development falls back to the local Ruler
+copy of Yuval's delivery 08 (git-ignored, outside this repo).
+Staging / production (T-036): the engine downloads them at start-up from the private Supabase Storage bucket
+`render-assets` into /data/render-assets (or RENDER_ASSETS_DIR), checks every file against the bucket's manifest
+(SHA-256) and hands that folder to the render process as RENDER_ASSETS_DIR (server/cloud/render_assets.py).
 """
 import os
 

@@ -13,7 +13,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from cloud.config import ConfigError, Settings  # noqa: E402
+from cloud.config import Settings  # noqa: E402
 from cloud.providers import (_YUVAL_LOCK, FakeRenderEngine, RenderTimeout, YuvalRenderEngine,  # noqa: E402
                              EDGE_SD_REACH, engine_map, hidden_mask, lift_light_edges, make_render_engine,
                              near_polys, signed_dist_polys, soften_edges, standing_occluders, strip_edges)
@@ -639,15 +639,16 @@ class TestRenderLock(ApiCase):
 
 
 class TestYuvalSettings(unittest.TestCase):
-    def test_factory_and_production_needs_assets(self):
+    def test_factory_and_production_assets_default(self):
         self.assertIsInstance(make_render_engine("yuval"), YuvalRenderEngine)
         self.assertEqual(make_render_engine("yuval", 42.0).timeout_s, 42.0)
         self.assertTrue(make_render_engine("yuval").ready)
         env = {"RULER_ENV": "production", "AUTH_MODE": "supabase", "SUPABASE_URL": "https://x.supabase.test",
                "SUPABASE_SECRET_KEY": "test-only", "DATA_MODE": "supabase", "SPEND_MODE": "supabase",
                "STORAGE_MODE": "supabase", "AUTO_MAP_PROVIDER": "off", "RENDER_ENGINE": "yuval"}
-        with self.assertRaises(ConfigError):
-            Settings.from_env(env)
+        # T-036: production no longer refuses without RENDER_ASSETS_DIR: the folder defaults to /data/render-assets and
+        # is filled from the private bucket at start-up, fail closed there (tests/test_render_assets.py)
+        self.assertEqual(Settings.from_env(env).render_assets_dir, "/data/render-assets")
         self.assertEqual(Settings.from_env({**env, "RENDER_ASSETS_DIR": "/srv/assets"}).render_assets_dir, "/srv/assets")
 
 

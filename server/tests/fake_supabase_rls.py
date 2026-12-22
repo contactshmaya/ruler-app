@@ -11,7 +11,7 @@ closed. The secret key acts as the engine (bypasses all of it) and may use the a
 "country:other" (any user's country), "invites_open" (T-030: schema `access` with the invite list reachable), "country:none" (no update policy: own country refused too),
 "delete:own" (T-025: the owner may delete its own objects), "retention" (T-025: anyone may set closed_at /
 photos_purged_at), "public:<bucket>" (T-027: that bucket's public flag set), "bench_open" (T-027: the browser may
-read the DEV-only `bench` bucket)}. `bench=True` makes the DEV-only `bench` bucket exist (T-027 audit fix 3).
+read the DEV-only `bench` bucket)}. `bench=True` makes the DEV-only `bench` bucket exist (T-027 audit fix 3). T-036: `render_assets=True` makes `render-assets` exist; "render-assets_open" lets the browser read it.
 """
 import json
 import re
@@ -43,9 +43,11 @@ REQUIRED = {"profiles": {"user_id"}, "projects": {"id", "user_id"},
 
 
 class FakeSupabaseRls:
-    def __init__(self, anon="sb_publishable_test_only", secret="sb_secret_test_only", leaks=(), bench=False):
+    def __init__(self, anon="sb_publishable_test_only", secret="sb_secret_test_only", leaks=(), bench=False,
+                 render_assets=False):
         self.anon, self.secret, self.leaks = anon, secret, set(leaks)
-        names = ("photos", "renders", "training", *(("bench",) if bench else ()))
+        names = ("photos", "renders", "training", *(("bench",) if bench else ()),
+                 *(("render-assets",) if render_assets else ()))   # T-036
         self.buckets = {b: f"public:{b}" in self.leaks for b in names}     # bucket -> public flag
         self.users: dict[str, dict] = {}                 # id -> {email, password}
         self.tokens: dict[str, str] = {}                 # token -> user id
@@ -217,7 +219,7 @@ class FakeSupabaseRls:
             return True
         if leak in self.leaks:
             return True
-        if bucket == "bench" and "bench_open" in self.leaks and role == "authenticated":
+        if bucket in ("bench", "render-assets") and f"{bucket}_open" in self.leaks and role == "authenticated":
             return True
         return role == "authenticated" and bucket in ("photos", "renders") and key.split("/")[0] == uid
 

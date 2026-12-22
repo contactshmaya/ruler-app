@@ -61,7 +61,16 @@ const envs = {
   vitest: (from) => childEnv({ RULER_SMOKE_URL: url, RULER_SMOKE_PHOTO: join(tmp, 'syn1.jpg'), RULER_SMOKE_SMALL: join(tmp, 'syn1-small.jpg'),
     RULER_SMOKE_CAP: cap, RULER_SMOKE_INVITE_URL: inviteUrl, RULER_SMOKE_CARPENTER: carpenter, RULER_SMOKE_NO_UPLOAD: noUpload }, from),
 };
-requireCleanChildren('smoke', envs);
+// T-035 item 3: the names each child may get on top of the allowlist, written out (not read from the settings above),
+// so a name added there by mistake stops the run
+const ENGINE_NAMES = ['RULER_ENV', 'AUTH_MODE', 'DATA_MODE', 'SPEND_MODE', 'STORAGE_MODE', 'LOCAL_STORAGE_DIR', 'AUTO_MAP_PROVIDER',
+  'RENDER_ENGINE', 'MAX_PHOTOS_PER_PROJECT', 'CAP_USER_DAILY_MAPS', 'PYTHONIOENCODING', 'STRAIGHTEN_PREVIEW'];
+requireCleanChildren('smoke', envs, {
+  engine: ENGINE_NAMES,
+  inviteEngine: [...ENGINE_NAMES, 'INVITES', 'INVITE_ALLOWLIST', 'RAW_UPLOAD_ALLOWLIST'],
+  vitest: ['RULER_SMOKE_URL', 'RULER_SMOKE_PHOTO', 'RULER_SMOKE_SMALL', 'RULER_SMOKE_CAP', 'RULER_SMOKE_INVITE_URL',
+    'RULER_SMOKE_CARPENTER', 'RULER_SMOKE_NO_UPLOAD'],
+});
 const start = (p, e) => spawn(py, ['-m', 'uvicorn', 'cloud_app:app', '--host', '127.0.0.1', '--port', p, '--log-level', 'warning'],
   { cwd: server, env: e, stdio: ['ignore', 'inherit', 'inherit'] });
 const engines = [start(port, envs.engine(process.env)), start(invitePort, envs.inviteEngine(process.env))];

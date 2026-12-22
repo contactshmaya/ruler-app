@@ -4,8 +4,9 @@
 // environment, so a key set in the shell (e.g. SUPABASE_SECRET_KEY) can never reach a test process.
 // selfCheck(): before a run, each child environment is rebuilt from a parent that holds fake secrets, handed to a probe
 // child (node), and the probe reports the variable NAMES it got (never values) and whether the fake value arrived.
-// Any name outside PASS + the runner's own settings, or the fake value itself → the run stops. The check must bite: a
-// probe given the full environment has to be flagged, else the self-test fails.
+// Any name outside PASS + the names the runner lists for that child (an explicit list per child, T-035 item 3: never
+// "whatever the runner's builder adds"), or the fake value itself → the run stops. The check must bite: a probe given
+// the full environment, and a child given one unlisted runner name, both have to be flagged, else the self-test fails.
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 
@@ -36,30 +37,44 @@ function probe(env, canary) {
   return JSON.parse(r.stdout);
 }
 
-/** builders: { name: (parentEnv) => childEnvObject }. Returns the problems found (empty = clean). */
-export function selfCheck(builders) {
+// the names one child got that are neither in PASS nor in that child's own list (`allow`)
+function unlisted(build, allow, poisoned, canary) {
+  const up = (k) => (process.platform === 'win32' ? k.toUpperCase() : k);
+  const allowed = new Set([...PASS, ...allow].map(up));
+  const built = Object.keys(build({})).filter((k) => !allowed.has(up(k)));   // what the runner adds, before any child
+  const got = probe(build(poisoned), canary);
+  return { extra: [...new Set([...built, ...got.keys.filter((k) => !allowed.has(up(k)))])], canary: got.canary };
+}
+
+/** builders: { name: (parentEnv) => childEnvObject }; allow: { name: [variable names the runner may add] } – an
+ * explicit list for every child (a child without one is a problem). Returns the problems found (empty = clean). */
+export function selfCheck(builders, allow) {
   const canary = `never_print_${randomUUID()}`;
   const poisoned = { ...process.env, SUPABASE_SECRET_KEY: canary, RULER_CHILDENV_CANARY: canary };
   const problems = [];
-  const up = (k) => (process.platform === 'win32' ? k.toUpperCase() : k);
   for (const [name, build] of Object.entries(builders)) {
-    const allowed = new Set([...PASS, ...Object.keys(build({}))].map(up));
-    const got = probe(build(poisoned), canary);
-    const extra = got.keys.filter((k) => !allowed.has(up(k)));
-    if (extra.length) problems.push(`${name}: variables outside the allowlist reached the child: ${extra.join(', ')}`);
+    const list = allow?.[name];
+    if (!Array.isArray(list)) { problems.push(`${name}: no list of the runner's own variable names for this child`); continue; }
+    const got = unlisted(build, list, poisoned, canary);
+    if (got.extra.length) problems.push(`${name}: variables outside the allowlist reached the child: ${got.extra.join(', ')}`);
     if (got.canary) problems.push(`${name}: a fake secret set in the parent reached the child`);
   }
+  for (const n of Object.keys(allow ?? {})) if (!(n in builders)) problems.push(`${n}: a list for a child that does not exist`);
   if (!probe(poisoned, canary).canary) problems.push('self-test: the probe did not see a fake secret it was given');
+  // the check must bite on an unlisted runner name too: a child given one extra (harmless) name has to be flagged
+  const odd = `RULER_UNLISTED_${randomUUID().slice(0, 8).toUpperCase()}`;
+  const bite = unlisted((from) => childEnv({ [odd]: '1' }, from), [], poisoned, canary);
+  if (!bite.extra.includes(odd)) problems.push('self-test: a runner variable outside the child\'s list was not flagged');
   return problems;
 }
 
 /** Runs selfCheck and stops the runner (exit 1) on any problem. */
-export function requireCleanChildren(label, builders) {
-  const problems = selfCheck(builders);
+export function requireCleanChildren(label, builders, allow) {
+  const problems = selfCheck(builders, allow);
   if (problems.length) {
     for (const p of problems) console.error(`${label}: ${p}`);
     console.error(`${label}: FAILED – child environment check`);
     process.exit(1);
   }
-  console.log(`${label}: child environments OK (${Object.keys(builders).length} children, allowlist only, fake secret not passed)`);
+  console.log(`${label}: child environments OK (${Object.keys(builders).length} children, allowlist + each child's listed names only, fake secret not passed)`);
 }

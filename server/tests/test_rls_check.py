@@ -22,8 +22,8 @@ ENV = {"RULER_ENV": "development", "SUPABASE_URL": "https://devproject.supabase.
 
 
 class RlsCheckCase(unittest.TestCase):
-    def run_check(self, leaks=(), env=None, bench=False):
-        self.fake = FakeSupabaseRls(leaks=leaks, bench=bench)
+    def run_check(self, leaks=(), env=None, bench=False, render_assets=False):
+        self.fake = FakeSupabaseRls(leaks=leaks, bench=bench, render_assets=render_assets)
         self.lines = []
         code = rls_check.main(env or ENV, transport=self.fake.transport(), out=self.lines.append)
         self.text = "\n".join(self.lines)
@@ -189,6 +189,32 @@ class TestBenchBucket(RlsCheckCase):
             self.assertNotIn("dev project only", text, name)
         self.assertTrue(os.path.isfile(os.path.join(root, "supabase", "dev-only", "20261219000002_bench_bucket.sql")))
 
+    def test_render_assets_bucket_checked_as_private(self):
+        """T-036: the renderer's asset bucket, where it exists, has no browser access at all (like `training`)."""
+        self.assertEqual(self.run_check(), 0, self.text)
+        self.assertIn("optional bucket render-assets not in this project – its checks skipped", self.text)
+        self.assertEqual(self.run_check(render_assets=True), 0, self.text)
+        self.assertIn("optional bucket render-assets found here", self.text)
+        browser = [p for r, _, p in self.fake.calls if r in ("authenticated", "anon") and "/render-assets/" in p]
+        self.assertGreaterEqual(len(browser), 10)
+        self.assert_clean()
+        self.assertEqual(self.run_check(leaks={"render-assets_open"}, render_assets=True), 1, self.text)
+        self.assertIn("read its own render-assets object", self.text)
+        self.assert_clean()
+        self.assertEqual(self.run_check(leaks={"public:render-assets"}, render_assets=True), 1, self.text)
+        self.assertIn("render-assets bucket is not private", self.text)
+        self.assert_clean()
+
+    def test_render_assets_migration_private_no_policy(self):
+        root = os.path.dirname(SERVER)
+        with open(os.path.join(root, "supabase", "migrations", "20261222000001_render_assets_bucket.sql"),
+                  encoding="utf-8") as f:
+            sql = "\n".join(x for x in f.read().lower().splitlines() if not x.strip().startswith("--"))
+        self.assertIn("'render-assets', 'render-assets', false", sql)
+        self.assertIn("do update set public = false", sql)
+        for bad in ("create policy", "grant ", "public = true", "anon", "authenticated"):
+            self.assertNotIn(bad, sql)
+
     def test_required_bucket_missing_is_inconclusive(self):
         self.fake = FakeSupabaseRls()
         del self.fake.buckets["renders"]
@@ -259,16 +285,34 @@ class TestExplicitGrantsMigrationText(unittest.TestCase):
             sql = " ".join(re.sub(r"--[^\n]*", "", f.read()).split()).lower()
         with open(rls_check.EXPECTED_PRIVILEGES, encoding="utf-8-sig") as f:
             names = {k.split(".", 1)[1].split("(")[0] for k in json.load(f) if k.startswith("function:public.engine_")}
-        self.assertEqual(len(names), 12)
+        # T-035: functions made by a migration AFTER 20261220000003 grant in their own file (the file's rule)
+        later = {"engine_delete_photo_keep_tries": "20261221000002_photo_delete_keeps_tries.sql"}
+        self.assertEqual(len(names), 13)
+        self.assertEqual(len(names - set(later)), 12)
         guard = sql.split("do $$", 1)[1].split("end $$", 1)[0]
         for t030 in ("20261220000001_reserve_v2_env_caps.sql", "20261220000002_pilot_invites.sql"):
             with open(os.path.join(mig, t030), encoding="utf-8") as f:
                 made = set(re.findall(r"create or replace function public\.(engine_\w+)\(", f.read().lower()))
             for name in made - {"engine_reserve"}:          # engine_reserve: same signature as before, granted above
                 self.assertIn(f"to_regprocedure('public.{name}(", guard, name)
-        for name in names:
+        for name in names - set(later):
             self.assertIn(f"grant execute on function public.{name}(", sql, name)
             self.assertTrue(re.search(rf"grant execute on function public\.{name}\([^;]*\) to service_role;", sql), name)
+        for name, fname in later.items():
+            self.assertIn(name, names)
+            with open(os.path.join(mig, fname), encoding="utf-8") as f:
+                own = " ".join(re.sub(r"--[^\n]*", "", f.read()).split()).lower()
+            self.assertIn(f"create or replace function public.{name}(", own, name)
+            self.assertTrue(re.search(rf"grant execute on function public\.{name}\([^;]*\) to service_role;", own), name)
+            self.assertTrue(re.search(rf"revoke all on function public\.{name}\([^;]*\) from public, anon, authenticated;",
+                                      own), name)
+            self.assertNotRegex(own, rf"grant [^;]* on function public\.{name}\([^;]*\) to (public|anon|authenticated)")
+        # every engine function any migration makes is in the expected matrix (none forgotten)
+        made_all = set()
+        for fname in os.listdir(mig):
+            with open(os.path.join(mig, fname), encoding="utf-8") as f:
+                made_all |= set(re.findall(r"create or replace function public\.(engine_\w+)\(", f.read().lower()))
+        self.assertEqual(made_all - names, set())
 
 
 class TestNoFalsePass(RlsCheckCase):
@@ -342,7 +386,9 @@ class PrivilegeMatrixCase(unittest.TestCase):
                             if o.split(":")[1].split(".")[0] in ("billing", "access")))
         self.assertIn("table:access.invites", self.expected)
         engine = [o for o in self.expected if o.startswith("function:public.engine_")]
-        self.assertEqual(len(engine), 12)       # 6 earlier + 2 reserve v2 (20261220000001) + 4 invites (20261220000002)
+        self.assertEqual(len(engine), 13)       # 6 earlier + 2 reserve v2 (20261220000001) + 4 invites (20261220000002)
+        #                                         + 1 photo delete keeps tries (T-035, 20261221000002)
+        self.assertIn("function:public.engine_delete_photo_keep_tries(uuid,uuid,integer,boolean)", engine)
         self.assertTrue(all(self.expected[o]["service_role"] == {"EXECUTE"} and not self.expected[o]["anon"]
                             and not self.expected[o]["authenticated"] for o in engine))
 

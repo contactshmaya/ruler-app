@@ -66,8 +66,18 @@ def _hex(rgb):
     return "#%02X%02X%02X" % tuple(int(round(c)) for c in rgb)
 
 
+RAW = os.path.join(_assets.root(), "colors", "formex_web_raw.json")
+
+
 def build():
-    raw = json.load(open(os.path.join(_assets.root(), "colors", "formex_web_raw.json"), encoding="utf-8"))
+    # RULER-APP (T-036): the Formex web scrape is an optional source. Without it there is nothing to build the
+    # library from: an existing library.json is kept as it is (not emptied), else only WEB_EXTRA is written.
+    if not os.path.exists(RAW):
+        if os.path.exists(LIB):
+            return load_lib()
+        raw = []
+    else:
+        raw = json.load(open(RAW, encoding="utf-8"))
     old = {}
     if os.path.exists(LIB):                         # keep measurements made earlier
         for e in json.load(open(LIB, encoding="utf-8"))["shades"]:
