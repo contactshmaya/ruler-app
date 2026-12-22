@@ -58,6 +58,76 @@ def _get(env, name, default=None):
     return default if v is None or v == "" else v
 
 
+def _get_secret(env, name):
+    """T-037: a secret / URL setting. Surrounding whitespace and newlines are stripped (a common paste slip in the
+    Railway screen); anything inside the value is left as it is and checked by `check_supabase_settings`."""
+    v = env.get(name)
+    v = v.strip() if isinstance(v, str) else v
+    return v or None
+
+
+# T-037 (incident 2026-12-22, deploy be528f1): a garbled SUPABASE_SECRET_KEY (a '→' inside) crashed start-up deep in
+# httpx (`UnicodeEncodeError` on the `apikey` header) with a traceback that never named the variable. These checks run
+# before any client is made; the message names the variable and the rule, never the value or a part of it.
+_B64URL = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
+_KEY_BODY = _B64URL                         # sb_secret_ keys: letters, digits, '-' and '_'
+DEV_HOSTS = ("localhost", "127.0.0.1")
+
+
+def _ascii_problem(v: str) -> str | None:
+    """Printable ASCII with no whitespace (a value that goes into an HTTP header or a URL). Position only, no text."""
+    for i, ch in enumerate(v):
+        if ord(ch) > 126:
+            return f"non-ASCII character at position {i}"
+        if ch.isspace():
+            return f"whitespace inside at position {i}"
+        if ord(ch) < 32 or ord(ch) == 127:
+            return f"control character at position {i}"
+    return None
+
+
+def secret_key_problem(v: str) -> str | None:
+    """None when `v` looks like a Supabase secret key: `sb_secret_` + letters / digits / '-' / '_', or a legacy
+    secret-key JWT (`eyJ…`, three dot-separated base64url parts). Otherwise the broken rule (never the value)."""
+    bad = _ascii_problem(v)
+    if bad:
+        return bad
+    if v.startswith("sb_secret_"):
+        body = v[len("sb_secret_"):]
+        if not body or any(ch not in _KEY_BODY for ch in body):
+            return "sb_secret_ must be followed by letters, digits, '-' or '_' only"
+        return None
+    if v.startswith("eyJ"):
+        parts = v.split(".")
+        if len(parts) != 3 or not all(parts) or any(ch not in _B64URL for p in parts for ch in p):
+            return "a legacy JWT key needs three dot-separated base64url parts"
+        return None
+    if v.startswith("sb_publishable_"):
+        return "this is a publishable key; the engine needs the secret key (sb_secret_…)"
+    return "must start with sb_secret_ or be a legacy JWT (eyJ…)"
+
+
+def url_problem(v: str) -> str | None:
+    """None when `v` is https://<host> (optional port, optional trailing '/'), or http://localhost / 127.0.0.1 for
+    development and tests. Otherwise the broken rule (never the value)."""
+    from urllib.parse import urlsplit
+    bad = _ascii_problem(v)
+    if bad:
+        return bad
+    try:
+        u = urlsplit(v)
+        host, _port = u.hostname, u.port                    # .port raises ValueError on a bad port
+    except ValueError:
+        return "not a valid URL"
+    if u.scheme not in ("https", "http") or not host:
+        return "must be https://<project>.supabase.co"
+    if u.scheme == "http" and host not in DEV_HOSTS:
+        return "must use https:// (http only for localhost / 127.0.0.1)"
+    if u.username or u.password or u.query or u.fragment or u.path not in ("", "/"):
+        return "must be the project's base URL only (https://<project>.supabase.co, no path, query or login)"
+    return None
+
+
 def _choice(env, name, options, default):
     v = _get(env, name, default)
     if v not in options:
@@ -144,9 +214,9 @@ class Settings:
         s = cls(
             env=_required_env(env),
             auth_mode=_choice(env, "AUTH_MODE", ("supabase", "fake"), "fake"),
-            supabase_url=_get(env, "SUPABASE_URL"),
-            supabase_jwt_secret=_get(env, "SUPABASE_JWT_SECRET"),
-            supabase_secret_key=_get(env, "SUPABASE_SECRET_KEY"),
+            supabase_url=_get_secret(env, "SUPABASE_URL"),
+            supabase_jwt_secret=_get_secret(env, "SUPABASE_JWT_SECRET"),
+            supabase_secret_key=_get_secret(env, "SUPABASE_SECRET_KEY"),
             storage_mode=_choice(env, "STORAGE_MODE", ("local", "supabase"), "local"),
             local_storage_dir=_get(env, "LOCAL_STORAGE_DIR", "data/cloud-storage"),
             data_mode=_choice(env, "DATA_MODE", ("memory", "supabase"), "memory"),
@@ -313,6 +383,30 @@ class Settings:
         if self.elevation_font_bold_path and not self.elevation_font_path:
             raise ConfigError("ELEVATION_FONT_BOLD_PATH needs ELEVATION_FONT_PATH too")
         self.check_limits()
+        self.check_supabase_settings()     # last, so the existing checks keep their order (T-037)
+
+    def check_supabase_settings(self) -> None:
+        """T-037: the values that go into an HTTP header (SUPABASE_SECRET_KEY: `apikey` / `Authorization`) or a base URL
+        (SUPABASE_URL: REST, Storage, Auth admin, JWKS, token issuer) are checked when a configured mode uses them, so a
+        garbled value stops start-up with one line naming the variable instead of a traceback inside httpx.
+        SUPABASE_JWT_SECRET (HS256 login check) is not sent anywhere but must be printable ASCII too: a garbled one would
+        refuse every login. Also run from create_app for settings built in code."""
+        uses_db = "supabase" in (self.data_mode, self.spend_mode, self.storage_mode)
+        uses_key = uses_db or self.invites == "supabase" or self.downloads_render_assets or (
+            self.auth_mode == "supabase" and bool(self.supabase_secret_key))      # the Auth admin API (account delete)
+        uses_url = uses_key or self.auth_mode == "supabase"
+        if uses_url and self.supabase_url:
+            bad = url_problem(self.supabase_url)
+            if bad:
+                raise ConfigError(f"SUPABASE_URL is not a Supabase project URL ({bad})")
+        if uses_key and self.supabase_secret_key:
+            bad = secret_key_problem(self.supabase_secret_key)
+            if bad:
+                raise ConfigError(f"SUPABASE_SECRET_KEY is not a Supabase secret key ({bad})")
+        if self.auth_mode == "supabase" and self.supabase_jwt_secret:
+            bad = _ascii_problem(self.supabase_jwt_secret)
+            if bad:
+                raise ConfigError(f"SUPABASE_JWT_SECRET is not a usable JWT secret ({bad})")
 
     def check_limits(self) -> None:
         """T-030 items 5 + 6: every request limit is a positive number (no 'unlimited' value: fail closed)."""
