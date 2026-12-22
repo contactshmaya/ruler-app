@@ -12,7 +12,10 @@ export const photoDeviceKeys = (photoId: string) => [requestKey('auto_map', phot
   mapConsentKey(photoId)];
 
 /** T-039 (D-209): the carpenter's tap on the provider notice for a photo; its value is the notice version. */
-export const mapConsentKey = (photoId: string) => `ruler.mapConsent.${photoId}`;
+export const MAP_CONSENT_PREFIX = 'ruler.mapConsent.';
+export const mapConsentKey = (photoId: string) => `${MAP_CONSENT_PREFIX}${photoId}`;
+/** T-039 QA: the device keys of every provider-notice tap (all logins): they go at every logout / end of a login. */
+export const mapConsentKeys = (keys: readonly string[]) => keys.filter((k) => k.startsWith(MAP_CONSENT_PREFIX));
 
 /** Small key–value store on the device (adapters/storage.ts). */
 export interface Kv { get(k: string): string | null; set(k: string, v: string): void; del(k: string): void }
@@ -93,6 +96,9 @@ export interface ShellActions {
   /** T-039 (D-209): the carpenter tapped "Send for mapping" on the provider notice (`version` = MAP_CONSENT_VERSION):
    * consent for every photo of the open job without a map or an open map job, then startMaps(). */
   consentToMaps(version: string): Promise<void>;
+  /** T-039 QA: the login ended – the in-memory taps go (the device keys are removed by the caller, see
+   * ui/quote/deps.ts forgetMapConsentHere); the next login is asked again. */
+  forgetMapConsent(): void;
   /** The carpenter asks again after a failed map: a new request id (one tap = at most one new charge). */
   retryMap(photoId: string): Promise<void>;
   preview(photoId: string, color: string): Promise<void>;
@@ -381,6 +387,10 @@ export function createShellStore(d: ShellDeps) {
         }
         set({ mapConsent: { ...get().mapConsent, ...add } });
         await get().startMaps();
+      },
+
+      forgetMapConsent() {
+        set({ mapConsent: {} });
       },
 
       async retryMap(photoId) {

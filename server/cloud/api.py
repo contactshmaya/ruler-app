@@ -19,7 +19,7 @@ from fastapi import Depends, FastAPI, Header, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from starlette.concurrency import run_in_threadpool
 
 from .accounts import MemoryAccounts, SupabaseAccounts
@@ -169,9 +169,17 @@ class AutoMapIn(BaseModel):
     request_id: str = Field(description="Client UUID; a repeat returns the same job and is charged once")
     provider_consent: bool = Field(False, description="T-039 (D-209): the carpenter tapped the notice that a blurred "
                                    "copy of this photo goes to the AI provider (Anthropic). False or missing → 403 "
-                                   "PROVIDER_CONSENT_REQUIRED, nothing reserved or sent")
+                                   "PROVIDER_CONSENT_REQUIRED, nothing reserved or sent. Strict: only the JSON "
+                                   "value true counts (\"true\", 1, \"yes\" … are no consent → 403)")
     consent_version: str | None = Field(None, max_length=40, description="Version of the notice text the carpenter "
                                         "saw (the app sends its date, e.g. 2026-12-22); stored on the job")
+
+    @field_validator("provider_consent", mode="before")
+    @classmethod
+    def _strict_consent(cls, v):
+        """T-039 QA (Vera): consent is the JSON value true and nothing else. Any other value (a string, a number,
+        null) is no consent: it becomes False here, so the route answers 403 PROVIDER_CONSENT_REQUIRED, never 422."""
+        return v is True
 
 
 class RenderIn(BaseModel):

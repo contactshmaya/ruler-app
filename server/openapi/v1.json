@@ -22,7 +22,7 @@
           },
           "provider_consent": {
             "default": false,
-            "description": "T-039 (D-209): the carpenter tapped the notice that a blurred copy of this photo goes to the AI provider (Anthropic). False or missing → 403 PROVIDER_CONSENT_REQUIRED, nothing reserved or sent",
+            "description": "T-039 (D-209): the carpenter tapped the notice that a blurred copy of this photo goes to the AI provider (Anthropic). False or missing → 403 PROVIDER_CONSENT_REQUIRED, nothing reserved or sent. Strict: only the JSON value true counts (\"true\", 1, \"yes\" … are no consent → 403)",
             "title": "Provider Consent",
             "type": "boolean"
           },

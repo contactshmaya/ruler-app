@@ -225,9 +225,6 @@ class TestConsentApi(ApiCase):
         for extra in ({}, {"provider_consent": False}, {"provider_consent": None}, {"consent_version": "2026-12-22"}):
             body = {"photo_id": ph, "request_id": str(uuid.uuid4()), **extra}
             r = self.a.post("/api/v1/jobs/auto-map", json=body)
-            if extra.get("provider_consent", 0) is None:      # not a boolean: refused by validation, never sent
-                self.assertEqual(r.status_code, 422, r.content)
-                continue
             self.assertEqual((r.status_code, r.json()["reason"]), (403, "PROVIDER_CONSENT_REQUIRED"), extra)
             self.assertIn("Send for mapping", r.json()["message"])
         r = self.auto_map(ph, consent=False)
@@ -237,6 +234,21 @@ class TestConsentApi(ApiCase):
         self.assertEqual(self.provider.calls, 0)                # nothing sent
         self.assertEqual(self.app.state.repo.auto_map_jobs(self.A, ph), [])
         self.assertEqual(self.a.get("/api/v1/me").json()["limits"]["maps_left_today"], 5)
+
+    def test_consent_is_strict_json_true(self):
+        """T-039 QA (Vera): only the JSON value true is consent; "yes", 1, "true", 1.0, [true], {} → 403, nothing
+        reserved or sent; JSON true with the same photo is accepted."""
+        self.make()
+        ph = self.photo()["photo_id"]
+        for bad in ("yes", 1, "true", "True", 1.0, [True], {"v": True}, "1"):
+            r = self.a.post("/api/v1/jobs/auto-map", json={"photo_id": ph, "request_id": str(uuid.uuid4()),
+                                                           "provider_consent": bad, "consent_version": "2026-12-22"})
+            self.assertEqual((r.status_code, r.json()["reason"]), (403, "PROVIDER_CONSENT_REQUIRED"), bad)
+        self.drain()
+        self.assertEqual((self.guard.rows(), self.provider.calls), ([], 0))
+        self.assertEqual(self.app.state.repo.auto_map_jobs(self.A, ph), [])
+        r = self.auto_map(ph)
+        self.assertEqual(r.status_code, 202, r.content)
 
     def test_hebrew_reason_text(self):
         self.make()

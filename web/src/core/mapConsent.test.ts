@@ -79,4 +79,19 @@ describe('provider notice before automatic mapping (T-039)', () => {
     expect(REASONS).toContain('PROVIDER_CONSENT_REQUIRED');
     expect(REASONS).toContain('BLUR_FAILED');
   });
+
+  it('D-214: the privacy paragraph on automatic mapping (owner-approved block B), without the "to verify" notes', () => {
+    type P = { privacy: { autoMap: { title: string; text: string } } };
+    const [h, e] = [he, en] as unknown as P[];
+    expect(e!.privacy.autoMap.title).toBe('Automatic mapping');
+    expect(h!.privacy.autoMap.title).toBe('מיפוי אוטומטי');
+    expect(e!.privacy.autoMap.text).toBe('When you tap "Send for mapping", the app sends one copy of that photo to Anthropic, PBC (USA), which runs the AI model that marks the cabinet fronts. Before it is sent, our server automatically blurs people, faces, framed or printed photos, papers and screens it finds in the photo. The automatic blur can miss things, so please still avoid photographing them. Anthropic receives the photo only to make your map. Under Anthropic\'s commercial terms, it may not use the photo to train its models. Nothing is sent unless you tap "Send for mapping". You can always draw the map yourself instead.');
+    expect(h!.privacy.autoMap.text).toContain('Anthropic, PBC');
+    for (const m of [h!, e!]) {
+      expect(m.privacy.autoMap.text).not.toMatch(/[[\]]|to verify|לבדיקה/);
+    }
+    // the button named in the paragraph is the notice's own button
+    expect(e!.privacy.autoMap.text).toContain(`"${(en as unknown as { shell: { mapConsent: { send: string } } }).shell.mapConsent.send}"`);
+    expect(h!.privacy.autoMap.text).toContain(`"${(he as unknown as { shell: { mapConsent: { send: string } } }).shell.mapConsent.send}"`);
+  });
 });
