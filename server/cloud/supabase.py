@@ -15,7 +15,7 @@ from urllib.parse import quote
 import httpx
 
 from .errors import ApiError
-from .repo import Job, MapConflict, MapVersion, Photo, Profile, Project
+from .repo import Job, MapConflict, MapVersion, Photo, Profile, Project, latest_by_photo
 from .spend import Limits, Reservation
 from .storage import BUCKETS, _check
 
@@ -257,6 +257,16 @@ class SupabaseRepo:
     def auto_map_jobs(self, user_id, photo_id):
         return [self._job(r) for r in self.c.select(
             "jobs", {"user_id": eq(user_id), "kind": eq("auto_map"), "photo_id": eq(photo_id)})]
+
+    def latest_renders(self, user_id, photo_ids):
+        """T-041b: one read per call (a job has at most a few photos): this user's finished render jobs of these
+        photos, newest first; the "align fronts" jobs are left out here (params mode), as in the memory repo."""
+        ids = [i for i in photo_ids if i]
+        if not ids:
+            return {}
+        rows = self.c.select("jobs", {"user_id": eq(user_id), "kind": eq("render"), "status": eq("done"),
+                                      "photo_id": f"in.({','.join(ids)})", "order": "finished_at.desc"})
+        return latest_by_photo(self._job(r) for r in rows)
 
     def update_job(self, job):
         row = self._job_row(job)

@@ -656,6 +656,37 @@
         "title": "JobOut",
         "type": "object"
       },
+      "LatestRender": {
+        "properties": {
+          "color": {
+            "description": "The colour it was painted in (#RRGGBB)",
+            "title": "Color",
+            "type": "string"
+          },
+          "finished_at": {
+            "title": "Finished At",
+            "type": "string"
+          },
+          "job_id": {
+            "description": "The render job; its image is GET /api/v1/jobs/{job_id}/image (owner only)",
+            "title": "Job Id",
+            "type": "string"
+          },
+          "map_version": {
+            "description": "The map version it was painted from",
+            "title": "Map Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "job_id",
+          "color",
+          "finished_at",
+          "map_version"
+        ],
+        "title": "LatestRender",
+        "type": "object"
+      },
       "Limit": {
         "properties": {
           "maps_left_today": {
@@ -908,6 +939,17 @@
           "height": {
             "title": "Height",
             "type": "integer"
+          },
+          "latest_render": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LatestRender"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "T-041b: the photo's newest finished colour preview (\"align fronts\" jobs not included), so it shows after a reload and on every device; null = none yet, or the job's photos were deleted (D-17)"
           },
           "photo_id": {
             "title": "Photo Id",

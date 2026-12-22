@@ -18,7 +18,13 @@ export interface Me { user_id: string; tz: string; lang: 'he' | 'en'; country?: 
 /** D-200 (Israel pilot): the app never sets the profile's time zone (the engine keeps its default, Asia/Jerusalem, so
  * every account's reset times are Israel time); `tz` is left out on purpose until that is decided again before the US. */
 export interface MeUpdate { lang?: 'he' | 'en'; country?: Country }
-export interface Photo { photo_id: string; project_id: string; width: number; height: number; small_override: boolean; created_at: string }
+/** T-041b: the photo's newest finished colour preview (engine PhotoOut.latest_render); its image is jobImagePath(job_id). */
+export interface LatestRender { job_id: string; color: string; finished_at: string; map_version: number }
+/** `latest_render`: optional (an older engine leaves it out); null = no preview yet. */
+export interface Photo {
+  photo_id: string; project_id: string; width: number; height: number; small_override: boolean; created_at: string;
+  latest_render?: LatestRender | null;
+}
 /** `job_number`: per-account number from 1, never reused (engine); shown when the job has no name.
  * T-025: `closed_at` (null = open), `photos_delete_at` (when the engine's retention deletes the photos; null = not
  * planned) and `photos_deleted_at` (done; the job and its maps stay). Optional: an older engine leaves them out. */

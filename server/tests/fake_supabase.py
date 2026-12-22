@@ -1,6 +1,6 @@
 """A fake Supabase for tests: answers the HTTP calls the engine's adapters make (PostgREST, Storage, engine_* RPC).
 
-Not a database: just enough of PostgREST's contract (eq / lt / lte / is.null filters, order, limit, on_conflict + resolution, unique keys,
+Not a database: just enough of PostgREST's contract (eq / in / lt / lte / is.null filters, order, limit, on_conflict + resolution, unique keys,
 cascading deletes) to run the whole API test suite through SupabaseRepo / SupabaseStorage / SupabaseSpendGuard.
 The engine_* functions follow the SQL contract (supabase/migrations/…02_billing_spend_guard.sql) by delegating to the
 tested InMemorySpendGuard. Every request is recorded, so tests can check that user tables are always filtered by user.
@@ -67,6 +67,9 @@ class FakeSupabase:
                     return False
                 a, b = self._when(cur), self._when(ref)
                 if not (a < b if op == "lt" else a <= b):
+                    return False
+            elif v.startswith("in.(") and v.endswith(")"):       # T-041b: a list of ids (no quoted values)
+                if str(cur) not in v[4:-1].split(","):
                     return False
             elif v.startswith("eq."):
                 want = v[3:]

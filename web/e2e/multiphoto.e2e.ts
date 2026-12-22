@@ -2,6 +2,7 @@
 // landscape), Hebrew and English, on the local engine (fake login, fake map + render providers, $0, synthetic kitchen
 // only). The render step opens photo 2 (the first mapped photo), not photo 1; its chips list every photo, mapped ones
 // first; each photo keeps its own preview; the quote's back-link opens photo 2; the customer's estimate shows photo 2.
+// T-041b: after a reload both still show photo 2's preview (the engine's latest_render); unmapped photos have no button.
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
@@ -106,6 +107,37 @@ for (const lang of LANGS) {
       await expect(pics).toHaveAttribute('data-photo', photos[1]!);
       await expect(pics.locator('img[data-render="done"]')).toHaveAttribute('src', /^blob:/);
       await expect(pics.locator('[data-render="none"]')).toHaveCount(0);
+    });
+
+    // a reload starts the app in Hebrew (the language pick is not kept on the device today): pick English again
+    const reload = async () => {
+      await page.reload();
+      if (lang === 'en') await page.getByRole('button', { name: exact(msg('he', 'lang.other')) }).click();
+    };
+
+    test('4. T-041b: after a reload (empty memory) the estimate and the render step still show photo 2\'s preview; an unmapped photo has no preview button', async () => {
+      await reload();
+      await expect(page.getByRole('heading', { level: 2, name: exact(t('quote.estimate.titleCalc')) })).toBeVisible();
+      const pics = page.locator('section.pics');
+      await expect(pics).toHaveCount(1);
+      await expect(pics.locator('img[data-render="done"]')).toHaveAttribute('src', /^blob:/, { timeout: 15_000 });
+      await expect(pics.locator('[data-render="none"]')).toHaveCount(0);
+      // the engine's payload is what carries it (own photos only)
+      const pr = (await (await page.request.get(`${API}/projects/${job}`, { headers: auth })).json()) as { photos: { photo_id: string; latest_render: { job_id: string } | null }[] };
+      expect(pr.photos.map((x) => x.latest_render === null)).toEqual([true, false, true]);
+
+      await page.evaluate((x) => { location.hash = `#/jobs/${x.j}/photo/${x.p}/preview`; }, { j: job, p: photos[1]! });
+      await reload();
+      await expect(page.locator('[data-label="preview"]')).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByRole('button', { name: exact(t('shell.preview.make')) })).toBeEnabled();
+
+      // photo 1 has no map: the reason, no preview button
+      const chips = page.getByRole('group', { name: exact(t('shell.preview.photos')) }).getByRole('button');
+      await chips.nth(1).click();
+      await expect(page).toHaveURL(new RegExp(`#/jobs/${job}/photo/${photos[0]}/preview$`));
+      await expect(page.locator('[data-why="notMapped"]')).toHaveText(t('shell.preview.needMap'));
+      await expect(page.getByRole('button', { name: exact(t('shell.preview.make')) })).toHaveCount(0);
+      await expect(page.locator('[data-label="preview"]')).toHaveCount(0);
     });
   });
 }

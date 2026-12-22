@@ -15,6 +15,8 @@ import {
   type JobFront, type JobQuote, type PhotoMap, type QuoteKind, type QuoteSettings,
 } from '../../core/quoteFlow';
 import { mappedPhotos } from '../../core/photoPick';
+import { shownPreviewJob } from '../../core/previews';
+import type { LatestRender } from '../../core/cloud';
 import { client, shellStore } from '../shell/deps';
 import { useEngineImage } from '../shell/parts';
 import { ActionBar, beforeTaxText, quoteWord, taxRowText, TaxNotIncludedRow, useFmt } from './common';
@@ -22,9 +24,9 @@ import { localeFor } from '../../core/locale';
 import { Row } from './Price';
 import { Exclusions } from './Simple';
 
-export default function Estimate({ job, title, s, q, kind, fronts, maps, photos, update }:
+export default function Estimate({ job, title, s, q, kind, fronts, maps, photos, latest = {}, update }:
   { job: string; title: string; s: QuoteSettings; q: JobQuote; kind: QuoteKind; fronts: JobFront[]; maps: PhotoMap[]; photos: string[];
-    update: (f: (q: JobQuote) => JobQuote) => Promise<void> }) {
+    latest?: Record<string, LatestRender | null | undefined>; update: (f: (q: JobQuote) => JobQuote) => Promise<void> }) {
   const { t } = useTranslation();
   const qc = quoteCountry(q);   // T-019: the quote's own locale – its dates and its printed paper
   const f = useFmt(qc);
@@ -105,7 +107,7 @@ export default function Estimate({ job, title, s, q, kind, fronts, maps, photos,
           </div>
 
           <aside className="vstack" style={{ gap: 'var(--s-4)' }}>
-            {shown.map((id) => <PhotoPair key={id} photo={id} n={photos.indexOf(id) + 1} named={shown.length > 1} />)}
+            {shown.map((id) => <PhotoPair key={id} photo={id} n={photos.indexOf(id) + 1} named={shown.length > 1} latest={latest[id]} />)}
             <button type="button" className="card elev-link no-print" onClick={() => go({ name: 'quote', job, step: 'elevation' })}>
               <LayoutTemplate size={40} /><b>{t('quote.estimate.elevation')}</b>
             </button>
@@ -145,12 +147,14 @@ export default function Estimate({ job, title, s, q, kind, fronts, maps, photos,
 }
 
 /** One mapped photo on the customer's page: as it is today and its latest preview (T-041). A photo whose preview was
- * not made shows "no preview yet" (never the photo itself labelled as a preview). */
-function PhotoPair({ photo, n, named }: { photo: string; n: number; named: boolean }) {
+ * not made shows "no preview yet" (never the photo itself labelled as a preview). T-041b: the latest preview is this
+ * session's one or the engine's (`latest`, after a reload or from another device), whichever is newer. */
+function PhotoPair({ photo, n, named, latest }: { photo: string; n: number; named: boolean; latest: LatestRender | null | undefined }) {
   const { t } = useTranslation();
   const pv = useStore(shellStore, (x) => x.previews[photo]);
   const today = useEngineImage(client.photoImagePath(photo));
-  const render = useEngineImage(pv?.job?.status === 'done' ? client.jobImagePath(pv.job.job_id) : null);
+  const shownJob = shownPreviewJob(pv, latest);
+  const render = useEngineImage(shownJob ? client.jobImagePath(shownJob) : null);
   return (
     <section className="card pics" data-photo={photo} aria-label={named ? t('shell.photo', { n }) : undefined}>
       {named && <h3 className="pics-h">{t('shell.photo', { n })}</h3>}
