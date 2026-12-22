@@ -34,6 +34,7 @@ export default function Processing({ job }: { job: string }) {
   const done = stages.filter((x) => x === 'mapped').length;
   const am = s.health?.auto_map;
   const [declined, setDeclined] = useState(false);
+  const [morePrivacy, setMorePrivacy] = useState(false);   // T-039 (D-214): the privacy paragraph, closed by default
   const pending = photosNeedingConsent(photos.map((ph) => ph.photo_id), s.maps, s.jobs, s.mapConsent);
   const mapOff = !!am && !am.available;
 
@@ -56,6 +57,15 @@ export default function Processing({ job }: { job: string }) {
             <div className="card vstack map-consent" role="dialog" aria-labelledby="map-consent-title" data-map-consent="">
               <h2 id="map-consent-title">{t('shell.mapConsent.title')}</h2>
               <p>{t('shell.mapConsent.text')}</p>
+              <button type="button" className="btn btn-outline" style={{ alignSelf: 'flex-start' }} data-map-consent-more=""
+                aria-expanded={morePrivacy} aria-controls="map-consent-privacy"
+                onClick={() => setMorePrivacy((x) => !x)}>{t('shell.mapConsent.more')}</button>
+              {morePrivacy && (
+                <div id="map-consent-privacy" className="vstack" data-map-consent-privacy="">
+                  <strong>{t('privacy.autoMap.title')}</strong>
+                  <p>{t('privacy.autoMap.text')}</p>
+                </div>
+              )}
               <div className="hstack">
                 <button type="button" className="btn btn-primary" data-map-consent-send=""
                   onClick={() => void s.consentToMaps(MAP_CONSENT_VERSION)}>{t('shell.mapConsent.send')}</button>

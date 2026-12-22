@@ -474,7 +474,8 @@
       "text": "Automatic mapping sends a copy of the photo to Anthropic (an AI service) to mark the cabinet fronts. Before sending, we blur people, framed photos, papers and screens. Anthropic does not train models on it.",
       "send": "Send for mapping",
       "cancel": "Cancel",
-      "ask": "Automatic mapping"
+      "ask": "Automatic mapping",
+      "more": "More about privacy"
     },
     "processing": {
       "title": "Map",

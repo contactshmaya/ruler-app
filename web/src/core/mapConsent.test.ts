@@ -68,7 +68,7 @@ describe('provider notice before automatic mapping (T-039)', () => {
   it('notice texts in HE and EN (owner-proposed wording), buttons, and the new reasons', () => {
     type M = { shell: { mapConsent: Record<string, string> }; reason: Record<string, string> };
     for (const m of [he, en] as unknown as M[]) {
-      for (const k of ['title', 'text', 'send', 'cancel', 'ask']) expect(m.shell.mapConsent[k], k).toBeTruthy();
+      for (const k of ['title', 'text', 'send', 'cancel', 'ask', 'more']) expect(m.shell.mapConsent[k], k).toBeTruthy();
       for (const r of ['PROVIDER_CONSENT_REQUIRED', 'BLUR_FAILED']) expect(m.reason[r], r).toBeTruthy();
       expect(m.shell.mapConsent.text).toContain('Anthropic');
     }
@@ -76,6 +76,8 @@ describe('provider notice before automatic mapping (T-039)', () => {
     expect((he as unknown as M).shell.mapConsent.send).toBe('שלחו למיפוי');
     expect((en as unknown as M).shell.mapConsent.send).toBe('Send for mapping');
     expect((he as unknown as M).shell.mapConsent.cancel).toBe('ביטול');
+    expect((he as unknown as M).shell.mapConsent.more).toBe('פרטים נוספים על הפרטיות');   // D-214: opens privacy.autoMap
+    expect((en as unknown as M).shell.mapConsent.more).toBe('More about privacy');
     expect(REASONS).toContain('PROVIDER_CONSENT_REQUIRED');
     expect(REASONS).toContain('BLUR_FAILED');
   });
