@@ -52,5 +52,7 @@
   "RATE_STRAIGHTEN": "Too many align-fronts previews in a short time. You can start them again in {minutes} min; the as-is preview, the map and the quote still work.",
   "RATE_PDF": "Too many PDFs made in a short time. You can make PDFs again in {minutes} min; the on-screen elevation, the map and the quote still work.",
   "JOBS_BUSY": "You already have {max} maps or previews in progress. Wait until one of them has finished, then try again; marking by hand and the quote still work.",
-  "QUEUE_FULL": "The server is busy with other carpenters' maps and previews right now, so this one was not started (nothing was charged). Try again in a few minutes; marking by hand, the map and the quote still work."
+  "QUEUE_FULL": "The server is busy with other carpenters' maps and previews right now, so this one was not started (nothing was charged). Try again in a few minutes; marking by hand, the map and the quote still work.",
+  "LOGO_TYPE": "This file isn't an image the server can read (PNG, JPEG or HEIC). The logo wasn't saved; choose another image file.",
+  "LOGO_TOO_LARGE": "The logo file is larger than {max_mb} MB, so it wasn't saved. Choose a smaller file."
 }

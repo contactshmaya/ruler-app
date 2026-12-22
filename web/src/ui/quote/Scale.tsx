@@ -3,13 +3,13 @@
 // across one whole tile) and its size, and the app cross-checks the two. One scale per photo. No how-to text (D-131).
 import { useMemo, useState, type PointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, ArrowLeft, Coins, Grid2x2, Ruler as RulerIcon } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Coins, Grid2x2, Lock, Ruler as RulerIcon } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import { quads, centroid } from '../../core/geom';
 import { fitView, toImage } from '../../core/view';
 import type { Pt } from '../../core/schema';
 import {
-  frontLabels, jobFronts, mmPerPx, quotedArea, quoteUnits, tileCheck, tileWidth, type JobQuote, type PhotoMap, type PhotoScale, type QuoteSettings,
+  frontLabels, jobFronts, mmPerPx, quotedArea, quoteUnits, scaleMeasured, tileCheck, tileWidth, type JobQuote, type PhotoMap, type PhotoScale, type QuoteSettings,
 } from '../../core/quoteFlow';
 import { client } from '../shell/deps';
 import { useEngineImage } from '../shell/parts';
@@ -37,6 +37,7 @@ export default function Scale({ job, s, q, maps, update, measurer = false }:
   const area = all.fronts.length ? quotedArea(all.fronts, s) : null;
   const ratio = pm && sc ? mmPerPx(pm.map, sc) : null;
   const selLabel = sc ? labelText(t, labels.get(sc.frontId), sc.frontId) : '';
+  const measured = scaleMeasured(sc);   // T-040: a front chosen and its real width typed – opens the tile step
 
   const setScale = (p: Partial<PhotoScale> | null) => pm && void update((x) => {
     const scales = { ...x.scales };
@@ -50,6 +51,7 @@ export default function Scale({ job, s, q, maps, update, measurer = false }:
     const r = e.currentTarget.getBoundingClientRect();
     const v = fitView(pm.w, pm.h, r.width, r.height, 0);
     const p = toImage(v, [e.clientX - r.left, e.clientY - r.top]);
+    if (marking && !measured) { setMarking(null); return; }   // the width was cleared while marking: step 2 is shut again
     if (marking) {
       const pts = [...marking, p];
       if (pts.length === 2) { setScale({ tile: { a: pts[0]!, b: pts[1]!, mm: sc?.tile?.mm || tileMm || 0 } }); setMarking(null); }
@@ -102,9 +104,12 @@ export default function Scale({ job, s, q, maps, update, measurer = false }:
             <aside className="vstack">
               <div className="card vstack">
                 <h2>{t('quote.scale.title')}</h2>
-                <div className="hstack" style={{ alignItems: 'flex-start' }}><span className="step-n">1</span>
+                {/* T-040 item 2: each step has a plain heading; the tile (step 2) stays locked, with the reason, until a
+                    front is chosen and its real width typed */}
+                <div className="hstack" style={{ alignItems: 'flex-start' }} data-scale-step="1"><span className="step-n">1</span>
                   <div className="vstack" style={{ gap: 8, flex: 1 }}>
-                    <b>{t('quote.scale.front')}</b>
+                    <h3 className="step-h">{t('quote.scale.step1')}</h3>
+                    {!measured && <span className="muted">{t('quote.scale.step1Hint')}</span>}
                     <span>{sc?.frontId ? t('quote.scale.selected', { label: selLabel }) : t('quote.scale.none')}</span>
                     {sc?.frontId && <label className="field"><span>{t('quote.scale.width', { label: selLabel })}</span>
                       {units === 'in'
@@ -113,21 +118,23 @@ export default function Scale({ job, s, q, maps, update, measurer = false }:
                           value={sc.widthMm || null} onChange={(v) => setScale({ widthMm: v ?? 0 })} />}</label>}
                   </div>
                 </div>
-                <div className="hstack" style={{ alignItems: 'flex-start' }}><span className="step-n opt">2</span>
-                  <div className="vstack" style={{ gap: 8, flex: 1 }}>
-                    <b>{t('quote.scale.tile')} <span className="muted">{t('quote.scale.optional')}</span></b>
+                <div className={`hstack${measured ? '' : ' step-locked'}`} style={{ alignItems: 'flex-start' }} data-scale-step="2"
+                  data-locked={measured ? undefined : 'true'}><span className="step-n opt">{measured ? '2' : <Lock size={16} aria-hidden="true" />}</span>
+                  <fieldset className="vstack step-set" style={{ gap: 8, flex: 1 }} disabled={!measured} aria-describedby={measured ? undefined : 'tile-locked'}>
+                    <h3 className="step-h">{t('quote.scale.step2')} <span className="muted">{t('quote.scale.optional')}</span></h3>
+                    {!measured && <span id="tile-locked" className="muted" role="status">{t('quote.scale.step2Locked')}</span>}
                     {units === 'in'
                       ? <InchField label={t('quote.scale.tileSize')} value={sc?.tile?.mm || tileMm}
                         onChange={(v) => { setTileMm(v); if (sc?.tile) setScale({ tile: { ...sc.tile, mm: v ?? 0 } }); }} />
                       : <NumField label={t('quote.scale.tileSize')} unit={t('quote.mm')} step="int" width={72}
                         value={sc?.tile?.mm || tileMm} onChange={(v) => { setTileMm(v); if (sc?.tile) setScale({ tile: { ...sc.tile, mm: v ?? 0 } }); }} />}
                     <div className="hstack">
-                      <button type="button" className={`chip chip-tap${marking || sc?.tile ? ' on' : ''}`} disabled={!sc?.frontId}
+                      <button type="button" className={`chip chip-tap${marking || sc?.tile ? ' on' : ''}`} disabled={!measured}
                         aria-pressed={!!marking} onClick={() => setMarking(marking ? null : [])}>
                         <Grid2x2 size={18} />{marking ? t('quote.scale.tilePoints', { n: marking.length }) : sc?.tile ? t('quote.scale.tileMarked') : t('quote.scale.markTile')}</button>
                       <button type="button" className="btn btn-outline" disabled={!sc?.tile} onClick={() => { setMarking(null); setScale({ tile: null }); }}>{t('quote.scale.noTiles')}</button>
                     </div>
-                  </div>
+                  </fieldset>
                 </div>
               </div>
 

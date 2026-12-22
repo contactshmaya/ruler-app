@@ -25,6 +25,7 @@
 | `ui/EditorCanvas.tsx` | canvas: HTML canvas + Pointer Events + ResizeObserver + devicePixelRatio; native: Skia canvas + react-native-gesture-handler. |
 | `ui/i18n.ts` | navigation: sets <html dir/lang> for RTL; native: I18nManager.forceRTL + app restart. |
 | `ui/LocalEditor.tsx` | navigation: window.location.search picks the editor version (D-97, ?edition=); native: build-time app config. |
+| `ui/quote/Business.tsx` | photo: <input type="file"> + Blob.arrayBuffer to send the logo file as it is (the engine re-encodes it); native: expo-image-picker + expo-file-system. |
 | `ui/quote/common.tsx` | navigation: window resize + ResizeObserver + requestAnimationFrame + scrollLeft keep the open quote step in view in the scrolling step bar, window.matchMedia tells a phone width (short titles); native: ScrollView.scrollTo on layout, useWindowDimensions. |
 | `ui/quote/common.tsx` | layout: window scroll / resize + getBoundingClientRect place the inch box's fraction chips under the box (fixed, so a scrolling table never clips them); native: a keyboard accessory view (InputAccessoryView) or onLayout + Modal. |
 | `ui/quote/Estimate.tsx` | photo: Pointer Events + getBoundingClientRect on the signature pad; native: react-native-gesture-handler Pan + react-native-svg. |

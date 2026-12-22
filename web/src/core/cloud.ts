@@ -53,6 +53,17 @@ export interface Elevation { photo_id: string; map_version: number; measurements
 
 export interface UploadOptions { requestId: string; allowSmall: boolean }
 
+/** T-040 item 4: the carpenter's business details for the customer's estimate (server/openapi/v1.json BusinessOut). */
+export interface Business {
+  name: string; phone: string; email: string; address: string; tax_id: string;
+  has_logo: boolean; logo_type: string | null; updated_at: string | null;
+}
+export type BusinessUpdate = Partial<Pick<Business, 'name' | 'phone' | 'email' | 'address' | 'tax_id'>>;
+/** The table's length caps (migration 20261222000002), so a screen never sends what the engine refuses. */
+export const BUSINESS_MAX: Record<keyof BusinessUpdate, number> = { name: 120, phone: 40, email: 254, address: 240, tax_id: 40 };
+/** Upload cap of the logo file (the engine re-encodes it to ≤ 1 MB, ≤ 1024 px). */
+export const LOGO_MAX_BYTES = 3 * 1024 * 1024;
+
 export interface CloudClient {
   health(): Promise<Health>;
   me(): Promise<Me>;
@@ -100,6 +111,13 @@ export interface CloudClient {
   photoImagePath(photoId: string): string;
   jobImagePath(jobId: string): string;
   authHeaders(): Promise<Record<string, string>>;
+  /** T-040: my business details (empty strings until saved), their update (fields left out keep their value), and
+   * the logo: upload (the engine cleans it), remove, and its owner-only path for the image adapter. */
+  business(): Promise<Business>;
+  updateBusiness(b: BusinessUpdate): Promise<Business>;
+  uploadLogo(bytes: Uint8Array, contentType: string): Promise<Business>;
+  deleteLogo(): Promise<Business>;
+  logoPath(): string;
 }
 
 export interface CloudClientOptions {
@@ -184,5 +202,10 @@ export function createCloudClient(o: CloudClientOptions): CloudClient {
     photoImagePath: (photoId) => `${o.root}/photos/${enc(photoId)}/image`,
     jobImagePath: (jobId) => `${o.root}/jobs/${enc(jobId)}/image`,
     authHeaders: headers,
+    business: () => call('/me/business'),
+    updateBusiness: (b) => call('/me/business', json('PUT', b)),
+    uploadLogo: (bytes, contentType) => call('/me/business/logo', { method: 'PUT', body: bytes, headers: { 'Content-Type': contentType } }),
+    deleteLogo: () => call('/me/business/logo', { method: 'DELETE' }),
+    logoPath: () => `${o.root}/me/business/logo`,
   };
 }

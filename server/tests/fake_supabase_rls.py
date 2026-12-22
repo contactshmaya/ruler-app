@@ -21,7 +21,7 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 
 import httpx
 
-TABLES = ("profiles", "projects", "photos", "map_versions", "jobs")
+TABLES = ("profiles", "projects", "photos", "map_versions", "jobs", "business_profiles")   # T-040
 SIGNATURES = {"engine_reserve": {"p_user", "p_job", "p_request", "p_service", "p_kind", "p_est", "p_user_tz"},
               "engine_settle": {"p_ledger", "p_actual", "p_ok"},
               "engine_spend_status": {"p_user", "p_user_tz"},
@@ -39,7 +39,8 @@ SIGNATURES = {"engine_reserve": {"p_user", "p_job", "p_request", "p_service", "p
 REQUIRED = {"profiles": {"user_id"}, "projects": {"id", "user_id"},
             "photos": {"id", "user_id", "project_id", "width", "height", "request_id"},
             "map_versions": {"photo_id", "user_id", "version", "source", "map"},
-            "jobs": {"id", "user_id", "kind", "request_id", "fingerprint", "photo_id"}}
+            "jobs": {"id", "user_id", "kind", "request_id", "fingerprint", "photo_id"},
+            "business_profiles": {"user_id"}}
 
 
 class FakeSupabaseRls:

@@ -36,6 +36,8 @@ export default function Login({ onDone }: { onDone: (s: Session) => void }) {
           <label className="field"><span>{t('login.email')}</span>
             <input className="input" type="email" autoComplete="email" inputMode="email" dir="ltr" value={email} disabled={sent}
               onChange={(e) => setEmail(e.target.value)} required /></label>
+          {/* T-040: why a code – shown before it is sent */}
+          {!sent && <p className="muted login-why" data-testid="login-why">{t('login.why')}</p>}
           {sent && <label className="field"><span>{t('login.code')}</span>
             <input className="input num" autoComplete="one-time-code" inputMode="numeric" dir="ltr" value={code} autoFocus
               onChange={(e) => setCode(e.target.value)} required /></label>}

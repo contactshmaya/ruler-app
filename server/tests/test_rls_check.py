@@ -73,8 +73,14 @@ class TestCatchesEachHole(RlsCheckCase):
         self.assertIn("read B's projects", self.text)                 # both directions
         self.assertIn("sees rows of another user in projects", self.text)
 
+    def test_cross_read_business_profiles(self):                       # T-040: the new table is in the check
+        self.hole("read:business_profiles", "read A's business_profiles")
+        self.assertIn("read B's business_profiles", self.text)
+        self.assertIn("sees rows of another user in business_profiles", self.text)
+
     def test_insert_accepted(self):
         self.hole("insert", "insert into photos")
+        self.assertIn("insert into business_profiles (row of A)", self.text)   # T-040
 
     def test_insert_400_is_not_a_refusal(self):                       # finding 3
         self.hole("insert_400", "expected 401/403")

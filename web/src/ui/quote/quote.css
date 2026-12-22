@@ -112,10 +112,18 @@
 .shell .scale-svg .tile-ln { stroke: #56B4E9; stroke-width: 4; pointer-events: none; }
 .shell .step-n { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--c-primary); color: #fff; font-weight: 700; font-size: 14px; flex: none; }
 .shell .step-n.opt { background: var(--c-surface-3); color: var(--c-text); }
+/* T-040: scale steps – a plain heading per step; step 2 (the tile) shut until a front is measured */
+.shell .step-h { margin: 0; font-size: var(--fs-body); font-weight: 700; }
+.shell .step-set { border: 0; padding: 0; margin: 0; min-inline-size: 0; }
+.shell .step-locked .step-h, .shell .step-locked .field, .shell .step-locked .chip, .shell .step-locked .btn { opacity: 0.55; }
 .shell .res { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; font-size: var(--fs-label); align-items: center; }
 
 /* customer estimate */
 .shell .doc-h { display: flex; gap: var(--s-3); align-items: center; }
+/* T-040: the business's logo and contact line on the estimate (print too) */
+.shell .doc-logo { max-height: 64px; max-width: 160px; object-fit: contain; flex: none; }
+.shell .doc-biz { font-size: var(--fs-label); line-height: 1.4; }
+.shell .biz-logo { max-height: 80px; max-width: 200px; object-fit: contain; align-self: flex-start; }
 .shell .logo { width: 48px; height: 48px; flex: none; border-radius: var(--r-sm); background: var(--c-surface-2); display: grid; place-items: center; font-weight: 800; font-size: var(--fs-cap); }
 .shell .pics { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .shell .pics figure { margin: 0; }

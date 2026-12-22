@@ -497,8 +497,11 @@ def draw_wall(d: _Doc, w, X, Y, S, fs_max=12):
         has_base_row = bi["ct_y"] is not None and any(w["cat"][k] == "B" for k in w["boxes"])
         if has_base_row:                                         # countertop
             c.setLineWidth(0.7)
-            x0, x1, y = bi["ct_x0"] - 0.01, bi["ct_x1"] + 0.01, bi["ct_y"]
-            c.rect(*P(x0, y), (x1 - x0) * S, bi["ct_t"] * S, stroke=1, fill=0)
+            # T-040: one piece per level (a lowered cooktop section steps); the label at the last piece's end
+            pieces = w.get("counters") or [dict(x0=bi["ct_x0"], x1=bi["ct_x1"], y=bi["ct_y"], t=bi["ct_t"])]
+            for p in pieces:
+                x0, x1, y = p["x0"] - 0.01, p["x1"] + 0.01, p["y"]
+                c.rect(*P(x0, y), (x1 - x0) * S, p["t"] * S, stroke=1, fill=0)
             c.setFillGray(0.4)
             px, py = P(x1 + 0.015, y)
             d.text("drawString", px, py + 1, d.s(T["ct"]), d.R, 6.5); c.setFillGray(0)

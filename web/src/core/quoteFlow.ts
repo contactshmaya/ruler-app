@@ -123,6 +123,10 @@ export const paymentsTotal = (ms: Milestone[]) => money(ms.reduce((a, m) => a + 
 
 /** D-111: one known width per photo, optionally checked against a floor tile. */
 export interface PhotoScale { frontId: string; widthMm: number; tile?: TileMark | null }
+/** T-040 item 2: the scale's first step is done – a front chosen and its real width typed. Only then can a floor tile
+ * be marked (the tile only checks that width). */
+export const scaleMeasured = (sc: PhotoScale | null | undefined): boolean =>
+  !!sc && !!sc.frontId && Number.isFinite(sc.widthMm) && sc.widthMm > 0;
 /** A floor tile marked on the photo: two taps across one whole tile (photo px) and its real size along that line. */
 export interface TileMark { a: Pt; b: Pt; mm: number }
 
@@ -660,8 +664,16 @@ export function signSnapshot(kind: QuoteKind, view: CustomerView, calc: QuoteRes
 /** A signed area in another unit (a copy signed before T-020 holds m²). */
 export const areaInUnit = (area: number, from: AreaUnit, to: AreaUnit): number =>
   (from === to ? area : from === 'm2' ? area * FT2_PER_M2 : area / FT2_PER_M2);
-export const canSign = (name: string, strokes: Pt[][], agreed: boolean) =>
-  name.trim().length > 0 && strokes.some((s) => s.length > 1) && agreed;
+/** T-040 item 7: what the customer still has to do before "Approve and sign" opens, in screen order (shown under it). */
+export type SignStep = 'name' | 'signature' | 'agree';
+export function signMissing(name: string, strokes: Pt[][], agreed: boolean): SignStep[] {
+  const out: SignStep[] = [];
+  if (!name.trim().length) out.push('name');
+  if (!strokes.some((s) => s.length > 1)) out.push('signature');
+  if (!agreed) out.push('agree');
+  return out;
+}
+export const canSign = (name: string, strokes: Pt[][], agreed: boolean) => signMissing(name, strokes, agreed).length === 0;
 
 /** Signature strokes (0..1 pad coordinates) as an SVG path in a w × h box. */
 export function strokesPath(strokes: Pt[][], w: number, h: number): string {
@@ -828,6 +840,8 @@ export interface ElevationFrontIn { id: string; label: string | null; category: 
 export interface ElevationWallIn {
   drawn: boolean; fronts: ElevationFrontIn[]; holes: { name: string; box: number[] }[];
   base: Record<string, number | null> | null; counts: Record<string, number>;
+  /** T-040: countertop pieces, one per level (a lowered cooktop section steps); an older engine sends none. */
+  counters?: { x0: number; x1: number; y: number; t: number }[];
 }
 /** Legend fills (§11.3-1): doors light blue, drawers white, plinth green, side panel pink; the editor's colours stay. */
 export type Fill = 'door' | 'drawer' | 'plinth' | 'panel' | 'glass' | 'other';
@@ -835,7 +849,8 @@ export interface ElevRect { id: string; x: number; y: number; w: number; h: numb
 export interface ElevDrawing {
   view: [number, number, number, number];
   rects: ElevRect[];
-  counter: { x: number; y: number; w: number; h: number } | null;
+  /** T-040: one slab per countertop level (`base.ct_*` alone when the engine sent no pieces). */
+  counters: { x: number; y: number; w: number; h: number }[];
   holes: { name: string; x: number; y: number; w: number; h: number }[];
   counts: Partial<Record<Fill, number>>;
 }
@@ -858,13 +873,15 @@ export function elevationDrawing(wall: ElevationWallIn, map: MapSpec): ElevDrawi
   }
   if (!rects.length) return null;
   const b = wall.base;
-  const counter = b && b.ct_y != null && b.ct_x0 != null && b.ct_x1 != null && (b.ct_t ?? 0) > 0
-    ? { x: b.ct_x0, y: b.ct_y - b.ct_t!, w: b.ct_x1 - b.ct_x0, h: b.ct_t! } : null;
+  const pieces = wall.counters?.length ? wall.counters
+    : b && b.ct_y != null && b.ct_x0 != null && b.ct_x1 != null ? [{ x0: b.ct_x0, x1: b.ct_x1, y: b.ct_y, t: b.ct_t ?? 0 }] : [];
+  const counters = b ? pieces.filter((p) => p.t > 0 && [p.x0, p.x1, p.y, p.t].every(Number.isFinite))
+    .map((p) => ({ x: p.x0, y: p.y - p.t, w: p.x1 - p.x0, h: p.t })) : [];
   const holes = wall.holes.filter((h) => h.box.length === 4 && h.name !== 'open')
     .map((h) => ({ name: h.name, x: h.box[0]!, y: h.box[1]!, w: h.box[2]! - h.box[0]!, h: h.box[3]! - h.box[1]! }));
-  const xs = rects.flatMap((r) => [r.x, r.x + r.w]).concat(counter ? [counter.x, counter.x + counter.w] : []);
-  const ys = rects.flatMap((r) => [r.y, r.y + r.h]).concat(counter ? [counter.y] : []);
+  const xs = rects.flatMap((r) => [r.x, r.x + r.w]).concat(counters.flatMap((c) => [c.x, c.x + c.w]));
+  const ys = rects.flatMap((r) => [r.y, r.y + r.h]).concat(counters.map((c) => c.y));
   const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
   const pad = Math.max(maxX - minX, maxY - minY) * 0.04;
-  return { view: [minX - pad, minY - pad, maxX - minX + 2 * pad, maxY - minY + 2 * pad], rects, counter, holes, counts };
+  return { view: [minX - pad, minY - pad, maxX - minX + 2 * pad, maxY - minY + 2 * pad], rects, counters, holes, counts };
 }

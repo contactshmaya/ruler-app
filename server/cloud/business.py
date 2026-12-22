@@ -1,0 +1,181 @@
+"""T-040 item 4: the carpenter's business details + logo (shown on the customer's estimate).
+
+Routes (added to the app by `add_routes`, so api.py only gains one line):
+  GET  /api/v1/me/business        my details (empty strings until saved) and whether a logo is stored
+  PUT  /api/v1/me/business        set the text fields (each optional; a field left out keeps its value)
+  PUT  /api/v1/me/business/logo   the logo image as the request body (PNG / JPEG / HEIC); re-encoded here
+  GET  /api/v1/me/business/logo   the stored (clean) logo
+  DELETE /api/v1/me/business/logo
+Rows: table business_profiles (migration 20261222000002, RLS own row). The logo: private `photos` bucket at
+`<user_id>/business/logo.png|jpg` – the path is built here from the caller's id, never taken from a request. Account
+delete removes both (profile cascade + delete_owner).
+
+Logo cleaning (as photos, app-CLAUDE §3): the header is read first (format, pixel count) before any pixel is decoded;
+then turned upright, scaled to a long side ≤ 1024 px and written as a NEW image – nothing of the original file (EXIF,
+GPS, ICC, text chunks) is copied. Transparency kept → PNG, else JPEG. The stored file is ≤ 1 MB (smaller steps until it
+fits). Logs: ids and sizes only.
+"""
+import io
+import logging
+import threading
+import warnings
+
+from fastapi import Depends, Request, Response
+from fastapi.concurrency import run_in_threadpool
+from PIL import Image, ImageOps
+from pydantic import BaseModel, Field
+
+from .errors import ApiError
+from .photos import MAX_PIXELS
+from .repo import BusinessProfile, Profile
+
+log = logging.getLogger("ruler.business")
+
+LOGO_LONG_SIDE = 1024
+LOGO_MAX_BYTES = 1024 * 1024            # the stored file
+LOGO_MAX_UPLOAD_MB = 3                  # the upload (the API's body limit is 3 MB too: MAX_BODY_KB)
+LOGO_FORMATS = ("JPEG", "PNG", "HEIF")
+_decoding = threading.BoundedSemaphore(2)
+
+FIELDS = ("name", "phone", "email", "address", "tax_id")
+
+
+def logo_key(fmt: str) -> str:
+    return f"business/logo.{'png' if fmt == 'PNG' else 'jpg'}"
+
+
+class BusinessIn(BaseModel):
+    """Each field optional: left out = unchanged; "" clears it. Lengths as the table's checks."""
+    name: str | None = Field(None, max_length=120)
+    phone: str | None = Field(None, max_length=40)
+    email: str | None = Field(None, max_length=254)
+    address: str | None = Field(None, max_length=240)
+    tax_id: str | None = Field(None, max_length=40, description="ח.פ. / עוסק מורשה (Israel), EIN / tax id elsewhere")
+
+
+class BusinessOut(BaseModel):
+    name: str
+    phone: str
+    email: str
+    address: str
+    tax_id: str
+    has_logo: bool
+    logo_type: str | None = Field(None, description="image/png or image/jpeg when a logo is stored")
+    updated_at: str | None
+
+
+def clean_logo(data: bytes, max_pixels: int = MAX_PIXELS) -> tuple[bytes, str, int, int]:
+    """→ (clean image bytes, "PNG" | "JPEG", width, height). Raises LOGO_TYPE / LOGO_TOO_LARGE."""
+    if len(data) > LOGO_MAX_UPLOAD_MB * 1024 * 1024:
+        raise ApiError("LOGO_TOO_LARGE", max_mb=LOGO_MAX_UPLOAD_MB)
+    if not data:
+        raise ApiError("LOGO_TYPE")
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            im = Image.open(io.BytesIO(data))               # header only
+            if im.format not in LOGO_FORMATS or im.width * im.height > max_pixels:
+                raise ApiError("LOGO_TYPE")
+    except ApiError:
+        raise
+    except (Image.DecompressionBombError, Image.DecompressionBombWarning, OSError, ValueError, SyntaxError):
+        raise ApiError("LOGO_TYPE")
+    with _decoding:
+        try:
+            im.load()
+            im = ImageOps.exif_transpose(im)
+            alpha = im.mode in ("RGBA", "LA", "PA") or (im.mode == "P" and "transparency" in im.info)
+            im = im.convert("RGBA" if alpha else "RGB")
+        except (OSError, ValueError, SyntaxError):
+            raise ApiError("LOGO_TYPE")
+        side = LOGO_LONG_SIDE
+        while True:
+            cur = im
+            if max(cur.size) > side:
+                s = side / max(cur.size)
+                cur = cur.resize((max(1, round(cur.width * s)), max(1, round(cur.height * s))), Image.LANCZOS)
+            clean = Image.new(cur.mode, cur.size)
+            clean.paste(cur)                                 # a fresh image: no info / exif / icc carried over
+            out = io.BytesIO()
+            if alpha:
+                clean.save(out, "PNG", optimize=True)
+            else:
+                clean.save(out, "JPEG", quality=88, optimize=True)
+            if out.tell() <= LOGO_MAX_BYTES or side <= 64:
+                break
+            side = int(side * 0.75)                          # still over 1 MB: a smaller copy
+        if out.tell() > LOGO_MAX_BYTES:
+            raise ApiError("LOGO_TOO_LARGE", max_mb=LOGO_MAX_UPLOAD_MB)
+        return out.getvalue(), "PNG" if alpha else "JPEG", clean.width, clean.height
+
+
+def add_routes(app, *, repo, storage, current_user, errors: dict) -> None:
+    def out(b: BusinessProfile | None) -> BusinessOut:
+        b = b or BusinessProfile("")
+        lt = None
+        if b.logo_path:
+            lt = "image/png" if b.logo_path.endswith(".png") else "image/jpeg"
+        return BusinessOut(name=b.name, phone=b.phone, email=b.email, address=b.address, tax_id=b.tax_id,
+                           has_logo=bool(b.logo_path), logo_type=lt,
+                           updated_at=b.updated_at.isoformat() if b.updated_at else None)
+
+    def mine(p: Profile) -> BusinessProfile:
+        return repo.get_business(p.user_id) or BusinessProfile(p.user_id)
+
+    @app.get("/api/v1/me/business", response_model=BusinessOut, responses=errors, tags=["account"],
+             summary="My business details for the customer's estimate (T-040); empty until saved")
+    def get_business(p: Profile = Depends(current_user)):
+        return out(repo.get_business(p.user_id))
+
+    @app.put("/api/v1/me/business", response_model=BusinessOut, responses=errors, tags=["account"],
+             summary="Set my business name, phone, email, address and business / VAT number (fields left out keep "
+                     "their value)")
+    def put_business(body: BusinessIn, p: Profile = Depends(current_user)):
+        b = mine(p)
+        for k in FIELDS:
+            v = getattr(body, k)
+            if v is not None:
+                setattr(b, k, v.strip())
+        saved = repo.put_business(b)
+        log.info("business details saved user=%s", p.user_id)       # ids only, never the texts
+        return out(saved)
+
+    @app.put("/api/v1/me/business/logo", response_model=BusinessOut, responses=errors, tags=["account"],
+             summary="Upload my logo (body = the image file: PNG, JPEG or HEIC, ≤ 3 MB). Stored re-encoded: PNG "
+                     "(transparency) or JPEG, ≤ 1024 px, ≤ 1 MB, no EXIF / metadata")
+    async def put_logo(request: Request, p: Profile = Depends(current_user)):
+        data = await request.body()
+        clean, fmt, w, h = await run_in_threadpool(clean_logo, data)
+        b = mine(p)
+        key = logo_key(fmt)
+        await run_in_threadpool(storage.put, "photos", p.user_id, key, clean)
+        old = b.logo_path
+        b.logo_path = f"{p.user_id}/{key}"
+        saved = repo.put_business(b)
+        if old and old != b.logo_path:                     # PNG ↔ JPEG: the other file goes
+            storage.delete("photos", p.user_id, old.split("/", 1)[1])
+        log.info("business logo stored user=%s %dx%d %s bytes=%d", p.user_id, w, h, fmt, len(clean))
+        return out(saved)
+
+    @app.get("/api/v1/me/business/logo", responses={**errors, 200: {"content": {"image/png": {}, "image/jpeg": {}}}},
+             response_class=Response, tags=["account"], summary="My stored (clean) logo")
+    def get_logo(p: Profile = Depends(current_user)):
+        b = repo.get_business(p.user_id)
+        if b is None or not b.logo_path:
+            raise ApiError("NOT_FOUND")
+        data = storage.get("photos", p.user_id, b.logo_path.split("/", 1)[1])
+        if data is None:
+            raise ApiError("NOT_FOUND")
+        return Response(data, media_type="image/png" if b.logo_path.endswith(".png") else "image/jpeg",
+                        headers={"Cache-Control": "private, no-store"})
+
+    @app.delete("/api/v1/me/business/logo", response_model=BusinessOut, responses=errors, tags=["account"],
+                summary="Remove my logo")
+    def delete_logo(p: Profile = Depends(current_user)):
+        b = mine(p)
+        if b.logo_path:
+            storage.delete("photos", p.user_id, b.logo_path.split("/", 1)[1])
+            b.logo_path = None
+            b = repo.put_business(b)
+            log.info("business logo removed user=%s", p.user_id)
+        return out(b)

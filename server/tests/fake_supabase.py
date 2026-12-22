@@ -18,8 +18,10 @@ from cloud.errors import ApiError
 from cloud.spend import Limits
 
 UNIQUE = {"profiles": [("user_id",)], "projects": [("id",)], "photos": [("id",), ("user_id", "request_id")],
-          "map_versions": [("photo_id", "version")], "jobs": [("id",), ("user_id", "kind", "request_id")]}
-CASCADE = {"projects": [("photos", "project_id", "id")], "photos": [("map_versions", "photo_id", "id"),
+          "map_versions": [("photo_id", "version")], "jobs": [("id",), ("user_id", "kind", "request_id")],
+          "business_profiles": [("user_id",)]}                       # T-040
+CASCADE = {"profiles": [("business_profiles", "user_id", "user_id")],          # T-040: on delete cascade
+           "projects": [("photos", "project_id", "id")], "photos": [("map_versions", "photo_id", "id"),
                                                                    ("jobs", "photo_id", "id")]}
 
 

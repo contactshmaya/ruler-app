@@ -193,8 +193,16 @@ def units(w, fmeta):
 
 
 def base_info(w, fmeta):
-    """Countertop and plinth line – only when there is a normal row of base cabinets."""
-    base = {k: b for k, b in w['boxes'].items() if w['cat'][k] in ('B', 'P') and fmeta[k].get('group') != 'U'}
+    """Countertop and plinth line – only when there is a normal row of base cabinets.
+
+    Ours (T-040, owner's kitchen v27): a mapped plinth is no part under the countertop – Yuval's rule counted it, so the
+    countertop ran over the plinth's whole width and the floor went one more toe-kick band under the plinth. And the
+    countertop is not one level for the whole wall: a lowered cooktop section with higher parts beside it gave one
+    line at the low level, drawn across the higher door, which then rose above the countertop ("B2 above the
+    countertop"). `counters` has one piece per level, each over the base parts whose column top is at that level."""
+    plinth = {k for k in w['boxes'] if fmeta[k].get('kind') == 'plinth'}
+    base = {k: b for k, b in w['boxes'].items()
+            if w['cat'][k] in ('B', 'P') and fmeta[k].get('group') != 'U' and k not in plinth}
     if not base:
         low = [b for k, b in w['boxes'].items() if fmeta[k].get('group') != 'U']
         if not low: return None
@@ -205,12 +213,41 @@ def base_info(w, fmeta):
     top = float(np.percentile(tops, 20)); bot = float(np.max(bots))
     hb = bot - top
     if hb <= 0: return None
-    x0 = min(b[0] for b in base.values()); x1 = max(b[2] for b in base.values())
+    pieces = counter_pieces(base, top, hb)
     for h in w.get('holes', []):
-        if h['name'] == 'open' and abs(h['box'][1] - top) < 0.15 * hb:
-            x0 = min(x0, h['box'][0]); x1 = max(x1, h['box'][2])
+        if h['name'] == 'open':
+            for p in pieces:
+                if abs(h['box'][1] - p['y']) < 0.15 * hb:
+                    p['x0'] = min(p['x0'], h['box'][0]); p['x1'] = max(p['x1'], h['box'][2])
+    main = min(pieces, key=lambda p: (abs(p['y'] - top), p['x0']))
     allbot = max(b[3] for b in w['boxes'].values())
-    return dict(ct_y=top, ct_x0=x0, ct_x1=x1, ct_t=0.055 * hb, floor_y=allbot + 0.14 * hb, hb=hb)
+    # a mapped plinth at the bottom already is the toe kick: the floor is its bottom, not one more band under it
+    floor_y = allbot if any(abs(w['boxes'][k][3] - allbot) < 0.01 for k in plinth) else allbot + 0.14 * hb
+    w['counters'] = [dict(x0=p['x0'], x1=p['x1'], y=p['y'], t=0.055 * hb) for p in pieces]
+    return dict(ct_y=main['y'], ct_x0=main['x0'], ct_x1=main['x1'], ct_t=0.055 * hb, floor_y=floor_y, hb=hb)
+
+
+def counter_pieces(base, top, hb, tol=0.15):
+    """Ours (T-040): countertop pieces, left to right. A base part's level is its column's top (the highest base part
+    over the same width, as classify's column); neighbours whose levels differ by less than tol × the base height
+    share one piece (gaps between them included, as before), a step starts a new one. One level → one piece from the
+    first base part to the last, the same as Yuval's single countertop."""
+    def col_top(b):
+        wid = b[2] - b[0]
+        return min(bb[1] for bb in base.values() if min(b[2], bb[2]) - max(b[0], bb[0]) > 0.6 * min(wid, bb[2] - bb[0]))
+    out = []
+    for b in sorted(base.values(), key=lambda b: (b[0], b[2])):
+        y = col_top(b)
+        if out and abs(y - out[-1]['y']) < tol * hb:
+            out[-1]['x1'] = max(out[-1]['x1'], b[2])
+            out[-1]['ys'].append(y)
+        else:
+            out.append(dict(x0=b[0], x1=b[2], y=y, ys=[y]))
+    for p in out:
+        # the level of a piece: the countertop rule's own level when it lies in this piece, else its highest top
+        ys = p.pop('ys')
+        p['y'] = top if any(abs(y - top) < tol * hb for y in ys) else min(ys)
+    return out
 
 
 # ---------- ours: JSON for the API ----------
@@ -346,6 +383,7 @@ def elevation_json(map_doc: dict, width: int, height: int) -> dict:
                         "box": [_num(v) for v in w["boxes"][k]]} for k in sorted(w["boxes"])],
             "holes": [{"name": h["name"], "box": [_num(v) for v in h["box"]]} for h in w["holes"]],
             "base": None if base is None else {k: _num(v) for k, v in base.items()},
+            "counters": [{k: _num(v) for k, v in c.items()} for c in w.get("counters", [])] if base else [],
             "counts": w["counts"], "units": {"low": int(w["units"][0]), "high": int(w["units"][1])},
         })
     return {"measurements": False, "to_scale": False, "walls": walls,

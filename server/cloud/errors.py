@@ -33,6 +33,8 @@ STATUS = {
     "REQUEST_TOO_LARGE": 413, "PHOTO_PIXELS": 413, "UPLOADS_BUSY": 429,
     "RATE_UPLOAD": 429, "RATE_RENDER": 429, "RATE_STRAIGHTEN": 429, "RATE_PDF": 429,
     "JOBS_BUSY": 429, "QUEUE_FULL": 503,
+    # T-040: the business logo (cloud/business.py)
+    "LOGO_TYPE": 415, "LOGO_TOO_LARGE": 413,
 }
 REASONS = tuple(STATUS)
 # T-034: the daily limits' texts name the real reset time ({time} {zone}, on the account's clock: Israel time for every
