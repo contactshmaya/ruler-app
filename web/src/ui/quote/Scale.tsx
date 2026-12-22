@@ -105,11 +105,11 @@ export default function Scale({ job, s, q, maps, update, measurer = false }:
               <div className="card vstack">
                 <h2>{t('quote.scale.title')}</h2>
                 {/* T-040 item 2: each step has a plain heading; the tile (step 2) stays locked, with the reason, until a
-                    front is chosen and its real width typed */}
+                    front is chosen and its real width typed. T-043 (A1): no how-to lines under the headings; the lock
+                    reason is a short status only */}
                 <div className="hstack" style={{ alignItems: 'flex-start' }} data-scale-step="1"><span className="step-n">1</span>
                   <div className="vstack" style={{ gap: 8, flex: 1 }}>
                     <h3 className="step-h">{t('quote.scale.step1')}</h3>
-                    {!measured && <span className="muted">{t('quote.scale.step1Hint')}</span>}
                     <span>{sc?.frontId ? t('quote.scale.selected', { label: selLabel }) : t('quote.scale.none')}</span>
                     {sc?.frontId && <label className="field"><span>{t('quote.scale.width', { label: selLabel })}</span>
                       {units === 'in'

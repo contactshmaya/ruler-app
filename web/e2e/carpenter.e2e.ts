@@ -5,12 +5,15 @@
 //  4 colour preview (render)   5 pricing settings behind the code   6 quote: scale → price (code gate) → customer
 //  estimate → print (window.print) → PDF of the print view   6b-6e (D-201) the customer signs; logout, expiry and
 //  NOT_INVITED keep the quote whole; another login on the device sees none of it; the same account sees it again   7 delete account → login screen says it was deleted
+import { join } from 'node:path';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { readPdf } from './pdf';
 import {
   BASE, CAP, corners, COUNTRY, cspGuard, DEVICE_TZ, emailLogin, engine, exact, firstLoginSetup, fitScale, fitToScreen, knownUser, LANGS,
   LOCALE, msg, openLogin, PHOTO, PIN, typePin, USERS, watchCsp, WRONG_PIN, type MapJson,
 } from './helpers';
+
+const SHOTS = process.env.RULER_E2E_SHOTS ?? '';
 
 for (const lang of LANGS) {
   test.describe(`carpenter day in a real browser (${lang})`, () => {
@@ -27,6 +30,13 @@ for (const lang of LANGS) {
     let csp: string[] = [];
     const t = (key: string, params?: Record<string, string | number>) => msg(lang, key, params);
     const btn = (key: string, params?: Record<string, string | number>) => page.getByRole('button', { name: exact(t(key, params)) });
+    // T-043 owner's-eye shots of the scale panel (D-143): only when RULER_E2E_SHOTS names a folder; synthetic kitchen only (A9)
+    const shot = async (state: string) => {
+      if (!SHOTS) return;
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());   // no open number picker in the shot
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r(null))));
+      await page.screenshot({ path: join(SHOTS, `scale_${state}_${lang}.png`) });
+    };
 
     test.beforeAll(async ({ browser }) => {
       ctx = await browser.newContext({ baseURL: BASE, locale: LOCALE[lang], timezoneId: DEVICE_TZ[lang], viewport: { width: 1366, height: 1024 } });
@@ -170,12 +180,15 @@ for (const lang of LANGS) {
       await expect(page.getByText(t('quote.scale.none'))).toBeVisible();
       // T-040 item 2: plain step headings; the floor tile (step 2) is shut, with its reason, until a front is measured
       await expect(page.getByRole('heading', { name: exact(t('quote.scale.step1')) })).toBeVisible();
+      // T-043 (A1): no how-to line under step 1 – the heading and the selection status only
+      await expect(page.locator('[data-scale-step="1"] .muted')).toHaveCount(0);
       const step2 = page.locator('[data-scale-step="2"]');
       const markTile = page.getByRole('button', { name: exact(t('quote.scale.markTile')) });
       await expect(step2).toHaveAttribute('data-locked', 'true');
       await expect(step2.getByText(t('quote.scale.step2Locked'))).toBeVisible();
       await expect(markTile).toBeDisabled();
       await expect(step2.getByRole('textbox')).toBeDisabled();
+      await shot('empty');
       await page.locator('svg.scale-svg polygon[data-front]').first().click({ force: true });
       await expect(page.getByText(t('quote.scale.none'))).toHaveCount(0);
       await expect(markTile).toBeDisabled();                               // a front chosen, no width yet: still shut
@@ -186,6 +199,10 @@ for (const lang of LANGS) {
       await expect(step2.getByText(t('quote.scale.step2Locked'))).toHaveCount(0);
       await expect(markTile).toBeEnabled();
       await expect(page.getByRole('heading', { name: new RegExp(t('quote.scale.step2')) })).toBeVisible();
+      // one scale set: the summary shows the scale, the area and 1 / 1 photos (no '—' left)
+      await expect(page.locator('[data-scale-count]')).toHaveText('1 / 1');
+      await expect(page.locator('aside .res')).not.toContainText('—');
+      await shot('set');
       await btn('quote.scale.next').click();
       // the price screen is behind the code (default gate): a wrong code keeps it shut
       await expect(page).toHaveURL(new RegExp(`#/jobs/${job}/quote/price$`));
