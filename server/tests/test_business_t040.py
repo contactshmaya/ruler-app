@@ -472,20 +472,108 @@ class BusinessApiSupabaseTest(BusinessApiTest):
                 self.assertEqual(q.get("user_id"), f"eq.{self.A}")
 
 
-class LogoNamesMigrationTextTest(unittest.TestCase):
-    """T-040c: the new migration widens the logo_path check to the token names, still only the row's own folder."""
+def _paren(text: str, i: int) -> int:
+    """Index just past the ")" that closes the "(" at text[i] (string literals skipped)."""
+    depth, q = 0, False
+    for j in range(i, len(text)):
+        c = text[j]
+        if c == "'":
+            q = not q
+        elif not q and c == "(":
+            depth += 1
+        elif not q and c == ")":
+            depth -= 1
+            if depth == 0:
+                return j + 1
+    raise ValueError("unbalanced")
 
-    def test_check_allows_token_names_in_own_folder(self):
-        with open(MIGRATION.replace("20261222000002_business_profiles", "20261222000003_business_logo_names"),
-                  encoding="utf-8") as f:
-            sql = " ".join(re.sub(r"--[^\n]*", "", f.read()).split()).lower()
-        self.assertIn("alter table public.business_profiles drop constraint business_profiles_logo_path_check;", sql)
+
+def _top_split(body: str) -> list[str]:
+    out, depth, q, cur = [], 0, False, ""
+    for c in body:
+        if c == "'":
+            q = not q
+        if not q and c == "(":
+            depth += 1
+        if not q and c == ")":
+            depth -= 1
+        if not q and depth == 0 and c == ",":
+            out.append(cur.strip()); cur = ""
+        else:
+            cur += c
+    return out + [cur.strip()] if cur.strip() else out
+
+
+def pg_check_names(create_sql: str) -> dict[str, str]:
+    """The names Postgres gives the UNNAMED check constraints of one CREATE TABLE → {name: check expression}.
+    Postgres (AddRelationNewConstraints → ChooseConstraintName): a check reading exactly ONE column is called
+    `<table>_<column>_check`; one reading several columns (or none) `<table>_check`; a name already taken gets 1, 2, …
+    appended. Which columns it reads counts, not the column it is written beside – so 20261222000002's logo_path check,
+    which also reads user_id, is `business_profiles_check` (seen on DEV, T-040c QA: the first version of 000003 dropped
+    `business_profiles_logo_path_check`, which did not exist, and the migration rolled back)."""
+    sql = re.sub(r"--[^\n]*", "", create_sql).lower()
+    m = re.search(r"create table public\.(\w+)\s*\(", sql)
+    table, start = m.group(1), m.end() - 1
+    items = _top_split(sql[start + 1:_paren(sql, start) - 1])
+    cols = [it.split()[0] for it in items if not re.match(r"(constraint|check|primary|unique|foreign)\b", it)]
+    names: dict[str, str] = {}
+    for it in items:
+        if it.startswith("constraint"):
+            continue                                                  # named by hand
+        for cm in re.finditer(r"\bcheck\s*\(", it):
+            expr = it[cm.end() - 1:_paren(it, cm.end() - 1)]
+            bare = re.sub(r"'[^']*'", "''", expr)                       # no identifiers inside string literals
+            used = {c for c in cols if re.search(rf"\b{c}\b", bare)}
+            base = f"{table}_{used.pop()}_check" if len(used) == 1 else f"{table}_check"
+            name, n = base, 0
+            while name in names:
+                n += 1
+                name = f"{base}{n}"
+            names[name] = expr
+    return names
+
+
+class LogoNamesMigrationTextTest(unittest.TestCase):
+    """T-040c: the new migration widens the logo_path check to the token names, still only the row's own folder.
+    The SQL can't run here (no Postgres); the constraint it drops is worked out from 000002 the way Postgres names it."""
+
+    def sql(self, name):
+        with open(MIGRATION.replace("20261222000002_business_profiles", name), encoding="utf-8") as f:
+            return f.read()
+
+    def test_postgres_names_of_000002_checks(self):
+        names = pg_check_names(self.sql("20261222000002_business_profiles"))
+        self.assertEqual(sorted(names), ["business_profiles_address_check", "business_profiles_check",
+                                         "business_profiles_email_check", "business_profiles_name_check",
+                                         "business_profiles_phone_check", "business_profiles_tax_id_check"])
+        self.assertIn("logo_path", names["business_profiles_check"])          # the two-column one is the logo check
+        self.assertIn("user_id", names["business_profiles_check"])
+        # the rule itself, on small tables: one column → its name; two → <table>_check; a repeat → numbered
+        self.assertEqual(sorted(pg_check_names("create table public.t (a int check (a > 0), b text check (b <> 'a'),"
+                                               " c int check (c > a), d int check (d > b::int))")),
+                         ["t_a_check", "t_b_check", "t_check", "t_check1"])
+
+    def test_drops_the_real_name_and_names_the_new_check(self):
+        old = pg_check_names(self.sql("20261222000002_business_profiles"))
+        sql = " ".join(re.sub(r"--[^\n]*", "", self.sql("20261222000003_business_logo_names")).split()).lower()
+        dropped = re.findall(r"alter table public\.business_profiles drop constraint if exists (\w+);", sql)
+        self.assertEqual(dropped, ["business_profiles_check", "business_profiles_logo_path_check"])
+        logo_check = [n for n, e in old.items() if "logo_path" in e]
+        self.assertEqual(logo_check, ["business_profiles_check"])
+        self.assertIn(logo_check[0], dropped)                                  # the one Postgres really made
+        for n in set(old) - set(logo_check):
+            self.assertNotIn(n, dropped)                                       # the text-length checks stay
+        self.assertNotIn("drop constraint business", sql)                      # every drop is IF EXISTS
         self.assertIn("alter table public.business_profiles add constraint business_profiles_logo_path_check check ( "
                       "logo_path is null or logo_path ~ ('^' || user_id::text || "
                       "'/business/logo(-[0-9a-f]{16})?\\.(png|jpg)$') );", sql)
+        self.assertLess(sql.index("drop constraint if exists business_profiles_logo_path_check"),
+                        sql.index("add constraint business_profiles_logo_path_check"))
         for bad in ("grant ", "revoke ", "policy", "insert into", "update public"):
             self.assertNotIn(bad, sql)
-        self.assertEqual(sql.count(";"), 2)                                    # the two statements, nothing else
+        self.assertEqual(sql.count(";"), 3)                                    # the three statements, nothing else
+
+    def test_check_allows_token_names_in_own_folder(self):
         # the same pattern on sample paths
         uid = "00000000-0000-0000-0000-000000000001"
         pat = re.compile("^" + uid + r"/business/logo(-[0-9a-f]{16})?\.(png|jpg)$")
