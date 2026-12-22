@@ -12,7 +12,7 @@ import {
   type PinCheck, type QuoteSettings,
 } from './quoteFlow';
 import type { Country } from './locale';
-import { emptyKitchen, syncKitchen, type KitchenDoc } from './kitchen';
+import { emptyKitchen, sameKitchen, syncKitchen, type KitchenDoc } from './kitchen';
 
 /** T-042 (CTO Q6, app-CLAUDE §6a): the job's kitchen as last edited on this device, and the engine version that edit
  * started from. Kept until the engine has it; a failed sync keeps it and shows the reason. */
@@ -160,9 +160,18 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
       kitchenVersion: version, kitchenError: error, kitchenDirty: error === null });
     try {
       const v = await d.client.kitchen(job);
+      // T-042 P1b (Vera's P1 finding 4): the tab closed after a save went through but before its device copy was
+      // removed – the engine already holds that very kitchen (a newer version, the same document): it is synced, no
+      // conflict; the copy goes. Compared as both read on this device (syncKitchen drops the engine's empty picks).
+      if (draft && draft.base !== v.version && v.doc
+        && JSON.stringify(syncKitchen(draft.doc, maps, photoIds)) === JSON.stringify(syncKitchen(v.doc, maps, photoIds))) {
+        await d.backend.forgetKitchenDraft?.(job).catch(() => undefined);
+        const kitchen = syncKitchen(v.doc, maps, photoIds);
+        return { kitchen, kitchenVersion: v.version, kitchenError: null, kitchenDirty: !sameKitchen(kitchen, v.doc) };
+      }
       if (draft) return draft.base === v.version ? fromDraft(v.version, null) : fromDraft(draft.base, 'KITCHEN_CONFLICT');
       const kitchen = syncKitchen(v.doc ?? emptyKitchen(), maps, photoIds);
-      return { kitchen, kitchenVersion: v.version, kitchenError: null, kitchenDirty: JSON.stringify(kitchen) !== JSON.stringify(v.doc) };
+      return { kitchen, kitchenVersion: v.version, kitchenError: null, kitchenDirty: !sameKitchen(kitchen, v.doc) };
     } catch (e) {
       const reason = e instanceof EngineError ? e.reason : 'SERVER_ERROR';
       if (draft) return { ...fromDraft(draft.base, reason), kitchenDirty: false };

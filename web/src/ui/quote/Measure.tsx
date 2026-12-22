@@ -11,7 +11,7 @@ import {
   type PhotoMap, type QuoteSettings,
   quoteCountry, quoteUnits, ORDER_MM, outOfOrderRange, sideOutOfRange,
 } from '../../core/quoteFlow';
-import { ActionBar, InchField, labelText, NumField, OpeningsWarn, quoteWord, useFmt, useSizes, withHead } from './common';
+import { ActionBar, FrontName, InchField, labelText, NumField, OpeningsWarn, quoteWord, useFmt, useSizes, withHead } from './common';
 
 export default function Measure({ job, s, q, fronts, maps, update, measurer = false }:
   { job: string; s: QuoteSettings; q: JobQuote; fronts: JobFront[]; maps: PhotoMap[]; update: (f: (q: JobQuote) => JobQuote) => Promise<void>;
@@ -89,7 +89,7 @@ export default function Measure({ job, s, q, fronts, maps, update, measurer = fa
                       const l = lab(x);
                       return (
                         <tr key={x.key}>
-                          <td><span className="hstack"><span className={`kind k-${x.label?.kind ?? 'other'}`}>{t(`quote.kindShort.${x.label?.kind ?? 'other'}`)}</span>{l}
+                          <td><span className="hstack"><span className={`kind k-${x.label?.kind ?? 'other'}`}>{t(`quote.kindShort.${x.label?.kind ?? 'other'}`)}</span><FrontName l={x.label} fallback={x.id} />
                             {lead && <span className="same">{t('quote.measure.same', { list: g.map((k) => lab(byKey.get(k))).join(', ') })}</span>}</span></td>
                           <td data-h={t('quote.measure.fromPhoto')}><span className="estv wh" dir={i18n.dir()}>{sizeText(x.snapWidthMm, x.snapHeightMm, i18n.language, true)}</span></td>
                           <td data-h={withHead(t('quote.measure.realW'), head, t)}><MmInput units={units} label={t('quote.measure.widthOf', { label: l })} value={m?.w} copied={!!m?.from} out={sideOutOfRange(m?.w)} onChange={(w) => setM(x.key, { w })} /></td>

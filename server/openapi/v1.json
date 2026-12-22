@@ -213,6 +213,18 @@
             "title": "Category",
             "type": "string"
           },
+          "gid": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "T-042 P1b: the front's kitchen-wide number when the job has a kitchen (saved, two photos or more); null otherwise",
+            "title": "Gid"
+          },
           "id": {
             "title": "Id",
             "type": "string"

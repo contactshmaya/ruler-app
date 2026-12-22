@@ -368,7 +368,12 @@ export function measurerLock(kv: LockKv) {
 export type LabelKind = 'door' | 'drawer' | 'panel' | 'plinth' | 'glass' | 'other';
 /** A front's kind (the sheet's colour chip) and its code – the PDF's codes (W1, B1, T1, P1, G1; owner's eye F17, CTO:
  * one naming everywhere, the one the factory and Yuval read). */
-export interface FrontLabel { kind: LabelKind; code: string }
+export interface FrontLabel {
+  kind: LabelKind; code: string;
+  /** T-042 P1b (D-211): the front's kitchen-wide number when the job has a kitchen (core/kitchen.ts hasKitchen); the
+   * screens then name the front by it, with `code` small beside it ("7 · B2"). */
+  gid?: number;
+}
 
 const labelKind = (k: FrontKind): LabelKind =>
   k === 'door' || k === 'drawer' || k === 'panel' || k === 'plinth' || k === 'glass' ? k : 'other';
@@ -450,19 +455,22 @@ function classifyWall(box: Map<string, CodeBox>, byId: Record<string, CodeMeta>)
 
 /** Each front's kind and code: the engine's code (`codes`, from its elevation) where it has one, else rowCodes.
  * Appliances and openings get no label (they are not parts of the quote). */
-export function frontLabels(map: MapSpec, codes?: Record<string, string> | null): Map<string, FrontLabel> {
+export function frontLabels(map: MapSpec, codes?: Record<string, string> | null, gids?: Record<string, number> | null): Map<string, FrontLabel> {
   const fallback = rowCodes(map);
   const out = new Map<string, FrontLabel>();
   for (const f of map.fronts) {
     const k = frontKind(f);
     if (k === 'appliance' || k === 'opening' || !quad(map, f)) continue;
-    out.set(f.id, { kind: labelKind(k), code: codes?.[f.id] ?? fallback.get(f.id) ?? f.id });
+    const gid = gids?.[f.id];
+    out.set(f.id, { kind: labelKind(k), code: codes?.[f.id] ?? fallback.get(f.id) ?? f.id, ...(gid !== undefined ? { gid } : {}) });
   }
   return out;
 }
 
-/** `codes`: the engine's front codes for this photo (its elevation's labels), when it gave them. */
-export interface PhotoMap { photo: string; map: MapSpec; w: number; h: number; codes?: Record<string, string> }
+/** `codes`: the engine's front codes for this photo (its elevation's labels), when it gave them. `gids` (T-042 P1b):
+ * the kitchen-wide number of each front (front id → number) once the job has a kitchen (core/kitchen.ts
+ * withKitchenNumbers); none = the codes alone, as before. */
+export interface PhotoMap { photo: string; map: MapSpec; w: number; h: number; codes?: Record<string, string>; gids?: Record<string, number> }
 /**
  * `widthMm` / `heightMm` stay the raw estimate from the photo (the quote's area uses them, unchanged); `snapWidthMm` /
  * `snapHeightMm` are the same estimate snapped to the standard sizes (sizes.ts, Yuval 8(a)) – what the screens show.
@@ -505,10 +513,14 @@ export function jobFronts(maps: PhotoMap[], scales: Record<string, PhotoScale>, 
     if (!r.ok) { out.errors.push(...r.errors.map((e) => `${e}@${pm.photo}`)); out.unscaled.push(pm.photo); continue; }
     out.scaled.push(pm.photo);
     typed.add(measureKey(pm.photo, sc.frontId));
-    const labels = frontLabels(pm.map, pm.codes);
+    const labels = frontLabels(pm.map, pm.codes, pm.gids);
     const byId = new Map(pm.map.fronts.map((f) => [f.id, f] as const));
-    const rank = (id: string) => labelOrder(labels.get(id)?.code ?? null);
-    const sorted = [...r.fronts].sort((a, b) => { const x = rank(a.id), y = rank(b.id); return x[0] - y[0] || x[1] - y[1]; });
+    // T-042 P1b: with a kitchen the list follows the kitchen numbers (a front without one after them, in code order)
+    const rank = (id: string): [number, number, number] => {
+      const l = labels.get(id);
+      return l?.gid !== undefined ? [0, l.gid, 0] : [1, ...labelOrder(l?.code ?? null)];
+    };
+    const sorted = [...r.fronts].sort((a, b) => { const x = rank(a.id), y = rank(b.id); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; });
     for (const f of sorted) {
       const k = measureKey(pm.photo, f.id);
       if (skip.has(k)) continue;
@@ -844,7 +856,8 @@ export const GATE_IDLE_MS = 2 * 60 * 1000;
 
 // ---------------------------------------------------------------- elevation drawing (no mm, D-91 / D-113)
 
-export interface ElevationFrontIn { id: string; label: string | null; category: string; box: number[] }
+/** `gid` (T-042 P1b): the engine's kitchen number of the front (null / missing without a kitchen). */
+export interface ElevationFrontIn { id: string; label: string | null; category: string; box: number[]; gid?: number | null }
 export interface ElevationWallIn {
   drawn: boolean; fronts: ElevationFrontIn[]; holes: { name: string; box: number[] }[];
   base: Record<string, number | null> | null; counts: Record<string, number>;
@@ -864,9 +877,9 @@ export interface ElevDrawing {
 }
 
 /** Shapes of one wall from the engine's relative boxes, coloured by the map's own front kinds. */
-export function elevationDrawing(wall: ElevationWallIn, map: MapSpec): ElevDrawing | null {
+export function elevationDrawing(wall: ElevationWallIn, map: MapSpec, gids?: Record<string, number> | null): ElevDrawing | null {
   const byId = new Map<string, Front>(map.fronts.map((f) => [f.id, f] as const));
-  const labels = frontLabels(map, Object.fromEntries(wall.fronts.filter((f) => f.label).map((f) => [f.id, f.label!])));
+  const labels = frontLabels(map, Object.fromEntries(wall.fronts.filter((f) => f.label).map((f) => [f.id, f.label!])), gids);
   const rects: ElevRect[] = [];
   const counts: Partial<Record<Fill, number>> = {};
   for (const f of wall.fronts) {

@@ -103,7 +103,7 @@ function OpeningsBody({ store, pm, q, by }: { store: EditorStore; pm: PhotoMap; 
   const mmPx = useMemo(() => (map && sc ? mmPerPx(map, sc) : null), [map, sc]);
   const units = quoteUnits(q);   // T-020: sizes in the quote's own units (no snapping on an inch quote)
   const sizes = useMemo(() => (map && sc ? photoSizes(pm.photo, map, sc, units) : null), [map, sc, pm.photo, units]);
-  const labels = useMemo(() => (map ? frontLabels(map, pm.codes) : new Map()), [map, pm.codes]);
+  const labels = useMemo(() => (map ? frontLabels(map, pm.codes, pm.gids) : new Map()), [map, pm.codes, pm.gids]);
   const label = (id: string) => labelText(t, labels.get(id), id);
   const sizeOf = (f: Front): ShownSize => {
     const m = q.measures[measureKey(pm.photo, f.id)];

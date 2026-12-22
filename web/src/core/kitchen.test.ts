@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { MapSpec } from './schema';
 import {
   autoSighting, bestSighting, quotePlan, confirmAll, confirmPair, emptyKitchen, link, linkRefusal, mainSighting, movePhoto, numbersBySighting, photoFronts,
-  quoteSkips, renumber, setQuoteFrom, split, syncKitchen, unchecked, type KitchenDoc,
+  quoteSkips, renumber, sameKitchen, setQuoteFrom, split, syncKitchen, unchecked, type KitchenDoc,
 } from './kitchen';
 import { jobFronts, mapCounts, type PhotoMap, type PhotoScale } from './quoteFlow';
 import { EngineError, type CloudClient, type Photo, type Project } from './cloud';
@@ -294,6 +294,14 @@ describe('the Kitchen route and the quote store', () => {
     await store.getState().openJob('j1', TEXTS);
     expect(store.getState().kitchenDirty).toBe(false);
     expect(store.getState().kitchenVersion).toBe(3);
+    // P1b: also as the engine returns it (empty picks written out as null): no new version each time a screen opens
+    const asEngine = { ...saved, fronts: saved.fronts.map((f) => ({ ...f, quote_from: null })) } as unknown as KitchenDoc;
+    const again = setup({ saved: asEngine });
+    await again.store.getState().openJob('j1', TEXTS);
+    expect(again.store.getState().kitchenDirty).toBe(false);
+    expect(sameKitchen(saved, asEngine)).toBe(true);
+    expect(sameKitchen(saved, movePhoto(saved, 'p2', -1))).toBe(false);
+    expect(sameKitchen(saved, setQuoteFrom(saved, 1, { photo: 'p1', front: 'A' }))).toBe(false);
   });
 
   it('the kitchen can\'t be read: the quote still opens (per photo, as before) and the reason is kept', async () => {
@@ -335,6 +343,23 @@ describe('the Kitchen route and the quote store', () => {
     await store.getState().reloadKitchen();
     expect([store.getState().kitchenError, store.getState().kitchen!.order, store.getState().kitchenVersion]).toEqual([null, ['p1', 'p2'], 3]);
     expect(device.size).toBe(0);
+  });
+
+  it('P1b (Vera\'s note 4): the tab closed after a save went through, before its copy went: no false conflict', async () => {
+    const saved = syncKitchen(emptyKitchen(), three().slice(0, 2), ['p1', 'p2']);
+    // the device copy was made on version 2 and its PUT made version 3 – the engine holds that very document
+    // (as the engine returns it: an empty pick written out as null)
+    const asEngine = { ...saved, fronts: saved.fronts.map((f) => ({ ...f, quote_from: null })) } as unknown as KitchenDoc;
+    const { store, device } = setup({ saved: asEngine, draft: { doc: saved, base: 2 } });
+    await store.getState().openJob('j1', TEXTS);
+    expect([store.getState().kitchenError, store.getState().kitchenVersion]).toEqual([null, 3]);
+    expect(store.getState().kitchen).toEqual(saved);
+    expect(device.size).toBe(0);                          // synced: the copy goes
+    // a different document on an older base is still a conflict (another device's edit is never overwritten)
+    const other = setup({ saved: asEngine, draft: { doc: movePhoto(saved, 'p2', -1), base: 2 } });
+    await other.store.getState().openJob('j1', TEXTS);
+    expect(other.store.getState().kitchenError).toBe('KITCHEN_CONFLICT');
+    expect(other.device.size).toBe(1);
   });
 
   it('Q6: the engine can\'t be reached but the device has a copy: the copy is used (the quote counts once), with the reason', async () => {

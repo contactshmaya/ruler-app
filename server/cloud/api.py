@@ -248,6 +248,8 @@ class ElevationFront(BaseModel):
     id: str
     label: str | None
     category: str = Field(description="B base · W wall · T tall · P panel · G glass")
+    gid: int | None = Field(None, description="T-042 P1b: the front's kitchen-wide number when the job has a kitchen "
+                                              "(saved, two photos or more); null otherwise")
     box: list[float] = Field(description="[x0, y0, x1, y1], relative (not mm, not to scale)")
 
 
@@ -892,10 +894,20 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
         if mv is None:
             raise ApiError("NOT_FOUND")
         try:
-            e = elevation_json(mv.map, ph.width, ph.height)
+            e = elevation_json(mv.map, ph.width, ph.height, numbers=_kitchen_numbers(p, ph))
         except ElevationError as err:
             raise ApiError("ELEVATION_TOO_FEW" if str(err) == "TOO_FEW_FRONTS" else "ELEVATION_FAILED")
         return ElevationOut(photo_id=ph.id, map_version=mv.version, **e)
+
+    def _kitchen_numbers(p: Profile, ph) -> dict[str, int] | None:
+        """T-042 P1b (D-211): the job's kitchen numbers of this photo's fronts, or None (no kitchen: codes as before).
+        A kitchen that can't be read leaves the drawing as before – it never blocks the drawing or its PDF."""
+        try:
+            kv = repo.latest_kitchen(p.user_id, ph.project_id)
+        except Exception:                            # noqa: BLE001 – ids only in the log
+            log.warning("kitchen not read for the drawing project=%s", ph.project_id)
+            return None
+        return kitchen.photo_numbers(kv.doc if kv else None, ph.id)
 
     def _elevation_pdf(request: Request, p: Profile, photo_id: str, map_version, lang, scale, country=None,
                        units: str = "mm", measures: dict | None = None) -> Response:
@@ -914,7 +926,8 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
                                font_path=s.elevation_font_path, bold_path=s.elevation_font_bold_path, scale=scale,
                                max_fronts=s.elevation_max_fronts, timeout_s=s.elevation_timeout_s,
                                customer_openings=s.elevation_customer_openings, pagesize=pdf_pagesize(where),
-                               units=units, measures=measures)   # T-020 r2: the quote's own units and sizes
+                               units=units, measures=measures,   # T-020 r2: the quote's own units and sizes
+                               numbers=_kitchen_numbers(p, ph))   # T-042 P1b: kitchen-wide numbers
         except FontMissing:
             raise ApiError("ELEVATION_FONT_MISSING")
         except ScaleInvalid:

@@ -123,6 +123,24 @@ def check_doc(doc: KitchenDoc, photo_ids: set[str]) -> None:
         pair_keys.add(k)
 
 
+# T-042 P1b (D-211, CTO: "one numbering, so no confusion between photos of the same kitchen"): a job has a kitchen once
+# one is saved with two photos or more; then the drawing, its PDFs and the app's quote screens name each front by its
+# kitchen-wide number, with the photo's own code small beside it ("7 · B2"). Same rule as web/src/core/kitchen.ts
+# `hasKitchen`. One photo, or no kitchen saved: the codes alone, as before.
+MIN_KITCHEN_PHOTOS = 2
+
+
+def photo_numbers(doc: dict | None, photo_id: str) -> dict[str, int] | None:
+    """The kitchen numbers of one photo's fronts (map front id → number) from a stored kitchen document, or None when
+    the job has no kitchen (none saved, or fewer than two photos in it) or the photo has no numbered front in it.
+    A front drawn after the last save has no number here (the app saves the kitchen before it asks for a PDF)."""
+    if not isinstance(doc, dict) or len(doc.get("order") or []) < MIN_KITCHEN_PHOTOS:
+        return None
+    out = {s["front"]: int(f["gid"]) for f in doc.get("fronts") or [] for s in f.get("sightings") or []
+           if s.get("photo") == photo_id}
+    return out or None
+
+
 def add_routes(app, *, repo, current_user, errors, own_id):
     """`own_id`: the API's path-id check (not a UUID → 404)."""
 
