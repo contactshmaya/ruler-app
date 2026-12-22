@@ -406,7 +406,7 @@
     "RATE_PDF": "Too many PDFs made in a short time. You can make PDFs again in {{minutes}} min; the on-screen elevation, the map and the quote still work.",
     "JOBS_BUSY": "You already have {{max}} maps or previews in progress. Wait until one of them has finished, then try again; marking by hand and the quote still work.",
     "QUEUE_FULL": "The server is busy with other carpenters' maps and previews right now, so this one wasn't started (nothing was charged). Try again in a few minutes; marking by hand, the map and the quote still work.",
-    "USER_DAILY_short": "You've used all your automatic maps for today. They reset at midnight in your account's time zone. You can still mark fronts by hand, recolor and quote.",
+    "USER_DAILY_short": "You've used all your automatic maps for today. They reset at midnight Israel time. You can still mark fronts by hand, recolor and quote.",
     "APP_DAILY_short": "Automatic maps are paused for everyone until the app's daily budget resets (within 24 hours). Marking by hand, recolor and quote still work.",
     "TIMEOUT_short": "This took too long and was stopped. Your photo and map are saved. Try again in a few minutes, or mark fronts by hand.",
     "JOB_FAILED_short": "The server couldn't save the result. Your photo and map are saved. Try again in a few minutes.",
