@@ -11,20 +11,20 @@
 | `adapters/image.ts` | photo: decodes the work image with the browser's Image element; native: expo-image / Skia image loader. |
 | `adapters/image.ts` | photo: reads the work image's pixels through a 2D canvas (keep-from-photo fill); native: Skia readPixels. |
 | `adapters/locale.ts` | locale: navigator.languages (the browser's preferred languages) seeds the first-sign-in country; native: expo-localization getLocales() (regionCode + languageCode). |
-| `adapters/nav.ts` | navigation: window.location.hash + hashchange for the app's screens; native: React Navigation stack. |
+| `adapters/nav.ts` | navigation: window.location.hash + hashchange for the app's screens, history.replaceState for the production /app entry; native: React Navigation stack. |
 | `adapters/pagezoom.ts` | zoom: window wheel / Safari gesture events (block browser page zoom outside the photo, D-80); native: not needed (no page zoom in a native app) |
 | `adapters/photo.ts` | photo: File input + createImageBitmap (EXIF orientation, decode straight to the work size) + canvas JPEG re-encode to the ≤ 2016 px work image; native: expo-image-picker + expo-image-manipulator. |
 | `adapters/quoteStore.ts` | storage: localStorage + crypto.subtle (SHA-256 of the price-screen code) for quote settings, job quotes and the code; native: the engine routes below with SecureStore for the code. |
 | `adapters/storage.ts` | storage: localStorage for small device values (request ids, feedback outbox, quote saves that report a full or blocked storage); native: AsyncStorage / MMKV. |
 | `main.tsx` | navigation: mounts into the DOM with react-dom; native: AppRegistry / Expo root component. |
 | `ui/App.tsx` | navigation: window keyboard shortcuts (undo / redo / nudge); native: on-screen buttons only (already present). |
-| `ui/App.tsx` | navigation: window.location.search picks the editor version (D-97, ?edition=); native: build-time app config. |
 | `ui/App.tsx` | navigation: window beforeunload (warn before closing with unsent edits); native: app-state listener |
 | `ui/App.tsx` | keyboard: window keydown shortcuts (owner feedback hp03); native: hardware-keyboard commands (UIKeyCommand / onKeyDown) |
 | `ui/App.tsx` | navigation: window.confirm; native: Alert.alert |
 | `ui/draw.ts` | canvas: draws with CanvasRenderingContext2D; native: @shopify/react-native-skia with the same core geometry. |
 | `ui/EditorCanvas.tsx` | canvas: HTML canvas + Pointer Events + ResizeObserver + devicePixelRatio; native: Skia canvas + react-native-gesture-handler. |
 | `ui/i18n.ts` | navigation: sets <html dir/lang> for RTL; native: I18nManager.forceRTL + app restart. |
+| `ui/LocalEditor.tsx` | navigation: window.location.search picks the editor version (D-97, ?edition=); native: build-time app config. |
 | `ui/quote/common.tsx` | navigation: window resize + ResizeObserver + requestAnimationFrame + scrollLeft keep the open quote step in view in the scrolling step bar, window.matchMedia tells a phone width (short titles); native: ScrollView.scrollTo on layout, useWindowDimensions. |
 | `ui/quote/common.tsx` | layout: window scroll / resize + getBoundingClientRect place the inch box's fraction chips under the box (fixed, so a scrolling table never clips them); native: a keyboard accessory view (InputAccessoryView) or onLayout + Modal. |
 | `ui/quote/Estimate.tsx` | photo: Pointer Events + getBoundingClientRect on the signature pad; native: react-native-gesture-handler Pan + react-native-svg. |
