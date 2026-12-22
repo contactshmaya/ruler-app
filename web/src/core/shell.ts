@@ -77,6 +77,8 @@ export const REASONS = [
   // T-030 items 5 + 6: request limits (server/cloud/limits.py)
   'REQUEST_TOO_LARGE', 'PHOTO_PIXELS', 'UPLOADS_BUSY', 'RATE_UPLOAD', 'RATE_RENDER', 'RATE_STRAIGHTEN', 'RATE_PDF',
   'JOBS_BUSY', 'QUEUE_FULL',
+  // T-040: the business logo (server/cloud/business.py)
+  'LOGO_TYPE', 'LOGO_TOO_LARGE',
 ] as const;
 export type Reason = (typeof REASONS)[number];
 

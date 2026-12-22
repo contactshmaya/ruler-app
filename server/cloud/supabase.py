@@ -15,7 +15,7 @@ from urllib.parse import quote
 import httpx
 
 from .errors import ApiError
-from .repo import Job, MapConflict, MapVersion, Photo, Profile, Project, latest_by_photo
+from .repo import BusinessProfile, Job, MapConflict, MapVersion, Photo, Profile, Project, latest_by_photo
 from .spend import Limits, Reservation
 from .storage import BUCKETS, _check
 
@@ -352,6 +352,23 @@ class SupabaseRepo:
             out += [self._job(r) for r in self.c.select("jobs", {"status": eq(status), "created_at": f"lt.{_iso(before)}",
                                                                  "order": "created_at.asc"})]
         return sorted(out, key=lambda j: j.created_at)
+
+    # T-040 (migration 20261222000002_business_profiles.sql)
+    BUSINESS_FIELDS = ("name", "phone", "email", "address", "tax_id", "logo_path")
+
+    @staticmethod
+    def _business(r):
+        return BusinessProfile(r["user_id"], r.get("name") or "", r.get("phone") or "", r.get("email") or "",
+                               r.get("address") or "", r.get("tax_id") or "", r.get("logo_path"), _ts(r.get("updated_at")))
+
+    def get_business(self, user_id):
+        return self._one("business_profiles", {"user_id": eq(user_id)}, self._business)
+
+    def put_business(self, b):
+        row = {"user_id": b.user_id, **{k: getattr(b, k) for k in self.BUSINESS_FIELDS},
+               "updated_at": datetime.now(timezone.utc).isoformat()}
+        rows = self.c.insert("business_profiles", row, on_conflict="user_id", resolution="merge-duplicates")
+        return self._business(rows[0]) if rows else self.get_business(b.user_id)
 
     def delete_user(self, user_id):
         self.c.delete("projects", {"user_id": eq(user_id)})          # cascades to photos, map versions, jobs

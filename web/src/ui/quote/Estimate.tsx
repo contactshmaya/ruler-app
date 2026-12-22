@@ -11,12 +11,14 @@ import { go } from '../../adapters/nav';
 import type { Pt } from '../../core/schema';
 import type { CustomerView } from '../../core/pricing';
 import {
-  calcQuote, canSign, exclusionsOf, quoteCountry, quoteCurrency, quotedArea, quoteUnits, signSnapshot, simpleQuote, strokesPath, taxDisplay,
+  calcQuote, canSign, signMissing, type SignStep, exclusionsOf, quoteCountry, quoteCurrency, quotedArea, quoteUnits, signSnapshot, simpleQuote, strokesPath, taxDisplay,
   type JobFront, type JobQuote, type PhotoMap, type QuoteKind, type QuoteSettings,
 } from '../../core/quoteFlow';
 import { mappedPhotos } from '../../core/photoPick';
 import { shownPreviewJob } from '../../core/previews';
 import type { LatestRender } from '../../core/cloud';
+import { businessHeader } from '../../core/business';
+import { BusinessLogo, useBusiness } from './Business';
 import { client, shellStore } from '../shell/deps';
 import { useEngineImage } from '../shell/parts';
 import { ActionBar, beforeTaxText, quoteWord, taxRowText, TaxNotIncludedRow, useFmt } from './common';
@@ -40,6 +42,9 @@ export default function Estimate({ job, title, s, q, kind, fronts, maps, photos,
   const [strokes, setStrokes] = useState<Pt[][]>([]);
   const [agreed, setAgreed] = useState(false);
   const signed = q.signed ?? null;
+  const biz = useBusiness();
+  const head = businessHeader(biz.b, s.business);
+  const missing = signMissing(name, strokes, agreed);
   const tax = view?.tax.label ?? s.tax.label;
   const material = s.materials.find((m) => m.id === (q.calc.override?.activeMaterial ?? s.activeMaterial));
 
@@ -63,17 +68,25 @@ export default function Estimate({ job, title, s, q, kind, fronts, maps, photos,
           <div className="vstack" style={{ gap: 'var(--s-4)' }}>
             <section className="card vstack">
               <div className="doc-h">
-                {/* no logo uploaded yet (no logo setting exists): nothing is shown on the customer's document */}
+                {/* T-040 item 4: the business's logo (none stored: nothing shown) */}
+                <BusinessLogo b={biz.b} className="doc-logo" />
                 <div className="vstack" style={{ gap: 2, minWidth: 0 }}>
                   <h2>{kind === 'simple' ? t('quote.estimate.titleSimple') : t('quote.estimate.titleCalc')}</h2>
                   {/* owner-eye 12-17 (B2): each piece is isolated (a Hebrew job name in an English line no longer flips
                       the order around the dot) and the date stays whole; the name is isolated inside "For:" too */}
-                  <span className="muted doc-sub">{[s.business.trim(), title && t('quote.estimate.for', { name: `\u2068${title}\u2069` }), f.day(signed ? new Date(signed.at) : new Date())]
+                  <span className="muted doc-sub">{[head.name, title && t('quote.estimate.for', { name: `\u2068${title}\u2069` }), f.day(signed ? new Date(signed.at) : new Date())]
                     .filter(Boolean).map((x, i, xs) => <span key={i}><bdi style={i === xs.length - 1 ? { whiteSpace: 'nowrap' } : undefined}>{x}</bdi>{i < xs.length - 1 ? ' · ' : ''}</span>)}</span>
                 </div>
                 <span className="spacer" />
                 <span className="chip chip-est">{t(quoteWord('quote.est', kind))}</span>
               </div>
+              {/* T-040 item 4: the business's contact lines and business / VAT number, each piece isolated (RTL + numbers) */}
+              {(head.contact.length > 0 || head.address || head.taxId) && (
+                <div className="muted doc-biz" data-doc-biz>
+                  {[...head.contact, head.address, head.taxId && t('quote.estimate.taxIdLine', { n: head.taxId })].filter(Boolean)
+                    .map((x, i, xs) => <span key={i}><bdi>{x}</bdi>{i < xs.length - 1 ? ' · ' : ''}</span>)}
+                </div>
+              )}
               {view && (
                 <>
                   <table className="ledger big"><tbody>
@@ -128,8 +141,14 @@ export default function Estimate({ job, title, s, q, kind, fronts, maps, photos,
                     <Eraser size={18} />{t('quote.estimate.clear')}</button></div>
                   <label className="check"><input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
                     <span>{kind === 'simple' ? t('quote.estimate.agreeSimple') : t('quote.estimate.agree')}</span></label>
-                  <button type="button" className="btn btn-primary btn-lg btn-block no-print" disabled={!view || !canSign(name, strokes, agreed)} onClick={sign}>
+                  <button type="button" className="btn btn-primary btn-lg btn-block no-print" disabled={!view || !canSign(name, strokes, agreed)} onClick={sign}
+                    aria-describedby="sign-missing">
                     <PenLine size={20} />{t('quote.estimate.signBtn')}</button>
+                  {/* T-040 item 7: the button stays shut until all three are done – say which are still missing */}
+                  <p id="sign-missing" className="muted no-print" role="status" data-sign-missing={missing.join(' ')}>
+                    {!view ? t('quote.estimate.noPrice')
+                      : missing.length ? `${t('quote.estimate.missingTitle')} ${missing.map((m) => t(MISSING_KEY[m])).join(' · ')}` : null}
+                  </p>
                 </>
               )}
             </section>
@@ -166,6 +185,11 @@ function PhotoPair({ photo, n, named, latest }: { photo: string; n: number; name
     </section>
   );
 }
+
+/** T-040 item 7: the text of each step still missing before the customer can approve. */
+const MISSING_KEY: Record<SignStep, string> = {
+  name: 'quote.estimate.missingName', signature: 'quote.estimate.missingSignature', agree: 'quote.estimate.missingAgree',
+};
 
 /** Finger / pen signature: strokes kept as 0..1 pad coordinates (drawn the same at any size). */
 function SignaturePad({ strokes, onChange, label, hint }: { strokes: Pt[][]; onChange: (s: Pt[][]) => void; label: string; hint: string }) {

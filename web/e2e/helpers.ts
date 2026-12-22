@@ -66,6 +66,8 @@ export async function openLogin(page: Page, lang: Lang) {
   await expect(page.getByRole('heading', { name: exact(msg(lang, 'login.title')) })).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('dir', lang === 'he' ? 'rtl' : 'ltr');
   await expect(page.locator('html')).toHaveAttribute('lang', lang);
+  // T-040 item 1: why a code, under the email field, before it is sent
+  await expect(page.getByTestId('login-why')).toHaveText(msg(lang, 'login.why'));
 }
 
 /** Email + any 6 digits (the fake login of local builds). */

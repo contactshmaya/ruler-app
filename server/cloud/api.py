@@ -43,6 +43,7 @@ from .spend import InMemorySpendGuard, Limits
 from .storage import LocalDiskStorage
 from .training import delete_copy as delete_training_copy, withdraw as withdraw_training
 from . import retention
+from . import business                                      # T-040
 from .supabase import SupabaseClient, SupabaseError, SupabaseRepo, SupabaseSpendGuard, SupabaseStorage, SupabaseUnavailable
 
 API_VERSION = "1.0.0"
@@ -259,12 +260,21 @@ class ElevationUnits(BaseModel):
     high: int
 
 
+class ElevationCounter(BaseModel):
+    x0: float
+    x1: float
+    y: float = Field(description="top of the base parts under this piece; the slab is drawn from y - t to y")
+    t: float
+
+
 class ElevationWall(BaseModel):
     drawn: bool = Field(description="False = seen at too sharp an angle; needs one more photo facing it")
     view_deg: float | None
     fronts: list[ElevationFront]
     holes: list[ElevationHole]
     base: dict[str, float | None] | None
+    counters: list[ElevationCounter] = Field(default=[], description="T-040: countertop pieces left to right, one per "
+                                             "level (a lowered cooktop section steps); base.ct_* is the main one")
     counts: dict[str, int]
     units: ElevationUnits
 
@@ -638,6 +648,9 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
         return {k: LatestRender(job_id=j.id, color=str(j.params.get("color", "")), finished_at=_iso(j.finished_at or j.created_at),
                                 map_version=int(j.params.get("map_version") or 0))
                 for k, j in got.items() if purged_at is None or (j.finished_at or j.created_at) > purged_at}
+
+    # T-040 item 4: business details + logo (cloud/business.py)
+    business.add_routes(app, repo=repo, storage=storage, current_user=current_user, errors=ERRORS)
 
     def _project_out(pr: Project, photos=()) -> ProjectOut:
         latest = _latest_renders(pr.user_id, photos, pr.photos_purged_at)

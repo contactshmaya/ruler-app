@@ -15,6 +15,7 @@ import { shellStore } from '../shell/deps';
 import { ReasonBanner, TopBar } from '../shell/parts';
 import { CurText, defaultTexts, NumField, RateField, Seg, SetTaxRateNote, useCountry, useFmt, useLocalSettings, usePhone, TaxRateField } from './common';
 import { quoteBackend, quoteStore } from './deps';
+import { BusinessCard } from './Business';
 import DeleteAccount from './DeleteAccount';
 import Gate from './Gate';
 import { lockPrice, unlockPrice, usePriceLock } from './lock';
@@ -97,10 +98,11 @@ function SettingsBody() {
               <Seg<QuoteKind> label={t('quote.settings.type')} value={s.defaultKind} onChange={(k) => save({ defaultKind: k })}
                 options={[{ id: 'simple', label: t('quote.settings.simple') }, { id: 'calculated', label: t('quote.settings.calculated') }]} />
             </Frow>
-            <Frow label={t('quote.settings.business')}>
-              <input className="input" aria-label={t('quote.settings.business')} value={s.business} onChange={(e) => save({ business: e.target.value })} />
-            </Frow>
           </div>
+
+          {/* T-040 item 4: business details + logo, kept on the engine (the name moved here from the device settings) */}
+          <h3 className="section-h">{t('quote.settings.bizTitle')}</h3>
+          <BusinessCard deviceName={s.business} />
 
           <h3 className="section-h">{t('quote.settings.materials', { unit: perUnit })}</h3>
           <div className="list-card">

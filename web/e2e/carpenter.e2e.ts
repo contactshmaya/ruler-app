@@ -168,11 +168,24 @@ for (const lang of LANGS) {
       // a calculated quote starts with the scale: one front and its real width
       await expect(page).toHaveURL(new RegExp(`#/jobs/${job}/quote/scale$`));
       await expect(page.getByText(t('quote.scale.none'))).toBeVisible();
+      // T-040 item 2: plain step headings; the floor tile (step 2) is shut, with its reason, until a front is measured
+      await expect(page.getByRole('heading', { name: exact(t('quote.scale.step1')) })).toBeVisible();
+      const step2 = page.locator('[data-scale-step="2"]');
+      const markTile = page.getByRole('button', { name: exact(t('quote.scale.markTile')) });
+      await expect(step2).toHaveAttribute('data-locked', 'true');
+      await expect(step2.getByText(t('quote.scale.step2Locked'))).toBeVisible();
+      await expect(markTile).toBeDisabled();
+      await expect(step2.getByRole('textbox')).toBeDisabled();
       await page.locator('svg.scale-svg polygon[data-front]').first().click({ force: true });
       await expect(page.getByText(t('quote.scale.none'))).toHaveCount(0);
-      const width = page.locator('aside .field input').first();
+      await expect(markTile).toBeDisabled();                               // a front chosen, no width yet: still shut
+      const width = page.locator('aside [data-scale-step="1"] .field input').first();
       await width.fill(WIDTH[lang]);
       await width.press('Tab');
+      await expect(step2).not.toHaveAttribute('data-locked', 'true');
+      await expect(step2.getByText(t('quote.scale.step2Locked'))).toHaveCount(0);
+      await expect(markTile).toBeEnabled();
+      await expect(page.getByRole('heading', { name: new RegExp(t('quote.scale.step2')) })).toBeVisible();
       await btn('quote.scale.next').click();
       // the price screen is behind the code (default gate): a wrong code keeps it shut
       await expect(page).toHaveURL(new RegExp(`#/jobs/${job}/quote/price$`));
@@ -245,15 +258,32 @@ for (const lang of LANGS) {
 
     test('6b. the customer signs the estimate: name + signature, kept on the device under this login', async () => {
       await expect(page).toHaveURL(new RegExp(`#/jobs/${job}/quote/estimate$`));
-      await page.getByRole('textbox', { name: t('quote.estimate.fullName') }).fill(CUSTOMER);
+      // T-040 item 7 (owner: "he can sign but can't click the approval"): the button stays shut until the name, the
+      // signature and the tick are all there – and the screen now says which of them is still missing
+      const approve = btn('quote.estimate.signBtn');
+      const missing = page.locator('#sign-missing');
+      const need = (...k: string[]) => `${t('quote.estimate.missingTitle')} ${k.map((x) => t(`quote.estimate.missing${x[0]!.toUpperCase()}${x.slice(1)}`)).join(' · ')}`;
+      await expect(approve).toBeDisabled();
+      await expect(missing).toHaveText(need('name', 'signature', 'agree'));
       const pad = page.getByRole('img', { name: exact(t('quote.estimate.sigArea')) });
       const b = (await pad.boundingBox())!;
       await page.mouse.move(b.x + b.width * 0.2, b.y + b.height * 0.6);
       await page.mouse.down();
       for (let i = 1; i <= 6; i++) await page.mouse.move(b.x + b.width * (0.2 + i * 0.1), b.y + b.height * (0.6 - (i % 2) * 0.2));
       await page.mouse.up();
+      await expect(approve).toBeDisabled();                               // signed only: the owner's case
+      await expect(missing).toHaveText(need('name', 'agree'));
+      await page.getByRole('textbox', { name: t('quote.estimate.fullName') }).fill(CUSTOMER);
+      await expect(missing).toHaveText(need('agree'));
       await page.getByRole('checkbox', { name: t('quote.estimate.agree') }).check();
-      await btn('quote.estimate.signBtn').click();
+      await expect(missing).toHaveText('');
+      await expect(approve).toBeEnabled();
+      // nothing lies over the button after the pad's pointer capture: a real click at its centre reaches it
+      await approve.scrollIntoViewIfNeeded();
+      const ab = (await approve.boundingBox())!;
+      expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('button')?.textContent ?? null,
+        [ab.x + ab.width / 2, ab.y + ab.height / 2] as const)).toBe(t('quote.estimate.signBtn'));
+      await approve.click();
       await expect(page.locator('.signer')).toHaveText(CUSTOMER);
       await expect(page.locator('svg.sig-done path')).toHaveAttribute('d', /^M/);
       await expect.poll(async () => (JSON.parse((await stored()) ?? '{}') as { signed?: { name?: string } }).signed?.name).toBe(CUSTOMER);

@@ -92,7 +92,7 @@ export default function Elevation({ job, maps, kind = 'calculated', measurer = f
                           <text x={d.view[2] / 4.4} y={d.view[3] / 6} fontSize={fs * 0.7} textAnchor="middle" className="wm">{t('quote.elevation.watermark')}</text>
                         </pattern>
                       </defs>
-                      {d.counter && <rect x={d.counter.x} y={d.counter.y} width={d.counter.w} height={d.counter.h} className="counter" />}
+                      {d.counters.map((c, ci) => <rect key={`c${ci}`} x={c.x} y={c.y} width={c.w} height={c.h} className="counter" />)}
                       {d.rects.map((r) => <rect key={r.id} x={r.x} y={r.y} width={r.w} height={r.h} className={`sw-${r.fill}`} vectorEffect="non-scaling-stroke" />)}
                       <rect x={d.view[0]} y={d.view[1]} width={d.view[2]} height={d.view[3]} fill={`url(#wm${wi})`} />
                       {d.rects.map((r) => {
@@ -114,7 +114,7 @@ export default function Elevation({ job, maps, kind = 'calculated', measurer = f
                         <span key={`n${k}`}>{t(`quote.fill.${k}`)}</span>,
                         <span key={`c${k}`} className="num">{d.counts[k]}</span>,
                       ])}
-                      {d.counter && <><span className="sw sw-counter" aria-hidden="true" /><span>{t('quote.fill.counter')}</span><span /></>}
+                      {d.counters.length > 0 && <><span className="sw sw-counter" aria-hidden="true" /><span>{t('quote.fill.counter')}</span><span /></>}
                     </div>
                     <CodesKey codes={d.rects.flatMap((r) => (r.label ? [r.label.code] : []))} />
                   </aside>

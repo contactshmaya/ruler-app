@@ -338,8 +338,20 @@ describe('gate and elevation', () => {
     expect(d.counts).toEqual({ door: 1, drawer: 1, plinth: 1, panel: 1 });
     expect(d.rects[0]!.label).toEqual({ kind: 'door', code: 'B1' });   // the engine's code (F17)
     expect(d.holes.map((h) => h.name)).toEqual(['sink']);
-    expect(d.counter).toEqual({ x: 0, y: 1.15, w: 2, h: 0.05 });
+    expect(d.counters).toEqual([{ x: 0, y: 1.15, w: 2, h: 0.05 }]);   // an engine without pieces: base.ct_* alone
     expect(JSON.stringify(d)).not.toMatch(/mm/);
+  });
+
+  it('T-040: one countertop slab per level – a higher door beside a lowered cooktop section gets its own', () => {
+    const d = elevationDrawing({
+      drawn: true,
+      fronts: [{ id: 'D1', label: 'B1', category: 'B', box: [0, 0, 1, 1.6] }, { id: 'A', label: 'B2', category: 'B', box: [1.2, 0.3, 3, 1.6] }],
+      holes: [],
+      base: { ct_y: 0.3, ct_x0: 1.2, ct_x1: 3, ct_t: 0.05, floor_y: 1.6, hb: 1.3 }, counts: {},
+      counters: [{ x0: 0, x1: 1, y: 0, t: 0.05 }, { x0: 1.2, x1: 3, y: 0.3, t: 0.05 }],
+    }, MAP)!;
+    expect(d.counters).toEqual([{ x: 0, y: -0.05, w: 1, h: 0.05 }, { x: 1.2, y: 0.25, w: 1.8, h: 0.05 }]);
+    expect(d.view[1]).toBeLessThan(-0.05);                                // the higher slab stays in the picture
   });
 });
 

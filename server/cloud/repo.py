@@ -32,6 +32,20 @@ class Profile:
 
 
 @dataclass
+class BusinessProfile:
+    """T-040: the carpenter's business details for the customer's estimate (table business_profiles, one per account).
+    `logo_path`: `<user_id>/business/logo.png|jpg` in the private `photos` bucket, None = no logo."""
+    user_id: str
+    name: str = ""
+    phone: str = ""
+    email: str = ""
+    address: str = ""
+    tax_id: str = ""
+    logo_path: str | None = None
+    updated_at: datetime | None = None
+
+
+@dataclass
 class Project:
     id: str
     user_id: str
@@ -131,6 +145,8 @@ class Repo(Protocol):
         only: another user's photo ids give nothing."""
         ...
     def delete_user(self, user_id: str) -> None: ...
+    def get_business(self, user_id: str) -> BusinessProfile | None: ...
+    def put_business(self, b: BusinessProfile) -> BusinessProfile: ...
     # T-025: delete a photo / a job (rows only; the API deletes the files first). False = not this user's / not found.
     def delete_photo(self, user_id: str, photo_id: str) -> bool: ...
     def delete_project(self, user_id: str, project_id: str) -> bool: ...
@@ -172,6 +188,7 @@ class InMemoryRepo:
         self._photos: dict[str, Photo] = {}
         self._maps: dict[str, list[MapVersion]] = {}
         self._jobs: dict[str, Job] = {}
+        self._business: dict[str, BusinessProfile] = {}     # T-040: user id -> business details
         self._jobs_created: dict[str, int] = {}     # per-account job counter (only goes up; like profiles.jobs_created)
 
     @staticmethod
@@ -374,9 +391,21 @@ class InMemoryRepo:
             return sorted((copy.deepcopy(j) for j in self._jobs.values() if j.status in ("queued", "running")
                            and j.created_at is not None and j.created_at < before), key=lambda j: j.created_at)
 
+    def get_business(self, user_id):
+        with self._lock:
+            return copy.deepcopy(self._business.get(user_id))
+
+    def put_business(self, b):
+        with self._lock:
+            b = copy.deepcopy(b)
+            b.updated_at = now_utc()
+            self._business[b.user_id] = b
+            return copy.deepcopy(b)
+
     def delete_user(self, user_id):
         with self._lock:
             self._profiles.pop(user_id, None)
+            self._business.pop(user_id, None)           # T-040: goes with the profile (on delete cascade)
             self._jobs_created.pop(user_id, None)       # the account is gone (its profile and counter too)
             for d in (self._projects, self._photos, self._jobs):
                 for k in [k for k, v in d.items() if v.user_id == user_id]:
