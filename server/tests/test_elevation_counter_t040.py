@@ -61,6 +61,18 @@ def level_map():
     return m
 
 
+def two_sided_map():
+    """George's check of photo 2 (T-040 follow-up): the drawer block under the cooktop is lower than the counters on
+    BOTH sides. The stepped map plus a higher door at the right (top 810 px like the left one), plinth under all."""
+    m = stepped_map()
+    m["lines"].update({"E1r": h(810, 1610, 1880), "E2r": v(1880, 810, 1290), "E3r": v(1610, 810, 1290)})
+    m["lines"]["P1"] = h(1292, 60, 1950)
+    m["lines"]["P2"] = v(1950, 1292, 1345)
+    m["lines"]["P3"] = h(1345, 60, 1950)
+    m["fronts"].insert(-1, {"id": "DR2", "kind": "door", "type": "front", "sides": ["E1r", "E2r", "F", "E3r"]})
+    return m
+
+
 class StepCounterTest(unittest.TestCase):
     def wall(self, m):
         e = elevation_json(m, W, H)
@@ -113,6 +125,32 @@ class StepCounterTest(unittest.TestCase):
         self.assertAlmostEqual(p["x0"], box["DR"][0], places=3)
         self.assertAlmostEqual(p["x1"], box["S2t"][2], places=3)
         self.assertEqual((w["base"]["ct_x0"], w["base"]["ct_x1"], w["base"]["ct_y"]), (p["x0"], p["x1"], p["y"]))
+
+    def test_lower_middle_between_higher_sides_on_both_sides(self):
+        """Three countertop pieces (high · low · high), no base part above its own piece, codes left to right."""
+        w = self.wall(two_sided_map())
+        box = {f["id"]: f["box"] for f in w["fronts"]}
+        lab = {f["id"]: f["label"] for f in w["fronts"]}
+        pieces = sorted(w["counters"], key=lambda p: p["x0"])
+        self.assertEqual(len(pieces), 3, pieces)
+        left, mid, right = pieces
+        self.assertAlmostEqual(left["y"], box["DR"][1], places=3)
+        self.assertAlmostEqual(right["y"], box["DR2"][1], places=3)
+        self.assertGreater(mid["y"], left["y"] + 0.03)                 # the middle is lower than both sides
+        self.assertGreater(mid["y"], right["y"] + 0.03)
+        self.assertAlmostEqual(mid["x0"], box["S1t"][0], places=3)
+        self.assertAlmostEqual(mid["x1"], box["S2t"][2], places=3)
+        self.assertAlmostEqual(w["base"]["ct_y"], mid["y"], places=4)  # the main piece: the low middle
+        for k in ("DR", "S1t", "S1b", "K1", "K2", "S2t", "S2b", "DR2"):
+            b = box[k]
+            cx = (b[0] + b[2]) / 2
+            own = [p for p in pieces if p["x0"] - 1e-6 <= cx <= p["x1"] + 1e-6]
+            self.assertEqual(len(own), 1, (k, pieces))
+            self.assertLessEqual(own[0]["y"], b[1] + 1e-3, (k, own[0], b))
+        # codes in order, left to right (top before bottom in a column); the plinth first, as any base part
+        order = ["PL", "DR", "S1t", "S1b", "K1", "K2", "S2t", "S2b", "DR2"]
+        self.assertEqual([lab[k] for k in order], [f"B{i}" for i in range(1, 10)])
+        self.assertAlmostEqual(w["base"]["floor_y"], box["PL"][3], places=4)
 
     def test_pdf_draws_the_stepped_map(self):
         pdf, strings = build_pdf(stepped_map(), W, H, "en", title="Synthetic", date_text="22.12.2026")

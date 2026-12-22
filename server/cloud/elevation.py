@@ -199,7 +199,8 @@ def base_info(w, fmeta):
     countertop ran over the plinth's whole width and the floor went one more toe-kick band under the plinth. And the
     countertop is not one level for the whole wall: a lowered cooktop section with higher parts beside it gave one
     line at the low level, drawn across the higher door, which then rose above the countertop ("B2 above the
-    countertop"). `counters` has one piece per level, each over the base parts whose column top is at that level."""
+    countertop"). `counters` has one piece per level, each over the base parts whose column top is at that level;
+    `ct_*` = the widest piece."""
     plinth = {k for k in w['boxes'] if fmeta[k].get('kind') == 'plinth'}
     base = {k: b for k, b in w['boxes'].items()
             if w['cat'][k] in ('B', 'P') and fmeta[k].get('group') != 'U' and k not in plinth}
@@ -213,13 +214,13 @@ def base_info(w, fmeta):
     top = float(np.percentile(tops, 20)); bot = float(np.max(bots))
     hb = bot - top
     if hb <= 0: return None
-    pieces = counter_pieces(base, top, hb)
+    pieces = counter_pieces(base, hb)
     for h in w.get('holes', []):
         if h['name'] == 'open':
             for p in pieces:
                 if abs(h['box'][1] - p['y']) < 0.15 * hb:
                     p['x0'] = min(p['x0'], h['box'][0]); p['x1'] = max(p['x1'], h['box'][2])
-    main = min(pieces, key=lambda p: (abs(p['y'] - top), p['x0']))
+    main = max(pieces, key=lambda p: (p['x1'] - p['x0'], -p['x0']))     # the widest piece (T-040 follow-up)
     allbot = max(b[3] for b in w['boxes'].values())
     # a mapped plinth at the bottom already is the toe kick: the floor is its bottom, not one more band under it
     floor_y = allbot if any(abs(w['boxes'][k][3] - allbot) < 0.01 for k in plinth) else allbot + 0.14 * hb
@@ -227,11 +228,12 @@ def base_info(w, fmeta):
     return dict(ct_y=main['y'], ct_x0=main['x0'], ct_x1=main['x1'], ct_t=0.055 * hb, floor_y=floor_y, hb=hb)
 
 
-def counter_pieces(base, top, hb, tol=0.15):
+def counter_pieces(base, hb, tol=0.15):
     """Ours (T-040): countertop pieces, left to right. A base part's level is its column's top (the highest base part
     over the same width, as classify's column); neighbours whose levels differ by less than tol × the base height
-    share one piece (gaps between them included, as before), a step starts a new one. One level → one piece from the
-    first base part to the last, the same as Yuval's single countertop."""
+    share one piece (gaps between them included, as before), a step starts a new one. A piece's level is its highest
+    column top. One level → one piece from the first base part to the last, as Yuval's single countertop (its level
+    the row's top instead of the 20th percentile of all tops: equal when the tops line up)."""
     def col_top(b):
         wid = b[2] - b[0]
         return min(bb[1] for bb in base.values() if min(b[2], bb[2]) - max(b[0], bb[0]) > 0.6 * min(wid, bb[2] - bb[0]))
@@ -244,9 +246,10 @@ def counter_pieces(base, top, hb, tol=0.15):
         else:
             out.append(dict(x0=b[0], x1=b[2], y=y, ys=[y]))
     for p in out:
-        # the level of a piece: the countertop rule's own level when it lies in this piece, else its highest top
-        ys = p.pop('ys')
-        p['y'] = top if any(abs(y - top) < tol * hb for y in ys) else min(ys)
+        # the level of a piece: its highest column top (the slab sits on the highest part under it). T-040 follow-up:
+        # not the wall's 20th-percentile top – with higher parts on both sides that percentile falls between the two
+        # levels, and the side piece was drawn below its door's top.
+        p['y'] = min(p.pop('ys'))
     return out
 
 
