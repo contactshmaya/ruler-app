@@ -485,7 +485,9 @@
     "preview": {
       "colour": "Color",
       "running": "Making the preview…",
-      "make": "Show the preview"
+      "make": "Show the preview",
+      "photos": "Photos of this job",
+      "notMapped": "not mapped yet"
     },
     "feedback": {
       "saved": "Feedback saved on this device. It will be sent once the app can send feedback."
@@ -850,6 +852,7 @@
       "terms": "Terms",
       "today": "Today",
       "previewPic": "Preview",
+      "noPreview": "No preview yet",
       "notExact": "Color not exact",
       "elevation": "Numbered drawing",
       "sign": "Approval and signature",

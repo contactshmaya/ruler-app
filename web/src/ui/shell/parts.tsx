@@ -65,16 +65,16 @@ export function TopBar({ title, onBack, screen, context, children }:
 export type Step = 'photos' | 'map' | 'preview' | 'quote';
 
 /** `quoteStep`: where the job's quote step opens. Measurer mode (device lock, every screen): measuring, never a money
- * step (D-131, D-146). */
-export function Stepper({ job, on, photos, firstPhoto, quoteStep: wanted = 'price' }:
-  { job: string; on: Step; photos: number; firstPhoto?: string; quoteStep?: QuoteStep }) {
+ * step (D-131, D-146). `openPhoto`: the photo the render step opens (T-041: the first mapped photo, core/photoPick). */
+export function Stepper({ job, on, photos, openPhoto, quoteStep: wanted = 'price' }:
+  { job: string; on: Step; photos: number; openPhoto?: string; quoteStep?: QuoteStep }) {
   const { t } = useTranslation();
   const quoteStep: QuoteStep = useMeasurerLock() ? 'measure' : wanted;
   const steps: { id: Step; go: () => void; ok: boolean }[] = [
     { id: 'photos', go: () => go({ name: 'photos', job }), ok: true },
     { id: 'map', go: () => go({ name: 'processing', job }), ok: photos > 0 },
-    { id: 'preview', go: () => firstPhoto && go({ name: 'preview', job, photo: firstPhoto }), ok: !!firstPhoto },
-    { id: 'quote', go: () => go({ name: 'quote', job, step: quoteStep }), ok: !!firstPhoto },
+    { id: 'preview', go: () => openPhoto && go({ name: 'preview', job, photo: openPhoto }), ok: !!openPhoto },
+    { id: 'quote', go: () => go({ name: 'quote', job, step: quoteStep }), ok: !!openPhoto },
   ];
   return (
     <nav className="stepper no-select" aria-label={t('shell.steps.title')}>

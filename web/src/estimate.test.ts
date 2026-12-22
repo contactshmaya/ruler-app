@@ -6,7 +6,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import en from '../messages/en.json';
-import { emptyJobQuote, emptySettings, type JobQuote } from './core/quoteFlow';
+import { emptyJobQuote, emptySettings, type JobQuote, type PhotoMap } from './core/quoteFlow';
 
 // the page's modules make the app's login and engine client on import; the test gives them an empty in-memory
 // key-value store (nothing is read or written by the render itself)
@@ -27,7 +27,7 @@ function page(ratePct: number | null, country: 'US' | 'IL' = 'US', o: { label?: 
   const q: JobQuote = { ...emptyJobQuote(), country, currency: country === 'US' ? 'USD' : 'ILS', kind: 'simple',
     simple: { lines: [{ label: 'Kitchen fronts', amount: 2810 }], tax: { label, ratePct, mode: o.mode ?? 'add' } } };
   const html = renderToStaticMarkup(createElement(Estimate, { job: 'j1', title: 'Synthetic kitchen', s, q, kind: 'simple', fronts: [],
-    firstPhoto: null, update: async () => {} }));
+    maps: [], photos: [], update: async () => {} }));
   // the first ledger (the price table); each row: label cell, value cell
   const ledger = /<table class="ledger big"><tbody>(.*?)<\/tbody><\/table>/.exec(html)![1]!;
   const rows = [...ledger.matchAll(/<tr[^>]*><td>(.*?)<\/td><td class="v"><span class="num">(.*?)<\/span><\/td><\/tr>/g)]
@@ -115,5 +115,37 @@ describe('Israeli customer page at VAT 18 % (unchanged by T-019 r6)', () => {
     expect(page(null, 'IL', { label: 'מע״מ' }).note).toBe('לא כולל מע״מ');   // r11: «לא כולל {{tax}}», as the US
     await i18next.changeLanguage('en');
     expect(page(null, 'IL').note).toBe('VAT not included');
+  });
+});
+
+describe('T-041 (D-210): the customer page shows every mapped photo, in job order', () => {
+  const pics = (photos: string[], mapped: string[]) => {
+    const s = emptySettings(TEXTS, 'US');
+    const q: JobQuote = { ...emptyJobQuote(), country: 'US', currency: 'USD', kind: 'simple',
+      simple: { lines: [{ label: 'Kitchen fronts', amount: 2810 }], tax: { label: 'Sales tax', ratePct: 0, mode: 'add' } } };
+    const maps = mapped.map((photo) => ({ photo, map: {}, w: 1800, h: 1200 }) as unknown as PhotoMap);
+    const html = renderToStaticMarkup(createElement(Estimate, { job: 'j1', title: 'Synthetic kitchen', s, q, kind: 'simple', fronts: [],
+      maps, photos, update: async () => {} }));
+    return { html, shown: [...html.matchAll(/<section class="card pics" data-photo="([^"]+)"/g)].map((m) => m[1]) };
+  };
+
+  it('3 photos, only photo 2 mapped: one pair, photo 2, "no preview yet" (no render made); no photo heading', async () => {
+    await i18next.changeLanguage('en');
+    const { html, shown } = pics(['p1', 'p2', 'p3'], ['p2']);
+    expect(shown).toEqual(['p2']);
+    expect(html).toContain(`data-render="none">${en.quote.estimate.noPreview}</div>`);
+    expect(html).not.toContain('class="pics-h"');
+  });
+
+  it('several mapped: each in job order, named by its number in the job; none mapped: no pictures', async () => {
+    await i18next.changeLanguage('en');
+    const { html, shown } = pics(['p1', 'p2', 'p3'], ['p3', 'p1']);
+    expect(shown).toEqual(['p1', 'p3']);
+    expect([...html.matchAll(/<h3 class="pics-h">(.*?)<\/h3>/g)].map((m) => m[1])).toEqual(['Photo 1', 'Photo 3']);
+    expect(html.match(/data-render="none"/g)).toHaveLength(2);
+    expect(pics(['p1', 'p2'], []).shown).toEqual([]);
+    await i18next.changeLanguage('he');
+    expect(pics(['p1', 'p2'], ['p2']).html).toContain('אין עדיין הדמיה');
+    await i18next.changeLanguage('en');
   });
 });

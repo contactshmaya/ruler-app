@@ -5,8 +5,9 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from 'zustand';
-import { AlignCenterVertical, Palette, PenLine } from 'lucide-react';
+import { AlignCenterVertical, Check, Palette, PenLine } from 'lucide-react';
 import { go } from '../../adapters/nav';
+import { mappedFirst } from '../../core/photoPick';
 import { jobOpen, reasonText } from '../../core/shell';
 import { straightenKey, straightenScreen, type NotShownCode } from '../../core/straighten';
 import { client, flags, shellStore, straightenStore } from './deps';
@@ -29,12 +30,18 @@ export default function Preview({ job, photo }: { job: string; photo: string }) 
   const [color, setColor] = useState(SWATCHES[0]![0]);
   useEffect(() => {
     void shellStore.getState().loadHealth();
-    if (shellStore.getState().project?.project_id !== job) void shellStore.getState().openProject(job);
+    // T-041: always (re)read the job's maps, so a photo mapped by hand since shows as mapped; the same job keeps its
+    // previews (shellStore.openProject clears them only for another job)
+    void shellStore.getState().openProject(job);
   }, [job]);
 
   const p = s.project?.project_id === job ? s.project : null;
   const photos = p?.photos ?? [];
   const n = photos.findIndex((x) => x.photo_id === photo) + 1;
+  // T-041 (D-210): every photo of the job as a chip, mapped ones first; each photo keeps its own preview (shellStore)
+  const ids = photos.map((x) => x.photo_id);
+  const isMapped = (id: string) => s.maps[id] != null;
+  const chips = mappedFirst(ids, isMapped);
   const pv = s.previews[photo];
   // asked (request on its way) or running on the server: the button waits (the store also starts only one)
   const running = jobOpen(pv?.job ?? undefined) || (!!pv && !pv.job && !pv.error);
@@ -64,9 +71,21 @@ export default function Preview({ job, photo }: { job: string; photo: string }) 
         onBack={() => go({ name: 'processing', job })}>
         <button type="button" className="btn btn-outline" onClick={() => go({ name: 'editor', job, photo })}><PenLine size={18} />{t('shell.steps.map')}</button>
       </TopBar>
-      <Stepper job={job} on="preview" photos={photos.length} firstPhoto={photo} />
+      <Stepper job={job} on="preview" photos={photos.length} openPhoto={photo} />
       <div className="content">
         <div className="wrap">
+          {chips.length > 1 && (
+            <div className="photo-chips" role="group" aria-label={t('shell.preview.photos')}>
+              {chips.map((id) => (
+                <button key={id} type="button" className="btn btn-outline" data-photo={id} data-mapped={isMapped(id)}
+                  aria-pressed={id === photo} onClick={() => { if (id !== photo) go({ name: 'preview', job, photo: id }); }}>
+                  {isMapped(id) && <Check size={18} />}
+                  {t('shell.photo', { n: ids.indexOf(id) + 1 })}
+                  {!isMapped(id) && <span className="not-mapped">· {t('shell.preview.notMapped')}</span>}
+                </button>
+              ))}
+            </div>
+          )}
           {rd && !rd.available && rd.reason && <ReasonBanner r={{ reason: rd.reason }} />}
           {pv?.error && <ReasonBanner r={pv.error} />}
           {sv.error && <ReasonBanner r={sv.error} />}

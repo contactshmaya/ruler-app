@@ -58,10 +58,12 @@ mkdirSync(envDir);
 const photo = join(tmp, 'syn1.jpg');
 const smallPhoto = join(tmp, 'syn1-small.jpg');   // 1000 px: under the 1600 px rule (waits for "use it anyway")
 const users = {                           // the engine: invite only, fresh ids every run
-  he: { carpenter: randomUUID(), noUpload: randomUUID(), second: randomUUID() },   // second: D-201 (another login, same device)
-  en: { carpenter: randomUUID(), noUpload: randomUUID(), second: randomUUID() },
+  // second: D-201 (another login, same device); multi: T-041 (a job with 3 photos, only photo 2 mapped)
+  he: { carpenter: randomUUID(), noUpload: randomUUID(), second: randomUUID(), multi: randomUUID() },
+  en: { carpenter: randomUUID(), noUpload: randomUUID(), second: randomUUID(), multi: randomUUID() },
 };
-const invited = [users.he.carpenter, users.he.noUpload, users.he.second, users.en.carpenter, users.en.noUpload, users.en.second];
+const invited = [users.he.carpenter, users.he.noUpload, users.he.second, users.he.multi,
+  users.en.carpenter, users.en.noUpload, users.en.second, users.en.multi];
 const appUrl = `http://127.0.0.1:${appPort}`;
 const envs = {
   python: (from) => childEnv({}, from),
@@ -71,7 +73,7 @@ const envs = {
     RULER_ENV: 'development', AUTH_MODE: 'fake', DATA_MODE: 'memory', SPEND_MODE: 'memory', STORAGE_MODE: 'local',
     LOCAL_STORAGE_DIR: join(tmp, 'storage'), AUTO_MAP_PROVIDER: 'fake', RENDER_ENGINE: 'fake',
     MAX_PHOTOS_PER_PROJECT: '8', CAP_USER_DAILY_MAPS: cap, PYTHONIOENCODING: 'utf-8',
-    INVITES: 'list', INVITE_ALLOWLIST: invited.join(','), RAW_UPLOAD_ALLOWLIST: `${users.he.carpenter},${users.en.carpenter}`,
+    INVITES: 'list', INVITE_ALLOWLIST: invited.join(','), RAW_UPLOAD_ALLOWLIST: `${users.he.carpenter},${users.en.carpenter},${users.he.multi},${users.en.multi}`,
   }, from),
   preview: (from) => childEnv({ RULER_ENV_DIR: envDir, RULER_CLOUD_PORT: String(enginePort) }, from),
   playwright: (from) => childEnv({ RULER_E2E_URL: appUrl, RULER_E2E_PHOTO: photo, RULER_E2E_SMALL: smallPhoto, RULER_E2E_CAP: cap,

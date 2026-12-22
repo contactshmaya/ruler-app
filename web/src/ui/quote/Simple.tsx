@@ -15,8 +15,8 @@ import Gate from './Gate';
 import { unlockPrice } from './lock';
 import { Row } from './Price';
 
-export default function Simple({ job, s, q, fronts, maps, firstPhoto, update }:
-  { job: string; s: QuoteSettings; q: JobQuote; fronts: JobFront[]; maps: PhotoMap[]; firstPhoto: string | null;
+export default function Simple({ job, s, q, fronts, maps, previewPhoto, update }:
+  { job: string; s: QuoteSettings; q: JobQuote; fronts: JobFront[]; maps: PhotoMap[]; previewPhoto: string | null;
     update: (f: (q: JobQuote) => JobQuote) => Promise<void> }) {
   const { t } = useTranslation();
   const qc = quoteCountry(q);   // T-019: the quote's own locale
@@ -116,8 +116,8 @@ export default function Simple({ job, s, q, fronts, maps, firstPhoto, update }:
         </div>
       </div>
       <ActionBar>
-        <button type="button" className="btn btn-outline btn-lg" disabled={!firstPhoto}
-          onClick={() => firstPhoto && go({ name: 'preview', job, photo: firstPhoto })}>
+        <button type="button" className="btn btn-outline btn-lg" disabled={!previewPhoto}
+          onClick={() => previewPhoto && go({ name: 'preview', job, photo: previewPhoto })}>
           <ArrowLeft size={20} className="rtl-flip" /><span className="hide-phone">{t('quote.simple.back')}</span></button>
         <button type="button" className="btn btn-outline btn-lg" aria-label={t('quote.simple.more')} onClick={() => setGate(true)}>
           <SlidersHorizontal size={20} /></button>

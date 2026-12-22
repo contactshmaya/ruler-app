@@ -8,6 +8,7 @@ import { Archive, ArchiveRestore, Camera, ChevronRight, Info, Trash2 } from 'luc
 import { go } from '../../adapters/nav';
 import { toWorkImage, type WorkImage } from '../../adapters/photo';
 import { formatDay } from '../../core/dates';
+import { defaultPhoto } from '../../core/photoPick';
 import { MIN_LONG_SIDE, photoCount, stopsUploads } from '../../core/shell';
 import { useCountry } from '../quote/common';
 import { forgetJobHere, forgetPhotoHere } from '../quote/deps';
@@ -74,7 +75,7 @@ export default function Photos({ job }: { job: string }) {
   return (
     <>
       <TopBar title={p?.title || t('shell.photos.title')} screen="photos" context={{ job }} onBack={() => go({ name: 'jobs' })} />
-      <Stepper job={job} on="photos" photos={photos.length} firstPhoto={photos[0]?.photo_id} />
+      <Stepper job={job} on="photos" photos={photos.length} openPhoto={defaultPhoto(photos.map((x) => x.photo_id), (id) => s.maps[id] != null) ?? undefined} />
       <div className="content">
         <div className="wrap">
           <div className="hstack">

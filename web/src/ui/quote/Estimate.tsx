@@ -12,8 +12,9 @@ import type { Pt } from '../../core/schema';
 import type { CustomerView } from '../../core/pricing';
 import {
   calcQuote, canSign, exclusionsOf, quoteCountry, quoteCurrency, quotedArea, quoteUnits, signSnapshot, simpleQuote, strokesPath, taxDisplay,
-  type JobFront, type JobQuote, type QuoteKind, type QuoteSettings,
+  type JobFront, type JobQuote, type PhotoMap, type QuoteKind, type QuoteSettings,
 } from '../../core/quoteFlow';
+import { mappedPhotos } from '../../core/photoPick';
 import { client, shellStore } from '../shell/deps';
 import { useEngineImage } from '../shell/parts';
 import { ActionBar, beforeTaxText, quoteWord, taxRowText, TaxNotIncludedRow, useFmt } from './common';
@@ -21,8 +22,8 @@ import { localeFor } from '../../core/locale';
 import { Row } from './Price';
 import { Exclusions } from './Simple';
 
-export default function Estimate({ job, title, s, q, kind, fronts, firstPhoto, update }:
-  { job: string; title: string; s: QuoteSettings; q: JobQuote; kind: QuoteKind; fronts: JobFront[]; firstPhoto: string | null;
+export default function Estimate({ job, title, s, q, kind, fronts, maps, photos, update }:
+  { job: string; title: string; s: QuoteSettings; q: JobQuote; kind: QuoteKind; fronts: JobFront[]; maps: PhotoMap[]; photos: string[];
     update: (f: (q: JobQuote) => JobQuote) => Promise<void> }) {
   const { t } = useTranslation();
   const qc = quoteCountry(q);   // T-019: the quote's own locale – its dates and its printed paper
@@ -40,10 +41,8 @@ export default function Estimate({ job, title, s, q, kind, fronts, firstPhoto, u
   const tax = view?.tax.label ?? s.tax.label;
   const material = s.materials.find((m) => m.id === (q.calc.override?.activeMaterial ?? s.activeMaterial));
 
-  const previews = useStore(shellStore, (x) => x.previews);
-  const pv = firstPhoto ? previews[firstPhoto] : undefined;
-  const today = useEngineImage(firstPhoto ? client.photoImagePath(firstPhoto) : null);
-  const render = useEngineImage(pv?.job?.status === 'done' ? client.jobImagePath(pv.job.job_id) : null);
+  // T-041 (D-210): every mapped photo, in job order, each as it is today next to its latest preview
+  const shown = mappedPhotos(photos, (id) => maps.some((m) => m.photo === id));
 
   function sign() {
     if (!view || !canSign(name, strokes, agreed)) return;
@@ -106,14 +105,7 @@ export default function Estimate({ job, title, s, q, kind, fronts, firstPhoto, u
           </div>
 
           <aside className="vstack" style={{ gap: 'var(--s-4)' }}>
-            {firstPhoto && (
-              <section className="card pics">
-                <figure>{today.url ? <img src={today.url} alt={t('quote.estimate.today')} draggable={false} /> : <div className="ph-empty" />}
-                  <figcaption>{t('quote.estimate.today')}</figcaption></figure>
-                <figure>{(render.url ?? today.url) ? <img src={render.url ?? today.url!} alt={t('quote.estimate.previewPic')} draggable={false} /> : <div className="ph-empty" />}
-                  <figcaption>{t('quote.estimate.previewPic')} <span className="chip chip-est sm">{t('quote.estimate.notExact')}</span></figcaption></figure>
-              </section>
-            )}
+            {shown.map((id) => <PhotoPair key={id} photo={id} n={photos.indexOf(id) + 1} named={shown.length > 1} />)}
             <button type="button" className="card elev-link no-print" onClick={() => go({ name: 'quote', job, step: 'elevation' })}>
               <LayoutTemplate size={40} /><b>{t('quote.estimate.elevation')}</b>
             </button>
@@ -149,6 +141,25 @@ export default function Estimate({ job, title, s, q, kind, fronts, firstPhoto, u
         <button type="button" className="btn btn-lg" onClick={printPage}><Printer size={20} />{t('quote.estimate.pdf')}</button>
       </ActionBar>
     </>
+  );
+}
+
+/** One mapped photo on the customer's page: as it is today and its latest preview (T-041). A photo whose preview was
+ * not made shows "no preview yet" (never the photo itself labelled as a preview). */
+function PhotoPair({ photo, n, named }: { photo: string; n: number; named: boolean }) {
+  const { t } = useTranslation();
+  const pv = useStore(shellStore, (x) => x.previews[photo]);
+  const today = useEngineImage(client.photoImagePath(photo));
+  const render = useEngineImage(pv?.job?.status === 'done' ? client.jobImagePath(pv.job.job_id) : null);
+  return (
+    <section className="card pics" data-photo={photo} aria-label={named ? t('shell.photo', { n }) : undefined}>
+      {named && <h3 className="pics-h">{t('shell.photo', { n })}</h3>}
+      <figure>{today.url ? <img src={today.url} alt={t('quote.estimate.today')} draggable={false} /> : <div className="ph-empty" />}
+        <figcaption>{t('quote.estimate.today')}</figcaption></figure>
+      <figure>{render.url ? <img src={render.url} alt={t('quote.estimate.previewPic')} draggable={false} data-render="done" />
+        : <div className="ph-empty ph-none" data-render="none">{t('quote.estimate.noPreview')}</div>}
+        <figcaption>{t('quote.estimate.previewPic')} <span className="chip chip-est sm">{t('quote.estimate.notExact')}</span></figcaption></figure>
+    </section>
   );
 }
 

@@ -163,4 +163,9 @@
 .shell .seg .btn { border-radius: 0; min-height: var(--t-min); background: var(--c-surface); border: 0; }
 .shell .seg .btn + .btn { border-inline-start: 1.5px solid var(--c-border-strong); }
 .shell .seg .btn[aria-pressed="true"] { background: var(--c-select); color: var(--c-on-select); }
+/* T-041 (D-210): the render step's photo chips, mapped photos first; touch targets ≥ 44 px */
+.shell .photo-chips { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+.shell .photo-chips .btn { min-height: var(--t-min); }
+.shell .photo-chips .btn[aria-pressed="true"] { background: var(--c-select); color: var(--c-on-select); }
+.shell .photo-chips .not-mapped { font-size: var(--fs-cap); font-weight: 400; }
 .shell .stage .seg-tag { position: absolute; inset-block-start: var(--s-2); inset-inline-end: var(--s-2); }
