@@ -312,6 +312,74 @@ class TestEngineWiring(Base):
         self.assertTrue(app.state.runner.render_engine.ready)
 
 
+class TestNoUrlsInAnyLog(Base):
+    """T-036 QA blocker 1: capture EVERY logger at the root (as cloud_app's basicConfig INFO would print them) during
+    an asset download and a plain Supabase call: no project URL, bucket URL, object path or key in any line."""
+
+    class Capture(logging.Handler):
+        def __init__(self):
+            super().__init__(logging.DEBUG)
+            self.lines = []
+
+        def emit(self, record):
+            self.lines.append(f"{record.name} {record.getMessage()}")
+
+    def capture(self, fn):
+        root = logging.getLogger()
+        h, level = self.Capture(), root.level
+        root.addHandler(h)
+        root.setLevel(logging.DEBUG)
+        try:
+            fn()
+        finally:
+            root.removeHandler(h)
+            root.setLevel(level)
+        return "\n".join(h.lines)
+
+    def work(self):
+        from cloud.supabase import SupabaseClient, SupabaseStorage
+        self.gate().load()                                          # asset download (5 GETs)
+        rest = httpx.MockTransport(lambda req: httpx.Response(200, json=[]) if "/rest/" in req.url.path
+                                   else httpx.Response(200, content=b"x"))
+        c = SupabaseClient(URL, KEY, transport=rest)
+        c.select("photos", {"user_id": "eq.11111111-1111-4111-8111-111111111111"})
+        SupabaseStorage(c).get("photos", "11111111-1111-4111-8111-111111111111", "p/q/work.jpg")
+
+    def check(self, text):
+        for bad in (KEY, URL, "fake-assets", "/storage/v1", "/rest/v1", "render-assets/", "HTTP Request",
+                    "11111111-1111-4111-8111-111111111111", str(self.dest)):
+            self.assertNotIn(bad, text)
+
+    def test_no_urls_at_root_level(self):
+        import cloud.supabase as sb
+        sb.quiet_http_logs()                                        # what cloud_app does after basicConfig(INFO)
+        text = self.capture(self.work)
+        self.assertIn("render assets ready", text)                  # the capture sees our own lines
+        self.check(text)
+
+    def test_capture_would_catch_httpx_lines(self):
+        """Positive control: with httpx at INFO (as before the fix) the same capture finds the URL."""
+        import cloud.supabase as sb
+        logging.getLogger("httpx").setLevel(logging.INFO)
+        try:
+            text = self.capture(self.work)
+        finally:
+            sb.quiet_http_logs()
+        self.assertIn("HTTP Request", text)
+        self.assertIn("/storage/v1/object/render-assets/", text)
+
+    def test_cloud_app_quiets_http_loggers(self):
+        with open(os.path.join(SERVER, "cloud_app.py"), encoding="utf-8") as f:
+            src = f.read()
+        self.assertLess(src.index("logging.basicConfig"), src.index("quiet_http_logs()"))
+        import cloud.supabase as sb
+        for name in ("httpx", "httpcore"):
+            logging.getLogger(name).setLevel(logging.NOTSET)
+        sb.quiet_http_logs()
+        for name in ("httpx", "httpcore"):
+            self.assertEqual(logging.getLogger(name).level, logging.WARNING)
+
+
 class TestColorlibWithoutFormex(unittest.TestCase):
     """The Formex web scrape is optional: library.json alone serves load_lib / find / resolve; build() skips it."""
 
@@ -391,7 +459,7 @@ class TestUploadScript(unittest.TestCase):
         paths = [f["path"] for f in doc["files"]]
         self.assertNotIn(ra.FORMEX_RAW, paths)
         self.assertEqual(sorted(paths), ["colors/library.json", "materials/AC01/slab.png", "materials/AC01/tile.json"])
-        self.assertIn("left out (--exclude-formex)", self.text)
+        self.assertIn("Formex web scrape is left out (--exclude-formex)", self.text)
         self.assertEqual(ra.parse_manifest(ra.manifest_bytes(doc))[0].path, "colors/library.json")
 
     def test_upload_to_fake_bucket_manifest_last_then_engine_loads_it(self):
@@ -405,13 +473,46 @@ class TestUploadScript(unittest.TestCase):
         with self.assertLogs("ruler.engine.render_assets", level="INFO"):
             self.assertTrue(g.load())
 
+    def assert_counts_only(self):
+        """T-036 QA: upload output = counts, sizes, 'hash OK', reason codes; no URL, bucket path or object path."""
+        for bad in (KEY, URL, "fake-assets", "supabase", "/storage/", "render-assets/", "colors/", "materials/",
+                    ".png", ".json", str(self.src)):
+            self.assertNotIn(bad, self.text)
+
+    def test_upload_output_counts_and_hash_ok_only(self):
+        bucket = FakeBucket()
+        store = upload.SupabaseAssetStorage(URL, KEY, transport=bucket.transport())
+        self.assertEqual(self.run_main(["--exclude-formex"], storage=store), 0, self.text)
+        self.assertEqual(self.lines[1:], ["uploaded 3 of 3 files (0.0 MB)", "hash OK: 3 of 3",
+                                          "done: 3 files (0.0 MB) + manifest"])
+        self.assert_counts_only()
+
     def test_failed_upload_sends_no_manifest(self):
         bucket = FakeBucket()
         bucket.down.add("materials/AC01/slab.png")
         store = upload.SupabaseAssetStorage(URL, KEY, transport=bucket.transport())
-        self.assertEqual(self.run_main([], storage=store), 1, self.text)
-        self.assertIn("FAILED materials/AC01/slab.png", self.text)
+        self.assertEqual(self.run_main(["--exclude-formex"], storage=store), 1, self.text)
+        self.assertIn("FAILED upload #2 of 3 (SupabaseUnavailable)", self.text)   # manifest order: library, slab, tile
         self.assertNotIn(ra.MANIFEST_KEY, bucket.objects)
+        self.assert_counts_only()
+
+    def test_read_back_mismatch_sends_no_manifest(self):
+        class Corrupting(upload.SupabaseAssetStorage):
+            def put(self, key, data, content_type):
+                super().put(key, data + b"!" if key == "materials/AC01/tile.json" else data, content_type)
+        bucket = FakeBucket()
+        store = Corrupting(URL, KEY, transport=bucket.transport())
+        self.assertEqual(self.run_main(["--exclude-formex"], storage=store), 1, self.text)
+        self.assertIn("FAILED check #3 of 3 (ASSETS_HASH_MISMATCH)", self.text)
+        self.assertIn("hash check: 1 of 3 failed – manifest NOT sent", self.text)
+        self.assertNotIn(ra.MANIFEST_KEY, bucket.objects)
+        self.assert_counts_only()
+
+    def test_refusals_name_variables_never_values(self):
+        prod = "https://tndwcjvgmrhxysfatpii.supabase.co"
+        self.assertEqual(self.run_main([], env={"SUPABASE_URL": prod, "SUPABASE_SECRET_KEY": KEY}), 2)
+        self.assertNotIn(prod, self.text)
+        self.assertNotIn("tndwcjvgmrhxysfatpii", self.text)
 
     def test_env_by_name_and_production_refused(self):
         self.assertEqual(self.run_main([]), 2)

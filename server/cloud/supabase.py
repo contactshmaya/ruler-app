@@ -6,6 +6,7 @@ Errors: network trouble / 5xx / 429 → SupabaseUnavailable (an OSError: jobs re
 ENGINE_DOWN, the spend guard fails closed). Other 4xx → SupabaseError. The key is never logged or put in errors.
 """
 import json
+import logging
 import re
 import uuid
 from datetime import datetime, timedelta, timezone, tzinfo
@@ -17,6 +18,20 @@ from .errors import ApiError
 from .repo import Job, MapConflict, MapVersion, Photo, Profile, Project
 from .spend import Limits, Reservation
 from .storage import BUCKETS, _check
+
+
+# T-036 QA blocker 1: httpx logs every request at INFO with its full URL (project URL, bucket, object path with user /
+# project / photo ids). The engine logs ids and timings only (app-CLAUDE §3), so these loggers stay at WARNING – set on
+# import of this module (every Supabase user imports it) and again by cloud_app after logging.basicConfig.
+HTTP_LOGGERS = ("httpx", "httpcore")
+
+
+def quiet_http_logs() -> None:
+    for name in HTTP_LOGGERS:
+        logging.getLogger(name).setLevel(logging.WARNING)
+
+
+quiet_http_logs()
 
 
 class SupabaseUnavailable(OSError):
