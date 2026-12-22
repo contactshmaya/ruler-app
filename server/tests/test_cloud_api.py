@@ -62,13 +62,14 @@ class CountingProvider(FakeMapProvider):
         super().__init__(cost_usd=cost)
         self.calls, self.fail, self.delay = 0, fail, delay
 
-    def auto_map(self, image_bgr):
+    def auto_map(self, image_bgr, job_params=None):
         self.calls += 1
+        self.last_params = job_params
         if self.delay:
             time.sleep(self.delay)
         if self.fail:
             raise self.fail
-        return super().auto_map(image_bgr)
+        return super().auto_map(image_bgr, job_params)
 
 
 class BleedingRenderer(FakeRenderEngine):
@@ -152,8 +153,12 @@ class ApiCase(unittest.TestCase):
         self.assertEqual(r.status_code, 201, r.content)
         return r.json()
 
-    def auto_map(self, photo_id, c=None, request_id=None):
-        return (c or self.a).post("/api/v1/jobs/auto-map", json={"photo_id": photo_id, "request_id": request_id or rid()})
+    def auto_map(self, photo_id, c=None, request_id=None, consent=True):
+        """T-039: the app sends the carpenter's tap on the provider notice; `consent=False` leaves it out."""
+        body = {"photo_id": photo_id, "request_id": request_id or rid()}
+        if consent:
+            body.update(provider_consent=True, consent_version="2026-12-22")
+        return (c or self.a).post("/api/v1/jobs/auto-map", json=body)
 
     def mapped_photo(self):
         ph = self.photo()

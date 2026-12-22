@@ -1,12 +1,14 @@
 // Processing: every photo's automatic map, with its stage; any refusal shows the exact reason, when it ends and what
 // still works (D-13). A photo without an automatic map can always be opened and marked by hand.
-import { useEffect } from 'react';
+// T-039 (D-209): before any photo is sent for automatic mapping, a one-tap notice says that a blurred copy goes to
+// Anthropic; only its "Send for mapping" tap sends (with the notice version). "Cancel" sends nothing.
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from 'zustand';
 import { Check, Eye, PenLine, RotateCcw } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import { defaultPhoto } from '../../core/photoPick';
-import { photoStage, type Stage } from '../../core/shell';
+import { MAP_CONSENT_VERSION, photosNeedingConsent, photoStage, type Stage } from '../../core/shell';
 import { client, shellStore } from './deps';
 import { EngineImage, ReasonBanner, Stepper, TopBar } from './parts';
 
@@ -31,6 +33,10 @@ export default function Processing({ job }: { job: string }) {
   const stages = photos.map((ph) => photoStage(s.maps[ph.photo_id] != null, s.jobs[ph.photo_id]));
   const done = stages.filter((x) => x === 'mapped').length;
   const am = s.health?.auto_map;
+  const [declined, setDeclined] = useState(false);
+  const [morePrivacy, setMorePrivacy] = useState(false);   // T-039 (D-214): the privacy paragraph, closed by default
+  const pending = photosNeedingConsent(photos.map((ph) => ph.photo_id), s.maps, s.jobs, s.mapConsent);
+  const mapOff = !!am && !am.available;
 
   return (
     <>
@@ -47,6 +53,33 @@ export default function Processing({ job }: { job: string }) {
               <i style={{ width: `${photos.length ? (100 * done) / photos.length : 0}%` }} />
             </div>
           </div>
+          {pending.length > 0 && !mapOff && !declined && (
+            <div className="card vstack map-consent" role="dialog" aria-labelledby="map-consent-title" data-map-consent="">
+              <h2 id="map-consent-title">{t('shell.mapConsent.title')}</h2>
+              <p>{t('shell.mapConsent.text')}</p>
+              <button type="button" className="btn btn-outline" style={{ alignSelf: 'flex-start' }} data-map-consent-more=""
+                aria-expanded={morePrivacy} aria-controls="map-consent-privacy"
+                onClick={() => setMorePrivacy((x) => !x)}>{t('shell.mapConsent.more')}</button>
+              {morePrivacy && (
+                <div id="map-consent-privacy" className="vstack" data-map-consent-privacy="">
+                  <strong>{t('privacy.autoMap.title')}</strong>
+                  <p>{t('privacy.autoMap.text')}</p>
+                </div>
+              )}
+              <div className="hstack">
+                <button type="button" className="btn btn-primary" data-map-consent-send=""
+                  onClick={() => void s.consentToMaps(MAP_CONSENT_VERSION)}>{t('shell.mapConsent.send')}</button>
+                <button type="button" className="btn btn-outline" data-map-consent-cancel=""
+                  onClick={() => setDeclined(true)}>{t('shell.mapConsent.cancel')}</button>
+              </div>
+            </div>
+          )}
+          {pending.length > 0 && !mapOff && declined && (
+            <div className="hstack">
+              <button type="button" className="btn btn-outline" data-map-consent-ask=""
+                onClick={() => setDeclined(false)}>{t('shell.mapConsent.ask')}</button>
+            </div>
+          )}
           {am && !am.available && am.reason && <ReasonBanner r={{ reason: am.reason, resetsAt: am.paused_until }} />}
           {s.refusal && s.refusal.at !== 'jobs' && !(am && !am.available && s.refusal.reason === am.reason) && <ReasonBanner r={s.refusal} />}
           {photos.map((ph, i) => {

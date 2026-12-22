@@ -71,6 +71,21 @@ for (const lang of LANGS) {
 
     test('3. map: the automatic map appears; one side dragged with the pointer moves two corners and is saved', async () => {
       await page.getByRole('navigation', { name: t('shell.steps.title') }).getByRole('button', { name: new RegExp(t('shell.steps.map')) }).click();
+      // T-039 (D-209): nothing is sent until the one-tap provider notice is answered
+      const notice = page.locator('[data-map-consent]');
+      await expect(notice).toContainText(t('shell.mapConsent.text'));
+      // D-214: the privacy paragraph opens inline under the notice (closed by default), by keyboard too
+      const more = notice.getByRole('button', { name: t('shell.mapConsent.more') });
+      await expect(more).toHaveAttribute('aria-expanded', 'false');
+      await expect(notice).not.toContainText(t('privacy.autoMap.text'));
+      expect((await more.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await more.focus();
+      await page.keyboard.press('Enter');
+      await expect(more).toHaveAttribute('aria-expanded', 'true');
+      await expect(notice.locator('#map-consent-privacy')).toContainText(t('privacy.autoMap.title'));
+      await expect(notice.locator('#map-consent-privacy')).toContainText(t('privacy.autoMap.text'));
+      await notice.getByRole('button', { name: t('shell.mapConsent.send') }).click();
+      await expect(notice).toHaveCount(0);
       const card = page.locator('article.job');
       await expect(card).toHaveAttribute('data-stage', 'mapped', { timeout: 30_000 });
       await expect(card).toContainText(t('shell.stage.mapped'));

@@ -1,0 +1,346 @@
+"""Blur personal data before a photo goes to the AI provider (T-039, D-184, D-209). OpenCV only, local, no downloads.
+
+`blur_for_provider(rgb)` returns a blurred COPY of the work image, the same size (so the provider's map coordinates
+still match the work image), and a `BlurReport` with counts per category and the time in ms – never image bytes.
+The stored photo and the editor image are never touched. `cloud/ai_provider.py` sends only this copy, and sends
+nothing when this module raises (fail closed, job reason BLUR_FAILED, $0).
+
+What is found (each box is pixelated and then heavily blurred, `blur_region`, the T-026 bench method):
+- people: OpenCV's built-in HOG people detector (`HOGDescriptor_getDefaultPeopleDetector`);
+- faces: the Haar cascades (frontal + profile) shipped in `cv2.data.haarcascades` – ONLY IF the installed wheel
+  has them. The pinned opencv-contrib-python-headless 5.0.0.93 ships NO cascade files (its `cv2/data/` holds only
+  `__init__.py`), so in this build faces are not looked for separately (`BlurReport.faces_checked` = False); people
+  are still found by HOG, and framed / printed photos by the rectangle step;
+- rectangle candidates for framed or printed photos, papers / bills and screens (see the heuristics below);
+- busy patches: small areas full of fine detail (print, handwriting, photo collages, screens, people in clutter).
+  The rectangle step alone found 2 of 46 human-reviewed boxes on the 16 bench photos (T-026), because papers and
+  photos in a real kitchen rarely have a clean closed outline; the busy-patch step lifts that to the numbers in the
+  T-039 card (`scripts/blur_recall.py`). Its cost: it also blurs other busy spots (shelves, bottles, plants).
+
+Rectangle heuristics (kitchens are full of rectangles: cabinet fronts, tiles, appliance doors). A candidate is a
+closed edge outline whose bounding box it fills well (RECT_MIN_FILL), and it is kept only when ALL hold:
+1. SMALL: its area is between RECT_MIN_AREA_FRAC and RECT_MAX_AREA_FRAC of the image (a cabinet front is larger than
+   the maximum in a normal kitchen photo; a stray speck is below the minimum), and its sides are not too thin
+   (RECT_MAX_ASPECT);
+2. BUSY INSIDE: the inner part (RECT_INNER_MARGIN cut off each side, so the frame itself is not counted) has a grey
+   level spread ≥ RECT_MIN_INNER_STD and an edge density ≥ RECT_MIN_INNER_EDGES (photos, print, handwriting, a lit
+   screen) – a front, a tile or a plain appliance door is uniform inside;
+3. PLAINER AROUND: the edge density inside is ≥ RECT_INNER_VS_RING times the density of a ring around the box
+   (RECT_RING_FRAC of its size), so a patch of busy texture (a tiled wall, a dish rack) is not taken as a photo.
+Busy patches (grid on the image at RECT_WORK_SIDE): a cell of PATCH_CELL px is BUSY when its edge density is
+≥ PATCH_MIN_EDGES and its grey-level spread is ≥ PATCH_MIN_STD. A cabinet front's inside is uniform and its border
+is a thin line (one line through a cell gives a density far below PATCH_MIN_EDGES), so fronts stay sharp. Groups of
+fewer than PATCH_MIN_CELLS busy cells are dropped (a handle, a knob), the rest are grown by PATCH_GROW cells (the
+edge of a paper or a person next to the busy part) and only those cells are blurred, not their bounding box.
+Boxes are grown by PAD_FRAC before blurring (a photo's edge or a person's arm is not left sharp).
+"""
+import os
+import time
+from dataclasses import dataclass
+
+import cv2
+import numpy as np
+
+# -- people (HOG)
+HOG_WORK_SIDE = 800            # long side the HOG detector runs at (people in kitchen photos are large)
+HOG_SCALE_STEP = 1.05          # image pyramid step
+HOG_MIN_WEIGHT = 0.5           # SVM score below this = not a person (kitchen edges give weak hits)
+
+# -- faces (Haar, only if the wheel ships the files)
+FACE_CASCADES = ("haarcascade_frontalface_default.xml", "haarcascade_profileface.xml")
+FACE_WORK_SIDE = 1200
+FACE_MIN_NEIGHBORS = 5
+FACE_MIN_SIZE_FRAC = 0.02      # smallest face side, share of the work image's long side
+
+# -- rectangles (framed / printed photos, papers, screens)
+RECT_WORK_SIDE = 1200          # long side the rectangle step runs at
+RECT_CANNY = (50, 150)         # edge thresholds
+RECT_MIN_AREA_FRAC = 0.0006    # ≥ 0.06 % of the image (a fridge magnet photo, a phone)
+RECT_MAX_AREA_FRAC = 0.03      # ≤ 3 % of the image (a cabinet front is larger)
+RECT_MAX_ASPECT = 6.0          # long side / short side
+RECT_MIN_FILL = 0.80           # outline's hull area / its bounding box area (rectangle-like)
+RECT_INNER_MARGIN = 0.12       # cut off each side before measuring the inside (the frame)
+RECT_MIN_INNER_STD = 22.0      # grey-level standard deviation inside (0–255)
+RECT_MIN_INNER_EDGES = 0.05    # share of edge pixels inside
+RECT_RING_FRAC = 0.30          # ring width around the box, share of the box's short side
+RECT_INNER_VS_RING = 1.6       # inside edge density ≥ this × the ring's
+RECT_MAX_KEPT = 60             # more than this = a busy wall pattern, keep the busiest ones only
+
+# -- busy patches (see the module doc; bench trade-off curve in the T-039 card)
+PATCH_CELL = 20                # cell side in RECT_WORK_SIDE pixels
+PATCH_MIN_EDGES = 0.15         # share of edge pixels in a busy cell
+PATCH_MIN_STD = 35.0           # grey-level standard deviation in a busy cell
+PATCH_MIN_CELLS = 2            # smaller groups of busy cells are ignored
+PATCH_GROW = 1                 # busy groups grow by this many cells on every side
+
+PAD_FRAC = 0.06                # grow each box by this share of its size on every side before blurring
+NMS_IOU = 0.5                  # duplicate boxes (same object found twice) merge above this overlap
+
+
+@dataclass(frozen=True)
+class BlurReport:
+    """Counts and time only (safe to log): never pixels, boxes or bytes."""
+    people: int
+    faces: int
+    rects: int
+    patches: int               # busy-patch groups blurred
+    blurred: int               # boxes blurred after merging duplicates
+    ms: int
+    faces_checked: bool        # False when the installed OpenCV has no Haar cascade files
+
+    def as_log(self) -> str:
+        return (f"people={self.people} faces={self.faces} rects={self.rects} patches={self.patches} blurred={self.blurred} "
+                f"faces_checked={int(self.faces_checked)} ms={self.ms}")
+
+
+# ---------------------------------------------------------------- blur (moved here from scripts/bench_blur.py)
+def blur_region(img: np.ndarray, box) -> None:
+    """Irreversible: average into coarse blocks (the detail is gone), then a heavy Gaussian over the blocks.
+
+    Works in place on `img` (a COPY of the original). Block = max(12 px, short side / 6) so even a large face keeps no
+    more than ~6 × 6 colour cells; the blur hides the block edges."""
+    x, y, w, h = box
+    roi = img[y:y + h, x:x + w]
+    if roi.size == 0:
+        return
+    block = max(12, min(w, h) // 6)
+    sw, sh = max(1, w // block), max(1, h // block)
+    small = cv2.resize(roi, (sw, sh), interpolation=cv2.INTER_AREA)
+    pix = cv2.resize(small, (w, h), interpolation=cv2.INTER_NEAREST)
+    sigma = max(6.0, block / 2.0)
+    img[y:y + h, x:x + w] = cv2.GaussianBlur(pix, (0, 0), sigmaX=sigma, sigmaY=sigma, borderType=cv2.BORDER_REPLICATE)
+
+
+def blur_boxes(rgb: np.ndarray, boxes) -> np.ndarray:
+    """A blurred copy; `boxes` = [x, y, w, h] in image pixels (clipped to the image)."""
+    out = rgb.copy()
+    H, W = out.shape[:2]
+    for b in boxes:
+        x, y, w, h = clip_box(b, W, H)
+        if w > 0 and h > 0:
+            blur_region(out, (x, y, w, h))
+    return out
+
+
+# ---------------------------------------------------------------- box helpers
+def clip_box(b, W: int, H: int) -> tuple[int, int, int, int]:
+    x0, y0 = max(0, int(round(b[0]))), max(0, int(round(b[1])))
+    x1, y1 = min(W, int(round(b[0] + b[2]))), min(H, int(round(b[1] + b[3])))
+    return x0, y0, max(0, x1 - x0), max(0, y1 - y0)
+
+
+def pad_box(b, W: int, H: int, frac: float = PAD_FRAC) -> tuple[int, int, int, int]:
+    x, y, w, h = b
+    dx, dy = w * frac, h * frac
+    return clip_box((x - dx, y - dy, w + 2 * dx, h + 2 * dy), W, H)
+
+
+def iou(a, b) -> float:
+    ax1, ay1, bx1, by1 = a[0] + a[2], a[1] + a[3], b[0] + b[2], b[1] + b[3]
+    iw, ih = max(0, min(ax1, bx1) - max(a[0], b[0])), max(0, min(ay1, by1) - max(a[1], b[1]))
+    inter = iw * ih
+    union = a[2] * a[3] + b[2] * b[3] - inter
+    return inter / union if union > 0 else 0.0
+
+
+def merge_duplicates(boxes, thr: float = NMS_IOU) -> list:
+    """Largest first; a box overlapping an already kept one above `thr` (IoU) is dropped."""
+    kept = []
+    for b in sorted(boxes, key=lambda b: b[2] * b[3], reverse=True):
+        if all(iou(b, k) <= thr for k in kept):
+            kept.append(b)
+    return kept
+
+
+def _scaled(gray: np.ndarray, side: int) -> tuple[np.ndarray, float]:
+    h, w = gray.shape[:2]
+    s = min(1.0, side / max(h, w))
+    if s < 1.0:
+        gray = cv2.resize(gray, (max(1, int(w * s)), max(1, int(h * s))), interpolation=cv2.INTER_AREA)
+    return gray, s
+
+
+def _unscale(b, s: float) -> tuple[int, int, int, int]:
+    return tuple(int(round(v / s)) for v in b)
+
+
+# ---------------------------------------------------------------- detectors
+_HOG = None
+
+
+def find_people(gray: np.ndarray) -> list:
+    global _HOG
+    if _HOG is None:
+        hog = cv2.HOGDescriptor()
+        hog.setSVMDetector(cv2.HOGDescriptor_getDefaultPeopleDetector())
+        _HOG = hog
+    small, s = _scaled(gray, HOG_WORK_SIDE)
+    if small.shape[0] < 128 or small.shape[1] < 64:
+        return []
+    rects, weights = _HOG.detectMultiScale(small, winStride=(8, 8), padding=(8, 8), scale=HOG_SCALE_STEP)
+    out = []
+    for r, wt in zip(rects, np.ravel(weights) if len(rects) else []):
+        if float(wt) >= HOG_MIN_WEIGHT:
+            out.append(_unscale(r, s))
+    return merge_duplicates(out)
+
+
+def face_cascades() -> list:
+    """The cascades the installed wheel ships (an empty list in opencv-contrib-python-headless 5.0.0.93)."""
+    base = getattr(getattr(cv2, "data", None), "haarcascades", "") or ""
+    found = []
+    for name in FACE_CASCADES:
+        p = os.path.join(base, name)
+        if base and os.path.isfile(p):
+            c = cv2.CascadeClassifier(p)
+            if not c.empty():
+                found.append(c)
+    return found
+
+
+_FACES = None
+
+
+def find_faces(gray: np.ndarray) -> tuple[list, bool]:
+    global _FACES
+    if _FACES is None:
+        _FACES = face_cascades()
+    if not _FACES:
+        return [], False
+    small, s = _scaled(gray, FACE_WORK_SIDE)
+    m = max(12, int(FACE_MIN_SIZE_FRAC * max(small.shape[:2])))
+    out = []
+    for c in _FACES:
+        for r in c.detectMultiScale(small, scaleFactor=1.1, minNeighbors=FACE_MIN_NEIGHBORS, minSize=(m, m)):
+            out.append(_unscale(r, s))
+    return merge_duplicates(out), True
+
+
+def _edge_density(edges: np.ndarray, x0, y0, x1, y1) -> float:
+    roi = edges[max(0, y0):max(0, y1), max(0, x0):max(0, x1)]
+    return float(roi.mean()) / 255.0 if roi.size else 0.0
+
+
+def rect_content_ok(gray: np.ndarray, edges: np.ndarray, box) -> tuple[bool, float]:
+    """Rules 2 + 3 of the module doc on one box (work-image pixels) → (keep?, inside edge density)."""
+    x, y, w, h = box
+    H, W = gray.shape[:2]
+    mx, my = int(w * RECT_INNER_MARGIN), int(h * RECT_INNER_MARGIN)
+    ix0, iy0, ix1, iy1 = x + mx, y + my, x + w - mx, y + h - my
+    if ix1 - ix0 < 3 or iy1 - iy0 < 3:
+        return False, 0.0
+    inner = gray[iy0:iy1, ix0:ix1]
+    if float(inner.std()) < RECT_MIN_INNER_STD:
+        return False, 0.0
+    d_in = _edge_density(edges, ix0, iy0, ix1, iy1)
+    if d_in < RECT_MIN_INNER_EDGES:
+        return False, d_in
+    r = max(2, int(RECT_RING_FRAC * min(w, h)))
+    ox0, oy0, ox1, oy1 = max(0, x - r), max(0, y - r), min(W, x + w + r), min(H, y + h + r)
+    outer = edges[oy0:oy1, ox0:ox1].astype(np.float64)
+    tot = outer.sum() - edges[y:y + h, x:x + w].astype(np.float64).sum()
+    n = outer.size - w * h
+    if n <= 0:                                  # the box fills the whole image region: no ring to compare with
+        return False, d_in
+    d_ring = tot / 255.0 / n
+    return d_in >= RECT_INNER_VS_RING * d_ring, d_in
+
+
+def find_rects(gray: np.ndarray) -> list:
+    small, s = _scaled(gray, RECT_WORK_SIDE)
+    H, W = small.shape[:2]
+    area = float(H * W)
+    edges = cv2.Canny(cv2.GaussianBlur(small, (3, 3), 0), *RECT_CANNY)
+    closed = cv2.dilate(edges, np.ones((3, 3), np.uint8), iterations=1)
+    contours, _ = cv2.findContours(closed, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+    cands = []
+    for c in contours:
+        x, y, w, h = cv2.boundingRect(c)
+        a = w * h
+        if not (RECT_MIN_AREA_FRAC * area <= a <= RECT_MAX_AREA_FRAC * area):
+            continue
+        if max(w, h) > RECT_MAX_ASPECT * max(1, min(w, h)):
+            continue
+        hull = cv2.convexHull(c)
+        if cv2.contourArea(hull) < RECT_MIN_FILL * a:
+            continue
+        ok, d_in = rect_content_ok(small, edges, (x, y, w, h))
+        if ok:
+            cands.append(((x, y, w, h), d_in))
+    cands.sort(key=lambda t: t[1], reverse=True)
+    kept = merge_duplicates([b for b, _ in cands[:RECT_MAX_KEPT]])
+    return [_unscale(b, s) for b in kept]
+
+
+def find_patches(gray: np.ndarray) -> np.ndarray:
+    """Busy-patch mask (bool, image size); see the module doc."""
+    H0, W0 = gray.shape[:2]
+    small, _s = _scaled(gray, RECT_WORK_SIDE)
+    H, W = small.shape[:2]
+    gh, gw = H // PATCH_CELL, W // PATCH_CELL
+    if gh == 0 or gw == 0:
+        return np.zeros((H0, W0), bool)
+    edges = cv2.Canny(cv2.GaussianBlur(small, (3, 3), 0), *RECT_CANNY)
+    cut = (slice(0, gh * PATCH_CELL), slice(0, gw * PATCH_CELL))
+    dens = edges[cut].reshape(gh, PATCH_CELL, gw, PATCH_CELL).mean(axis=(1, 3)) / 255.0
+    std = small[cut].reshape(gh, PATCH_CELL, gw, PATCH_CELL).astype(np.float32).std(axis=(1, 3))
+    busy = ((dens >= PATCH_MIN_EDGES) & (std >= PATCH_MIN_STD)).astype(np.uint8)
+    n, lab, st, _ = cv2.connectedComponentsWithStats(busy, connectivity=8)
+    for i in range(1, n):
+        if st[i][4] < PATCH_MIN_CELLS:
+            busy[lab == i] = 0
+    if PATCH_GROW:
+        busy = cv2.dilate(busy, np.ones((2 * PATCH_GROW + 1, 2 * PATCH_GROW + 1), np.uint8))
+    # cells → work-image pixels → image pixels (cells cover the work image up to its last full cell)
+    grid = np.zeros((H, W), np.uint8)
+    grid[cut] = cv2.resize(busy, (gw * PATCH_CELL, gh * PATCH_CELL), interpolation=cv2.INTER_NEAREST)
+    return cv2.resize(grid, (W0, H0), interpolation=cv2.INTER_NEAREST).astype(bool)
+
+
+def mask_boxes(mask: np.ndarray) -> list:
+    """Bounding boxes of the mask's connected parts (image pixels)."""
+    n, _lab, st, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
+    return [tuple(int(v) for v in st[i][:4]) for i in range(1, n)]
+
+
+def blur_mask(out: np.ndarray, mask: np.ndarray) -> int:
+    """Blur (in place) only the mask's pixels, one connected part at a time → number of parts."""
+    parts = mask_boxes(mask)
+    for x, y, w, h in parts:
+        tile = out[y:y + h, x:x + w].copy()
+        blur_region(tile, (0, 0, w, h))
+        m = mask[y:y + h, x:x + w]
+        out[y:y + h, x:x + w][m] = tile[m]
+    return len(parts)
+
+
+# ---------------------------------------------------------------- the one entry point
+def detect(rgb: np.ndarray) -> dict:
+    """All detections in image pixels: {"person", "face", "rect": [x, y, w, h] lists, "patch_mask": bool image,
+    "patch": the mask's part boxes, "faces_checked": bool}."""
+    if not isinstance(rgb, np.ndarray) or rgb.ndim != 3 or rgb.shape[2] != 3 or rgb.dtype != np.uint8:
+        raise ValueError("expected an RGB uint8 image")
+    gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+    faces, checked = find_faces(gray)
+    pm = find_patches(gray)
+    return {"person": find_people(gray), "face": faces, "rect": find_rects(gray), "patch_mask": pm,
+            "patch": mask_boxes(pm), "faces_checked": checked}
+
+
+def blur_for_provider(rgb: np.ndarray) -> tuple[np.ndarray, BlurReport]:
+    """The copy that may leave us: every detection padded, pixelated and blurred. Same size as `rgb`. Raises on any
+    problem (the caller then sends nothing)."""
+    t0 = time.perf_counter()
+    found = detect(rgb)
+    H, W = rgb.shape[:2]
+    boxes = [pad_box(b, W, H) for k in ("person", "face", "rect") for b in found[k]]
+    boxes = merge_duplicates([b for b in boxes if b[2] > 0 and b[3] > 0], thr=0.9)
+    out = rgb.copy()
+    patches = blur_mask(out, found["patch_mask"])
+    out = blur_boxes(out, boxes)
+    if out.shape != rgb.shape or out.dtype != rgb.dtype:             # never: blur changes pixels, not size
+        raise RuntimeError("blur changed the image size")
+    return out, BlurReport(people=len(found["person"]), faces=len(found["face"]), rects=len(found["rect"]),
+                           patches=patches, blurred=len(boxes) + patches,
+                           ms=int(round(1000 * (time.perf_counter() - t0))),
+                           faces_checked=bool(found["faces_checked"]))

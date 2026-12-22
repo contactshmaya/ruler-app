@@ -3,9 +3,28 @@
     "schemas": {
       "AutoMapIn": {
         "properties": {
+          "consent_version": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Version of the notice text the carpenter saw (the app sends its date, e.g. 2026-12-22); stored on the job",
+            "title": "Consent Version"
+          },
           "photo_id": {
             "title": "Photo Id",
             "type": "string"
+          },
+          "provider_consent": {
+            "default": false,
+            "description": "T-039 (D-209): the carpenter tapped the notice that a blurred copy of this photo goes to the AI provider (Anthropic). False or missing → 403 PROVIDER_CONSENT_REQUIRED, nothing reserved or sent. Strict: only the JSON value true counts (\"true\", 1, \"yes\" … are no consent → 403)",
+            "title": "Provider Consent",
+            "type": "boolean"
           },
           "request_id": {
             "description": "Client UUID; a repeat returns the same job and is charged once",

@@ -32,6 +32,15 @@ or `ProviderError.cost_usd` after it, on every path. Inside one map this module 
 `turn_guard` (optional, development only): an object with `before(est_usd)` / `after(usd)` called around every
 turn – the dev check script passes the gatekeeper budget guard here (D-93).
 
+Privacy (T-039, D-184, D-209), before any client is made or any request is sent:
+- the job's per-photo consent is checked again (`job_params["provider_consent"] is True`, defence in depth behind
+  the API's PROVIDER_CONSENT_REQUIRED) – missing → ConsentMissing, $0, nothing sent;
+- the agent gets ONLY the blurred copy of the work image (`privacy_blur.blur_for_provider`: people, framed / printed
+  photos, papers, screens). Every image the agent sends (the photo and its crops / previews) is made from that copy.
+  The copy has the same size, so the map's coordinates match the work image; the stored photo, the editor image and
+  the light colour (read locally from the unblurred image) are unchanged. If the blur raises → BlurFailed, $0,
+  nothing sent (fail closed). Only the blur's counts and time are logged.
+
 Secrets: the key is read only from the environment variable named by `api_key_env` (ANTHROPIC_API_KEY), and only
 when RULER_RELAY is not set; errors and
 logs name the variable, never its value, and never carry the API's error text, the photo or the map.
@@ -40,7 +49,8 @@ import json
 import logging
 import time
 
-from .providers import MapResult, NotConfigured, ProviderError
+from . import privacy_blur
+from .providers import BlurFailed, ConsentMissing, MapResult, NotConfigured, ProviderError, has_provider_consent
 
 log = logging.getLogger("ruler.engine.ai")
 
@@ -296,13 +306,34 @@ class AgentMapProvider:
             return False
         return True
 
-    def auto_map(self, image_bgr) -> MapResult:
+    @staticmethod
+    def blurred_copy(image_bgr):
+        """The only image that may leave us (T-039). Raises BlurFailed on any problem (nothing is sent)."""
+        import cv2
+        try:
+            rgb = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB)
+            out, rep = privacy_blur.blur_for_provider(rgb)
+            sent = cv2.cvtColor(out, cv2.COLOR_RGB2BGR)
+        except Exception as e:                                        # noqa: BLE001 – fail closed
+            log.warning("agent map blur failed (%s): nothing sent", type(e).__name__)
+            raise BlurFailed(f"blur failed: {type(e).__name__}") from None
+        if sent.shape != image_bgr.shape:
+            log.warning("agent map blur changed the size: nothing sent")
+            raise BlurFailed("blur failed: size")
+        log.info("agent map blur %s", rep.as_log())
+        return sent
+
+    def auto_map(self, image_bgr, job_params=None) -> MapResult:
+        if not has_provider_consent(job_params):                     # defence in depth (T-039): $0, nothing sent
+            log.warning("agent map refused: no provider consent on the job")
+            raise ConsentMissing()
         relay = self.env.get(RELAY_ENV)
         key = None if relay else self.env.get(self.api_key_env)      # with the relay, no key is read
         if not relay and not key:
             raise NotConfigured(f"{self.api_key_env} is not set")
         from vendor.yuval.agent import agent as A
         model = A.SHORT.get(self.model, self.model)
+        sent_bgr = self.blurred_copy(image_bgr)                        # BlurFailed → nothing sent, $0
         meter = _Meter(prices=A.PRICES[model], max_usd=self.max_usd, max_output_tokens=self.max_output_tokens,
                        timeout_s=self.timeout_s, turn_retries=self.turn_retries, turn_guard=self.turn_guard,
                        sleep=self.sleep, clock=self.clock)
@@ -313,7 +344,7 @@ class AgentMapProvider:
             raise ProviderError(f"client: {type(e).__name__}", 0.0) from None
         del key
         try:
-            spec, rep = A.run_agent(image_bgr, _GuardedClient(client, meter, self.min_turn_s), self.max_turns,
+            spec, rep = A.run_agent(sent_bgr, _GuardedClient(client, meter, self.min_turn_s), self.max_turns,
                                     log=lambda _s: None, model=model, verify=self.verify, effort=self.effort)
         except AgentStop as e:
             self._log("stopped", meter, e.what)

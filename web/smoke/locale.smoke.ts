@@ -9,6 +9,7 @@ import type { Country } from '../src/core/locale';
 import { quoteCurrency, type JobQuote, type QuoteSettings } from '../src/core/quoteFlow';
 import { createQuoteStore, type QuoteBackend } from '../src/core/quoteStore';
 import { createShellStore, type Kv } from '../src/core/shellStore';
+import { MAP_CONSENT_VERSION } from '../src/core/shell';
 
 const URL_ = process.env.RULER_SMOKE_URL!;
 const PHOTO = readFileSync(process.env.RULER_SMOKE_PHOTO!);
@@ -52,7 +53,7 @@ describe('account country smoke (local cloud engine, synthetic kitchen)', () => 
     job = p!.project_id;
     expect(await shell.getState().upload(PHOTO, 'image/jpeg', { allowSmall: false, longSide: 1800 })).toBe(true);
     await shell.getState().openProject(job);
-    await shell.getState().startMaps();
+    await shell.getState().consentToMaps(MAP_CONSENT_VERSION);
     photo = shell.getState().project!.photos[0]!.photo_id;
     await quote.getState().openJob(job, TEXTS);
     await quote.getState().update((q) => ({ ...q, simple: { lines: [{ label: 'Fronts', amount: 10000 }] } }));

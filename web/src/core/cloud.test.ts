@@ -40,7 +40,7 @@ describe('cloud client', () => {
 
   it('a refusal keeps reason, reset time and public numbers', async () => {
     const f = fake(() => ({ status: 429, body: { reason: 'USER_DAILY', message: 'x', resets_at: '2026-12-16T22:00:00+00:00', params: { limit: 20 } } }));
-    const e = await client(f.http).autoMap('p1', 'r1').catch((x: unknown) => x);
+    const e = await client(f.http).autoMap('p1', 'r1', '2026-12-22').catch((x: unknown) => x);
     expect(e).toBeInstanceOf(EngineError);
     expect(e).toMatchObject({ reason: 'USER_DAILY', status: 429, resetsAt: '2026-12-16T22:00:00+00:00', params: { limit: 20 } });
   });

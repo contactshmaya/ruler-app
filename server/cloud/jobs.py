@@ -20,7 +20,8 @@ from engine.qa import BleedError, assert_no_bleed
 
 from .errors import ApiError
 from .mapdoc import MapInvalid, validate_map
-from .providers import MapProvider, NotConfigured, ProviderError, RenderEngine, RenderTimeout, included_glass_painted
+from .providers import (BlurFailed, ConsentMissing, MapProvider, NotConfigured, ProviderError, RenderEngine,
+                        RenderTimeout, has_provider_consent, included_glass_painted)
 from .repo import Job, Repo
 from .storage import Storage
 from .straighten import OffStraightener
@@ -169,16 +170,25 @@ class JobRunner:
 
     def _auto_map(self, job: Job) -> dict:
         est = float(job.params["est_usd"])
+        if not has_provider_consent(job.params):        # T-039: the API refuses this first; a job without it never calls
+            self._settle(job.ledger_id, 0.0, False)
+            raise JobFailed(ApiError("PROVIDER_CONSENT_REQUIRED"))
         try:
             photo, img = self._photo(job)
         except JobFailed:
             self._settle(job.ledger_id, 0.0, False)       # nothing was called
             raise
         try:
-            res = self._timed(self.map_provider.auto_map, self.s.map_timeout_s, img)
+            res = self._timed(self.map_provider.auto_map, self.s.map_timeout_s, img, dict(job.params))
         except JobFailed:                                                    # timeout: assume charged
             self._settle(job.ledger_id, est, False)
             raise
+        except ConsentMissing:                                               # before any request: $0
+            self._settle(job.ledger_id, 0.0, False)
+            raise JobFailed(ApiError("PROVIDER_CONSENT_REQUIRED"))
+        except BlurFailed:                                                   # before any request: $0, nothing sent
+            self._settle(job.ledger_id, 0.0, False)
+            raise JobFailed(ApiError("BLUR_FAILED"))
         except ProviderError as e:
             self._settle(job.ledger_id, e.cost_usd, False)
             raise JobFailed(ApiError("PROVIDER_DOWN"))

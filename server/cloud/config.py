@@ -16,11 +16,16 @@ FAKE_LOGIN_ENVS = ("development", "test")   # the only places AUTH_MODE=fake may
 REAL_DATA_ENVS = ("staging", "production")  # real carpenters' photos may be there
 
 # T-033 (T-030 item 11, privacy review F3): automatic maps send the work image to the AI provider. They stay OFF by
-# default everywhere, and AUTO_MAP_PROVIDER=agent is refused in staging / production until BOTH exist: the blur of
+# default everywhere, and AUTO_MAP_PROVIDER=agent is refused in staging / production unless BOTH exist: the blur of
 # personal data before any photo leaves us (D-184) and the per-photo consent check on the way to the provider. These
-# are code facts, not settings: flip one only in the change that builds it (with the privacy text naming the
-# provider and the owner's OK, review F3). Development / test keep `agent` for owner-approved paid runs (D-93).
-AUTO_MAP_PRECONDITIONS = {"blur": False, "consent_check": False}
+# are code facts, not settings. T-039 (D-209) built both and flipped them in the same change:
+# - blur: cloud/privacy_blur.py, run by AgentMapProvider on the work image; only the blurred copy is sent, a blur
+#   error sends nothing (BLUR_FAILED, $0);
+# - consent_check: POST /jobs/auto-map needs provider_consent=true (else 403 PROVIDER_CONSENT_REQUIRED, nothing
+#   reserved), stored in jobs.params with consent_version; the job runner and the provider check it again.
+# Turning `agent` on in production stays the owner's step (AUTO_MAP_PROVIDER in Railway, the key, the spend caps,
+# his OK on the privacy text naming the provider). Development / test keep `agent` for owner-approved paid runs (D-93).
+AUTO_MAP_PRECONDITIONS = {"blur": True, "consent_check": True}
 
 # T-036: in staging / production the renderer's assets (colour library + textures, never in git) are downloaded at
 # start-up from the private Supabase Storage bucket `render-assets` into this folder (inside the container), each file
@@ -244,9 +249,9 @@ class Settings:
     data_mode: str = "memory"               # memory | supabase
     spend_mode: str = "memory"              # memory | supabase
     kill_switch: bool = False
-    cap_daily_usd: float = 15.0             # D-11, raised by D-117
-    cap_monthly_usd: float = 200.0          # D-11
-    cap_user_daily_maps: int = 5            # D-11, lowered by D-196
+    cap_daily_usd: float = 30.0             # D-11, raised by D-117, D-213
+    cap_monthly_usd: float = 300.0          # D-11, raised by D-213
+    cap_user_daily_maps: int = 1000         # D-213: no per-carpenter limit (the app caps stop first)
     auto_map_est_usd: float | None = None   # reservation per map; None → 1.50 for the agent (T7 max $0.70 + one
                                             # worst-case turn ≤ ~$0.50, T-011 QA 2), 1.00 otherwise
     app_tz: str = "Asia/Jerusalem"          # app-wide caps use Israel time (spend-guard design)
@@ -316,9 +321,9 @@ class Settings:
             data_mode=data_mode,
             spend_mode=r.choice("SPEND_MODE", ("memory", "supabase"), "memory"),
             kill_switch=r.choice("SPEND_KILL_SWITCH", ON_OFF, "off") == "on",
-            cap_daily_usd=r.num("CAP_DAILY_USD", 15.0),
-            cap_monthly_usd=r.num("CAP_MONTHLY_USD", 200.0),
-            cap_user_daily_maps=r.num("CAP_USER_DAILY_MAPS", 5, int),
+            cap_daily_usd=r.num("CAP_DAILY_USD", 30.0),
+            cap_monthly_usd=r.num("CAP_MONTHLY_USD", 300.0),
+            cap_user_daily_maps=r.num("CAP_USER_DAILY_MAPS", 1000, int),
             auto_map_est_usd=r.num("AUTO_MAP_EST_USD", None),
             app_tz=r.get("APP_TZ", "Asia/Jerusalem"),
             default_user_tz=r.get("DEFAULT_USER_TZ", "Asia/Jerusalem"),
@@ -387,7 +392,8 @@ class Settings:
         return self.render_engine == "yuval" and self.env in REAL_DATA_ENVS
 
     def check_auto_map(self) -> None:
-        """T-033 (item 11): no automatic maps on real photos before the blur and the consent check exist."""
+        """T-033 (item 11): no automatic maps on real photos unless the blur and the consent check exist (T-039: both
+        built, so this refuses only if a flag is ever set back to False)."""
         if self.auto_map_provider == "agent" and self.env in REAL_DATA_ENVS:
             missing = [k for k, ok in AUTO_MAP_PRECONDITIONS.items() if not ok]
             if missing:

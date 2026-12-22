@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { EngineError, type CloudClient, type Job, type Photo, type Project } from './cloud';
 import { COUNT_READS_AT_ONCE, COUNT_READS_MAX, createShellStore, requestKey, type Kv } from './shellStore';
+import { MAP_CONSENT_VERSION } from './shell';
 
 const photo = (id: string): Photo => ({ photo_id: id, project_id: 'j1', width: 1800, height: 1200, small_override: false, created_at: `2026-12-16T00:00:0${id.slice(1)}Z` });
 const job = (photoId: string, status: Job['status'], rid = 'r'): Job =>
@@ -57,12 +58,12 @@ describe('shell store', () => {
   it('maps every photo without a map; one request id per photo, kept on the device', async () => {
     const { store, submitted, kvData } = setup({ photos: 2 });
     await store.getState().openProject('j1');
-    await store.getState().startMaps();
+    await store.getState().consentToMaps(MAP_CONSENT_VERSION);
     expect(submitted).toEqual([['p1', 'u1'], ['p2', 'u2']]);
     expect(kvData.get(requestKey('auto_map', 'p1'))).toBe('u1');
     expect(store.getState().maps).toEqual({ p1: 1, p2: 1 });
     // again (reload, double tap): nothing new is submitted for mapped photos
-    await store.getState().startMaps();
+    await store.getState().consentToMaps(MAP_CONSENT_VERSION);
     expect(submitted).toHaveLength(2);
   });
 
@@ -70,7 +71,7 @@ describe('shell store', () => {
     const { store, submitted, kvData } = setup({ photos: 1 });
     kvData.set(requestKey('auto_map', 'p1'), 'kept');
     await store.getState().openProject('j1');
-    await store.getState().startMaps();
+    await store.getState().consentToMaps(MAP_CONSENT_VERSION);
     expect(submitted).toEqual([['p1', 'kept']]);
   });
 
@@ -80,7 +81,7 @@ describe('shell store', () => {
       autoMap: async () => { throw new EngineError('USER_DAILY', 429, '2026-12-16T22:00:00Z', { limit: 20 }); },
     });
     await store.getState().openProject('j1');
-    await store.getState().startMaps();
+    await store.getState().consentToMaps(MAP_CONSENT_VERSION);
     expect(store.getState().refusal).toMatchObject({ at: 'map', photo: 'p1', reason: 'USER_DAILY', resetsAt: '2026-12-16T22:00:00Z', params: { limit: 20 } });
     expect(submitted).toHaveLength(1);
   });
@@ -92,7 +93,7 @@ describe('shell store', () => {
       autoMap: async (id, rid) => { if (first) { first = false; return { ...job(id, 'failed', rid), error: { reason: 'PROVIDER_DOWN', message: '' } }; } return job(id, 'queued', rid); },
     });
     await store.getState().openProject('j1');
-    await store.getState().startMaps();
+    await store.getState().consentToMaps(MAP_CONSENT_VERSION);
     expect(store.getState().jobs.p1?.status).toBe('failed');
     await store.getState().retryMap('p1');
     expect(submitted.map((x) => x[1])).toEqual(['u1', 'u2']);
@@ -311,7 +312,7 @@ describe('daily photo limit: one early notice (D-149)', () => {
     expect(store.getState().limitWarn).toBeNull();
     autoLeft.push(5);
     await store.getState().openProject('j1');
-    await store.getState().startMaps();
+    await store.getState().consentToMaps(MAP_CONSENT_VERSION);
     expect(store.getState().limitWarn).toEqual({ left: 5, day: RESET });
     const bad = createShellStore({ client: { me: async () => { throw new EngineError('ENGINE_DOWN', 0); } } as unknown as CloudClient,
       kv: { get: () => null, set: () => {}, del: () => {} }, uuid: () => 'u', sleep: async () => {} });
@@ -348,7 +349,7 @@ describe('started job past the daily limit (D-151)', () => {
     await store.getState().loadLimits();
     expect(store.getState().limitWarn).toBeNull();                       // 0 left: no "few left" notice
     await store.getState().openProject('started');
-    await store.getState().startMaps();
+    await store.getState().consentToMaps(MAP_CONSENT_VERSION);
     expect(store.getState().overLimit).toEqual({ job: 'started', day: RESET });
     expect(store.getState().refusal).toBeNull();                         // not a refusal: the maps ran
     store.getState().ackOverLimit();
@@ -357,7 +358,7 @@ describe('started job past the daily limit (D-151)', () => {
     // more photos of the same job mapped past the limit later the same day: not shown again
     await store.getState().openProject('started');
     store.setState({ maps: {}, jobs: {} });
-    await store.getState().startMaps();
+    await store.getState().consentToMaps(MAP_CONSENT_VERSION);
     expect(store.getState().overLimit).toBeNull();
   });
 
@@ -365,7 +366,7 @@ describe('started job past the daily limit (D-151)', () => {
     const { store } = make({ over: new Set(), refuse: new Set(['p4']) });
     await store.getState().loadLimits();
     await store.getState().openProject('fresh');
-    await store.getState().startMaps();
+    await store.getState().consentToMaps(MAP_CONSENT_VERSION);
     expect(store.getState().overLimit).toBeNull();
     expect(store.getState().refusal).toMatchObject({ at: 'map', reason: 'USER_DAILY', resetsAt: RESET });
   });
@@ -374,7 +375,7 @@ describe('started job past the daily limit (D-151)', () => {
     const { store } = make({ over: new Set(), refuse: new Set() });
     await store.getState().loadLimits();
     await store.getState().openProject('started');
-    await store.getState().startMaps();
+    await store.getState().consentToMaps(MAP_CONSENT_VERSION);
     expect(store.getState().overLimit).toBeNull();
   });
 });

@@ -9,6 +9,7 @@ import { createQuoteStore } from '../../core/quoteStore';
 import { createEditorStore, type EditorStore } from '../../core/store';
 import i18next from 'i18next';
 import { countryOfLang } from '../../core/locale';
+import { mapConsentKeys } from '../../core/shellStore';
 import { auth, client, shellStore } from '../shell/deps';
 import { lockPrice } from './lock';
 import { clearMeasurerAtLogin, isMeasuring } from './measurer';
@@ -65,6 +66,15 @@ export function forgetOpenQuoteHere(): void {
   quoteStore.getState().forgetInMemory();
   quoteEditors.clear();
   editorApis.clear();
+  forgetMapConsentHere();
+}
+
+/** T-039 QA (Vera): every way a login ends (the logout button, expiry, an engine refusal, account delete, the app opened
+ * without a login) runs forgetOpenQuoteHere, so the provider-notice taps never outlive a login: every
+ * `ruler.mapConsent.<photo>` device key and the in-memory taps go. A blocked storage keeps nothing to remove. */
+export function forgetMapConsentHere(): void {
+  try { removeDeviceKeys(mapConsentKeys); } catch { /* storage blocked: the keys could not be written either */ }
+  shellStore.getState().forgetMapConsent();
 }
 
 /** T-030 (app-CLAUDE §6, privacy B1): delete the account and all its data. The engine deletes first; only after its
@@ -80,6 +90,7 @@ export async function deleteAccountHere(): Promise<DeleteAccountResult> {
       quoteEditors.clear();
       editorApis.clear();
       await quoteStore.getState().forget();
+      forgetMapConsentHere();               // T-039 QA: the provider-notice taps go too
       if (userId) removeDeviceKeys((keys) => accountDeviceKeys(keys, userId));
       else throw new Error('NO_SESSION');   // unknown login: its keys can't be told apart, the screen says so
     },

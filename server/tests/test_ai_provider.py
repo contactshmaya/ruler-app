@@ -20,6 +20,7 @@ from cloud.config import Settings  # noqa: E402
 from cloud.providers import FakeMapProvider, NotConfigured, ProviderError, make_map_provider  # noqa: E402
 from tests.test_cloud_api import ApiCase, synthetic_kitchen  # noqa: E402
 
+CONSENT = {"provider_consent": True, "consent_version": "2026-12-22"}   # T-039: the job's per-photo consent
 KEY = "sk-test-NOT-A-REAL-KEY-0123456789"
 ENV = {"ANTHROPIC_API_KEY": KEY}
 PRICE_IN, PRICE_OUT = 4.0, 20.0           # Opus 5.5 $/M tokens (vendor/yuval/agent/agent.py PRICES)
@@ -164,7 +165,7 @@ class TestAgentProvider(unittest.TestCase):
 
     def fails(self, p, what):
         with self.assertRaises(ProviderError) as cm:
-            p.auto_map(self.img)
+            p.auto_map(self.img, CONSENT)
         self.assertIn(what, str(cm.exception))
         return cm.exception
 
@@ -172,7 +173,7 @@ class TestAgentProvider(unittest.TestCase):
         g = Guard()
         p, fc = provider(good_script(self.img), turn_guard=g)
         with self.assertLogs("ruler.engine.ai", logging.INFO) as logs:
-            r = p.auto_map(self.img)
+            r = p.auto_map(self.img, CONSENT)
         self.assertEqual(fc.calls, 2)
         self.assertAlmostEqual(r.cost_usd, 2 * turn_cost())
         self.assertEqual(len(r.map["fronts"]), 8)
@@ -190,7 +191,7 @@ class TestAgentProvider(unittest.TestCase):
         p = AgentMapProvider(env={}, client_factory=lambda key: None)
         self.assertFalse(p.ready)
         with self.assertRaises(NotConfigured) as cm:
-            p.auto_map(self.img)
+            p.auto_map(self.img, CONSENT)
         self.assertEqual(str(cm.exception), "ANTHROPIC_API_KEY is not set")
         self.assertTrue(AgentMapProvider(env=ENV).ready)
 
@@ -219,7 +220,7 @@ class TestAgentProvider(unittest.TestCase):
 
     def worst_first(self):
         g = Guard()
-        provider(good_script(self.img), turn_guard=g)[0].auto_map(self.img)
+        provider(good_script(self.img), turn_guard=g)[0].auto_map(self.img, CONSENT)
         return g.before_calls[0]
 
     def test_failure_before_accept_costs_nothing(self):
@@ -261,7 +262,7 @@ class TestAgentProvider(unittest.TestCase):
     def test_rejected_request_retried_once(self):
         script = good_script(self.img)
         p, fc = provider([status_error(529)] + script)
-        r = p.auto_map(self.img)
+        r = p.auto_map(self.img, CONSENT)
         self.assertEqual((fc.calls, r.info["retries"]), (3, 1))
         self.assertAlmostEqual(r.cost_usd, 2 * turn_cost())
 

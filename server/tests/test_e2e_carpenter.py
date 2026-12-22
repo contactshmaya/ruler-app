@@ -40,7 +40,7 @@ class CarpenterCase(inv.InviteCase):
         self.clock = base.Clock(START)
         self.provider, self.renderer = base.CountingProvider(), FakeRenderEngine()
         common = dict(app_tz="+02:00", default_user_tz="+02:00", local_storage_dir=self.tmp, auto_map_est_usd=1.0,
-                      job_retries=2, **kw)
+                      job_retries=2, **{"cap_user_daily_maps": 5, **kw})   # the limit flow below needs a per-user cap (D-213 default: none)
         if self.SUPABASE:
             from cloud.supabase import SupabaseClient, SupabaseRepo, SupabaseSpendGuard, SupabaseStorage
             from tests.fake_supabase import FakeSupabase
@@ -82,7 +82,8 @@ class CarpenterCase(inv.InviteCase):
         return pid, r.json()["photo_id"]
 
     def map_photo(self, photo_id):
-        r = self.a.post("/api/v1/jobs/auto-map", json={"photo_id": photo_id, "request_id": base.rid()})
+        r = self.a.post("/api/v1/jobs/auto-map", json={"photo_id": photo_id, "request_id": base.rid(),
+                                                       "provider_consent": True, "consent_version": "2026-12-22"})
         if r.status_code == 202:
             self.drain()
         return r
@@ -94,7 +95,9 @@ class CarpenterCase(inv.InviteCase):
 class TestCarpenterDay(CarpenterCase):
     def test_settings_are_the_pilot_defaults(self):
         self.make()
-        self.assertEqual(self.settings.cap_user_daily_maps, 5)                  # D-196
+        self.assertEqual(self.settings.cap_user_daily_maps, 5)                  # set by this test case (above)
+        d = Settings()                                                          # D-213 production defaults
+        self.assertEqual((d.cap_daily_usd, d.cap_monthly_usd, d.cap_user_daily_maps), (30.0, 300.0, 1000))
         self.assertEqual(self.settings.invites, "supabase" if self.SUPABASE else "list")
 
     def test_carpenter_day(self):

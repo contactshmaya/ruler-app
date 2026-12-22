@@ -85,7 +85,8 @@ def main():
                 continue
             ph = r.json()
             t = time.time()
-            r = c.post("/api/v1/jobs/auto-map", json={"photo_id": ph["photo_id"], "request_id": str(uuid.uuid4())})
+            r = c.post("/api/v1/jobs/auto-map", json={"photo_id": ph["photo_id"], "request_id": str(uuid.uuid4()),
+                                                      "provider_consent": True, "consent_version": "2026-12-22"})
             if r.status_code != 202:
                 print(k, "auto-map refused", r.status_code, r.json().get("reason"), flush=True)
                 break

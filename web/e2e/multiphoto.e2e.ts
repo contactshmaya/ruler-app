@@ -52,7 +52,8 @@ for (const lang of LANGS) {
       const got = (await (await r.get(`${API}/projects/${job}`, { headers: auth })).json()) as { photos: { photo_id: string; created_at: string }[] };
       expect([...got.photos].sort((a, b) => a.created_at.localeCompare(b.created_at)).map((x) => x.photo_id)).toEqual(photos);
       // the automatic map of photo 2 only (photos 1 and 3 stay unmapped: the processing screen is never opened)
-      const a = await r.post(`${API}/jobs/auto-map`, { headers: auth, data: { photo_id: photos[1], request_id: randomUUID() } });
+      const a = await r.post(`${API}/jobs/auto-map`, { headers: auth, data: { photo_id: photos[1], request_id: randomUUID(),
+        provider_consent: true, consent_version: '2026-12-22' } });   // T-039: the engine needs the notice tap
       expect(a.status()).toBeLessThan(300);
       const jid = ((await a.json()) as { job_id: string }).job_id;
       await expect.poll(async () => ((await (await r.get(`${API}/jobs/${jid}`, { headers: auth })).json()) as { status: string }).status,

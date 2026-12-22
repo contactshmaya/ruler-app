@@ -18,6 +18,7 @@ import { normal } from '../src/core/geom';
 import { loginEnd, reasonText, stopsUploads } from '../src/core/shell';
 import { createShellStore, type Kv } from '../src/core/shellStore';
 import { createEditorStore } from '../src/core/store';
+import { MAP_CONSENT_VERSION } from '../src/core/shell';
 
 const URL_ = process.env.RULER_SMOKE_INVITE_URL!;
 const CARPENTER = process.env.RULER_SMOKE_CARPENTER!;      // invited, may upload photos
@@ -85,7 +86,7 @@ describe('T-031 carpenter end to end (invite-only local engine, synthetic kitche
     expect(await st().upload(PHOTO, 'image/jpeg', { allowSmall: false, longSide: 1800 })).toBe(true);
     firstPhoto = st().project!.photos[0]!.photo_id;
     await st().openProject(firstJob);
-    await st().startMaps();
+    await st().consentToMaps(MAP_CONSENT_VERSION);
     expect(st().refusal).toBeNull();
     expect(st().jobs[firstPhoto]?.status).toBe('done');
     expect(st().maps[firstPhoto]).toBe(1);
@@ -199,7 +200,7 @@ describe('T-031 carpenter end to end (invite-only local engine, synthetic kitche
       expect(await st().upload(PHOTO, 'image/jpeg', { allowSmall: false, longSide: 1800 })).toBe(true);
       const ph = st().project!.photos[0]!.photo_id;
       await st().openProject(p!.project_id);
-      await st().startMaps();
+      await st().consentToMaps(MAP_CONSENT_VERSION);
       expect(st().refusal).toBeNull();
       expect(st().maps[ph]).toBe(1);
       expect(st().limits?.maps_left_today).toBe(CAP - i);
@@ -215,7 +216,7 @@ describe('T-031 carpenter end to end (invite-only local engine, synthetic kitche
     await st().openProject(p6!.project_id);
     const mapPosts = () => sent.filter((x) => x.user === CARPENTER && x.path.endsWith('/jobs/auto-map'));
     const before = mapPosts().length;
-    await st().startMaps();
+    await st().consentToMaps(MAP_CONSENT_VERSION);
     const r = st().refusal!;
     expect(r).toMatchObject({ at: 'map', photo: ph6, reason: 'USER_DAILY', params: { limit: CAP } });
     expect(mapPosts().slice(before).map((x) => x.status)).toEqual([429]);   // one request, refused, no retry
@@ -296,7 +297,7 @@ describe('T-031 carpenter end to end (invite-only local engine, synthetic kitche
     expect(await st6().upload(PHOTO, 'image/jpeg', { allowSmall: false, longSide: 1800 })).toBe(true);
     const ph = st6().project!.photos[0]!.photo_id;
     await st6().openProject(p!.project_id);
-    await st6().startMaps();
+    await st6().consentToMaps(MAP_CONSENT_VERSION);
     expect(st6().maps[ph]).toBe(1);
     await st6().preview(ph, '#2F3E4E');
     const render = st6().previews[ph]!.job!;
