@@ -173,6 +173,10 @@ for (const lang of LANGS) {
       await expect(warn).toContainText(t('shell.kitchen.quoteWarn', { n: 1 }));
       await expect(page.locator('.quote-screen .spin')).toHaveCount(0, { timeout: 15_000 });   // the quote step has drawn
       await shot('c-quote', warn);
+      // the scale summary's "scaled / all" reads left to right in Hebrew too (bidi-isolated, not «3 / 0»)
+      const sc = page.locator('[data-scale-count]');
+      await expect(sc).toHaveText('0 / 3');
+      expect(await sc.evaluate((e) => getComputedStyle(e).direction)).toBe('ltr');
       await warn.getByRole('button', { name: exact(t('shell.kitchen.quoteCheck')) }).click();
       await expect(page).toHaveURL(new RegExp(`#/jobs/${job}/kitchen$`));
 
