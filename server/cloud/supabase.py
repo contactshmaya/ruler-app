@@ -60,6 +60,10 @@ class SupabaseClient:
     def __init__(self, url: str, secret_key: str, *, timeout: float = 10.0, transport=None):
         if not url or not secret_key:
             raise ValueError("SUPABASE_URL and SUPABASE_SECRET_KEY are needed")
+        from .config import secret_key_problem, url_problem     # T-037: never a header / URL httpx can't encode
+        for name, bad in (("SUPABASE_URL", url_problem(url)), ("SUPABASE_SECRET_KEY", secret_key_problem(secret_key))):
+            if bad:
+                raise ValueError(f"{name} is not usable ({bad})")       # names the variable, never the value
         headers = {"apikey": secret_key}
         if secret_key.startswith("eyJ"):                     # a legacy JWT-shaped key also goes in Authorization
             headers["Authorization"] = f"Bearer {secret_key}"

@@ -644,7 +644,7 @@ class TestYuvalSettings(unittest.TestCase):
         self.assertEqual(make_render_engine("yuval", 42.0).timeout_s, 42.0)
         self.assertTrue(make_render_engine("yuval").ready)
         env = {"RULER_ENV": "production", "AUTH_MODE": "supabase", "SUPABASE_URL": "https://x.supabase.test",
-               "SUPABASE_SECRET_KEY": "test-only", "DATA_MODE": "supabase", "SPEND_MODE": "supabase",
+               "SUPABASE_SECRET_KEY": "sb_secret_test_only", "DATA_MODE": "supabase", "SPEND_MODE": "supabase",
                "STORAGE_MODE": "supabase", "AUTO_MAP_PROVIDER": "off", "RENDER_ENGINE": "yuval"}
         # T-036: production no longer refuses without RENDER_ASSETS_DIR: the folder defaults to /data/render-assets and
         # is filled from the private bucket at start-up, fail closed there (tests/test_render_assets.py)

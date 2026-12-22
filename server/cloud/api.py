@@ -323,6 +323,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
     s.check_login_mode()          # also for settings built in code: no fake login outside development / test (T-027)
     s.check_auto_map()            # T-033: no automatic maps on real photos before blur + consent check
     s.check_web_origins()         # T-033: CORS origins required and checked in production
+    s.check_supabase_settings()   # T-037: key + URL shape before any client is made (names the variable only)
     clock = clock or (lambda: datetime.now(timezone.utc))
     sb = None
     if "supabase" in (s.data_mode, s.spend_mode, s.storage_mode) and None in (repo, storage, spend):
