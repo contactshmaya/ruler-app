@@ -244,9 +244,9 @@ class Settings:
     data_mode: str = "memory"               # memory | supabase
     spend_mode: str = "memory"              # memory | supabase
     kill_switch: bool = False
-    cap_daily_usd: float = 15.0             # D-11, raised by D-117
-    cap_monthly_usd: float = 200.0          # D-11
-    cap_user_daily_maps: int = 5            # D-11, lowered by D-196
+    cap_daily_usd: float = 30.0             # D-11, raised by D-117, D-213
+    cap_monthly_usd: float = 300.0          # D-11, raised by D-213
+    cap_user_daily_maps: int = 1000         # D-213: no per-carpenter limit (the app caps stop first)
     auto_map_est_usd: float | None = None   # reservation per map; None → 1.50 for the agent (T7 max $0.70 + one
                                             # worst-case turn ≤ ~$0.50, T-011 QA 2), 1.00 otherwise
     app_tz: str = "Asia/Jerusalem"          # app-wide caps use Israel time (spend-guard design)
@@ -316,9 +316,9 @@ class Settings:
             data_mode=data_mode,
             spend_mode=r.choice("SPEND_MODE", ("memory", "supabase"), "memory"),
             kill_switch=r.choice("SPEND_KILL_SWITCH", ON_OFF, "off") == "on",
-            cap_daily_usd=r.num("CAP_DAILY_USD", 15.0),
-            cap_monthly_usd=r.num("CAP_MONTHLY_USD", 200.0),
-            cap_user_daily_maps=r.num("CAP_USER_DAILY_MAPS", 5, int),
+            cap_daily_usd=r.num("CAP_DAILY_USD", 30.0),
+            cap_monthly_usd=r.num("CAP_MONTHLY_USD", 300.0),
+            cap_user_daily_maps=r.num("CAP_USER_DAILY_MAPS", 1000, int),
             auto_map_est_usd=r.num("AUTO_MAP_EST_USD", None),
             app_tz=r.get("APP_TZ", "Asia/Jerusalem"),
             default_user_tz=r.get("DEFAULT_USER_TZ", "Asia/Jerusalem"),

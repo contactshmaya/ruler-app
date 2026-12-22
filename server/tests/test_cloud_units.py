@@ -281,7 +281,7 @@ class TestSettings(unittest.TestCase):
 
     def test_defaults_are_d11(self):
         s = Settings.from_env({"RULER_ENV": "test", "APP_TZ": "UTC", "DEFAULT_USER_TZ": "UTC"})
-        self.assertEqual((s.cap_daily_usd, s.cap_monthly_usd, s.cap_user_daily_maps), (15.0, 200.0, 5))   # D-196: 5 maps a day
+        self.assertEqual((s.cap_daily_usd, s.cap_monthly_usd, s.cap_user_daily_maps), (30.0, 300.0, 1000))   # D-213: $30/$300, no per-user cap
         self.assertEqual((s.auto_map_provider, s.render_engine), ("off", "off"))
 
     def test_photos_per_project_default_is_8(self):                     # D-98: 5-8 photos per job (D-140)
