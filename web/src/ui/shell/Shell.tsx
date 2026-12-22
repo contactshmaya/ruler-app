@@ -14,6 +14,7 @@ import CountryPick from './CountryPick';
 import Photos from './Photos';
 import Preview from './Preview';
 import Processing from './Processing';
+import Kitchen from './Kitchen';
 import { LimitNotice } from './parts';
 import QuoteRoute from '../quote/QuoteRoute';
 import QuoteSettings from '../quote/Settings';
@@ -77,6 +78,7 @@ export default function Shell() {
         : route.name === 'newJob' ? <NewJob />
         : route.name === 'photos' ? <Photos key={route.job} job={route.job} />
         : route.name === 'processing' ? <Processing key={route.job} job={route.job} />
+        : route.name === 'kitchen' ? <Kitchen key={route.job} job={route.job} />
         : route.name === 'preview' ? <Preview key={route.photo} job={route.job} photo={route.photo} />
         : route.name === 'quote' ? <QuoteRoute key={route.job} job={route.job} step={route.step} />
         : route.name === 'quoteSettings' ? (measuring ? null : <QuoteSettings />)

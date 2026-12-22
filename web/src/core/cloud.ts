@@ -3,6 +3,7 @@
 import type { HttpResponse } from './api';
 import type { ElevationWallIn, OrderSheetAsk } from './quoteFlow';
 import type { Country } from './locale';
+import type { KitchenDoc, KitchenVersion } from './kitchen';
 import { glassOn } from './glass';
 
 export interface CloudHttpInit { method?: string; headers?: Record<string, string>; body?: string | Uint8Array }
@@ -118,6 +119,10 @@ export interface CloudClient {
   uploadLogo(bytes: Uint8Array, contentType: string): Promise<Business>;
   deleteLogo(): Promise<Business>;
   logoPath(): string;
+  /** T-042 P1 (D-211): the job's kitchen – photo order, kitchen-wide numbers, linked fronts (version 0 = none saved). */
+  kitchen(projectId: string): Promise<KitchenVersion>;
+  /** Save a new version; `baseVersion` = the version the edit started from (another one now → KITCHEN_CONFLICT). */
+  putKitchen(projectId: string, doc: KitchenDoc, baseVersion: number): Promise<KitchenVersion>;
 }
 
 export interface CloudClientOptions {
@@ -207,5 +212,7 @@ export function createCloudClient(o: CloudClientOptions): CloudClient {
     uploadLogo: (bytes, contentType) => call('/me/business/logo', { method: 'PUT', body: bytes, headers: { 'Content-Type': contentType } }),
     deleteLogo: () => call('/me/business/logo', { method: 'DELETE' }),
     logoPath: () => `${o.root}/me/business/logo`,
+    kitchen: (projectId) => call(`/projects/${enc(projectId)}/kitchen`),
+    putKitchen: (projectId, doc, baseVersion) => call(`/projects/${enc(projectId)}/kitchen`, json('PUT', { base_version: baseVersion, doc })),
   };
 }

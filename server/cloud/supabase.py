@@ -15,7 +15,7 @@ from urllib.parse import quote
 import httpx
 
 from .errors import ApiError
-from .repo import BusinessProfile, business_detail_cols, Job, MapConflict, MapVersion, Photo, Profile, Project, latest_by_photo
+from .repo import BusinessProfile, business_detail_cols, Job, KitchenConflict, KitchenVersion, MapConflict, MapVersion, Photo, Profile, Project, latest_by_photo
 from .spend import Limits, Reservation
 from .storage import BUCKETS, _check
 
@@ -384,6 +384,34 @@ class SupabaseRepo:
                              {"user_id": eq(user_id), "logo_path": "is.null" if expected is None else eq(expected)},
                              {"logo_path": logo_path, "updated_at": datetime.now(timezone.utc).isoformat()})
         return self._business(rows[0]) if rows else None
+
+    # T-042 P1 (migration 20261223000001_kitchens.sql): versioned like map_versions; the primary key
+    # (project_id, version) turns a race between two saves of the same base into a conflict
+    @staticmethod
+    def _kitchen(r):
+        return KitchenVersion(r["project_id"], r["user_id"], int(r["version"]), r["doc"], _ts(r.get("saved_at")))
+
+    def latest_kitchen(self, user_id, project_id):
+        return self._one("kitchens", {"project_id": eq(project_id), "user_id": eq(user_id), "order": "version.desc"},
+                         self._kitchen)
+
+    def save_kitchen(self, user_id, project_id, doc, base_version):
+        if self.get_project(user_id, project_id) is None:
+            raise KeyError("project")
+        cur = self.latest_kitchen(user_id, project_id)
+        now = cur.version if cur else 0
+        if base_version != now:
+            raise KitchenConflict(now)
+        row = {"project_id": project_id, "user_id": user_id, "version": now + 1, "doc": doc,
+               "saved_at": datetime.now(timezone.utc).isoformat()}
+        try:
+            rows = self.c.insert("kitchens", row)
+        except SupabaseError as e:
+            if e.status == 409 or e.code == "23505":
+                got = self.latest_kitchen(user_id, project_id)
+                raise KitchenConflict(got.version if got else now)
+            raise
+        return self._kitchen(rows[0]) if rows else self.latest_kitchen(user_id, project_id)
 
     def delete_user(self, user_id):
         self.c.delete("projects", {"user_id": eq(user_id)})          # cascades to photos, map versions, jobs

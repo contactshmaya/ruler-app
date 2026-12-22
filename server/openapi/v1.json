@@ -824,6 +824,181 @@
         "title": "JobOut",
         "type": "object"
       },
+      "KitchenDoc": {
+        "additionalProperties": false,
+        "properties": {
+          "fronts": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/KitchenFront"
+            },
+            "maxItems": 600,
+            "title": "Fronts",
+            "type": "array"
+          },
+          "order": {
+            "default": [],
+            "description": "photo ids, left to right",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 32,
+            "title": "Order",
+            "type": "array"
+          },
+          "pairs": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/KitchenPair"
+            },
+            "maxItems": 600,
+            "title": "Pairs",
+            "type": "array"
+          },
+          "v": {
+            "const": 1,
+            "default": 1,
+            "title": "V",
+            "type": "integer"
+          }
+        },
+        "title": "KitchenDoc",
+        "type": "object"
+      },
+      "KitchenFront": {
+        "additionalProperties": false,
+        "properties": {
+          "gid": {
+            "description": "the kitchen-wide number (D-212: from the first photo, on the left; fronts added later get the next free number)",
+            "maximum": 9999.0,
+            "minimum": 1.0,
+            "title": "Gid",
+            "type": "integer"
+          },
+          "quote_from": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Sighting"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the carpenter's pick of the photo the size comes from; null = the best photo (D-212 answer 2)"
+          },
+          "sightings": {
+            "items": {
+              "$ref": "#/components/schemas/Sighting"
+            },
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "Sightings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "gid",
+          "sightings"
+        ],
+        "title": "KitchenFront",
+        "type": "object"
+      },
+      "KitchenIn": {
+        "properties": {
+          "base_version": {
+            "description": "the version this edit started from (0 = none saved yet); another version now → 409 KITCHEN_CONFLICT",
+            "minimum": 0.0,
+            "title": "Base Version",
+            "type": "integer"
+          },
+          "doc": {
+            "$ref": "#/components/schemas/KitchenDoc"
+          }
+        },
+        "required": [
+          "base_version",
+          "doc"
+        ],
+        "title": "KitchenIn",
+        "type": "object"
+      },
+      "KitchenOut": {
+        "properties": {
+          "doc": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KitchenDoc"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "saved_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Saved At"
+          },
+          "version": {
+            "description": "0 = no kitchen saved yet (doc null)",
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "project_id",
+          "version",
+          "saved_at",
+          "doc"
+        ],
+        "title": "KitchenOut",
+        "type": "object"
+      },
+      "KitchenPair": {
+        "additionalProperties": false,
+        "properties": {
+          "a": {
+            "$ref": "#/components/schemas/Sighting"
+          },
+          "b": {
+            "$ref": "#/components/schemas/Sighting"
+          },
+          "source": {
+            "default": "carpenter",
+            "enum": [
+              "carpenter",
+              "auto"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "proposed",
+              "confirmed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "a",
+          "b",
+          "status"
+        ],
+        "title": "KitchenPair",
+        "type": "object"
+      },
       "LatestRender": {
         "properties": {
           "color": {
@@ -1374,6 +1549,29 @@
           "available"
         ],
         "title": "ServiceState",
+        "type": "object"
+      },
+      "Sighting": {
+        "additionalProperties": false,
+        "properties": {
+          "front": {
+            "description": "the front's id in that photo's map (e.g. F3, N7)",
+            "pattern": "^[A-Za-z0-9_.:-]{1,64}$",
+            "title": "Front",
+            "type": "string"
+          },
+          "photo": {
+            "description": "photo id (a photo of this job)",
+            "pattern": "^[A-Za-z0-9_.:-]{1,64}$",
+            "title": "Photo",
+            "type": "string"
+          }
+        },
+        "required": [
+          "photo",
+          "front"
+        ],
+        "title": "Sighting",
         "type": "object"
       }
     }
@@ -6000,6 +6198,370 @@
         "summary": "Set the job's photo-use tick (un-ticking deletes its training copies) and / or close or open it again (a closed job's photos are deleted later unless ticked, D-17)",
         "tags": [
           "projects"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/kitchen": {
+      "get": {
+        "operationId": "get_kitchen_api_v1_projects__project_id__kitchen_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KitchenOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Content Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Implemented"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Gateway Timeout"
+          }
+        },
+        "summary": "T-042: the job's kitchen – photo order, kitchen-wide front numbers, linked fronts (own jobs only)",
+        "tags": [
+          "kitchen"
+        ]
+      },
+      "put": {
+        "operationId": "put_kitchen_api_v1_projects__project_id__kitchen_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KitchenIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KitchenOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Content Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Implemented"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Gateway Timeout"
+          }
+        },
+        "summary": "T-042: save the job's kitchen as a new version (photos of this job only)",
+        "tags": [
+          "kitchen"
         ]
       }
     },

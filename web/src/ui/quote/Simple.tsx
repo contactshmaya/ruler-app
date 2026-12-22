@@ -2,11 +2,14 @@
 // warning, so nothing on it is internal and it needs no gate. The map's counts are shown as information (§11.3-4).
 // The switch to the calculated quote is behind the gate (icon only, §11.3-3).
 import { useMemo, useState } from 'react';
+import { useStore } from 'zustand';
 import { useTranslation } from 'react-i18next';
 import { ArrowLeft, Plus, SlidersHorizontal, PenLine, Trash2 } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import type { TaxMode } from '../../core/pricing';
 import { TAX_FIELD } from '../../core/quoteStore';
+import { quoteSkips } from '../../core/kitchen';
+import { quoteStore } from './deps';
 import {
   exclusionsOf, mapCounts, quoteCountry, quoteCurrency, quotedArea, simpleQuote, taxDisplay, type JobFront, type JobQuote, type PhotoMap, type QuoteSettings,
 } from '../../core/quoteFlow';
@@ -26,7 +29,8 @@ export default function Simple({ job, s, q, fronts, maps, previewPhoto, update }
   const sq = q.simple;
   const tax = sq.tax ?? s.tax;
   const r = useMemo(() => simpleQuote(s, sq), [s, sq]);
-  const counts = useMemo(() => mapCounts(maps), [maps]);
+  const kitchen = useStore(quoteStore, (x) => x.kitchen);   // T-042: each kitchen front counted once
+  const counts = useMemo(() => mapCounts(maps, quoteSkips(kitchen, maps)), [maps, kitchen]);
   const area = fronts.length ? quotedArea(fronts, s) : null;
   const setSimple = (p: Partial<JobQuote['simple']>) => void update((x) => ({ ...x, simple: { ...x.simple, ...p } }));
   const lines = sq.lines.length ? sq.lines : [{ label: '', amount: 0 }];

@@ -54,5 +54,7 @@
   "JOBS_BUSY": "You already have {max} maps or previews in progress. Wait until one of them has finished, then try again; marking by hand and the quote still work.",
   "QUEUE_FULL": "The server is busy with other carpenters' maps and previews right now, so this one was not started (nothing was charged). Try again in a few minutes; marking by hand, the map and the quote still work.",
   "LOGO_TYPE": "This file isn't an image the server can read (PNG, JPEG or HEIC). The logo wasn't saved; choose another image file.",
-  "LOGO_TOO_LARGE": "The logo file is larger than {max_mb} MB, so it wasn't saved. Choose a smaller file."
+  "LOGO_TOO_LARGE": "The logo file is larger than {max_mb} MB, so it wasn't saved. Choose a smaller file.",
+  "KITCHEN_INVALID": "The kitchen could not be saved: it names a photo or front that is not part of this job. Reload the job and try again; the photos and maps are unchanged.",
+  "KITCHEN_CONFLICT": "The kitchen was changed elsewhere (now version {current}). Reload it and make your change again."
 }

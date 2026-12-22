@@ -90,6 +90,15 @@ export default function Photos({ job }: { job: string }) {
           <label className="check"><input type="checkbox" checked={p?.training_consent ?? false} disabled={!p || s.busy}
             onChange={(e) => void shellStore.getState().setTrainingConsent(e.target.checked)} />
             {t('shell.photos.consent')}</label>
+          {/* T-042 P1 (D-212 answer 1): how to take the photos so they make one kitchen */}
+          <section className="card vstack" style={{ gap: 6 }} aria-labelledby="photo-howto" data-photo-howto="">
+            <strong id="photo-howto">{t('shell.photoHowTo.title')}</strong>
+            <ul className="photo-howto">
+              <li>{t('shell.photoHowTo.order')}</li>
+              <li>{t('shell.photoHowTo.overlap')}</li>
+              <li>{t('shell.photoHowTo.corners')}</li>
+            </ul>
+          </section>
           {s.refusal?.at === 'upload' && <ReasonBanner r={s.refusal} />}
           {s.refusal?.at === 'project' && <ReasonBanner r={s.refusal} />}
           {s.refusal?.at === 'delete' && <ReasonBanner r={s.refusal} />}

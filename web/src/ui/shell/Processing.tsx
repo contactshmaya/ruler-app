@@ -5,7 +5,7 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from 'zustand';
-import { Check, Eye, PenLine, RotateCcw } from 'lucide-react';
+import { Check, ChevronRight, Eye, PenLine, RotateCcw } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import { defaultPhoto } from '../../core/photoPick';
 import { MAP_CONSENT_VERSION, photosNeedingConsent, photoStage, type Stage } from '../../core/shell';
@@ -48,6 +48,9 @@ export default function Processing({ job }: { job: string }) {
             <div className="hstack">
               <h2>{t('shell.processing.heading')}</h2><span className="spacer" />
               <span className="muted num">{t('shell.processing.done', { n: done, total: photos.length })}</span>
+              {/* T-042 P1: next is the whole kitchen, once a photo has a map */}
+              {done > 0 && <button type="button" className="btn btn-primary" data-to-kitchen=""
+                onClick={() => go({ name: 'kitchen', job })}>{t('shell.processing.toKitchen')}<ChevronRight size={20} className="rtl-flip" /></button>}
             </div>
             <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={photos.length} aria-valuenow={done}>
               <i style={{ width: `${photos.length ? (100 * done) / photos.length : 0}%` }} />
@@ -103,8 +106,9 @@ export default function Processing({ job }: { job: string }) {
                   <button type="button" className={`btn ${st === 'mapped' ? 'btn-primary' : 'btn-outline'}`}
                     disabled={st === 'queued' || st === 'mapping'} onClick={() => go({ name: 'editor', job, photo: ph.photo_id })}>
                     <PenLine size={18} />{t(st === 'mapped' ? 'shell.processing.openMap' : 'shell.processing.markByHand')}</button>
-                  <button type="button" className="btn btn-outline" disabled={st !== 'mapped'}
-                    onClick={() => go({ name: 'preview', job, photo: ph.photo_id })}><Eye size={18} />{t('shell.steps.preview')}</button>
+                  {/* T-041b note (Vera): a photo without a map offers no preview */}
+                  {st === 'mapped' && <button type="button" className="btn btn-outline"
+                    onClick={() => go({ name: 'preview', job, photo: ph.photo_id })}><Eye size={18} />{t('shell.steps.preview')}</button>}
                 </div>
               </article>
             );
