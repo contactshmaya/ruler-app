@@ -3,12 +3,12 @@
 import { describe, expect, it } from 'vitest';
 import type { MapSpec } from './schema';
 import {
-  bestSighting, confirmAll, confirmPair, emptyKitchen, link, linkRefusal, mainSighting, movePhoto, numbersBySighting, photoFronts,
+  autoSighting, bestSighting, quotePlan, confirmAll, confirmPair, emptyKitchen, link, linkRefusal, mainSighting, movePhoto, numbersBySighting, photoFronts,
   quoteSkips, renumber, setQuoteFrom, split, syncKitchen, unchecked, type KitchenDoc,
 } from './kitchen';
-import { jobFronts, mapCounts, type PhotoMap } from './quoteFlow';
+import { jobFronts, mapCounts, type PhotoMap, type PhotoScale } from './quoteFlow';
 import { EngineError, type CloudClient, type Photo, type Project } from './cloud';
-import { createQuoteStore, type QuoteBackend } from './quoteStore';
+import { createQuoteStore, type KitchenDraft, type QuoteBackend } from './quoteStore';
 import { parseRoute, routeHash, stepOf } from './shell';
 
 type R = [id: string, x0: number, y0: number, x1: number, y1: number, extra?: Record<string, unknown>];
@@ -39,12 +39,13 @@ describe('one numbering across the kitchen (D-212 answer 1)', () => {
     expect(IDS.flatMap((p) => ['A', 'B', 'U'].map((f) => gidOf(doc, p, f)))).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
   });
 
-  it('a photo moved to the left comes first in the numbering; the order is kept, newer photos go last', () => {
+  it('a photo moved to the left keeps every number (Q4); "Renumber" follows the new order; newer photos go last', () => {
     const maps = three();
-    const doc = movePhoto(syncKitchen(emptyKitchen(), maps, IDS), 'p3', -1, maps);
+    const doc = movePhoto(syncKitchen(emptyKitchen(), maps, IDS), 'p3', -1);
     expect(doc.order).toEqual(['p1', 'p3', 'p2']);
-    expect(['A', 'B', 'U'].map((f) => gidOf(doc, 'p3', f))).toEqual([4, 5, 6]);
-    expect(movePhoto(doc, 'p1', -1, maps)).toBe(doc);                        // already the first: nothing
+    expect(['A', 'B', 'U'].map((f) => gidOf(doc, 'p3', f))).toEqual([7, 8, 9]);   // stable
+    expect(['A', 'B', 'U'].map((f) => gidOf(renumber(doc, maps), 'p3', f))).toEqual([4, 5, 6]);
+    expect(movePhoto(doc, 'p1', -1)).toBe(doc);                              // already the first: nothing
     expect(syncKitchen(doc, maps, [...IDS, 'p4']).order).toEqual(['p1', 'p3', 'p2', 'p4']);
     expect(syncKitchen({ ...doc, order: ['gone', ...doc.order] }, maps, IDS).order).toEqual(['p1', 'p3', 'p2']);
   });
@@ -73,61 +74,81 @@ describe('one numbering across the kitchen (D-212 answer 1)', () => {
 });
 
 describe('fronts seen in two photos (linked by hand)', () => {
-  it('"same front as": one number, the kitchen numbered again, an unchecked pair that only warns', () => {
+  it('"same front as": one number (the lower), no other front renumbered (Q4), a confirmed pair (Q3)', () => {
     const maps = three();
     let doc = syncKitchen(emptyKitchen(), maps, IDS);
-    doc = link(doc, { photo: 'p1', front: 'B' }, { photo: 'p2', front: 'A' }, maps);
+    doc = link(doc, { photo: 'p1', front: 'B' }, { photo: 'p2', front: 'A' });
     expect(gidOf(doc, 'p1', 'B')).toBe(2);
     expect(gidOf(doc, 'p2', 'A')).toBe(2);
-    expect(doc.fronts.map((f) => f.gid)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);  // 9 sightings, 8 kitchen fronts
-    expect(['B', 'U'].map((f) => gidOf(doc, 'p2', f))).toEqual([4, 5]);
-    expect(doc.pairs).toEqual([{ a: { photo: 'p1', front: 'B' }, b: { photo: 'p2', front: 'A' }, status: 'proposed', source: 'carpenter' }]);
-    expect(unchecked(doc)).toBe(1);
+    expect(doc.fronts.map((f) => f.gid)).toEqual([1, 2, 3, 5, 6, 7, 8, 9]);  // 9 sightings, 8 kitchen fronts; 4 free
+    expect(['B', 'U'].map((f) => gidOf(doc, 'p2', f))).toEqual([5, 6]);
+    expect(doc.pairs).toEqual([{ a: { photo: 'p1', front: 'B' }, b: { photo: 'p2', front: 'A' }, status: 'confirmed', source: 'carpenter' }]);
+    expect(unchecked(doc)).toBe(0);
     // a chain: photo 3's A is the same front too – still one number, two pairs
-    doc = link(doc, { photo: 'p2', front: 'A' }, { photo: 'p3', front: 'A' }, maps);
+    doc = link(doc, { photo: 'p2', front: 'A' }, { photo: 'p3', front: 'A' });
     expect(gidOf(doc, 'p3', 'A')).toBe(2);
     expect(doc.fronts.find((f) => f.gid === 2)!.sightings).toHaveLength(3);
-    expect(unchecked(doc)).toBe(2);
+    // "Renumber" closes the gaps (4 and 7), first photo on the left first
+    expect(renumber(doc, maps).fronts.map((f) => f.gid)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(gidOf(renumber(doc, maps), 'p2', 'B')).toBe(4);
   });
 
   it('refused: two fronts of one photo, or a front already linked', () => {
     const maps = three();
     let doc = syncKitchen(emptyKitchen(), maps, IDS);
     expect(linkRefusal(doc, { photo: 'p1', front: 'A' }, { photo: 'p1', front: 'B' })).toBe('samePhoto');
-    doc = link(doc, { photo: 'p1', front: 'B' }, { photo: 'p2', front: 'A' }, maps);
+    doc = link(doc, { photo: 'p1', front: 'B' }, { photo: 'p2', front: 'A' });
     expect(linkRefusal(doc, { photo: 'p2', front: 'A' }, { photo: 'p1', front: 'B' })).toBe('already');
     // p2's B can't join front 2: front 2 is already seen in p2 (as A)
     expect(linkRefusal(doc, { photo: 'p1', front: 'B' }, { photo: 'p2', front: 'B' })).toBe('samePhoto');
-    expect(link(doc, { photo: 'p1', front: 'A' }, { photo: 'p1', front: 'B' }, maps)).toBe(doc);
+    expect(link(doc, { photo: 'p1', front: 'A' }, { photo: 'p1', front: 'B' })).toBe(doc);
   });
 
-  it('check one, "Confirm all" (D-212 answer 5), split: the pair goes and the two fronts get their own numbers', () => {
+  it('automatic pairs (P2) start unchecked: check one, "Confirm all" (D-212 answer 5); split gives the next free number', () => {
     const maps = three();
     let doc = syncKitchen(emptyKitchen(), maps, IDS);
-    doc = link(doc, { photo: 'p1', front: 'B' }, { photo: 'p2', front: 'A' }, maps);
-    doc = link(doc, { photo: 'p2', front: 'B' }, { photo: 'p3', front: 'A' }, maps);
+    doc = link(doc, { photo: 'p1', front: 'B' }, { photo: 'p2', front: 'A' });
+    doc = link(doc, { photo: 'p2', front: 'B' }, { photo: 'p3', front: 'A' });
+    doc = { ...doc, pairs: doc.pairs.map((p) => ({ ...p, status: 'proposed' as const, source: 'auto' as const })) };   // as P2 will
+    expect(unchecked(doc)).toBe(2);
     expect(unchecked(confirmPair(doc, 0))).toBe(1);
     const all = confirmAll(doc);
     expect(unchecked(all)).toBe(0);
     expect(all.pairs.map((p) => p.status)).toEqual(['confirmed', 'confirmed']);
-    const back = split(all, 0, maps);
+    const back = split(all, 0);
     expect(back.pairs).toHaveLength(1);
-    expect(gidOf(back, 'p1', 'B')).toBe(2);
-    expect(gidOf(back, 'p2', 'A')).toBe(4);
+    expect(gidOf(back, 'p1', 'B')).toBe(2);                                    // the pair's first side keeps its number
+    expect(gidOf(back, 'p2', 'A')).toBe(10);                                   // split off: the next free number
+    expect(gidOf(back, 'p2', 'B')).toBe(5);                                    // nothing else moved
     expect(back.fronts).toHaveLength(8);
     // a chain split in the middle keeps the other link
     let c = syncKitchen(emptyKitchen(), maps, IDS);
-    c = link(c, { photo: 'p1', front: 'B' }, { photo: 'p2', front: 'A' }, maps);
-    c = link(c, { photo: 'p2', front: 'A' }, { photo: 'p3', front: 'A' }, maps);
-    c = split(c, 0, maps);
+    c = link(c, { photo: 'p1', front: 'B' }, { photo: 'p2', front: 'A' });
+    c = link(c, { photo: 'p2', front: 'A' }, { photo: 'p3', front: 'A' });
+    c = split(c, 0);
     expect(gidOf(c, 'p2', 'A')).toBe(gidOf(c, 'p3', 'A'));
     expect(gidOf(c, 'p1', 'B')).not.toBe(gidOf(c, 'p2', 'A'));
+  });
+
+  it('finding 1: a photo of the job whose map is not loaded keeps its sightings, links and pick (never dropped by a save)', () => {
+    const maps = three();
+    let doc = syncKitchen(emptyKitchen(), maps, IDS);
+    doc = link(doc, { photo: 'p1', front: 'B' }, { photo: 'p2', front: 'A' });
+    doc = setQuoteFrom(doc, gidOf(doc, 'p2', 'A')!, { photo: 'p2', front: 'A' });
+    const without = syncKitchen(doc, maps.filter((m) => m.photo !== 'p2'), IDS);   // p2's map not read (yet)
+    expect(without).toEqual(doc);
+    expect(syncKitchen(without, maps, IDS)).toEqual(doc);                          // loaded again: as it was
+    // a photo that left the job does take its sightings with it
+    expect(syncKitchen(doc, maps.filter((m) => m.photo !== 'p2'), ['p1', 'p3']).pairs).toEqual([]);
+    // the quote never sizes from a sighting without a loaded map when another one is loaded
+    const f = doc.fronts.find((x) => x.gid === 2)!;
+    expect(quoteSkips({ ...doc, fronts: [{ ...f, quote_from: undefined }] }, maps.filter((m) => m.photo !== 'p2'))).toEqual(new Set(['p2/A']));
   });
 
   it('a sighting that is gone takes its pair (and the pick of the size photo) with it', () => {
     const maps = three();
     let doc = syncKitchen(emptyKitchen(), maps, IDS);
-    doc = link(doc, { photo: 'p1', front: 'B' }, { photo: 'p2', front: 'A' }, maps);
+    doc = link(doc, { photo: 'p1', front: 'B' }, { photo: 'p2', front: 'A' });
     doc = setQuoteFrom(doc, 2, { photo: 'p2', front: 'A' });
     const later = maps.map((m) => (m.photo === 'p2' ? { ...m, map: mk([['B', 500, 400, 800, 750]]) } : m));
     const s = syncKitchen(doc, later, IDS);
@@ -141,7 +162,7 @@ describe('size from the best photo, the carpenter can pick another (D-212 answer
   const cut: PhotoMap = { photo: 'p1', w: 1000, h: 800, map: mk([['A', 100, 400, 400, 750], ['B', 700, 400, 1100, 750]]) };
   const whole: PhotoMap = { photo: 'p2', w: 1000, h: 800, map: mk([['A', 100, 400, 500, 750], ['C', 600, 400, 900, 750]]) };
   const maps = [cut, whole];
-  const linked = () => link(syncKitchen(emptyKitchen(), maps, ['p1', 'p2']), { photo: 'p1', front: 'B' }, { photo: 'p2', front: 'A' }, maps);
+  const linked = () => link(syncKitchen(emptyKitchen(), maps, ['p1', 'p2']), { photo: 'p1', front: 'B' }, { photo: 'p2', front: 'A' });
 
   it('the best photo: every corner inside it beats a bigger one cut by the edge; then straight on; then bigger', () => {
     const f = linked().fronts.find((x) => x.gid === 2)!;
@@ -166,6 +187,35 @@ describe('size from the best photo, the carpenter can pick another (D-212 answer
     expect(setQuoteFrom(doc, 2, { photo: 'p9', front: 'B' }).fronts.find((x) => x.gid === 2)!.quote_from).toBeUndefined();
   });
 
+  it('finding 2: the Kitchen screen\'s "best photo" is the photo the quote sizes from (one function, with the scales)', () => {
+    const f = linked().fronts.find((x) => x.gid === 2)!;
+    // p2 shows it better, but only p1 has a scale: both the label and the quote take p1
+    const scales = { p1: { frontId: 'A', widthMm: 600 } };
+    expect(bestSighting(f, maps)).toEqual({ photo: 'p2', front: 'A' });
+    expect(autoSighting(f, maps, scales)).toEqual({ photo: 'p1', front: 'B' });
+    expect([...quoteSkips(linked(), maps, scales)]).toEqual(['p2/A']);
+    for (const sc of [undefined, scales, { p2: { frontId: 'C', widthMm: 600 } }, { p1: { frontId: 'B', widthMm: 610 }, p2: { frontId: 'C', widthMm: 600 } }] as (Record<string, PhotoScale> | undefined)[])
+      expect(mainSighting(f, maps, sc)).toEqual(autoSighting(f, maps, sc));   // no pick: label = quote, always
+  });
+
+  it('finding 3: a width typed on a sighting the quote does not size from is not lost – it moves with the size photo', () => {
+    // the carpenter typed 610 for the linked front in p1 (p1's scale front B); p2 shows it better
+    const scales = { p1: { frontId: 'B', widthMm: 610 }, p2: { frontId: 'C', widthMm: 600 } };
+    const doc = linked();
+    const f = doc.fronts.find((x) => x.gid === 2)!;
+    expect(autoSighting(f, maps, scales)).toEqual({ photo: 'p1', front: 'B' });   // automatic: the typed one (exact)
+    let plan = quotePlan(doc, maps, scales);
+    let row = jobFronts(maps, scales, 'mm', plan.skip, plan.typedW).fronts.find((x) => x.key === 'p1/B')!;
+    expect([row.widthMm, row.snapWidthMm]).toEqual([610, 610]);
+    // the carpenter picks p2: the front is sized from p2, with the typed width
+    const picked = setQuoteFrom(doc, 2, { photo: 'p2', front: 'A' });
+    plan = quotePlan(picked, maps, scales);
+    expect([...plan.skip, ...plan.typedW]).toEqual(['p1/B', ['p2/A', 610]]);
+    const rows = jobFronts(maps, scales, 'mm', plan.skip, plan.typedW).fronts;
+    row = rows.find((x) => x.key === 'p2/A')!;
+    expect([row.widthMm, row.snapWidthMm, rows.some((x) => x.key === 'p1/B')]).toEqual([610, 610, false]);
+  });
+
   it('the quote: each kitchen front once (calculated list and the simple quote\'s counts)', () => {
     const scales = { p1: { frontId: 'A', widthMm: 600 }, p2: { frontId: 'C', widthMm: 600 } };
     const before = jobFronts(maps, scales);
@@ -188,11 +238,13 @@ describe('the Kitchen route and the quote store', () => {
   });
 
   const photo = (id: string, t: string): Photo => ({ photo_id: id, project_id: 'j1', width: 1000, height: 800, small_override: false, created_at: t });
-  function setup(o: { kitchenDown?: boolean; saved?: KitchenDoc | null; putFails?: string } = {}) {
+  function setup(o: { kitchenDown?: boolean; saved?: KitchenDoc | null; putFails?: string; draft?: KitchenDraft; deviceFull?: boolean } = {}) {
     const project: Project = { project_id: 'j1', job_number: 1, title: 'K', training_consent: false, created_at: '',
       photos: [photo('p1', '2026-12-22T00:00:01Z'), photo('p2', '2026-12-22T00:00:02Z')] };
     const maps = three();
     const puts: { doc: KitchenDoc; base: number }[] = [];
+    const device = new Map<string, KitchenDraft>(o.draft ? [['j1', o.draft]] : []);   // the device copy (Q6)
+    const deviceLog: number[] = [];
     let version = o.saved ? 3 : 0;
     const client = {
       project: async () => project,
@@ -213,8 +265,11 @@ describe('the Kitchen route and the quote store', () => {
       loadSettings: async () => null, saveSettings: async () => {}, loadJob: async () => null, saveJob: async () => {},
       hasPin: async () => false, setPin: async () => {}, checkPin: async () => ({ ok: false, waitMs: 0 }), pinWait: async () => 0,
       clearPin: async () => {}, forgetJobs: async () => {},
+      loadKitchenDraft: async () => device.get('j1') ?? null,
+      saveKitchenDraft: async (j, k) => { if (o.deviceFull) throw new Error('STORAGE_FULL'); deviceLog.push(k.base); device.set(j, k); },
+      forgetKitchenDraft: async (j) => void device.delete(j),
     };
-    return { store: createQuoteStore({ client, backend }), puts };
+    return { store: createQuoteStore({ client, backend }), puts, device, deviceLog };
   }
   const TEXTS = { taxLabel: 'VAT', payments: ['a', 'b', 'c'] as [string, string, string], exclusions: ['x'] };
 
@@ -248,10 +303,66 @@ describe('the Kitchen route and the quote store', () => {
     expect([s.error, s.kitchen, s.kitchenError, s.maps.length]).toEqual([null, null, 'ENGINE_DOWN', 2]);
   });
 
-  it('a refused save stays on screen with its reason (KITCHEN_CONFLICT)', async () => {
+  it('Q6: an edit goes to the device first, then to the engine; once synced the device copy goes', async () => {
+    const { store, device, deviceLog, puts } = setup();
+    await store.getState().openJob('j1', TEXTS);
+    await store.getState().saveKitchen(store.getState().kitchen!);
+    expect(deviceLog).toEqual([0]);                       // written on the device with the version it started from
+    expect(puts.map((p) => p.base)).toEqual([0]);
+    expect(device.size).toBe(0);                          // synced: no device copy left
+  });
+
+  it('Q6: a failed sync keeps the device copy and the reason; the next open uses it and syncs it', async () => {
+    const { store, device } = setup({ putFails: 'ENGINE_DOWN' });
+    await store.getState().openJob('j1', TEXTS);
+    const edited = movePhoto(store.getState().kitchen!, 'p2', -1);
+    await store.getState().saveKitchen(edited);
+    expect([store.getState().kitchenSave, store.getState().kitchenError]).toEqual(['failed', 'ENGINE_DOWN']);
+    expect(device.get('j1')).toEqual({ doc: edited, base: 0 });
+    // a new open of the job (e.g. after a reload): the device copy wins and is marked to sync
+    const again = setup({ draft: device.get('j1')! });
+    await again.store.getState().openJob('j1', TEXTS);
+    expect(again.store.getState().kitchen!.order).toEqual(['p2', 'p1']);
+    expect([again.store.getState().kitchenDirty, again.store.getState().kitchenError]).toEqual([true, null]);
+  });
+
+  it('Q6: the engine moved on since the device copy: KITCHEN_CONFLICT, the copy stays until "Reload" takes the engine\'s', async () => {
+    const saved = syncKitchen(emptyKitchen(), three().slice(0, 2), ['p1', 'p2']);
+    const draft = { doc: movePhoto(saved, 'p2', -1), base: 1 };   // made on version 1; the engine is at 3
+    const { store, device } = setup({ saved, draft });
+    await store.getState().openJob('j1', TEXTS);
+    expect([store.getState().kitchenError, store.getState().kitchen!.order, store.getState().kitchenDirty]).toEqual(['KITCHEN_CONFLICT', ['p2', 'p1'], false]);
+    await store.getState().reloadKitchen();
+    expect([store.getState().kitchenError, store.getState().kitchen!.order, store.getState().kitchenVersion]).toEqual([null, ['p1', 'p2'], 3]);
+    expect(device.size).toBe(0);
+  });
+
+  it('Q6: the engine can\'t be reached but the device has a copy: the copy is used (the quote counts once), with the reason', async () => {
+    const draft = { doc: syncKitchen(emptyKitchen(), three().slice(0, 2), ['p1', 'p2']), base: 0 };
+    const { store } = setup({ kitchenDown: true, draft });
+    await store.getState().openJob('j1', TEXTS);
+    expect([store.getState().kitchenError, store.getState().kitchen!.fronts.length]).toEqual(['ENGINE_DOWN', 6]);
+  });
+
+  it('an edit made while the job is (re)loading is not overwritten by that load', async () => {
+    const { store, puts } = setup();
+    await store.getState().openJob('j1', TEXTS);
+    const loading = store.getState().openJob('j1', TEXTS);          // e.g. the screen opened again
+    const edited = movePhoto(store.getState().kitchen!, 'p2', -1);
+    await store.getState().saveKitchen(edited);
+    await loading;
+    expect(store.getState().kitchen!.order).toEqual(['p2', 'p1']);
+    expect(puts.at(-1)!.doc.order).toEqual(['p2', 'p1']);
+  });
+
+  it('a refused save stays on screen with its reason (KITCHEN_CONFLICT); a device that can\'t keep it still syncs', async () => {
     const { store } = setup({ putFails: 'KITCHEN_CONFLICT' });
     await store.getState().openJob('j1', TEXTS);
     await store.getState().saveKitchen(store.getState().kitchen!);
     expect([store.getState().kitchenSave, store.getState().kitchenError]).toEqual(['failed', 'KITCHEN_CONFLICT']);
+    const full = setup({ deviceFull: true });
+    await full.store.getState().openJob('j1', TEXTS);
+    await full.store.getState().saveKitchen(full.store.getState().kitchen!);
+    expect([full.store.getState().kitchenSave, full.puts.length]).toEqual(['saved', 1]);
   });
 });

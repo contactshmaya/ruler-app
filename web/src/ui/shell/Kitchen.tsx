@@ -11,7 +11,7 @@ import { Check, ChevronLeft, ChevronRight, Link2, ListOrdered, X } from 'lucide-
 import { go } from '../../adapters/nav';
 import { defaultPhoto } from '../../core/photoPick';
 import {
-  bestSighting, confirmAll, confirmPair, frontOfSighting, link, linkRefusal, movePhoto, photoFronts, renumber, setQuoteFrom,
+  autoSighting, confirmAll, confirmPair, frontOfSighting, link, linkRefusal, movePhoto, photoFronts, renumber, setQuoteFrom,
   split, unchecked, type KitchenRow, type LinkRefusal, type Sighting,
 } from '../../core/kitchen';
 import { quoteStore } from '../quote/deps';
@@ -50,7 +50,7 @@ export default function Kitchen({ job }: { job: string }) {
     if (linking) {
       const why = linkRefusal(doc, linking, s);
       if (why) { setRefused(why); return; }
-      save(link(doc, linking, s, maps));
+      save(link(doc, linking, s));
       setLinking(null);
       setSel(s);
       return;
@@ -69,7 +69,8 @@ export default function Kitchen({ job }: { job: string }) {
   else if (!maps.length) body = <div className="banner banner-info" role="status"><div className="banner-text">{t('shell.kitchen.noMaps')}</div></div>;
   else if (!doc) body = null;   // the kitchen could not be read: the reason banner above says why
   else {
-    const best = front && front.sightings.length > 1 ? bestSighting(front, maps) : null;
+    // the same choice the quote makes (finding 2): typed width first, then the best photo with a scale
+    const best = front && front.sightings.length > 1 ? autoSighting(front, maps, st.quote?.scales) : null;
     body = (
       <>
         <p className="muted" style={{ margin: 0 }}>{t('shell.kitchen.intro')}</p>
@@ -84,10 +85,10 @@ export default function Kitchen({ job }: { job: string }) {
                   <div className="thumb"><EngineImage path={client.photoImagePath(pid)} alt={t('shell.photo', { n })} /></div>
                   <div className="hstack">
                     <button type="button" className="btn btn-outline" disabled={i === 0} aria-label={t('shell.kitchen.moveLeft', { n })}
-                      onClick={() => save(movePhoto(doc, pid, -1, maps))}><ChevronLeft size={20} /></button>
+                      onClick={() => save(movePhoto(doc, pid, -1))}><ChevronLeft size={20} /></button>
                     <strong className="num">{t('shell.photo', { n })}</strong>
                     <button type="button" className="btn btn-outline" disabled={i === doc.order.length - 1} aria-label={t('shell.kitchen.moveRight', { n })}
-                      onClick={() => save(movePhoto(doc, pid, 1, maps))}><ChevronRight size={20} /></button>
+                      onClick={() => save(movePhoto(doc, pid, 1))}><ChevronRight size={20} /></button>
                   </div>
                 </div>
               );
@@ -194,7 +195,7 @@ export default function Kitchen({ job }: { job: string }) {
                 <span className="spacer" />
                 {p.status === 'proposed' && <button type="button" className="btn btn-outline" onClick={() => save(confirmPair(doc, i))}>
                   <Check size={20} />{t('shell.kitchen.same')}</button>}
-                <button type="button" className="btn btn-outline" onClick={() => { setSel(null); save(split(doc, i, maps)); }}>
+                <button type="button" className="btn btn-outline" onClick={() => { setSel(null); save(split(doc, i)); }}>
                   <X size={20} />{t(p.status === 'proposed' ? 'shell.kitchen.notSame' : 'shell.kitchen.split')}</button>
               </div>
             );
@@ -219,8 +220,13 @@ export default function Kitchen({ job }: { job: string }) {
         <div className="wrap kitchen">
           {mine && st.kitchenError && (
             <ReasonBanner r={{ reason: st.kitchenError }}>
-              <div className="hstack"><button type="button" className="btn btn-outline" onClick={() => void quoteStore.getState().reloadKitchen()}>
-                {t('shell.kitchen.reload')}</button></div>
+              {/* Q6: the edit is kept on this device; "Try again" sends it, "Reload" takes the engine's (after a conflict) */}
+              {doc && st.kitchenError !== 'KITCHEN_CONFLICT' && <span data-k-kept="">{t('shell.kitchen.keptHere')}</span>}
+              <div className="hstack">
+                {doc && st.kitchenError !== 'KITCHEN_CONFLICT' && <button type="button" className="btn btn-outline" data-k-retry=""
+                  onClick={() => void quoteStore.getState().saveKitchen(doc)}>{t('shell.kitchen.retry')}</button>}
+                <button type="button" className="btn btn-outline" onClick={() => void quoteStore.getState().reloadKitchen()}>
+                  {t('shell.kitchen.reload')}</button></div>
             </ReasonBanner>
           )}
           {body}

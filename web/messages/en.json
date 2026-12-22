@@ -411,6 +411,7 @@
     "LOGO_TYPE": "This file isn't an image the app can read, so the logo wasn't saved. Choose another image file.",
     "LOGO_TOO_LARGE": "The logo file is larger than 3 MB, so it wasn't saved. Choose a smaller file.",
     "KITCHEN_INVALID": "The kitchen could not be saved: it names a photo or front that is not part of this job. Reload the job and try again; the photos and maps are unchanged.",
+    "KITCHEN_TOO_LARGE": "The kitchen is too big to save: too many fronts or links. Remove photos you don't need from this job and try again; the photos and maps are unchanged.",
     "KITCHEN_CONFLICT": "The kitchen was changed on another device. Reload it and make your change again; the photos and maps are unchanged.",
     "USER_DAILY_short": "You've used all your automatic maps for today. They reset at midnight Israel time. You can still mark fronts by hand, recolor and quote.",
     "APP_DAILY_short": "Automatic maps are paused for everyone until the app's daily budget resets (within 24 hours). Marking by hand, recolor and quote still work.",
@@ -488,6 +489,8 @@
       "renumber": "Renumber",
       "toPreview": "Continue to the preview",
       "reload": "Reload",
+      "keptHere": "Your changes are kept on this device and are sent when you try again.",
+      "retry": "Try again",
       "quoteWarn": "{{n}} linked fronts in the kitchen are not checked yet. Each is counted once in this quote.",
       "quoteCheck": "Check the links"
     },

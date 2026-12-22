@@ -80,7 +80,7 @@ export const REASONS = [
   // T-040: the business logo (server/cloud/business.py)
   'LOGO_TYPE', 'LOGO_TOO_LARGE',
   // T-042 P1: the job's kitchen (server/cloud/kitchen.py)
-  'KITCHEN_INVALID', 'KITCHEN_CONFLICT',
+  'KITCHEN_INVALID', 'KITCHEN_CONFLICT', 'KITCHEN_TOO_LARGE',
 ] as const;
 export type Reason = (typeof REASONS)[number];
 

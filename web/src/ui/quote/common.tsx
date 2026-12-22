@@ -16,7 +16,7 @@ import {
 import { ROW_TYPES, type RowGuess, type RowType } from '../../core/openings';
 import { rateBoxText, rateToSave, shownArea, shownRate, type AreaUnit, type TaxMode } from '../../core/pricing';
 import { quoteStore } from './deps';
-import { quoteSkips, unchecked } from '../../core/kitchen';
+import { quotePlan, unchecked } from '../../core/kitchen';
 import { shellStore } from '../shell/deps';
 import { formatDateTime, formatDay, localeOf } from '../../core/dates';
 import { countryOfLang, type Country } from '../../core/locale';
@@ -61,8 +61,11 @@ export function useJobQuote(job: string) {
   // the area in the quote's unit (QuoteRoute, core withQuoteUnits)
   // T-042 P1: each kitchen front once – a front linked across photos is sized from its main photo (core/kitchen.ts)
   const kitchen = mine ? st.kitchen : null;
-  const fronts = useMemo(() => (q ? jobFronts(st.maps, q.scales, quoteUnits(q), quoteSkips(kitchen, st.maps, q.scales)) : null),
-    [q, st.maps, kitchen]);
+  const fronts = useMemo(() => {
+    if (!q) return null;
+    const plan = quotePlan(kitchen, st.maps, q.scales);
+    return jobFronts(st.maps, q.scales, quoteUnits(q), plan.skip, plan.typedW);
+  }, [q, st.maps, kitchen]);
   return {
     s: settings, q, title: mine ? st.title : '', maps: mine ? st.maps : [], photos: mine ? st.photos : [], fronts,
     loading: st.loading || !q || !settings, error: st.error, codesError: mine ? st.codesError : null,

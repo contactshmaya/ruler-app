@@ -78,7 +78,9 @@ const envs = {
   }, from),
   preview: (from) => childEnv({ RULER_ENV_DIR: envDir, RULER_CLOUD_PORT: String(enginePort) }, from),
   playwright: (from) => childEnv({ RULER_E2E_URL: appUrl, RULER_E2E_PHOTO: photo, RULER_E2E_SMALL: smallPhoto, RULER_E2E_CAP: cap,
-    RULER_E2E_USERS: JSON.stringify(users) }, from),
+    RULER_E2E_USERS: JSON.stringify(users),
+    // T-042: optional folder for the owner's-eye screenshots of the Kitchen step (synthetic kitchen only); off when unset
+    ...(process.env.RULER_E2E_SHOTS ? { RULER_E2E_SHOTS: process.env.RULER_E2E_SHOTS } : {}) }, from),
 };
 // T-035 item 3: the names each child may get on top of the allowlist, written out (not read from the builders above),
 // so a name a builder adds by mistake stops the run
@@ -86,7 +88,7 @@ const ENGINE_NAMES = ['RULER_ENV', 'AUTH_MODE', 'DATA_MODE', 'SPEND_MODE', 'STOR
   'RENDER_ENGINE', 'MAX_PHOTOS_PER_PROJECT', 'CAP_USER_DAILY_MAPS', 'PYTHONIOENCODING', 'INVITES', 'INVITE_ALLOWLIST', 'RAW_UPLOAD_ALLOWLIST'];
 requireCleanChildren('e2e', envs, {
   python: [], build: ['RULER_ENV_DIR'], privacy: [], engine: ENGINE_NAMES, preview: ['RULER_ENV_DIR', 'RULER_CLOUD_PORT'],
-  playwright: ['RULER_E2E_URL', 'RULER_E2E_PHOTO', 'RULER_E2E_SMALL', 'RULER_E2E_CAP', 'RULER_E2E_USERS'],
+  playwright: ['RULER_E2E_URL', 'RULER_E2E_PHOTO', 'RULER_E2E_SMALL', 'RULER_E2E_CAP', 'RULER_E2E_USERS', 'RULER_E2E_SHOTS'],
 });
 
 // 2. the synthetic kitchen

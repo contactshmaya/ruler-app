@@ -1,16 +1,21 @@
 // T-042 P1 (D-211, D-212): one kitchen from a job's 3 photos, in a real browser (Chromium, tablet landscape), Hebrew
 // and English, on the local engine (fake login, fake map provider, $0, synthetic kitchen only). The capture screen
 // tells how to take the photos; the Kitchen step numbers the fronts once across the photos from the first photo on the
-// left; the carpenter links a front seen in photos 1 and 2 (one number, the kitchen numbered again, an unchecked link
-// that only warns – also in the quote); "Confirm all" checks it; the engine keeps the kitchen (seen after a reload).
+// left; the carpenter links a front seen in photos 1 and 2 (one number, confirmed at once, no other number moves); the
+// size photo can be picked; an automatic pair (as P2 will write) starts unchecked and warns (kitchen + quote) until
+// "Confirm all"; "Renumber" makes the numbers dense; the engine keeps the kitchen (seen after a reload).
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import {
   API, BASE, cspGuard, DEVICE_TZ, emailLogin, exact, firstLoginSetup, knownUser, LANGS, LOCALE, msg, openLogin, PHOTO, USERS, watchCsp,
 } from './helpers';
 
-type KDoc = { order: string[]; fronts: { gid: number; sightings: { photo: string; front: string }[] }[]; pairs: { status: string }[] };
+type KS = { photo: string; front: string };
+type KDoc = { order: string[]; fronts: { gid: number; sightings: KS[]; quote_from?: KS | null }[]; pairs: { a: KS; b: KS; status: string; source?: string }[] };
+/** T-042 owner's-eye shots (D-143): only when RULER_E2E_SHOTS names a folder; the synthetic kitchen only (rule A9). */
+const SHOTS = process.env.RULER_E2E_SHOTS ?? '';
 
 for (const lang of LANGS) {
   test.describe(`one kitchen from 3 photos (${lang})`, () => {
@@ -30,6 +35,12 @@ for (const lang of LANGS) {
     const gids = async (photo: string) => (await chips(photo).evaluateAll((bs) => bs.map((b) => Number(b.getAttribute('data-gid'))))).sort((a, b) => a - b);
     const kitchen = async () => (await (await page.request.get(`${API}/projects/${job}/kitchen`, { headers: auth })).json()) as { version: number; doc: KDoc | null };
     const range = (a: number, b: number) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
+    const shot = async (state: string, focus?: Locator) => {
+      if (!SHOTS) return;
+      if (focus) await focus.evaluate((e) => e.scrollIntoView({ block: 'center' }));
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r(null))));
+      await page.screenshot({ path: join(SHOTS, `kitchen_${state}_${lang}.png`) });
+    };
 
     test.beforeAll(async ({ browser }) => {
       ctx = await browser.newContext({ baseURL: BASE, locale: LOCALE[lang], timezoneId: DEVICE_TZ[lang], viewport: { width: 1366, height: 1024 } });
@@ -93,7 +104,8 @@ for (const lang of LANGS) {
       expect(k.fronts.map((f) => f.gid)).toEqual(range(1, 3 * perPhoto));
     });
 
-    test('3. link a front seen in photos 1 and 2: one number, numbered again, an unchecked link that only warns', async () => {
+    test('3. link a front seen in photos 1 and 2: one number, confirmed at once (Q3), no other number moves (Q4)', async () => {
+      await shot('a');
       // photo 2's first front (number perPhoto + 1) is photo 1's last one (number perPhoto)
       const second = chips(photos[1]!).and(page.locator(`[data-gid="${perPhoto + 1}"]`));
       const first = chips(photos[0]!).and(page.locator(`[data-gid="${perPhoto}"]`));
@@ -110,45 +122,79 @@ for (const lang of LANGS) {
 
       const linked = page.locator(`.k-row[data-photo="${photos[1]}"] button.k-front[data-front="${secondFront}"]`);
       await expect(linked).toHaveAttribute('data-gid', String(perPhoto));
-      await expect(linked).toHaveClass(/unchecked/);
-      await expect(linked).toContainText('?');
-      expect(await gids(photos[1]!)).toEqual(range(perPhoto, 2 * perPhoto - 1));
-      expect(await gids(photos[2]!)).toEqual(range(2 * perPhoto, 3 * perPhoto - 1));
+      await expect(linked).toHaveClass(/linked/);
+      await expect(linked).not.toHaveClass(/unchecked/);
+      await expect(linked).not.toContainText('?');
+      // stable numbers: photo 2 keeps perPhoto+2..2·perPhoto, photo 3 keeps its own; perPhoto+1 is free until "Renumber"
+      expect(await gids(photos[1]!)).toEqual([perPhoto, ...range(perPhoto + 2, 2 * perPhoto)]);
+      expect(await gids(photos[2]!)).toEqual(range(2 * perPhoto + 1, 3 * perPhoto));
       await expect(page.locator('[data-k-count]')).toHaveText(t('shell.kitchen.count', { n: 3 * perPhoto - 1 }));
+      await expect(page.locator('section[data-k-unchecked]')).toHaveAttribute('data-k-unchecked', '0');
+      await expect(page.locator('[data-k-confirm-all]')).toHaveCount(0);
+      await expect(page.locator('.k-pair')).toHaveAttribute('data-status', 'confirmed');
+      await expect(page.locator('.k-pair')).toContainText(t('shell.kitchen.pair', { n: perPhoto, a: 1, b: 2 }));
+      await expect.poll(async () => (await kitchen()).doc!.pairs.map((p) => p.status)).toEqual(['confirmed']);
+      await expect(page.locator('[data-k-inspector]')).toHaveAttribute('data-k-inspector', String(perPhoto));
+      await shot('b', page.locator('[data-k-inspector]'));
+
+      // (d) the size override: the best photo by default, the carpenter can pick photo 1 or photo 2
+      const size = page.locator('[data-k-size]');
+      await expect(size.locator('[data-k-size-best]')).toHaveAttribute('aria-pressed', 'true');
+      await size.getByRole('button', { name: exact(t('shell.photo', { n: 1 })) }).click();
+      await expect(size.getByRole('button', { name: exact(t('shell.photo', { n: 1 })) })).toHaveAttribute('aria-pressed', 'true');
+      await expect.poll(async () => (await kitchen()).doc!.fronts.find((f) => f.gid === perPhoto)!.quote_from?.photo).toBe(photos[0]);
+      await shot('d', size);
+      await size.locator('[data-k-size-best]').click();
+      await expect.poll(async () => (await kitchen()).doc!.fronts.find((f) => f.gid === perPhoto)!.quote_from ?? null).toBe(null);
+      // Q6: the edit was saved on the device first and, once synced, nothing is left waiting there
+      expect(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.includes('.kitchen.')).length)).toBe(0);
+    });
+
+    test('4. an automatic pair (as P2 will make) starts unchecked: kitchen + quote warn; "Confirm all"; "Renumber"; kept after a reload', async () => {
+      // the engine gets what P2 will write: photo 2's last numbered front and photo 3's first one as one front, unchecked
+      const cur = await kitchen();
+      const doc = cur.doc!;
+      const a = doc.fronts.find((f) => f.gid === 2 * perPhoto)!, b = doc.fronts.find((f) => f.gid === 2 * perPhoto + 1)!;
+      const merged = { gid: a.gid, sightings: [...a.sightings, ...b.sightings] };
+      const next = { ...doc, fronts: doc.fronts.filter((f) => f !== a && f !== b).concat(merged).sort((x, y) => x.gid - y.gid),
+        pairs: [...doc.pairs, { a: a.sightings[0], b: b.sightings[0], status: 'proposed', source: 'auto' }] };
+      const put = await page.request.put(`${API}/projects/${job}/kitchen`, { headers: auth, data: { base_version: cur.version, doc: next } });
+      expect(put.status()).toBe(200);
+      await page.reload();
+      if (lang === 'en') await page.getByRole('button', { name: exact(msg('he', 'lang.other')) }).click();
       await expect(page.locator('section[data-k-unchecked]')).toHaveAttribute('data-k-unchecked', '1');
       await expect(page.getByText(t('shell.kitchen.pairsLeft', { n: 1 }))).toBeVisible();
-      await expect(page.locator('.k-pair')).toContainText(t('shell.kitchen.pair', { n: perPhoto, a: 1, b: 2 }));
-      await expect.poll(async () => (await kitchen()).doc!.pairs.map((p) => p.status)).toEqual(['proposed']);
+      await expect(page.locator('button.k-front.unchecked')).toHaveCount(2);
+      await shot('c', page.locator('section[data-k-unchecked]'));
 
-      // the quote only warns (D-212 answer 4) and offers the way back here
       await steps().getByRole('button', { name: new RegExp(t('shell.steps.quote')) }).click();
       const warn = page.locator('[data-kitchen-unchecked]');
       await expect(warn).toHaveAttribute('data-kitchen-unchecked', '1');
       await expect(warn).toContainText(t('shell.kitchen.quoteWarn', { n: 1 }));
+      await expect(page.locator('.quote-screen .spin')).toHaveCount(0, { timeout: 15_000 });   // the quote step has drawn
+      await shot('c-quote', warn);
       await warn.getByRole('button', { name: exact(t('shell.kitchen.quoteCheck')) }).click();
       await expect(page).toHaveURL(new RegExp(`#/jobs/${job}/kitchen$`));
-    });
 
-    test('4. "Confirm all" checks the link; the quote has no warning; after a reload the engine\'s kitchen is the same', async () => {
       await page.locator('[data-k-confirm-all]').click();
       await expect(page.locator('section[data-k-unchecked]')).toHaveAttribute('data-k-unchecked', '0');
       await expect(page.locator('[data-k-all-checked]')).toHaveText(t('shell.kitchen.allChecked'));
-      await expect(page.locator('.k-pair')).toHaveAttribute('data-status', 'confirmed');
       await expect(page.locator('button.k-front.unchecked')).toHaveCount(0);
-      await expect.poll(async () => (await kitchen()).doc!.pairs.map((p) => p.status)).toEqual(['confirmed']);
-      const k = (await kitchen()).doc!;
-      expect(k.fronts.map((f) => f.gid)).toEqual(range(1, 3 * perPhoto - 1));
-      expect(k.fronts.find((f) => f.gid === perPhoto)!.sightings.map((s) => s.photo)).toEqual([photos[0], photos[1]]);
-
+      await expect.poll(async () => (await kitchen()).doc!.pairs.map((p) => p.status)).toEqual(['confirmed', 'confirmed']);
       await steps().getByRole('button', { name: new RegExp(t('shell.steps.quote')) }).click();
       await expect(page).toHaveURL(new RegExp(`#/jobs/${job}/quote/`));
       await expect(page.locator('[data-kitchen-unchecked]')).toHaveCount(0);
 
+      // "Renumber": dense 1..n from the first photo on the left
       await page.evaluate((j) => { location.hash = `#/jobs/${j}/kitchen`; }, job);
+      await page.getByRole('button', { name: exact(t('shell.kitchen.renumber')) }).click();
+      const n = 3 * perPhoto - 2;
+      await expect.poll(async () => (await kitchen()).doc!.fronts.map((f) => f.gid)).toEqual(range(1, n));
+      expect(await gids(photos[0]!)).toEqual(range(1, perPhoto));
       await page.reload();
       if (lang === 'en') await page.getByRole('button', { name: exact(msg('he', 'lang.other')) }).click();
-      await expect(page.locator('section[data-k-unchecked]')).toHaveAttribute('data-k-unchecked', '0');
-      expect(await gids(photos[1]!)).toEqual(range(perPhoto, 2 * perPhoto - 1));
+      await expect(page.locator('[data-k-count]')).toHaveText(t('shell.kitchen.count', { n }));
+      expect(await gids(photos[1]!)).toEqual([perPhoto, ...range(perPhoto + 1, 2 * perPhoto - 1)]);
     });
   });
 }

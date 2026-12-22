@@ -16,6 +16,7 @@ The numbering rules and the "best photo" live in the app's core (web/src/core/ki
 document's shape and that every photo in it belongs to this job (another user's or job's photo → KITCHEN_INVALID),
 so a stored kitchen can never point outside its own job. Logs: ids and counts only.
 """
+import json
 import logging
 from typing import Literal
 
@@ -30,6 +31,10 @@ log = logging.getLogger("ruler.kitchen")
 MAX_PHOTOS = 32            # far above the per-job photo cap (8); the doc never needs more
 MAX_FRONTS = 600
 MAX_SIGHTINGS = 16
+# T-042 follow-up (review finding 4): the whole document, as compact JSON text, stays far under the table's 256 KB
+# `pg_column_size(doc)` check, so a document that passes the shape limits but is too big gets KITCHEN_TOO_LARGE (422),
+# never a database error (500). A real kitchen (8 photos × ~40 fronts) is ~30 KB.
+MAX_DOC_BYTES = 128 * 1024
 ID = r"^[A-Za-z0-9_.:-]{1,64}$"
 
 
@@ -144,6 +149,9 @@ def add_routes(app, *, repo, current_user, errors, own_id):
     def put_kitchen(project_id: str, body: KitchenIn, p: Profile = Depends(current_user)):
         pr = own_project(p, project_id)
         check_doc(body.doc, {ph.id for ph in repo.list_photos(p.user_id, pr.id)})
+        size = len(json.dumps(body.doc.model_dump(mode="json"), separators=(",", ":")).encode("utf-8"))
+        if size > MAX_DOC_BYTES:
+            raise ApiError("KITCHEN_TOO_LARGE", detail=f"{size} bytes")
         try:
             kv = repo.save_kitchen(p.user_id, pr.id, body.doc.model_dump(mode="json"), body.base_version)
         except KitchenConflict as e:

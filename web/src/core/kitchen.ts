@@ -2,12 +2,14 @@
 //   order     the photos left to right (the carpenter's order; capture order until changed)
 //   numbers   one numbering across the kitchen: from the first photo, on the left; in a photo base fronts left to right,
 //             then upper ones, then plinths. A front seen in two photos (linked by the carpenter) has one number.
-//             Fronts that show up later (a new photo, a front drawn later) get the next free number (D-212 answer 3);
-//             the carpenter's own changes here (order, link, split) and "Renumber" number the kitchen again.
+//             Numbers are STABLE (CTO default, Q4): a link, a split or a photo move never renumbers existing fronts;
+//             only new fronts (a new photo, a front drawn later, a front split off) get the next free number (D-212
+//             answer 3). Dense 1..n only when the carpenter presses "Renumber".
 //   size      a front seen in several photos is sized from the best photo (`bestSighting`), unless the carpenter picked
 //             one (`quote_from`); the quote counts each kitchen front once (`quoteSkips`).
-//   pairs     each link is a pair: 'proposed' until checked, then 'confirmed'. Unchecked pairs only warn (D-212
-//             answer 4); "Confirm all" checks them all (answer 5). A split takes the link away.
+//   pairs     each link is a pair. A link the carpenter makes by hand is 'confirmed' at once (CTO default, Q3); only
+//             automatic pairs (P2, later) start 'proposed' (unchecked). Unchecked pairs only warn (D-212 answer 4);
+//             "Confirm all" checks them all (answer 5). A split takes the link away.
 // The engine stores the document (PUT /projects/{id}/kitchen, cloud/kitchen.py) and checks its shape and photo ids.
 import { quad } from './geom';
 import { frontKind } from './ops';
@@ -63,7 +65,13 @@ const fronts = (maps: readonly PhotoMap[]) => new Map(maps.map((m) => [m.photo, 
 export function syncKitchen(doc: KitchenDoc, maps: readonly PhotoMap[], photoIds: readonly string[]): KitchenDoc {
   const order = photoOrderOf(doc, photoIds);
   const byPhoto = fronts(maps);
-  const alive = (s: Sighting) => !!byPhoto.get(s.photo)?.some((f) => f.id === s.front);
+  // review finding 1: "gone" = the photo left the job, or its map is loaded and has no such front. A photo of the job
+  // whose map is not loaded (not read yet, could not be read) keeps its sightings, links and picks as they are –
+  // a later save never drops them.
+  const alive = (s: Sighting) => {
+    const here = byPhoto.get(s.photo);
+    return here ? here.some((f) => f.id === s.front) : photoIds.includes(s.photo);
+  };
   const seen = new Set<string>();
   const kept: KitchenFront[] = [];
   for (const f of doc.fronts) {
@@ -124,21 +132,22 @@ export function linkRefusal(doc: KitchenDoc, a: Sighting, b: Sighting): LinkRefu
   return fb.sightings.some((s) => photos.has(s.photo)) ? 'samePhoto' : null;
 }
 
-/** "Same front as …": one kitchen front from the two, with an unchecked pair; the kitchen is numbered again. */
-export function link(doc: KitchenDoc, a: Sighting, b: Sighting, maps: readonly PhotoMap[]): KitchenDoc {
+/** "Same front as …": one kitchen front from the two (it keeps the lower number; the other number stays free until
+ * "Renumber"), with a confirmed pair – the carpenter made it (Q3). No other front is renumbered (Q4). */
+export function link(doc: KitchenDoc, a: Sighting, b: Sighting): KitchenDoc {
   if (linkRefusal(doc, a, b)) return doc;
   const fa = frontOfSighting(doc, a)!, fb = frontOfSighting(doc, b)!;
   const keep = fa.gid <= fb.gid ? fa : fb, gone = keep === fa ? fb : fa;
   const merged: KitchenFront = { gid: keep.gid, sightings: [...keep.sightings, ...gone.sightings],
     ...(keep.quote_from ?? gone.quote_from ? { quote_from: keep.quote_from ?? gone.quote_from } : {}) };
-  const next: KitchenDoc = { ...doc, fronts: doc.fronts.filter((f) => f !== fa && f !== fb).concat(merged),
-    pairs: [...doc.pairs, { a, b, status: 'proposed', source: 'carpenter' }] };
-  return renumber(next, maps);
+  return { ...doc, fronts: doc.fronts.filter((f) => f !== fa && f !== fb).concat(merged).sort((x, y) => x.gid - y.gid),
+    pairs: [...doc.pairs, { a, b, status: 'confirmed', source: 'carpenter' }] };
 }
 
 /** "Two different fronts" / "Split": the pair goes; the front falls apart into the parts still linked by the other
- * pairs. The part with the pair's first sighting keeps the pick of the size photo where it can. Numbered again. */
-export function split(doc: KitchenDoc, pairIndex: number, maps: readonly PhotoMap[]): KitchenDoc {
+ * pairs. The part with the pair's first sighting keeps the front's number; every other part is a new front and gets
+ * the next free number (Q4: nothing else is renumbered). The pick of the size photo stays with its part. */
+export function split(doc: KitchenDoc, pairIndex: number): KitchenDoc {
   const p = doc.pairs[pairIndex];
   if (!p) return doc;
   const f = frontOfSighting(doc, p.a);
@@ -152,11 +161,16 @@ export function split(doc: KitchenDoc, pairIndex: number, maps: readonly PhotoMa
   }
   const groups = new Map<string, Sighting[]>();
   for (const s of f.sightings) groups.set(root(sKey(s)), [...(groups.get(root(sKey(s))) ?? []), s]);
-  const parts: KitchenFront[] = [...groups.values()].map((sightings, i) => {
+  const keepRoot = root(sKey(p.a));
+  const pos = (ss: Sighting[]) => Math.min(...ss.map((s) => { const i = doc.order.indexOf(s.photo); return i < 0 ? 1e9 : i; }));
+  const others = [...groups.entries()].filter(([r]) => r !== keepRoot).map(([, ss]) => ss).sort((x, y) => pos(x) - pos(y));
+  let next = doc.fronts.reduce((m, x) => Math.max(m, x.gid), 0);
+  const part = (sightings: Sighting[], gid: number): KitchenFront => {
     const qf = f.quote_from && sightings.some((s) => same(s, f.quote_from!)) ? f.quote_from : null;
-    return { gid: f.gid + i / 1000, sightings, ...(qf ? { quote_from: qf } : {}) };
-  });
-  return renumber({ ...doc, fronts: doc.fronts.filter((x) => x !== f).concat(parts), pairs }, maps);
+    return { gid, sightings, ...(qf ? { quote_from: qf } : {}) };
+  };
+  const parts = [part(groups.get(keepRoot) ?? [], f.gid), ...others.map((ss) => part(ss, ++next))].filter((x) => x.sightings.length);
+  return { ...doc, fronts: doc.fronts.filter((x) => x !== f).concat(parts).sort((x, y) => x.gid - y.gid), pairs };
 }
 
 export const confirmPair = (doc: KitchenDoc, i: number): KitchenDoc =>
@@ -166,13 +180,13 @@ export const confirmAll = (doc: KitchenDoc): KitchenDoc =>
 export const unchecked = (doc: KitchenDoc | null | undefined): number =>
   doc ? doc.pairs.filter((p) => p.status !== 'confirmed').length : 0;
 
-/** Move a photo one place left (-1) or right (+1); the kitchen is numbered again in the new order. */
-export function movePhoto(doc: KitchenDoc, photo: string, dir: -1 | 1, maps: readonly PhotoMap[]): KitchenDoc {
+/** Move a photo one place left (-1) or right (+1). The numbers stay (Q4); "Renumber" follows the new order. */
+export function movePhoto(doc: KitchenDoc, photo: string, dir: -1 | 1): KitchenDoc {
   const i = doc.order.indexOf(photo), j = i + dir;
   if (i < 0 || j < 0 || j >= doc.order.length) return doc;
   const order = [...doc.order];
   [order[i], order[j]] = [order[j]!, order[i]!];
-  return renumber({ ...doc, order }, maps);
+  return { ...doc, order };
 }
 
 /** The carpenter's "size from this photo" (null = back to the best photo). */
@@ -204,18 +218,34 @@ export function sightingScore(pm: PhotoMap, front: string): [number, number, num
 
 const better = (a: number[], b: number[]) => { for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i]! > b[i]!; return false; };
 
+/** The width the carpenter typed for this sighting (it is its photo's scale front), else null. */
+export function typedWidth(s: Sighting, scales?: Record<string, PhotoScale>): number | null {
+  const sc = scales?.[s.photo];
+  return sc && sc.frontId === s.front && sc.widthMm > 0 ? sc.widthMm : null;
+}
+
+/** The size photo when the carpenter picked none ("the best photo (automatic)" on the Kitchen screen AND the quote –
+ * review finding 2: one function for both): a sighting with a typed width (exact, D-111) first, else the best-scored
+ * sighting among the photos with a scale (all photos when none has). */
+export function autoSighting(f: KitchenFront, maps: readonly PhotoMap[], scales?: Record<string, PhotoScale>): Sighting {
+  const typed = f.sightings.find((s) => typedWidth(s, scales) !== null);
+  if (typed) return typed;
+  const scaled = (s: Sighting) => !scales || !!scales[s.photo];
+  return bestSighting(f, maps, f.sightings.some(scaled) ? scaled : () => true);
+}
+
 /** The sighting a front is sized from: the carpenter's pick when its photo has a scale (or no photo has one), else
- * the best-scored sighting among the photos with a scale (all photos when none has). */
+ * autoSighting. */
 export function mainSighting(f: KitchenFront, maps: readonly PhotoMap[], scales?: Record<string, PhotoScale>): Sighting {
   const scaled = (s: Sighting) => !scales || !!scales[s.photo];
-  const anyScaled = f.sightings.some(scaled);
-  if (f.quote_from && (!anyScaled || scaled(f.quote_from))) return f.quote_from;
-  return bestSighting(f, maps, anyScaled ? scaled : () => true);
+  if (f.quote_from && (!f.sightings.some(scaled) || scaled(f.quote_from))) return f.quote_from;
+  return autoSighting(f, maps, scales);
 }
 
 export function bestSighting(f: KitchenFront, maps: readonly PhotoMap[], ok: (s: Sighting) => boolean = () => true): Sighting {
   const byPhoto = new Map(maps.map((m) => [m.photo, m] as const));
-  let best = f.sightings[0]!, bestScore: number[] | null = null;
+  // a sighting whose map is loaded before one whose map is not (finding 1 keeps those)
+  let best = f.sightings.find((s) => byPhoto.has(s.photo)) ?? f.sightings[0]!, bestScore: number[] | null = null;
   for (const s of f.sightings) {
     if (!ok(s)) continue;
     const pm = byPhoto.get(s.photo);
@@ -225,17 +255,24 @@ export function bestSighting(f: KitchenFront, maps: readonly PhotoMap[], ok: (s:
   return best;
 }
 
-/** The quote counts each kitchen front once: the keys (`photo/front`) of every other sighting of a front seen in
- * several photos, to leave out of the quote's front list. */
-export function quoteSkips(doc: KitchenDoc | null | undefined, maps: readonly PhotoMap[], scales?: Record<string, PhotoScale>): Set<string> {
-  const out = new Set<string>();
+/** The quote counts each kitchen front once: `skip` = the keys (`photo/front`) of every other sighting of a front
+ * seen in several photos, to leave out of the quote's front list; `typedW` = review finding 3: a width the carpenter
+ * typed on a sighting that is not the one sized from (a pick of another photo) moves with the pick – one source of
+ * truth for the front's width (main sighting key → mm). */
+export function quotePlan(doc: KitchenDoc | null | undefined, maps: readonly PhotoMap[], scales?: Record<string, PhotoScale>):
+  { skip: Set<string>; typedW: Map<string, number> } {
+  const skip = new Set<string>(), typedW = new Map<string, number>();
   for (const f of doc?.fronts ?? []) {
     if (f.sightings.length < 2) continue;
     const main = mainSighting(f, maps, scales);
-    for (const s of f.sightings) if (!same(s, main)) out.add(sKey(s));
+    for (const s of f.sightings) if (!same(s, main)) skip.add(sKey(s));
+    const typed = typedWidth(main, scales) ?? f.sightings.map((s) => typedWidth(s, scales)).find((w) => w !== null) ?? null;
+    if (typed !== null && typedWidth(main, scales) === null) typedW.set(sKey(main), typed);
   }
-  return out;
+  return { skip, typedW };
 }
+export const quoteSkips = (doc: KitchenDoc | null | undefined, maps: readonly PhotoMap[], scales?: Record<string, PhotoScale>): Set<string> =>
+  quotePlan(doc, maps, scales).skip;
 
 /** The kitchen number of each sighting (`photo/front` → number). */
 export const numbersBySighting = (doc: KitchenDoc): Map<string, number> =>

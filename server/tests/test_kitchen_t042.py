@@ -99,6 +99,28 @@ class KitchenApiTest(ApiCase):
             self.assertEqual(r.status_code, 422, name)
         self.assertEqual(self.a.get(f"/api/v1/projects/{pid}/kitchen").json()["version"], 0)   # nothing was saved
 
+    def test_too_large_is_422_not_500(self):
+        """Review finding 4: a document inside the shape limits but too big for the table's 256 KB check gets
+        KITCHEN_TOO_LARGE (422, a message in he + en), never a database error."""
+        pid, photos = self.job_with_photos(1)
+        p1 = photos[0]
+
+        def front(i):
+            s = {"photo": p1, "front": f"F{i:063d}"}            # the longest front id allowed (64)
+            return {"gid": i + 1, "sightings": [s], "quote_from": s}
+        big = {"v": 1, "order": [p1], "fronts": [front(i) for i in range(600)]}
+        r = self.a.put(f"/api/v1/projects/{pid}/kitchen", json={"base_version": 0, "doc": big})
+        self.assertEqual((r.status_code, r.json()["reason"]), (422, "KITCHEN_TOO_LARGE"), r.content[:200])
+        for lang in ("he", "en"):
+            r = self.a.put(f"/api/v1/projects/{pid}/kitchen", json={"base_version": 0, "doc": big},
+                           headers={"accept-language": lang})
+            self.assertTrue(r.json()["message"] and "KITCHEN_TOO_LARGE" not in r.json()["message"], lang)
+        self.assertEqual(self.a.get(f"/api/v1/projects/{pid}/kitchen").json()["version"], 0)
+        # just under the limit still saves
+        ok = {"v": 1, "order": [p1], "fronts": [front(i) for i in range(300)]}
+        r = self.a.put(f"/api/v1/projects/{pid}/kitchen", json={"base_version": 0, "doc": ok})
+        self.assertEqual(r.status_code, 200, r.content[:200])
+
     def test_cross_user(self):
         pid, photos = self.job_with_photos()
         self.a.put(f"/api/v1/projects/{pid}/kitchen", json={"base_version": 0, "doc": self.doc(photos)})
