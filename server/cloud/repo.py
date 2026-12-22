@@ -45,6 +45,18 @@ class BusinessProfile:
     updated_at: datetime | None = None
 
 
+BUSINESS_DETAILS = ("name", "phone", "email", "address", "tax_id")
+
+
+def business_detail_cols(fields: dict) -> dict:
+    """T-040b: the details write takes the text fields only – never logo_path (a ValueError, so a caller can't slip it
+    in)."""
+    bad = set(fields) - set(BUSINESS_DETAILS)
+    if bad:
+        raise ValueError(f"not business detail fields: {sorted(bad)}")
+    return {k: str(v) for k, v in fields.items()}
+
+
 @dataclass
 class Project:
     id: str
@@ -146,7 +158,10 @@ class Repo(Protocol):
         ...
     def delete_user(self, user_id: str) -> None: ...
     def get_business(self, user_id: str) -> BusinessProfile | None: ...
-    def put_business(self, b: BusinessProfile) -> BusinessProfile: ...
+    # T-040b: column-limited writes – the details never touch logo_path and the logo never touches the details, so
+    # a details save and a logo upload running at the same time can't overwrite each other (row made if missing)
+    def put_business_details(self, user_id: str, fields: dict[str, str]) -> BusinessProfile: ...
+    def set_business_logo(self, user_id: str, logo_path: str | None) -> BusinessProfile: ...
     # T-025: delete a photo / a job (rows only; the API deletes the files first). False = not this user's / not found.
     def delete_photo(self, user_id: str, photo_id: str) -> bool: ...
     def delete_project(self, user_id: str, project_id: str) -> bool: ...
@@ -395,12 +410,20 @@ class InMemoryRepo:
         with self._lock:
             return copy.deepcopy(self._business.get(user_id))
 
-    def put_business(self, b):
-        with self._lock:
-            b = copy.deepcopy(b)
+    def _write_business(self, user_id, cols: dict):
+        with self._lock:                                 # one row, only these columns changed
+            b = self._business.get(user_id) or BusinessProfile(user_id)
+            for k, v in cols.items():
+                setattr(b, k, v)
             b.updated_at = now_utc()
-            self._business[b.user_id] = b
+            self._business[user_id] = b
             return copy.deepcopy(b)
+
+    def put_business_details(self, user_id, fields):
+        return self._write_business(user_id, business_detail_cols(fields))
+
+    def set_business_logo(self, user_id, logo_path):
+        return self._write_business(user_id, {"logo_path": logo_path})
 
     def delete_user(self, user_id):
         with self._lock:
