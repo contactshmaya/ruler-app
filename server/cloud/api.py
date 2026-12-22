@@ -124,6 +124,13 @@ class ProjectUpdate(BaseModel):
                                 f"{retention.PHOTO_RETENTION_DAYS} days after closing (D-17). At least one field is needed")
 
 
+class LatestRender(BaseModel):
+    job_id: str = Field(description="The render job; its image is GET /api/v1/jobs/{job_id}/image (owner only)")
+    color: str = Field(description="The colour it was painted in (#RRGGBB)")
+    finished_at: str
+    map_version: int = Field(description="The map version it was painted from")
+
+
 class PhotoOut(BaseModel):
     photo_id: str
     project_id: str
@@ -131,6 +138,9 @@ class PhotoOut(BaseModel):
     height: int
     small_override: bool
     created_at: str
+    latest_render: LatestRender | None = Field(None, description="T-041b: the photo's newest finished colour preview "
+                                               "(\"align fronts\" jobs not included), so it shows after a reload and on "
+                                               "every device; null = none yet, or the job's photos were deleted (D-17)")
 
 
 class ProjectOut(BaseModel):
@@ -619,12 +629,23 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
         log.info("account deleted user=%s files=%s", user_id, n)
         return Response(status_code=204)
 
+    def _latest_renders(user_id: str, photos, purged_at) -> dict[str, LatestRender]:
+        """T-041b: the newest finished preview per photo, own rows only. A render from before the retention purge has
+        no image any more (D-17), so it is not offered."""
+        if not photos:
+            return {}
+        got = repo.latest_renders(user_id, [x.id for x in photos])
+        return {k: LatestRender(job_id=j.id, color=str(j.params.get("color", "")), finished_at=_iso(j.finished_at or j.created_at),
+                                map_version=int(j.params.get("map_version") or 0))
+                for k, j in got.items() if purged_at is None or (j.finished_at or j.created_at) > purged_at}
+
     def _project_out(pr: Project, photos=()) -> ProjectOut:
+        latest = _latest_renders(pr.user_id, photos, pr.photos_purged_at)
         return ProjectOut(project_id=pr.id, job_number=pr.number, title=pr.title, training_consent=pr.training_consent,
                           created_at=_iso(pr.created_at), closed_at=_iso(pr.closed_at),
                           photos_delete_at=_iso(retention.photos_delete_at(pr.closed_at, pr.training_consent,
                                                                            pr.photos_purged_at)),
-                          photos_deleted_at=_iso(pr.photos_purged_at), photos=[_photo_out(x) for x in photos])
+                          photos_deleted_at=_iso(pr.photos_purged_at), photos=[_photo_out(x, latest.get(x.id)) for x in photos])
 
     def reopen_on_work(p: Profile, project_id: str) -> None:
         """New work on a closed job (photo, map save, map / preview job) opens it again: its photos are in use, so
@@ -637,9 +658,13 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
                 repo.set_closed(p.user_id, project_id, None, reset_purge=True)
             log.info("project %s opened again by new work", project_id)
 
-    def _photo_out(ph: Photo) -> PhotoOut:
+    def _photo_out(ph: Photo, latest: LatestRender | None | bool = False) -> PhotoOut:
+        """latest False = read it now (one photo); None or a LatestRender = already read (the job's photo list)."""
+        if latest is False:
+            pr = repo.get_project(ph.user_id, ph.project_id)
+            latest = _latest_renders(ph.user_id, [ph], pr.photos_purged_at if pr else None).get(ph.id)
         return PhotoOut(photo_id=ph.id, project_id=ph.project_id, width=ph.width, height=ph.height,
-                        small_override=ph.small_override, created_at=_iso(ph.created_at))
+                        small_override=ph.small_override, created_at=_iso(ph.created_at), latest_render=latest)
 
     @app.post("/api/v1/projects", response_model=ProjectOut, status_code=201, responses=ERRORS, tags=["projects"],
               summary="Start a kitchen job")
@@ -761,7 +786,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             drop_upload(p, ph)
             raise ApiError("NOT_FOUND")
         log.info("photo %s stored %dx%d small_override=%s", ph.id, w, h, small)
-        return _photo_out(ph)
+        return _photo_out(ph, None)                  # a new photo: no preview yet
 
     def drop_upload(p: Profile, ph: Photo) -> None:
         """QA L4: an upload that overlapped deleting its job: its file (and row, if one went in) go."""

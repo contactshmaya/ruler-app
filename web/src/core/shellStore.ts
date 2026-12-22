@@ -5,6 +5,7 @@ import { createStore } from 'zustand/vanilla';
 import { EngineError, type CloudClient, type Health, type Job, type Limits, type Project } from './cloud';
 import { isCountry, type Country } from './locale';
 import type { LoginNote } from './auth';
+import { seedPreviews, type PreviewStateOf } from './previews';
 import { jobOpen, NOT_INVITED, limitAckKey, limitDay, limitWarning, overLimitAckKey, photoCount, photoOrder, pollJob, stopsUploads, UPLOAD_NOT_ALLOWED, type ReasonLike } from './shell';
 
 /** T-025: what the shell keeps on the device for a photo (request ids of its map and preview). */
@@ -31,7 +32,7 @@ export interface ShellDeps {
 
 export interface Refusal extends ReasonLike { at: 'jobs' | 'project' | 'upload' | 'map' | 'preview' | 'health' | 'delete' | 'account'; photo?: string; extra?: Record<string, number> }
 
-export interface PreviewState { color: string; job: Job | null; error: Refusal | null }
+export type PreviewState = PreviewStateOf<Refusal>;
 
 /** Job list: at most this many jobs are read for their photo count per list load, this many at a time (the engine's
  * list route has no photo counts yet; a `photo_count` there would make it one request). */
@@ -252,8 +253,10 @@ export function createShellStore(d: ShellDeps) {
           }));
           const consent: Record<string, string> = {};
           for (const ph of p.photos) { const v = d.kv.get(mapConsentKey(ph.photo_id)); if (v) consent[ph.photo_id] = v; }
+          // T-041b: each photo's last finished preview from the engine (a reload, another device), unless this session
+          // has a newer one or one on its way
           set({ project: { ...p, photos: photoOrder(p.photos) }, maps: { ...get().maps, ...maps }, refusal: null,
-            mapConsent: { ...get().mapConsent, ...consent } });
+            mapConsent: { ...get().mapConsent, ...consent }, previews: seedPreviews(get().previews, p.photos) });
           counted(p);
         } catch (e) { set({ refusal: refusal(e, 'project') }); }
       },

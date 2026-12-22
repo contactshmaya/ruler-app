@@ -1,0 +1,48 @@
+// T-041b: a finished preview (render) shows on every device and after a reload. The engine adds each photo's newest
+// finished preview to the photo (`latest_render`, GET /projects/{id} and /photos/{id}); the app keeps previews made in
+// this session in memory (shellStore `previews`). These rules pick which one is shown. No DOM, no React.
+import type { Job, LatestRender, Photo } from './cloud';
+
+/** Preview state of one photo: the colour asked, its render job (null = asked, request on its way), the refusal
+ * (shellStore's PreviewState is this with its Refusal). */
+export interface PreviewStateOf<E> { color: string; job: Job | null; error: E | null }
+
+/** The engine's latest finished preview as a done render job (its image: the job-image route). */
+export function renderJobOf(photoId: string, lr: LatestRender): Job {
+  return { job_id: lr.job_id, kind: 'render', status: 'done', request_id: '', photo_id: photoId, attempts: 0,
+    created_at: lr.finished_at, finished_at: lr.finished_at, result: { color: lr.color, map_version: lr.map_version } };
+}
+
+const newer = (a: string | null | undefined, b: string | null | undefined) =>
+  !!a && (!b || Date.parse(a) > Date.parse(b));
+
+/** The state to keep for a photo once the engine's latest preview is known. Nothing in memory → the engine's one.
+ * In memory and newer (or still asked / running, or refused) → kept as it is. In memory, done, but the engine has a
+ * newer one (made on another device since) → the engine's. */
+export function seedPreview<E>(cur: PreviewStateOf<E> | undefined, photoId: string, lr: LatestRender | null | undefined): PreviewStateOf<E> | undefined {
+  if (!lr) return cur;
+  if (!cur) return { color: lr.color, job: renderJobOf(photoId, lr), error: null };
+  const done = cur.job?.status === 'done' ? cur.job : null;
+  if (done && done.job_id !== lr.job_id && newer(lr.finished_at, done.finished_at)) {
+    return { ...cur, color: lr.color, job: renderJobOf(photoId, lr), error: null };
+  }
+  return cur;
+}
+
+/** Every photo of a job: the previews with the engine's latest ones seeded in (the same object when nothing changes). */
+export function seedPreviews<E>(cur: Record<string, PreviewStateOf<E>>, photos: readonly Photo[]): Record<string, PreviewStateOf<E>> {
+  let out = cur;
+  for (const ph of photos) {
+    const next = seedPreview(cur[ph.photo_id], ph.photo_id, ph.latest_render);
+    if (next !== undefined && next !== cur[ph.photo_id]) out = { ...out, [ph.photo_id]: next };
+  }
+  return out;
+}
+
+/** The render job whose image a screen shows for a photo (the customer's estimate): this session's done preview, or
+ * the engine's latest one when it is newer or there is none here. Null = no preview yet. */
+export function shownPreviewJob(cur: PreviewStateOf<unknown> | undefined, lr: LatestRender | null | undefined): string | null {
+  const done = cur?.job?.status === 'done' ? cur.job : null;
+  if (done && !(lr && lr.job_id !== done.job_id && newer(lr.finished_at, done.finished_at))) return done.job_id;
+  return lr?.job_id ?? null;
+}

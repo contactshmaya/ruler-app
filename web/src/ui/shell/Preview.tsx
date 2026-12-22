@@ -43,6 +43,9 @@ export default function Preview({ job, photo }: { job: string; photo: string }) 
   const isMapped = (id: string) => s.maps[id] != null;
   const chips = mappedFirst(ids, isMapped);
   const pv = s.previews[photo];
+  // T-041b: a photo without a map can't be painted: no preview button, the reason instead (null = read, no map;
+  // undefined = not read yet, the button waits)
+  const noMap = s.maps[photo] === null;
   // asked (request on its way) or running on the server: the button waits (the store also starts only one)
   const running = jobOpen(pv?.job ?? undefined) || (!!pv && !pv.job && !pv.error);
   const done = pv?.job?.status === 'done' ? pv.job : null;
@@ -111,8 +114,10 @@ export default function Preview({ job, photo }: { job: string; photo: string }) 
             </div>
             <span className="spacer" />
             {running && <span className="muted"><span className="spin" /> {t('shell.preview.running')}</span>}
-            <button type="button" className="btn btn-primary btn-lg" disabled={running || (rd ? !rd.available : false)}
-              onClick={() => void s.preview(photo, color)}><Palette size={20} />{t('shell.preview.make')}</button>
+            {noMap
+              ? <span className="muted" role="status" data-why="notMapped">{t('shell.preview.needMap')}</span>
+              : <button type="button" className="btn btn-primary btn-lg" disabled={running || s.maps[photo] == null || (rd ? !rd.available : false)}
+                onClick={() => void s.preview(photo, color)}><Palette size={20} />{t('shell.preview.make')}</button>}
             {sv.button && (
               <div className="straighten-step">
                 {sv.running && <span className="muted"><span className="spin" /> {t('preview.straighten.running')}</span>}

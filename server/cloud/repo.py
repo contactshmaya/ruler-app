@@ -86,6 +86,25 @@ class Job:
     finished_at: datetime | None = None
 
 
+def is_preview_render(j: "Job") -> bool:
+    """T-041b: a finished colour preview (POST /jobs/render). Kind "render" also holds the "align fronts" jobs (params
+    mode "straighten", T-023); those are a separate view, not the photo's preview."""
+    return j.kind == "render" and j.status == "done" and (j.params or {}).get("mode") != "straighten"
+
+
+def latest_by_photo(jobs) -> dict[str, "Job"]:
+    """T-041b: the newest finished preview per photo (by finished_at, then created_at), from any list of jobs."""
+    out: dict[str, Job] = {}
+    for j in jobs:
+        if not is_preview_render(j):
+            continue
+        key = (j.finished_at or j.created_at, j.created_at)
+        cur = out.get(j.photo_id)
+        if cur is None or key > (cur.finished_at or cur.created_at, cur.created_at):
+            out[j.photo_id] = j
+    return out
+
+
 class Repo(Protocol):
     def get_profile(self, user_id: str) -> Profile | None: ...
     def put_profile(self, p: Profile) -> None: ...
@@ -106,6 +125,10 @@ class Repo(Protocol):
     def update_job(self, job: Job) -> None: ...
     def auto_map_jobs(self, user_id: str, photo_id: str) -> list[Job]:
         """Every automatic-map job of this photo (any status), for the D-151 grace rule."""
+        ...
+    def latest_renders(self, user_id: str, photo_ids: list[str]) -> dict[str, Job]:
+        """T-041b: this user's newest finished preview render per photo (photos without one are left out). Own rows
+        only: another user's photo ids give nothing."""
         ...
     def delete_user(self, user_id: str) -> None: ...
     # T-025: delete a photo / a job (rows only; the API deletes the files first). False = not this user's / not found.
@@ -251,6 +274,12 @@ class InMemoryRepo:
         with self._lock:
             return [copy.deepcopy(j) for j in self._jobs.values()
                     if j.user_id == user_id and j.kind == "auto_map" and j.photo_id == photo_id]
+
+    def latest_renders(self, user_id, photo_ids):
+        want = set(photo_ids)
+        with self._lock:
+            return {k: copy.deepcopy(v) for k, v in latest_by_photo(
+                j for j in self._jobs.values() if j.user_id == user_id and j.photo_id in want).items()}
 
     def update_job(self, job):
         with self._lock:

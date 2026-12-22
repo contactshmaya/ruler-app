@@ -497,7 +497,8 @@
       "running": "Making the preview…",
       "make": "Show the preview",
       "photos": "Photos of this job",
-      "notMapped": "not mapped yet"
+      "notMapped": "not mapped yet",
+      "needMap": "This photo is not mapped yet. Mark its fronts first (Map), then the preview can be made."
     },
     "feedback": {
       "saved": "Feedback saved on this device. It will be sent once the app can send feedback."
