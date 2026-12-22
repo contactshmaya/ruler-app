@@ -22,8 +22,8 @@ ENV = {"RULER_ENV": "development", "SUPABASE_URL": "https://devproject.supabase.
 
 
 class RlsCheckCase(unittest.TestCase):
-    def run_check(self, leaks=(), env=None, bench=False):
-        self.fake = FakeSupabaseRls(leaks=leaks, bench=bench)
+    def run_check(self, leaks=(), env=None, bench=False, render_assets=False):
+        self.fake = FakeSupabaseRls(leaks=leaks, bench=bench, render_assets=render_assets)
         self.lines = []
         code = rls_check.main(env or ENV, transport=self.fake.transport(), out=self.lines.append)
         self.text = "\n".join(self.lines)
@@ -188,6 +188,32 @@ class TestBenchBucket(RlsCheckCase):
             self.assertNotIn("'bench'", text, name)                   # "apply all migrations" never makes `bench`
             self.assertNotIn("dev project only", text, name)
         self.assertTrue(os.path.isfile(os.path.join(root, "supabase", "dev-only", "20261219000002_bench_bucket.sql")))
+
+    def test_render_assets_bucket_checked_as_private(self):
+        """T-036: the renderer's asset bucket, where it exists, has no browser access at all (like `training`)."""
+        self.assertEqual(self.run_check(), 0, self.text)
+        self.assertIn("optional bucket render-assets not in this project – its checks skipped", self.text)
+        self.assertEqual(self.run_check(render_assets=True), 0, self.text)
+        self.assertIn("optional bucket render-assets found here", self.text)
+        browser = [p for r, _, p in self.fake.calls if r in ("authenticated", "anon") and "/render-assets/" in p]
+        self.assertGreaterEqual(len(browser), 10)
+        self.assert_clean()
+        self.assertEqual(self.run_check(leaks={"render-assets_open"}, render_assets=True), 1, self.text)
+        self.assertIn("read its own render-assets object", self.text)
+        self.assert_clean()
+        self.assertEqual(self.run_check(leaks={"public:render-assets"}, render_assets=True), 1, self.text)
+        self.assertIn("render-assets bucket is not private", self.text)
+        self.assert_clean()
+
+    def test_render_assets_migration_private_no_policy(self):
+        root = os.path.dirname(SERVER)
+        with open(os.path.join(root, "supabase", "migrations", "20261222000001_render_assets_bucket.sql"),
+                  encoding="utf-8") as f:
+            sql = "\n".join(x for x in f.read().lower().splitlines() if not x.strip().startswith("--"))
+        self.assertIn("'render-assets', 'render-assets', false", sql)
+        self.assertIn("do update set public = false", sql)
+        for bad in ("create policy", "grant ", "public = true", "anon", "authenticated"):
+            self.assertNotIn(bad, sql)
 
     def test_required_bucket_missing_is_inconclusive(self):
         self.fake = FakeSupabaseRls()

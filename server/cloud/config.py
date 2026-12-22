@@ -22,6 +22,11 @@ REAL_DATA_ENVS = ("staging", "production")  # real carpenters' photos may be the
 # provider and the owner's OK, review F3). Development / test keep `agent` for owner-approved paid runs (D-93).
 AUTO_MAP_PRECONDITIONS = {"blur": False, "consent_check": False}
 
+# T-036: in staging / production the renderer's assets (colour library + textures, never in git) are downloaded at
+# start-up from the private Supabase Storage bucket `render-assets` into this folder (inside the container), each file
+# checked against the bucket's manifest (SHA-256). No owner variable needed; RENDER_ASSETS_DIR overrides the folder.
+DEFAULT_RENDER_ASSETS_DIR = "/data/render-assets"
+
 DEFAULT_MAINTENANCE_INTERVAL_S = 900.0      # T-033: lost jobs, stale reservations, retention (cloud/maintenance.py)
 
 # Bundled elevation-PDF font (D-121): Noto Sans Hebrew 3.001, SIL OFL 1.1 (fonts/NotoSansHebrew/OFL.txt, docs/licences.md).
@@ -97,7 +102,9 @@ class Settings:
     default_user_tz: str = "Asia/Jerusalem"
     auto_map_provider: str = "off"          # off | fake | agent
     render_engine: str = "off"              # off | fake | yuval
-    render_assets_dir: str = ""             # yuval: colours + textures folder (never in git); dev falls back to Ruler
+    render_assets_dir: str = ""             # yuval: colours + textures folder (never in git); dev falls back to Ruler;
+                                            # staging / production: DEFAULT_RENDER_ASSETS_DIR, filled at start-up from
+                                            # the private bucket `render-assets` (T-036, cloud/render_assets.py)
     cors_origins: tuple = ()
     max_photos_per_project: int = 8         # architecture §2; D-98 (5-8 photos per job), D-140
     max_upload_mb: float = 25.0
@@ -202,6 +209,14 @@ class Settings:
             self.map_timeout_s = 300.0 if agent else 180.0
         if self.maintenance_interval_s is None:
             self.maintenance_interval_s = 0.0 if self.env == "test" else DEFAULT_MAINTENANCE_INTERVAL_S
+        if self.downloads_render_assets and not self.render_assets_dir:
+            self.render_assets_dir = DEFAULT_RENDER_ASSETS_DIR     # T-036: no new owner variable
+
+    @property
+    def downloads_render_assets(self) -> bool:
+        """T-036: staging / production with Yuval's renderer fetch the assets from the private bucket at start-up
+        (development / test keep the local folder: RENDER_ASSETS_DIR or the Ruler copy)."""
+        return self.render_engine == "yuval" and self.env in REAL_DATA_ENVS
 
     def check_auto_map(self) -> None:
         """T-033 (item 11): no automatic maps on real photos before the blur and the consent check exist."""
@@ -277,8 +292,9 @@ class Settings:
                                    ("RENDER_ENGINE", self.render_engine, "fake")):
                 if val == bad:
                     raise ConfigError(f"{name}={bad} is not allowed when RULER_ENV=production")
-            if self.render_engine == "yuval" and not self.render_assets_dir:
-                raise ConfigError("RENDER_ENGINE=yuval in production needs RENDER_ASSETS_DIR")
+            # T-036: RENDER_ENGINE=yuval no longer needs RENDER_ASSETS_DIR here: the folder defaults to
+            # DEFAULT_RENDER_ASSETS_DIR and is filled from the private bucket at start-up. Fail closed there: until every
+            # file matches the manifest the renderer is not ready (health: render RENDER_OFF), the rest of the engine runs.
         if min(self.cap_daily_usd, self.cap_monthly_usd, self.auto_map_est_usd) < 0 or self.cap_user_daily_maps < 0:
             raise ConfigError("caps and AUTO_MAP_EST_USD must be >= 0")
         resolve_tz(self.app_tz)

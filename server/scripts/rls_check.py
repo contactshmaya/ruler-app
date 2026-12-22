@@ -64,7 +64,11 @@ BROWSER_BUCKETS = ("photos", "renders")         # the owner may read these with 
 # Private buckets that exist only in some projects (T-027 audit fix 3): checked like `training` (nobody from the browser)
 # where the bucket exists, skipped with a note where it doesn't. `bench` = Yuval's blurred bench photos, DEV only
 # (supabase/dev-only/20261219000002_bench_bucket.sql; never applied to production).
-OPTIONAL_BUCKETS = ("bench",)
+# `render-assets` = the renderer's colour library + textures (T-036, migration 20261222000001_render_assets_bucket.sql):
+# engine secret key only, no browser access; optional here until that migration is applied in the project checked.
+OPTIONAL_BUCKETS = ("bench", "render-assets")
+OPTIONAL_NOTES = {"bench": "dev-only, never on production",
+                  "render-assets": "migration 20261222000001_render_assets_bucket not applied here yet"}
 DENIED = (401, 403)                              # PostgREST: 42501 permission denied (401 for anon, 403 logged in)
 OBJ_BYTES = b"rls-check synthetic bytes, not an image"
 UPDATES = {"profiles": {"lang": "en"}, "projects": {"title": "rls-check"}, "photos": {"small_override": True},
@@ -222,7 +226,8 @@ class User:
         return {"photos": f"{self.id}/{self.project}/{self.photo}/work.jpg",
                 "renders": f"{self.id}/{self.project}/{self.photo}/render-{self.job}.jpg",
                 "training": f"{self.id}/{self.project}/{self.photo}.jpg",
-                "bench": f"{self.id}/{self.project}/{self.photo}.jpg"}[bucket]
+                "bench": f"{self.id}/{self.project}/{self.photo}.jpg",
+                "render-assets": f"{self.id}/{self.project}/{self.photo}.jpg"}[bucket]
 
     def own_delete_key(self, bucket) -> str:
         """A second object of the owner (T-025): the owner tries to delete it from the browser."""
@@ -283,8 +288,7 @@ class RlsCheck:
             elif r.status_code in (400, 404) and "404" in str(body.get("statusCode", r.status_code)):
                 if b not in OPTIONAL_BUCKETS:
                     raise Refused(f"bucket {b} not found – migrations applied?")
-                self.out(f"note: optional bucket {b} not in this project – its checks skipped (dev-only, never on "
-                         f"production)")
+                self.out(f"note: optional bucket {b} not in this project – its checks skipped ({OPTIONAL_NOTES[b]})")
             else:
                 raise Refused(f"could not look up bucket {b} (HTTP {r.status_code}) – INCONCLUSIVE")
 

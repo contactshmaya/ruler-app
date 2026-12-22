@@ -336,7 +336,13 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
         spend = SupabaseSpendGuard(sb, env_limits) if s.spend_mode == "supabase" else InMemorySpendGuard(
             env_limits, resolve_tz(s.app_tz))
     map_provider = map_provider or make_map_provider(s.auto_map_provider, s)
-    render_engine = render_engine or make_render_engine(s.render_engine, s.render_timeout_s)
+    if render_engine is None:
+        assets = None
+        if s.downloads_render_assets:   # T-036: staging / production fetch the assets from the private bucket (fail closed)
+            from .render_assets import RenderAssets
+            assets = RenderAssets.from_settings(s, transport=supabase_transport)
+        render_engine = make_render_engine(s.render_engine, s.render_timeout_s, assets)
+    render_assets = getattr(render_engine, "assets", None)
     straightener = straightener or make_straightener(s.straighten_preview)      # T-023 (off | stub | engine)
     accounts = accounts or _make_accounts(s, sb, supabase_transport)     # T-030: invite list + account delete
     if verifier is None:
@@ -350,6 +356,8 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
     @asynccontextmanager
     async def lifespan(_app):
         maintenance.start()          # T-033: MAINTENANCE_INTERVAL_S > 0 (off for RULER_ENV=test unless set)
+        if render_assets is not None:
+            render_assets.start()    # T-036: background download + check; renderer RENDER_OFF until ready
         try:
             yield
         finally:
@@ -362,7 +370,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
                   description="Cloud engine for the Ruler carpenter app (architecture §1a). Errors carry a reason "
                               "code and, where known, when the limit ends (D-13).")
     app.state.runner, app.state.repo, app.state.spend, app.state.storage = runner, repo, spend, storage
-    app.state.accounts, app.state.maintenance = accounts, maintenance
+    app.state.accounts, app.state.maintenance, app.state.render_assets = accounts, maintenance, render_assets
     # T-030 items 5 + 6: request limits (cloud/limits.py). Body size before the login (inside CORS, so a refusal
     # still reaches the app with its reason); per-user rates and parallel uploads; the job queue cap in submit.
     s.check_limits()
