@@ -73,7 +73,6 @@ export default function Kitchen({ job }: { job: string }) {
     const best = front && front.sightings.length > 1 ? autoSighting(front, maps, st.quote?.scales) : null;
     body = (
       <>
-        <p className="muted" style={{ margin: 0 }}>{t('shell.kitchen.intro')}</p>
         {/* photo order: physical left → right, never mirrored */}
         <section className="card vstack" aria-labelledby="k-order">
           <h2 id="k-order">{t('shell.kitchen.order')}</h2>

@@ -437,8 +437,7 @@
     },
     "kitchen": {
       "title": "Kitchen",
-      "heading": "One kitchen from all the photos",
-      "intro": "Each front has one number across the kitchen, starting at the first photo on the left. A front seen in two photos: tap it, tap “Same front as…”, then tap it in the other photo.",
+      "heading": "Whole kitchen",
       "order": "Photo order, left to right",
       "left": "Left",
       "right": "Right",
@@ -446,7 +445,7 @@
       "moveRight": "Move photo {{n}} right",
       "noMaps": "No photo has a map yet. The kitchen is built from the maps: map the photos first.",
       "notMapped": "Photo {{n}} has no map yet, so its fronts are not in the kitchen.",
-      "count": "{{n}} fronts in the kitchen",
+      "count": "Fronts in the kitchen: {{n}}",
       "front": "Front {{n}}",
       "frontAria": "Front {{n}}, {{kind}}, photo {{photo}}",
       "kind": {
@@ -467,7 +466,7 @@
       },
       "seenIn": "Seen in",
       "sizeFrom": "Size from",
-      "sizeBest": "the best photo (automatic): photo {{n}}",
+      "sizeBest": "Auto (photo {{n}})",
       "sameAs": "Same front as…",
       "linking": "Now tap the same front in another photo.",
       "cancel": "Cancel",
@@ -477,7 +476,7 @@
       },
       "pairs": "Linked fronts",
       "pairsNone": "No linked fronts yet.",
-      "pairsLeft": "{{n}} links not checked yet. Each linked front is counted once; check that each link is right.",
+      "pairsLeft": "To check: {{n}}",
       "allChecked": "All links checked.",
       "pair": "Front {{n}}: photo {{a}} and photo {{b}}",
       "same": "Same front",
@@ -491,7 +490,7 @@
       "reload": "Reload",
       "keptHere": "Your changes are kept on this device and are sent when you try again.",
       "retry": "Try again",
-      "quoteWarn": "{{n}} linked fronts in the kitchen are not checked yet. Each is counted once in this quote.",
+      "quoteWarn": "Kitchen links to check: {{n}}",
       "quoteCheck": "Check the links"
     },
     "country": {

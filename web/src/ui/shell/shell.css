@@ -180,12 +180,17 @@
 .shell .k-row { display: grid; grid-template-columns: 96px 1fr; gap: var(--s-3); align-items: start;
   padding-block: var(--s-2); border-block-start: 1px solid var(--c-border); }
 .shell .k-fronts { display: flex; gap: var(--s-2); flex-wrap: wrap; }
+/* FIX 7: in Hebrew the LTR rows (physical photo / front order, never mirrored) sit on the right, next to their labels */
+[dir="rtl"] .shell .k-fronts { justify-content: flex-end; }
+/* the strip scrolls when the photos are wider than the card: an auto start margin (not flex-end) keeps it scrollable */
+[dir="rtl"] .shell .k-strip > :first-child { margin-inline-start: auto; }
 .shell .k-front { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-block-size: var(--t-min);
   min-inline-size: var(--t-min); padding-inline: var(--s-2); border-radius: var(--r-sm); border: 1.5px solid var(--c-border-strong);
   background: var(--c-surface); color: var(--c-text); font-weight: 600; cursor: pointer; }
 .shell .k-front.linked { border-color: var(--c-primary); }
 .shell .k-front.unchecked { border: 2px dashed var(--c-warning); background: var(--c-warning-soft); }
-.shell .k-front[aria-pressed="true"] { background: var(--c-select); color: var(--c-on-select); }
+/* owner's eye (T-042 FIX 6): a selection is the primary blue; amber is only for "to check" */
+.shell .k-front[aria-pressed="true"], .shell [data-k-size] .btn[aria-pressed="true"] { background: var(--c-primary); color: var(--c-on-primary); border-color: var(--c-primary); }
 .shell .k-front:focus-visible { outline: 3px solid var(--c-primary); outline-offset: 2px; }
 .shell .k-pair { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; min-block-size: var(--t-min);
   padding-block: var(--s-1); border-block-start: 1px solid var(--c-border); }

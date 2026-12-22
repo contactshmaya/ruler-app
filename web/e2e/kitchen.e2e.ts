@@ -57,7 +57,7 @@ for (const lang of LANGS) {
       await emailLogin(page, lang, email);
       await firstLoginSetup(page, lang, user);
       const r = page.request;
-      const p = await r.post(`${API}/projects`, { headers: auth, data: { title: `T-042 ${lang}`, training_consent: false } });
+      const p = await r.post(`${API}/projects`, { headers: auth, data: { title: lang === 'he' ? 'מטבח לדוגמה' : 'Sample kitchen', training_consent: false } });
       expect(p.status()).toBeLessThan(300);
       job = ((await p.json()) as { project_id: string }).project_id;
       const bytes = readFileSync(PHOTO);
