@@ -202,6 +202,33 @@ for (const lang of LANGS) {
       // one scale set: the summary shows the scale, the area and 1 / 1 photos (no '—' left)
       await expect(page.locator('[data-scale-count]')).toHaveText('1 / 1');
       await expect(page.locator('aside .res')).not.toContainText('—');
+      // T-043 FIX 1: "Mark a tile" is a full touch target
+      expect((await markTile.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      // T-043 FIX 2: each size box shows the unit it really takes – the inch box (US) in its label, the mm box in its unit box
+      const widthBox = page.locator('aside [data-scale-step="1"] .field').first();
+      const tileBox = page.locator('aside [data-scale-tile]');
+      if (lang === 'he') {                                   // mm: the unit box
+        for (const b of [widthBox, tileBox]) await expect(b.locator('.u')).toHaveText(t('quote.mm'));
+      } else {                                               // inches: a bare number box, the unit in the label
+        const inch = ` ${t('quote.withUnit', { label: '', unit: t('quote.inch') }).trim()}`;
+        for (const b of [widthBox, tileBox]) {
+          await expect(b.locator('.u')).toHaveCount(0);
+          expect(await b.locator(':scope > span').first().innerText()).toMatch(new RegExp(`${inch.replace(/[()]/g, '\\$&')}$`));
+        }
+        await expect(tileBox.locator(':scope > span').first()).toHaveText(t('quote.withUnit', { label: t('quote.scale.tileSize'), unit: t('quote.inch') }));
+      }
+      // T-043 FIX 3: «≈» sits on the reading-start side of the area number (right of it in Hebrew, left in English)
+      const side = await page.locator('[data-scale-area]').evaluate((el) => {
+        const nodes: Text[] = [];
+        const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        for (let n = w.nextNode(); n; n = w.nextNode()) nodes.push(n as Text);
+        const x = (re: RegExp) => {                          // left edge of the first character matching re
+          for (const n of nodes) { const i = n.data.search(re); if (i >= 0) { const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1); return r.getBoundingClientRect().left; } }
+          throw new Error('not found');
+        };
+        return x(/≈/) - x(/\d/);
+      });
+      if (lang === 'he') expect(side).toBeGreaterThan(0); else expect(side).toBeLessThan(0);
       await shot('set');
       await btn('quote.scale.next').click();
       // the price screen is behind the code (default gate): a wrong code keeps it shut
