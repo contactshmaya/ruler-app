@@ -4,6 +4,7 @@ import { useEffect, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Settings as Gear } from 'lucide-react';
 import { go } from '../../adapters/nav';
+import { defaultPhoto } from '../../core/photoPick';
 import { openingCounts, quoteChrome, quoteCountry, withQuoteUnits, type QuoteStep } from '../../core/quoteFlow';
 import { ReasonBanner, Stepper, TopBar } from '../shell/parts';
 import { JobSaveBanner, QuoteFlow, quoteWord, retryJobSave, useJobQuote } from './common';
@@ -24,7 +25,8 @@ export default function QuoteRoute({ job, step: asked }: { job: string; step: Qu
   const { t } = useTranslation();
   const jq = useJobQuote(job);
   const unlocked = usePriceLock();
-  const firstPhoto = jq.photos[0]?.photo_id ?? null;
+  // T-041 (D-210): back-links and the preview link open the first mapped photo, not photo 1
+  const openPhoto = defaultPhoto(jq.photos.map((x) => x.photo_id), (id) => jq.maps.some((m) => m.photo === id));
   // measurer mode (D-131, D-146): from the measuring step on, a device lock: no price tab, no pricing gear, no price
   // step and no customer estimate on any screen, until the carpenter's code ends it (EndMeasuring) or the login ends
   const measurer = useMeasurer(asked);
@@ -39,7 +41,7 @@ export default function QuoteRoute({ job, step: asked }: { job: string; step: Qu
       go({ name: 'quote', job, step: 'scale' });
     }
   }, [jq.loading, step, jq.kind, jq.q, jq.maps.length, job]);
-  const leave = () => (firstPhoto ? go({ name: 'preview', job, photo: firstPhoto }) : go({ name: 'jobs' }));
+  const leave = () => (openPhoto ? go({ name: 'preview', job, photo: openPhoto }) : go({ name: 'jobs' }));
 
   let body: ReactNode = <div className="content"><span className="spin" /></div>;
   if (jq.error) body = <div className="content"><div className="wrap"><ReasonBanner r={{ reason: jq.error }} /></div></div>;
@@ -48,11 +50,11 @@ export default function QuoteRoute({ job, step: asked }: { job: string; step: Qu
     const p = { job, s: withQuoteUnits(jq.s, jq.q), q: jq.q, maps: jq.maps, fronts: jq.fronts.fronts, update: jq.update };
     if (step === 'scale') body = <Scale {...p} measurer={measurer} />;
     else if (step === 'price') {
-      body = jq.kind === 'simple' ? <Simple {...p} firstPhoto={firstPhoto} />
+      body = jq.kind === 'simple' ? <Simple {...p} previewPhoto={openPhoto} />
         : unlocked ? <Price {...p} />
         : <><div className="content"><div className="ghost blurred" aria-hidden="true"><div className="card" /><div className="card" /></div></div>
           <Gate mode={jq.s.gate} onOpen={unlockPrice} onCancel={leave} /></>;
-    } else if (step === 'estimate') body = <Estimate {...p} title={jq.title} kind={jq.kind} firstPhoto={firstPhoto} />;
+    } else if (step === 'estimate') body = <Estimate {...p} title={jq.title} kind={jq.kind} photos={jq.photos.map((x) => x.photo_id)} />;
     else if (step === 'measure') body = <Measure {...p} measurer={measurer} />;
     else if (step === 'openings') body = <Openings job={job} q={jq.q} maps={jq.maps} kind={jq.kind} measurer={measurer} update={jq.update} />;
     else body = <Elevation job={job} maps={jq.maps} kind={jq.kind} measurer={measurer} country={quoteCountry(jq.q)} />;
@@ -65,7 +67,7 @@ export default function QuoteRoute({ job, step: asked }: { job: string; step: Qu
         {!customer && measurer && <EndMeasuring onEnded={() => { unlockPrice('pin'); go({ name: 'quote', job, step: 'price' }); }} />}
         {!customer && chrome.gear && <button type="button" className="btn btn-outline" aria-label={t('quote.settings.title')} onClick={() => go({ name: 'quoteSettings' })}><Gear size={20} /></button>}
       </TopBar>
-      {!customer && <Stepper job={job} on="quote" photos={jq.photos.length} firstPhoto={firstPhoto ?? undefined} quoteStep={chrome.quoteStep} />}
+      {!customer && <Stepper job={job} on="quote" photos={jq.photos.length} openPhoto={openPhoto ?? undefined} quoteStep={chrome.quoteStep} />}
       {!customer && jq.q && jq.s && <QuoteFlow job={job} kind={jq.kind} on={step} locked={chrome.locked} measurer={measurer}
         badge={{ openings: openingCounts(jq.maps).toCheck }} />}
       {!customer && !jq.error && jq.codesError && (

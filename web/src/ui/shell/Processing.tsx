@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { useStore } from 'zustand';
 import { Check, Eye, PenLine, RotateCcw } from 'lucide-react';
 import { go } from '../../adapters/nav';
+import { defaultPhoto } from '../../core/photoPick';
 import { photoStage, type Stage } from '../../core/shell';
 import { client, shellStore } from './deps';
 import { EngineImage, ReasonBanner, Stepper, TopBar } from './parts';
@@ -34,7 +35,7 @@ export default function Processing({ job }: { job: string }) {
   return (
     <>
       <TopBar title={p?.title || t('shell.processing.title')} screen="processing" context={{ job }} onBack={() => go({ name: 'jobs' })} />
-      <Stepper job={job} on="map" photos={photos.length} firstPhoto={photos[0]?.photo_id} />
+      <Stepper job={job} on="map" photos={photos.length} openPhoto={defaultPhoto(photos.map((x) => x.photo_id), (id) => s.maps[id] != null) ?? undefined} />
       <div className="content">
         <div className="wrap">
           <div className="card vstack">
