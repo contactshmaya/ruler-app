@@ -58,12 +58,13 @@ mkdirSync(envDir);
 const photo = join(tmp, 'syn1.jpg');
 const smallPhoto = join(tmp, 'syn1-small.jpg');   // 1000 px: under the 1600 px rule (waits for "use it anyway")
 const users = {                           // the engine: invite only, fresh ids every run
-  // second: D-201 (another login, same device); multi: T-041 (a job with 3 photos, only photo 2 mapped)
-  he: { carpenter: randomUUID(), noUpload: randomUUID(), second: randomUUID(), multi: randomUUID() },
-  en: { carpenter: randomUUID(), noUpload: randomUUID(), second: randomUUID(), multi: randomUUID() },
+  // second: D-201 (another login, same device); multi: T-041 (a job with 3 photos, only photo 2 mapped);
+  // kitchen: T-042 P1 (a job with 3 mapped photos: one numbering, a link, "Confirm all")
+  he: { carpenter: randomUUID(), noUpload: randomUUID(), second: randomUUID(), multi: randomUUID(), kitchen: randomUUID() },
+  en: { carpenter: randomUUID(), noUpload: randomUUID(), second: randomUUID(), multi: randomUUID(), kitchen: randomUUID() },
 };
-const invited = [users.he.carpenter, users.he.noUpload, users.he.second, users.he.multi,
-  users.en.carpenter, users.en.noUpload, users.en.second, users.en.multi];
+const invited = [users.he.carpenter, users.he.noUpload, users.he.second, users.he.multi, users.he.kitchen,
+  users.en.carpenter, users.en.noUpload, users.en.second, users.en.multi, users.en.kitchen];
 const appUrl = `http://127.0.0.1:${appPort}`;
 const envs = {
   python: (from) => childEnv({}, from),
@@ -73,11 +74,13 @@ const envs = {
     RULER_ENV: 'development', AUTH_MODE: 'fake', DATA_MODE: 'memory', SPEND_MODE: 'memory', STORAGE_MODE: 'local',
     LOCAL_STORAGE_DIR: join(tmp, 'storage'), AUTO_MAP_PROVIDER: 'fake', RENDER_ENGINE: 'fake',
     MAX_PHOTOS_PER_PROJECT: '8', CAP_USER_DAILY_MAPS: cap, PYTHONIOENCODING: 'utf-8',
-    INVITES: 'list', INVITE_ALLOWLIST: invited.join(','), RAW_UPLOAD_ALLOWLIST: `${users.he.carpenter},${users.en.carpenter},${users.he.multi},${users.en.multi}`,
+    INVITES: 'list', INVITE_ALLOWLIST: invited.join(','), RAW_UPLOAD_ALLOWLIST: `${users.he.carpenter},${users.en.carpenter},${users.he.multi},${users.en.multi},${users.he.kitchen},${users.en.kitchen}`,
   }, from),
   preview: (from) => childEnv({ RULER_ENV_DIR: envDir, RULER_CLOUD_PORT: String(enginePort) }, from),
   playwright: (from) => childEnv({ RULER_E2E_URL: appUrl, RULER_E2E_PHOTO: photo, RULER_E2E_SMALL: smallPhoto, RULER_E2E_CAP: cap,
-    RULER_E2E_USERS: JSON.stringify(users) }, from),
+    RULER_E2E_USERS: JSON.stringify(users),
+    // T-042: optional folder for the owner's-eye screenshots of the Kitchen step (synthetic kitchen only); off when unset
+    ...(process.env.RULER_E2E_SHOTS ? { RULER_E2E_SHOTS: process.env.RULER_E2E_SHOTS } : {}) }, from),
 };
 // T-035 item 3: the names each child may get on top of the allowlist, written out (not read from the builders above),
 // so a name a builder adds by mistake stops the run
@@ -85,7 +88,7 @@ const ENGINE_NAMES = ['RULER_ENV', 'AUTH_MODE', 'DATA_MODE', 'SPEND_MODE', 'STOR
   'RENDER_ENGINE', 'MAX_PHOTOS_PER_PROJECT', 'CAP_USER_DAILY_MAPS', 'PYTHONIOENCODING', 'INVITES', 'INVITE_ALLOWLIST', 'RAW_UPLOAD_ALLOWLIST'];
 requireCleanChildren('e2e', envs, {
   python: [], build: ['RULER_ENV_DIR'], privacy: [], engine: ENGINE_NAMES, preview: ['RULER_ENV_DIR', 'RULER_CLOUD_PORT'],
-  playwright: ['RULER_E2E_URL', 'RULER_E2E_PHOTO', 'RULER_E2E_SMALL', 'RULER_E2E_CAP', 'RULER_E2E_USERS'],
+  playwright: ['RULER_E2E_URL', 'RULER_E2E_PHOTO', 'RULER_E2E_SMALL', 'RULER_E2E_CAP', 'RULER_E2E_USERS', 'RULER_E2E_SHOTS'],
 });
 
 // 2. the synthetic kitchen

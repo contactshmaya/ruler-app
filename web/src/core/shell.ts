@@ -79,6 +79,8 @@ export const REASONS = [
   'JOBS_BUSY', 'QUEUE_FULL',
   // T-040: the business logo (server/cloud/business.py)
   'LOGO_TYPE', 'LOGO_TOO_LARGE',
+  // T-042 P1: the job's kitchen (server/cloud/kitchen.py)
+  'KITCHEN_INVALID', 'KITCHEN_CONFLICT', 'KITCHEN_TOO_LARGE',
 ] as const;
 export type Reason = (typeof REASONS)[number];
 
@@ -187,6 +189,7 @@ export type Route =
   | { name: 'newJob' }
   | { name: 'photos'; job: string }
   | { name: 'processing'; job: string }
+  | { name: 'kitchen'; job: string }                    // T-042 P1: the whole kitchen from all the photos
   | { name: 'editor'; job: string; photo: string }
   | { name: 'preview'; job: string; photo: string }
   | { name: 'quote'; job: string; step: QuoteStep }
@@ -205,6 +208,7 @@ export function parseRoute(hash: string): Route {
     const job = p[1]!;
     if (p[2] === 'photos' && p.length === 3) return { name: 'photos', job };
     if (p[2] === 'processing' && p.length === 3) return { name: 'processing', job };
+    if (p[2] === 'kitchen' && p.length === 3) return { name: 'kitchen', job };
     if (p[2] === 'photo' && ok(p[3]) && p[4] === 'map' && p.length === 5) return { name: 'editor', job, photo: p[3]! };
     if (p[2] === 'photo' && ok(p[3]) && p[4] === 'preview' && p.length === 5) return { name: 'preview', job, photo: p[3]! };
     if (p[2] === 'quote' && p.length === 4 && (QUOTE_STEPS as readonly string[]).includes(p[3]!)) return { name: 'quote', job, step: p[3] as QuoteStep };
@@ -224,6 +228,7 @@ export function routeHash(r: Route): string {
     case 'newJob': return '#/jobs/new';
     case 'photos': return `#/jobs/${r.job}/photos`;
     case 'processing': return `#/jobs/${r.job}/processing`;
+    case 'kitchen': return `#/jobs/${r.job}/kitchen`;
     case 'editor': return `#/jobs/${r.job}/photo/${r.photo}/map`;
     case 'preview': return `#/jobs/${r.job}/photo/${r.photo}/preview`;
     case 'quote': return `#/jobs/${r.job}/quote/${r.step}`;
@@ -232,9 +237,10 @@ export function routeHash(r: Route): string {
 }
 
 /** The step of a job a route belongs to (the job's step bar). */
-export function stepOf(r: Route): 'photos' | 'map' | 'preview' | 'quote' | null {
+export function stepOf(r: Route): 'photos' | 'map' | 'kitchen' | 'preview' | 'quote' | null {
   if (r.name === 'photos') return 'photos';
   if (r.name === 'processing' || r.name === 'editor') return 'map';
+  if (r.name === 'kitchen') return 'kitchen';
   if (r.name === 'preview') return 'preview';
   if (r.name === 'quote') return 'quote';
   return null;

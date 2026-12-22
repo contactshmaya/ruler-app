@@ -12,6 +12,11 @@ import {
   type PinCheck, type QuoteSettings,
 } from './quoteFlow';
 import type { Country } from './locale';
+import { emptyKitchen, syncKitchen, type KitchenDoc } from './kitchen';
+
+/** T-042 (CTO Q6, app-CLAUDE §6a): the job's kitchen as last edited on this device, and the engine version that edit
+ * started from. Kept until the engine has it; a failed sync keeps it and shows the reason. */
+export interface KitchenDraft { doc: KitchenDoc; base: number }
 
 export interface QuoteBackend {
   loadSettings(): Promise<QuoteSettings | null>;
@@ -29,6 +34,10 @@ export interface QuoteBackend {
   forgetJobs(): Promise<void>;
   /** T-025: the job was deleted: its quote and signature leave the device (optional: a backend without it keeps none). */
   forgetJob?(job: string): Promise<void>;
+  /** T-042 (Q6): the kitchen's device copy (saved first, then synced). Optional: a backend without it syncs only. */
+  loadKitchenDraft?(job: string): Promise<KitchenDraft | null>;
+  saveKitchenDraft?(job: string, d: KitchenDraft): Promise<void>;
+  forgetKitchenDraft?(job: string): Promise<void>;
 }
 
 export interface QuoteState {
@@ -50,6 +59,17 @@ export interface QuoteState {
   /** T-019 r7: how the open job's last save went and, when it failed, why (core saveFailReason); the job screens show
    * it (CLAUDE.md §6: the exact reason, what still works). Reset when another job opens. */
   jobSave: { job: string | null; state: SaveState; reason: SaveFailReason | null };
+  /** T-042 P1: the job's kitchen, brought in line with the maps (core/kitchen.ts syncKitchen); null = not read (see
+   * kitchenError: the quote then counts per photo, as before, and the screens say why). */
+  kitchen: KitchenDoc | null;
+  /** The engine's version of the kitchen this one started from (0 = none saved yet). */
+  kitchenVersion: number;
+  /** Why the kitchen could not be read or saved (a reason code), else null. */
+  kitchenError: string | null;
+  kitchenSave: SaveState;
+  /** The kitchen in memory differs from the engine's (first numbering, a new or removed front): the kitchen screen
+   * saves it. */
+  kitchenDirty: boolean;
 }
 
 export interface QuoteActions {
@@ -70,6 +90,11 @@ export interface QuoteActions {
   setMap(photo: string, map: MapSpec): void;
   /** A field reports that what is typed in it is invalid (not saved) or valid again. */
   setFieldInvalid(field: string, invalid: boolean): void;
+  /** T-042 P1: a carpenter's change to the kitchen: shown at once, saved to the engine (one save at a time, the
+   * newest wins). A refusal stays on screen with its reason; KITCHEN_CONFLICT needs a reload. */
+  saveKitchen(next: KitchenDoc): Promise<void>;
+  /** Read the job's kitchen again from the engine (after a conflict, or another device's change). */
+  reloadKitchen(): Promise<void>;
 }
 
 /** The field ids of the tax-rate boxes (T-019 r4). */
@@ -123,9 +148,31 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
       throw e;
     }
   }
+  // T-042 P1: the job's kitchen in line with its maps; a failed read leaves it null with the reason (never thrown:
+  // the quote and the maps still work, counted per photo as before T-042)
+  // T-042 Q6: a device copy not yet on the engine wins: same base = synced at once by the kitchen screen; the engine
+  // moved on meanwhile (another device) = KITCHEN_CONFLICT, the device copy stays until "Reload"; engine not reachable
+  // = the device copy is used (the quote still counts each front once) and the reason is shown.
+  let kitchenSeq = 0;   // counts kitchen edits (a load that started before one must not overwrite it)
+  async function readKitchen(job: string, maps: PhotoMap[], photoIds: string[]) {
+    const draft = await d.backend.loadKitchenDraft?.(job).catch(() => null) ?? null;
+    const fromDraft = (version: number, error: string | null) => ({ kitchen: syncKitchen(draft!.doc, maps, photoIds),
+      kitchenVersion: version, kitchenError: error, kitchenDirty: error === null });
+    try {
+      const v = await d.client.kitchen(job);
+      if (draft) return draft.base === v.version ? fromDraft(v.version, null) : fromDraft(draft.base, 'KITCHEN_CONFLICT');
+      const kitchen = syncKitchen(v.doc ?? emptyKitchen(), maps, photoIds);
+      return { kitchen, kitchenVersion: v.version, kitchenError: null, kitchenDirty: JSON.stringify(kitchen) !== JSON.stringify(v.doc) };
+    } catch (e) {
+      const reason = e instanceof EngineError ? e.reason : 'SERVER_ERROR';
+      if (draft) return { ...fromDraft(draft.base, reason), kitchenDirty: false };
+      return { kitchen: null, kitchenVersion: 0, kitchenError: reason, kitchenDirty: false };
+    }
+  }
   return {
     settings: null, job: null, title: '', quote: null, photos: [], maps: [], loading: false, error: null, codesError: null,
     saveState: 'idle', invalidFields: [], jobSave: { job: null, state: 'idle', reason: null },
+    kitchen: null, kitchenVersion: 0, kitchenError: null, kitchenSave: 'idle', kitchenDirty: false,
 
     async loadSettings(t) {
       // always from the backend: another login on this device must never see the previous carpenter's prices
@@ -157,8 +204,10 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
     },
 
     async openJob(job, t) {
-      if (get().job !== job) set({ job, title: '', quote: null, photos: [], maps: [], jobSave: { job: null, state: 'idle', reason: null } });
+      if (get().job !== job) set({ job, title: '', quote: null, photos: [], maps: [], jobSave: { job: null, state: 'idle', reason: null },
+        kitchen: null, kitchenVersion: 0, kitchenError: null, kitchenSave: 'idle', kitchenDirty: false });
       set({ loading: true, error: null, codesError: null });
+      const seq0 = kitchenSeq;
       try {
         await get().loadSettings(t);
         const [p, q] = await Promise.all([d.client.project(job), d.backend.loadJob(job)]);
@@ -183,7 +232,11 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
         }));
         const maps = got.filter((m): m is PhotoMap => m !== null);
         // T-018 / T-019: a new quote gets the account's country and currency now; a saved one keeps the ones it was made in
-        set({ title: p.title, quote: openedQuote(q, country()), photos, maps, loading: false, codesError });
+        const kv = await readKitchen(job, maps, photos.map((x) => x.photo_id));
+        // a kitchen edit made while this load ran (e.g. a tap on the screen still showing the last load) is newer than
+        // what was read: it stays (its save carries the version it started from)
+        const keep = kitchenSeq !== seq0 && get().job === job && get().kitchen;
+        set({ title: p.title, quote: openedQuote(q, country()), photos, maps, loading: false, codesError, ...(keep ? {} : kv) });
       } catch (e) {
         set({ loading: false, error: e instanceof EngineError ? e.reason : 'SERVER_ERROR' });
       }
@@ -206,6 +259,38 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
       await saving(() => savingJob(job, () => writeLatest(`job:${job}`, () => d.backend.saveJob(job, next))));
     },
 
+    async saveKitchen(next) {
+      const job = get().job;
+      if (!job) return;
+      kitchenSeq += 1;
+      set({ kitchen: next, kitchenSave: 'saving', kitchenDirty: false });
+      // Q6 (app-CLAUDE §6a): on the device first, then to the engine. A device that can't keep it still syncs; the
+      // reason is shown if the sync fails too.
+      let deviceFailed: string | null = null;
+      try { await d.backend.saveKitchenDraft?.(job, { doc: next, base: get().kitchenVersion }); } catch (e) { deviceFailed = saveFailReason(e); }
+      try {
+        await writeLatest(`kitchen:${job}`, async () => {
+          const v = await d.client.putKitchen(job, next, get().kitchenVersion);
+          if (get().job !== job) return;
+          set({ kitchenVersion: v.version, kitchenError: null });
+          if (get().kitchen === next) await d.backend.forgetKitchenDraft?.(job).catch(() => undefined);   // synced
+          else await d.backend.saveKitchenDraft?.(job, { doc: get().kitchen!, base: v.version }).catch(() => undefined);
+        });
+        if (get().job === job) set({ kitchenSave: 'saved' });
+      } catch (e) {
+        if (get().job === job) set({ kitchenSave: 'failed', kitchenError: e instanceof EngineError ? e.reason : deviceFailed ?? 'SERVER_ERROR' });
+      }
+    },
+
+    async reloadKitchen() {
+      const job = get().job;
+      if (!job) return;
+      // "Reload": the engine's kitchen replaces this device's copy (after a conflict the other device's edit wins)
+      await d.backend.forgetKitchenDraft?.(job).catch(() => undefined);
+      const kv = await readKitchen(job, get().maps, get().photos.map((x) => x.photo_id));
+      if (get().job === job) set({ ...kv, kitchenSave: 'idle' });
+    },
+
     setFieldInvalid(field, invalid) {
       const has = get().invalidFields.includes(field);
       if (invalid && !has) set({ invalidFields: [...get().invalidFields, field] });
@@ -222,19 +307,26 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
           return { ...m, map };
         }),
       });
+      // T-042: a front drawn or removed on these tabs: the kitchen follows (a new front gets the next free number;
+      // it is saved by the kitchen screen's next change)
+      const k = get().kitchen;
+      if (k) {
+        const next = syncKitchen(k, get().maps, get().photos.map((x) => x.photo_id));
+        if (JSON.stringify(next) !== JSON.stringify(k)) set({ kitchen: next, kitchenDirty: true });
+      }
     },
 
     async forgetJob(job) {
       if (get().job === job) {
         set({ job: null, title: '', quote: null, photos: [], maps: [], error: null, invalidFields: [],
-          jobSave: { job: null, state: 'idle', reason: null } });
+          jobSave: { job: null, state: 'idle', reason: null }, kitchen: null, kitchenVersion: 0, kitchenError: null, kitchenSave: 'idle', kitchenDirty: false });
       }
       await d.backend.forgetJob?.(job);
     },
 
     forgetInMemory() {
       set({ settings: null, job: null, title: '', quote: null, photos: [], maps: [], error: null, saveState: 'idle', invalidFields: [],
-        jobSave: { job: null, state: 'idle', reason: null } });
+        jobSave: { job: null, state: 'idle', reason: null }, kitchen: null, kitchenVersion: 0, kitchenError: null, kitchenSave: 'idle', kitchenDirty: false });
     },
 
     async forget() {

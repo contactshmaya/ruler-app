@@ -12,6 +12,8 @@ What it does (T-006, rewritten after the qa-auditor FAIL of 2026-12-14, findings
   3. Both directions (A against B, B against A) and anon (not logged in):
      - reads of the other user's rows come back empty;
      - inserts with complete, valid rows (own and the other's), updates and deletes → 401/403 only;
+     - T-042 (migration 20261223000001): `kitchens` is one of the tables above too (own rows read only; every browser
+       insert / update / delete refused, own row or the other's);
      - T-040 (migration 20261222000002): `business_profiles` is one of the tables above (own row read only; every
        browser insert / update / delete refused, own row or the other's);
      - T-018 (migration 20261218000001): the one browser write – a user sets its OWN profile's `country` (and nothing
@@ -60,7 +62,8 @@ from urllib.parse import quote, urlsplit
 import httpx
 
 PRODUCTION_REF = "tndwcjvgmrhxysfatpii"          # Ruler-Kitchens = production (D-107): never touched by this script
-TABLES = ("profiles", "projects", "photos", "map_versions", "jobs", "business_profiles")   # T-040: business_profiles
+TABLES = ("profiles", "projects", "photos", "map_versions", "jobs", "business_profiles",   # T-040: business_profiles
+          "kitchens")                                                                     # T-042: kitchens
 BUCKETS = ("photos", "renders", "training")
 BROWSER_BUCKETS = ("photos", "renders")         # the owner may read these with a login token; `training`: nobody
 # Private buckets that exist only in some projects (T-027 audit fix 3): checked like `training` (nobody from the browser)
@@ -74,7 +77,8 @@ OPTIONAL_NOTES = {"bench": "dev-only, never on production",
 DENIED = (401, 403)                              # PostgREST: 42501 permission denied (401 for anon, 403 logged in)
 OBJ_BYTES = b"rls-check synthetic bytes, not an image"
 UPDATES = {"profiles": {"lang": "en"}, "projects": {"title": "rls-check"}, "photos": {"small_override": True},
-           "map_versions": {"source": "edit"}, "jobs": {"attempts": 0}, "business_profiles": {"name": "rls-check"}}
+           "map_versions": {"source": "edit"}, "jobs": {"attempts": 0}, "business_profiles": {"name": "rls-check"},
+           "kitchens": {"doc": {"rls_check": True}}}
 
 
 # ---------------------------------------------------------------- privilege matrix (T-030)
@@ -332,6 +336,9 @@ class RlsCheck:
                      "fingerprint": "rls-check", "photo_id": owner.photo, "params": {}, "status": "done"},
             # T-040 (migration 20261222000002): one row per account, keyed by the profile
             "business_profiles": {"user_id": owner.id, "name": "rls-check", "phone": "000", "tax_id": "000"},
+            # T-042 (migration 20261223000001): versioned per job, like map_versions
+            "kitchens": {"project_id": owner.project, "user_id": owner.id, "version": 99 if new else 1,
+                         "doc": {"rls_check": True}},
         }[table]
 
     def _seed(self, u: User):

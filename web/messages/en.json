@@ -410,6 +410,9 @@
     "QUEUE_FULL": "The server is busy with other carpenters' maps and previews right now, so this one wasn't started (nothing was charged). Try again in a few minutes; marking by hand, the map and the quote still work.",
     "LOGO_TYPE": "This file isn't an image the app can read, so the logo wasn't saved. Choose another image file.",
     "LOGO_TOO_LARGE": "The logo file is larger than 3 MB, so it wasn't saved. Choose a smaller file.",
+    "KITCHEN_INVALID": "The kitchen could not be saved: it names a photo or front that is not part of this job. Reload the job and try again; the photos and maps are unchanged.",
+    "KITCHEN_TOO_LARGE": "The kitchen is too big to save: too many fronts or links. Remove photos you don't need from this job and try again; the photos and maps are unchanged.",
+    "KITCHEN_CONFLICT": "The kitchen was changed on another device. Reload it and make your change again; the photos and maps are unchanged.",
     "USER_DAILY_short": "You've used all your automatic maps for today. They reset at midnight Israel time. You can still mark fronts by hand, recolor and quote.",
     "APP_DAILY_short": "Automatic maps are paused for everyone until the app's daily budget resets (within 24 hours). Marking by hand, recolor and quote still work.",
     "TIMEOUT_short": "This took too long and was stopped. Your photo and map are saved. Try again in a few minutes, or mark fronts by hand.",
@@ -426,6 +429,70 @@
     "JOBS_BUSY_short": "You already have several maps or previews in progress. Wait until one of them has finished, then try again; marking by hand and the quote still work."
   },
   "shell": {
+    "photoHowTo": {
+      "title": "How to take the photos",
+      "order": "Take the photos in order, from one end of the kitchen to the other.",
+      "overlap": "Let each photo overlap the one before by about 30 %.",
+      "corners": "Cover the corners: one photo of each corner that shows both of its sides."
+    },
+    "kitchen": {
+      "title": "Kitchen",
+      "heading": "Whole kitchen",
+      "order": "Photo order, left to right",
+      "left": "Left",
+      "right": "Right",
+      "moveLeft": "Move photo {{n}} left",
+      "moveRight": "Move photo {{n}} right",
+      "noMaps": "No photo has a map yet. The kitchen is built from the maps: map the photos first.",
+      "notMapped": "Photo {{n}} has no map yet, so its fronts are not in the kitchen.",
+      "count": "Fronts in the kitchen: {{n}}",
+      "front": "Front {{n}}",
+      "frontAria": "Front {{n}}, {{kind}}, photo {{photo}}",
+      "kind": {
+        "door": "door",
+        "drawer": "drawer",
+        "panel": "panel",
+        "plinth": "plinth",
+        "glass": "glass",
+        "other": "part"
+      },
+      "letter": {
+        "door": "D",
+        "drawer": "DR",
+        "panel": "P",
+        "plinth": "PL",
+        "glass": "G",
+        "other": "X"
+      },
+      "seenIn": "Seen in",
+      "sizeFrom": "Size from",
+      "sizeBest": "Auto (photo {{n}})",
+      "sameAs": "Same front as…",
+      "linking": "Now tap the same front in another photo.",
+      "cancel": "Cancel",
+      "refuse": {
+        "samePhoto": "These two can’t be one front: a front shows only once in each photo.",
+        "already": "These two are already one front."
+      },
+      "pairs": "Linked fronts",
+      "pairsNone": "No linked fronts yet.",
+      "pairsLeft": "To check: {{n}}",
+      "allChecked": "All links checked.",
+      "pair": "Front {{n}}: photo {{a}} and photo {{b}}",
+      "same": "Same front",
+      "notSame": "Two different fronts",
+      "confirmAll": "Confirm all",
+      "checked": "Checked",
+      "split": "Split – not the same front",
+      "unchecked": "Not checked yet",
+      "renumber": "Renumber",
+      "toPreview": "Continue to the preview",
+      "reload": "Reload",
+      "keptHere": "Your changes are kept on this device and are sent when you try again.",
+      "retry": "Try again",
+      "quoteWarn": "Kitchen links to check: {{n}}",
+      "quoteCheck": "Check the links"
+    },
     "country": {
       "title": "Where do you work?",
       "label": "Country",
@@ -444,7 +511,8 @@
       "photos": "Photos",
       "map": "Map",
       "preview": "Preview",
-      "quote": "Quote"
+      "quote": "Quote",
+      "kitchen": "Kitchen"
     },
     "jobs": {
       "title": "My jobs",
@@ -485,7 +553,8 @@
       "done": "{{n}} of {{total}} mapped",
       "retry": "Try again",
       "openMap": "Open the map",
-      "markByHand": "Mark by hand"
+      "markByHand": "Mark by hand",
+      "toKitchen": "Continue to the kitchen"
     },
     "stage": {
       "uploaded": "Uploaded",

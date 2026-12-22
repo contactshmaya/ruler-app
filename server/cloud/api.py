@@ -44,6 +44,7 @@ from .storage import LocalDiskStorage
 from .training import delete_copy as delete_training_copy, withdraw as withdraw_training
 from . import retention
 from . import business                                      # T-040
+from . import kitchen                                       # T-042 P1
 from .supabase import SupabaseClient, SupabaseError, SupabaseRepo, SupabaseSpendGuard, SupabaseStorage, SupabaseUnavailable
 
 API_VERSION = "1.0.0"
@@ -651,6 +652,8 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
 
     # T-040 item 4: business details + logo (cloud/business.py)
     business.add_routes(app, repo=repo, storage=storage, current_user=current_user, errors=ERRORS)
+    # T-042 P1 (D-211, D-212): the job's kitchen – one numbering across its photos (cloud/kitchen.py)
+    kitchen.add_routes(app, repo=repo, current_user=current_user, errors=ERRORS, own_id=_id)
 
     def _project_out(pr: Project, photos=()) -> ProjectOut:
         latest = _latest_renders(pr.user_id, photos, pr.photos_purged_at)

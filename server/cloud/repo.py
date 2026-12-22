@@ -59,6 +59,22 @@ def business_detail_cols(fields: dict) -> dict:
 
 
 @dataclass
+class KitchenVersion:
+    """T-042 P1 (D-211): one saved version of a job's kitchen document (table kitchens, versioned like map_versions)."""
+    project_id: str
+    user_id: str
+    version: int
+    doc: dict
+    saved_at: datetime
+
+
+class KitchenConflict(Exception):
+    def __init__(self, current: int):
+        super().__init__(current)
+        self.current = current
+
+
+@dataclass
 class Project:
     id: str
     user_id: str
@@ -166,6 +182,9 @@ class Repo(Protocol):
     # nothing changes and None is returned. Each upload has its own file name, so a path once replaced is never named
     # again and its file can be deleted safely.
     def swap_business_logo(self, user_id: str, expected: str | None, logo_path: str | None) -> BusinessProfile | None: ...
+    # T-042 P1: the job's kitchen (latest version or None; a save is version base + 1, another base → KitchenConflict)
+    def latest_kitchen(self, user_id: str, project_id: str) -> KitchenVersion | None: ...
+    def save_kitchen(self, user_id: str, project_id: str, doc: dict, base_version: int) -> KitchenVersion: ...
     # T-025: delete a photo / a job (rows only; the API deletes the files first). False = not this user's / not found.
     def delete_photo(self, user_id: str, photo_id: str) -> bool: ...
     def delete_project(self, user_id: str, project_id: str) -> bool: ...
@@ -208,6 +227,7 @@ class InMemoryRepo:
         self._maps: dict[str, list[MapVersion]] = {}
         self._jobs: dict[str, Job] = {}
         self._business: dict[str, BusinessProfile] = {}     # T-040: user id -> business details
+        self._kitchens: dict[str, list[KitchenVersion]] = {}  # T-042: project id -> kitchen versions
         self._jobs_created: dict[str, int] = {}     # per-account job counter (only goes up; like profiles.jobs_created)
 
     @staticmethod
@@ -343,6 +363,7 @@ class InMemoryRepo:
             if pr is None or pr.user_id != user_id:
                 return False
             self._drop_photos({k for k, p in self._photos.items() if p.project_id == project_id})
+            self._kitchens.pop(project_id, None)        # T-042: on delete cascade
             del self._projects[project_id]
             return True
 
@@ -433,9 +454,29 @@ class InMemoryRepo:
                 return None
             return self._write_business(user_id, {"logo_path": logo_path})
 
+    def latest_kitchen(self, user_id, project_id):
+        with self._lock:
+            vs = [v for v in self._kitchens.get(project_id, []) if v.user_id == user_id]
+            return copy.deepcopy(vs[-1]) if vs else None
+
+    def save_kitchen(self, user_id, project_id, doc, base_version):
+        with self._lock:
+            pr = self._projects.get(project_id)
+            if pr is None or pr.user_id != user_id:
+                raise KeyError("project")
+            vs = self._kitchens.setdefault(project_id, [])
+            cur = vs[-1].version if vs else 0
+            if base_version != cur:
+                raise KitchenConflict(cur)
+            v = KitchenVersion(project_id, user_id, cur + 1, copy.deepcopy(doc), now_utc())
+            vs.append(v)
+            return copy.deepcopy(v)
+
     def delete_user(self, user_id):
         with self._lock:
             self._profiles.pop(user_id, None)
+            for pid in [k for k, vs in self._kitchens.items() if vs and vs[0].user_id == user_id]:
+                del self._kitchens[pid]                 # T-042: with the account's jobs
             self._business.pop(user_id, None)           # T-040: goes with the profile (on delete cascade)
             self._jobs_created.pop(user_id, None)       # the account is gone (its profile and counter too)
             for d in (self._projects, self._photos, self._jobs):

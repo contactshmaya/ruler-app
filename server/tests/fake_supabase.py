@@ -19,10 +19,11 @@ from cloud.spend import Limits
 
 UNIQUE = {"profiles": [("user_id",)], "projects": [("id",)], "photos": [("id",), ("user_id", "request_id")],
           "map_versions": [("photo_id", "version")], "jobs": [("id",), ("user_id", "kind", "request_id")],
-          "business_profiles": [("user_id",)]}                       # T-040
+          "business_profiles": [("user_id",)],                       # T-040
+          "kitchens": [("project_id", "version")]}                    # T-042
 CASCADE = {"profiles": [("business_profiles", "user_id", "user_id")],          # T-040: on delete cascade
-           "projects": [("photos", "project_id", "id")], "photos": [("map_versions", "photo_id", "id"),
-                                                                   ("jobs", "photo_id", "id")]}
+           "projects": [("photos", "project_id", "id"), ("kitchens", "project_id", "id")],   # T-042: kitchens
+           "photos": [("map_versions", "photo_id", "id"), ("jobs", "photo_id", "id")]}
 
 
 class FakeSupabase:

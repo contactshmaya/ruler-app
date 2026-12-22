@@ -2,7 +2,7 @@
 // plus the numbered drawing. The customer's estimate has no step bar and no flow bar (§11.3-6).
 import { useEffect, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Settings as Gear } from 'lucide-react';
+import { Link2, Settings as Gear } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import { defaultPhoto } from '../../core/photoPick';
 import { openingCounts, quoteChrome, quoteCountry, withQuoteUnits, type QuoteStep } from '../../core/quoteFlow';
@@ -74,6 +74,14 @@ export default function QuoteRoute({ job, step: asked }: { job: string; step: Qu
       {!customer && !jq.error && jq.codesError && (
         <div className="wrap codes-err"><ReasonBanner r={{ reason: jq.codesError }}><span>{t('quote.codesLocal')}</span></ReasonBanner></div>)}
       {!jq.error && <JobSaveBanner save={jq.jobSave} onRetry={retryJobSave(jq.update)} />}
+      {/* T-042 P1 (D-212 answer 4): links not checked yet only warn; each linked front is counted once */}
+      {!customer && !jq.error && jq.kitchenUnchecked > 0 && (
+        <div className="wrap no-print"><div className="banner banner-warn" role="status" data-kitchen-unchecked={jq.kitchenUnchecked}>
+          <Link2 size={20} /><div className="banner-text">{t('shell.kitchen.quoteWarn', { n: jq.kitchenUnchecked })}</div>
+          <button type="button" className="btn btn-outline" onClick={() => go({ name: 'kitchen', job })}>{t('shell.kitchen.quoteCheck')}</button>
+        </div></div>)}
+      {!customer && !jq.error && jq.kitchenError && (
+        <div className="wrap no-print"><ReasonBanner r={{ reason: jq.kitchenError }} /></div>)}
       {body}
     </div>
   );

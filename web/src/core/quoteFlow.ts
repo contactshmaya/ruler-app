@@ -492,7 +492,10 @@ export function labelOrder(code: string | null): [number, number] {
 
 /** `units`: the quote's units. T-020 (CTO 12-18): sizes snap to Yuval's metric standard list only on a metric quote;
  * an inch quote keeps the estimate as measured from the photo (no US standard list yet). */
-export function jobFronts(maps: PhotoMap[], scales: Record<string, PhotoScale>, units: Units = 'mm'): JobFronts {
+/** `skip`: T-042 – sightings (`photo/front`) of a kitchen front already counted from another photo (core/kitchen.ts
+ * quotePlan): the quote counts each kitchen front once; `typedW`: a width typed on another sighting of the front. */
+export function jobFronts(maps: PhotoMap[], scales: Record<string, PhotoScale>, units: Units = 'mm',
+  skip: ReadonlySet<string> = new Set(), typedW: ReadonlyMap<string, number> = new Map()): JobFronts {
   const out: JobFronts = { fronts: [], scaled: [], unscaled: [], errors: [] };
   const typed = new Set<string>();
   for (const pm of maps) {
@@ -507,8 +510,13 @@ export function jobFronts(maps: PhotoMap[], scales: Record<string, PhotoScale>, 
     const rank = (id: string) => labelOrder(labels.get(id)?.code ?? null);
     const sorted = [...r.fronts].sort((a, b) => { const x = rank(a.id), y = rank(b.id); return x[0] - y[0] || x[1] - y[1]; });
     for (const f of sorted) {
-      out.fronts.push({ ...f, photo: pm.photo, label: labels.get(f.id) ?? null, key: measureKey(pm.photo, f.id),
-        snapWidthMm: f.widthMm, snapHeightMm: f.heightMm,
+      const k = measureKey(pm.photo, f.id);
+      if (skip.has(k)) continue;
+      // T-042 (finding 3): a width typed in another photo of this kitchen front moves with the size photo (exact)
+      const w = typedW.get(k);
+      if (w !== undefined) typed.add(k);
+      out.fronts.push({ ...f, ...(w !== undefined ? { widthMm: w } : {}), photo: pm.photo, label: labels.get(f.id) ?? null, key: k,
+        snapWidthMm: w ?? f.widthMm, snapHeightMm: f.heightMm,
         ...(byId.get(f.id)?.size_like ? { sizeLike: byId.get(f.id)!.size_like } : {}) });
     }
   }
@@ -538,11 +546,11 @@ export function photoSizes(photo: string, map: MapSpec, sc: PhotoScale, units: U
 }
 
 /** Counts from the map for the carpenter (simple quote, §11.3-4): quoted fronts, without needing a scale. */
-export function mapCounts(maps: PhotoMap[]): { quoted: number; doors: number; drawers: number } {
+export function mapCounts(maps: PhotoMap[], skip: ReadonlySet<string> = new Set()): { quoted: number; doors: number; drawers: number } {
   let quoted = 0, doors = 0, drawers = 0;
   for (const pm of maps) {
     for (const f of pm.map.fronts) {
-      if (quoteClass(f) !== 'quoted') continue;
+      if (quoteClass(f) !== 'quoted' || skip.has(measureKey(pm.photo, f.id))) continue;   // T-042: once per kitchen front
       quoted++;
       const k = frontKind(f);
       if (k === 'door') doors++;

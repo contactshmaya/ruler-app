@@ -62,7 +62,7 @@ export function TopBar({ title, onBack, screen, context, children }:
   );
 }
 
-export type Step = 'photos' | 'map' | 'preview' | 'quote';
+export type Step = 'photos' | 'map' | 'kitchen' | 'preview' | 'quote';
 
 /** `quoteStep`: where the job's quote step opens. Measurer mode (device lock, every screen): measuring, never a money
  * step (D-131, D-146). `openPhoto`: the photo the render step opens (T-041: the first mapped photo, core/photoPick). */
@@ -73,6 +73,8 @@ export function Stepper({ job, on, photos, openPhoto, quoteStep: wanted = 'price
   const steps: { id: Step; go: () => void; ok: boolean }[] = [
     { id: 'photos', go: () => go({ name: 'photos', job }), ok: true },
     { id: 'map', go: () => go({ name: 'processing', job }), ok: photos > 0 },
+    // T-042 P1: the whole kitchen, once a photo has a map (the kitchen is built from the maps)
+    { id: 'kitchen', go: () => go({ name: 'kitchen', job }), ok: !!openPhoto },
     { id: 'preview', go: () => openPhoto && go({ name: 'preview', job, photo: openPhoto }), ok: !!openPhoto },
     { id: 'quote', go: () => go({ name: 'quote', job, step: quoteStep }), ok: !!openPhoto },
   ];

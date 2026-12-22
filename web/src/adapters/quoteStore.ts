@@ -1,4 +1,4 @@
-// @NATIVE_MIGRATION storage: localStorage + crypto.subtle (SHA-256 of the price-screen code) for quote settings, job quotes and the code; native: the engine routes below with SecureStore for the code.
+// @NATIVE_MIGRATION storage: localStorage + crypto.subtle (SHA-256 of the price-screen code) for quote settings, job quotes, the kitchen's unsynced copy (T-042) and the code; native: the engine routes below with SecureStore for the code.
 // STUB (T-016b): the engine has no routes for these yet. Needed (engine API v1, RLS, cross-user test):
 //   GET/PUT  /me/quote-settings          – the carpenter's pricing defaults (no client policy on other users' rows)
 //   GET/PUT  /projects/{id}/quote        – the job's quote (scales, lines, discount, measures)
@@ -9,7 +9,7 @@
 // settings, the code's salted hash) for the next login of the same user; another login reads only its own prefix. The
 // account delete removes this login's job quotes (forgetJobs) and then every key of the login. Wrong codes are counted under the same prefix, so a reload does not reset the wait.
 import { afterPinTry, NO_TRIES, pinBlockedMs, type JobQuote, type PinTries, type QuoteSettings } from '../core/quoteFlow';
-import type { QuoteBackend } from '../core/quoteStore';
+import type { KitchenDraft, QuoteBackend } from '../core/quoteStore';
 import { orphanQuoteKey } from '../core/account';
 import { deviceKv, deviceKvSave, lastLogin, noteLogin } from './storage';
 
@@ -57,7 +57,11 @@ export function createDeviceQuoteBackend(user: () => Promise<string | null>): Qu
     },
     pinWait: async () => pinBlockedMs(read<PinTries>(await key('pinTries')) ?? NO_TRIES, Date.now()),
     clearPin: async () => deviceKv.set(await key('pin'), ''),
-    forgetJob: async (job) => deviceKv.del(await key(`job.${job}`)),   // T-025: a deleted job's quote
+    forgetJob: async (job) => { deviceKv.del(await key(`job.${job}`)); deviceKv.del(await key(`kitchen.${job}`)); },   // T-025 (+ T-042 kitchen copy)
+    // T-042 (Q6): the kitchen's device copy until the engine has it (same login prefix: the account delete removes it)
+    loadKitchenDraft: async (job) => read<KitchenDraft>(await key(`kitchen.${job}`)),
+    saveKitchenDraft: async (job, k) => deviceKvSave(await key(`kitchen.${job}`), JSON.stringify(k)),
+    forgetKitchenDraft: async (job) => deviceKv.del(await key(`kitchen.${job}`)),
     async forgetJobs() {
       const prefix = await key('job.');
       try {

@@ -16,6 +16,7 @@ import {
 import { ROW_TYPES, type RowGuess, type RowType } from '../../core/openings';
 import { rateBoxText, rateToSave, shownArea, shownRate, type AreaUnit, type TaxMode } from '../../core/pricing';
 import { quoteStore } from './deps';
+import { quotePlan, unchecked } from '../../core/kitchen';
 import { shellStore } from '../shell/deps';
 import { formatDateTime, formatDay, localeOf } from '../../core/dates';
 import { countryOfLang, type Country } from '../../core/locale';
@@ -58,7 +59,13 @@ export function useJobQuote(job: string) {
   const q = useMemo(() => (mine && st.quote ? localizeJobQuote(st.quote, d.all, d.cur) : null), [mine, st.quote, d]);
   // T-020: the fronts' sizes follow the quote's units (no snapping on an inch quote); the screens get the settings with
   // the area in the quote's unit (QuoteRoute, core withQuoteUnits)
-  const fronts = useMemo(() => (q ? jobFronts(st.maps, q.scales, quoteUnits(q)) : null), [q, st.maps]);
+  // T-042 P1: each kitchen front once – a front linked across photos is sized from its main photo (core/kitchen.ts)
+  const kitchen = mine ? st.kitchen : null;
+  const fronts = useMemo(() => {
+    if (!q) return null;
+    const plan = quotePlan(kitchen, st.maps, q.scales);
+    return jobFronts(st.maps, q.scales, quoteUnits(q), plan.skip, plan.typedW);
+  }, [q, st.maps, kitchen]);
   return {
     s: settings, q, title: mine ? st.title : '', maps: mine ? st.maps : [], photos: mine ? st.photos : [], fronts,
     loading: st.loading || !q || !settings, error: st.error, codesError: mine ? st.codesError : null,
@@ -67,6 +74,8 @@ export function useJobQuote(job: string) {
     update: (f: (q: JobQuote) => JobQuote) => st.update(f).catch(() => undefined),
     // T-019 r8 (Vera a): only this job's own save state; a late answer for another job never shows here
     jobSave: mine && st.jobSave.job === job ? st.jobSave : { job, state: 'idle' as const, reason: null },
+    /** T-042: links not checked yet (a warning only, D-212 answer 4) and why the kitchen could not be read. */
+    kitchenUnchecked: unchecked(kitchen), kitchenError: mine ? st.kitchenError : null,
   };
 }
 
