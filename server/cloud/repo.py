@@ -34,7 +34,8 @@ class Profile:
 @dataclass
 class BusinessProfile:
     """T-040: the carpenter's business details for the customer's estimate (table business_profiles, one per account).
-    `logo_path`: `<user_id>/business/logo.png|jpg` in the private `photos` bucket, None = no logo."""
+    `logo_path`: `<user_id>/business/logo-<token>.png|jpg` in the private `photos` bucket (T-040c: a new name per
+    upload; the older `logo.png|jpg` form is still read), None = no logo."""
     user_id: str
     name: str = ""
     phone: str = ""
@@ -161,7 +162,10 @@ class Repo(Protocol):
     # T-040b: column-limited writes – the details never touch logo_path and the logo never touches the details, so
     # a details save and a logo upload running at the same time can't overwrite each other (row made if missing)
     def put_business_details(self, user_id: str, fields: dict[str, str]) -> BusinessProfile: ...
-    def set_business_logo(self, user_id: str, logo_path: str | None) -> BusinessProfile: ...
+    # T-040c: compare-and-set – logo_path becomes `logo_path` only if it is still `expected` (no row = None); else
+    # nothing changes and None is returned. Each upload has its own file name, so a path once replaced is never named
+    # again and its file can be deleted safely.
+    def swap_business_logo(self, user_id: str, expected: str | None, logo_path: str | None) -> BusinessProfile | None: ...
     # T-025: delete a photo / a job (rows only; the API deletes the files first). False = not this user's / not found.
     def delete_photo(self, user_id: str, photo_id: str) -> bool: ...
     def delete_project(self, user_id: str, project_id: str) -> bool: ...
@@ -422,8 +426,12 @@ class InMemoryRepo:
     def put_business_details(self, user_id, fields):
         return self._write_business(user_id, business_detail_cols(fields))
 
-    def set_business_logo(self, user_id, logo_path):
-        return self._write_business(user_id, {"logo_path": logo_path})
+    def swap_business_logo(self, user_id, expected, logo_path):
+        with self._lock:                                 # the read and the write under one lock: a compare-and-set
+            b = self._business.get(user_id)
+            if (b.logo_path if b else None) != expected:
+                return None
+            return self._write_business(user_id, {"logo_path": logo_path})
 
     def delete_user(self, user_id):
         with self._lock:
