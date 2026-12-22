@@ -10,7 +10,8 @@
 // account delete removes this login's job quotes (forgetJobs) and then every key of the login. Wrong codes are counted under the same prefix, so a reload does not reset the wait.
 import { afterPinTry, NO_TRIES, pinBlockedMs, type JobQuote, type PinTries, type QuoteSettings } from '../core/quoteFlow';
 import type { QuoteBackend } from '../core/quoteStore';
-import { deviceKv, deviceKvSave } from './storage';
+import { orphanQuoteKey } from '../core/account';
+import { deviceKv, deviceKvSave, lastLogin, noteLogin } from './storage';
 
 async function sha256(text: string): Promise<string> {
   const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
@@ -22,7 +23,16 @@ const read = <T,>(k: string): T | null => {
 };
 
 export function createDeviceQuoteBackend(user: () => Promise<string | null>): QuoteBackend {
-  const key = async (k: string) => `ruler.quote.${(await user()) ?? 'none'}.${k}`;
+  // T-035 item 1: with no login active a save is tied to the device's last login (`ruler.quote.none.<id>.`) and moves
+  // into that account's prefix at its next login (noteLogin, also called by the shell at every login). The first use
+  // after a login moves them here too, so no read under a login comes before its orphans are in.
+  let adoptedFor: string | null = null;
+  const key = async (k: string) => {
+    const u = await user();
+    if (!u) { adoptedFor = null; return orphanQuoteKey(lastLogin(), k); }
+    if (adoptedFor !== u) { noteLogin(u); adoptedFor = u; }
+    return `ruler.quote.${u}.${k}`;
+  };
   return {
     loadSettings: async () => read<QuoteSettings>(await key('settings')),
     saveSettings: async (s) => deviceKvSave(await key('settings'), JSON.stringify(s)),   // T-019 r7: a failure is shown

@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from 'zustand';
 import { currentRoute, go, onRoute } from '../../adapters/nav';
+import { noteLogin } from '../../adapters/storage';
 import type { Session } from '../../core/auth';
 import { loginEnd, type Route } from '../../core/shell';
 import { auth, shellStore } from './deps';
@@ -37,6 +38,8 @@ export default function Shell() {
   // device store (another tab may have turned it on). Only the carpenter's code (EndMeasuring) or the login's end does.
   useEffect(() => { syncMeasurer(); }, [route]);
   useEffect(() => { if (session !== undefined) setMeasurerUser(session?.userId ?? null); }, [session]);
+  // T-035 item 1: every login is this device's last login; quotes saved after a login ended move back to that account
+  useEffect(() => { if (session) noteLogin(session.userId); }, [session]);
   // no pricing settings in measurer mode: back to the job list
   useEffect(() => { if (measuring && route.name === 'quoteSettings') go({ name: 'jobs' }); }, [measuring, route]);
   useEffect(() => { auth.session().then(setSession, () => setSession(null)); }, []);

@@ -10,6 +10,7 @@ import asyncio
 import json
 import os
 import sys
+import time
 import unittest
 import uuid
 from unittest import mock
@@ -155,7 +156,112 @@ class TestEarlyAnswersDrainTheBody(DrainCase):
         self.assertEqual(self.app.state.uploads.count(A), 0)
 
 
+class TestDrainCapByLogin(DrainCase):
+    """T-035 (T-034 follow-up 5): the full drain (upload limit, DRAIN_S) only after the route accepted the login;
+    otherwise at most ANON_DRAIN_BYTES (4 MiB) / ANON_DRAIN_S (10 s), then Connection: close (QA: a whole work image
+    fits, worst case measured 3.47 MiB)."""
+    ANON_PIECES = 4 * 1024 * 1024 // len(PIECE) + 1     # 257: the first piece past 4 MiB
+
+    def test_anonymous_big_body_capped_and_closed(self):
+        self.assertEqual((BodyLimit.ANON_DRAIN_BYTES, BodyLimit.ANON_DRAIN_S), (4 * 1024 * 1024, 10.0))
+        self.make()                                                  # upload limit 25 MB
+        pid = self.project()
+        with self.assertLogs("ruler", level="DEBUG") as logs:
+            st = self.post(f"/api/v1/projects/{pid}/photos", [PIECE] * 400, user=None)    # 6.4 MB, no token
+        self.assertEqual((st["status"], st["json"]["reason"]), (401, "AUTH_REQUIRED"))
+        self.assertEqual(st["read"], self.ANON_PIECES)              # 4 MiB in, the next piece is past it: stop
+        self.assertEqual(st["at_start"], self.ANON_PIECES)
+        self.assertTrue(st["close"])
+        self.assertTrue(any("login accepted: False" in m for m in logs.output))
+        self.assertFalse(any("DRAIN-MARK" in m for m in logs.output))
+        self.assertEqual(self.files_with_mark(), [])
+
+    def test_bad_or_expired_token_capped_too(self):
+        self.make()
+        pid = self.project()
+        for token in ("fake:not-a-uuid", "nonsense", "a.b.c"):
+            st = self.post(f"/api/v1/projects/{pid}/photos", [PIECE] * 400, user=None,
+                           headers=[(b"authorization", f"Bearer {token}".encode())])
+            self.assertEqual(st["status"], 401, token)
+            self.assertEqual((st["read"], st["close"]), (self.ANON_PIECES, True), token)
+
+    def test_not_invited_capped(self):
+        self.make(invites="list", invite_allowlist=(B,))
+        st = self.post(f"/api/v1/projects/{uuid.uuid4()}/photos", [PIECE] * 400)    # A: valid token, not invited
+        self.assertEqual((st["status"], st["json"]["reason"]), (403, "NOT_INVITED"))
+        self.assertEqual((st["read"], st["close"]), (self.ANON_PIECES, True))
+
+    def test_anonymous_small_body_still_drained_cleanly(self):
+        self.make()
+        pid = self.project()
+        st = self.post(f"/api/v1/projects/{pid}/photos", [PIECE] * 250, user=None)      # 4.0 MB < 4 MiB
+        self.assert_drained(st, 401, "AUTH_REQUIRED", 250)
+
+    def test_expired_login_full_work_image_answered_cleanly(self):
+        """QA: a carpenter whose login ran out mid-upload sends a whole work image (3 MB here; worst case measured
+        3.47 MiB): it is read whole (no close), and the answer is the clean 401 AUTH_EXPIRED."""
+        from cloud.auth import SupabaseHS256Verifier, make_hs256_token
+        secret, iss = "test-only-hs256-secret", "https://x.supabase.test/auth/v1"
+        with mock.patch("cloud.api.FakeVerifier", lambda: SupabaseHS256Verifier(secret, iss)):
+            self.make()
+        token = make_hs256_token(secret, A, time.time() - 3600, iss=iss)
+        st = self.post(f"/api/v1/projects/{uuid.uuid4()}/photos", [PIECE] * 192, user=None,       # 3 MB
+                       headers=[(b"authorization", f"Bearer {token}".encode())])
+        self.assert_drained(st, 401, "AUTH_EXPIRED", 192)
+        st = self.post(f"/api/v1/projects/{uuid.uuid4()}/photos", [PIECE] * 400, user=None,       # 6.4 MB: capped
+                       headers=[(b"authorization", f"Bearer {token}".encode())])
+        self.assertEqual((st["status"], st["read"], st["close"]), (401, self.ANON_PIECES, True))
+
+    def test_anonymous_stall_waits_at_most_anon_drain_s(self):
+        with mock.patch.object(BodyLimit, "ANON_DRAIN_S", 0.3):
+            self.make()                                              # DRAIN_S stays 30 s
+            pid = self.project()
+            t0 = time.monotonic()
+            st = self.post(f"/api/v1/projects/{pid}/photos", [PIECE] * 2, user=None, stall=True)
+            took = time.monotonic() - t0
+        self.assertEqual((st["status"], st["read"], st["close"]), (401, 2, True))
+        self.assertLess(took, 5.0)
+
+    def test_logged_in_refusal_still_drains_in_full(self):
+        """An accepted login keeps the T-033 join behaviour: a 6.4 MB body is read whole, no close."""
+        self.make(invites="list", invite_allowlist=(A,), raw_upload_allowlist=())
+        pid = self.project()
+        with self.assertLogs("ruler", level="DEBUG") as logs:
+            st = self.post(f"/api/v1/projects/{pid}/photos", [PIECE] * 400)
+        self.assert_drained(st, 403, "UPLOAD_NOT_ALLOWED", 400)
+        self.assertFalse(any("connection closed" in m for m in logs.output))
+        self.assertEqual(self.files_with_mark(), [])
+
+    def test_middleware_without_trusted_hook_caps_everyone(self):
+        """The safe default: a BodyLimit built without `trusted` gives every early answer the small cap."""
+        seen = []
+
+        async def app(scope, receive, send):                         # answers at once, body unread
+            await send({"type": "http.response.start", "status": 403, "headers": []})
+            await send({"type": "http.response.body", "body": b"{}"})
+
+        mw = BodyLimit(app, max_bytes=1024, upload_max_bytes=25 * 1024 * 1024, upload=lambda sc: True)
+        n = {"i": 0}
+
+        async def receive():
+            n["i"] += 1
+            return {"type": "http.request", "body": PIECE, "more_body": n["i"] < 400}
+
+        async def send(m):
+            seen.append(m)
+        asyncio.run(mw({"type": "http", "method": "POST", "path": "/x", "headers": []}, receive, send))
+        self.assertEqual(n["i"], self.ANON_PIECES)
+        self.assertIn((b"connection", b"close"), seen[0]["headers"])
+
+
 class TestEarlyAnswersDrainSupabase(TestEarlyAnswersDrainTheBody):
+    SUPABASE = True
+
+    def files_with_mark(self):
+        return [k for (_b, k), v in self.fake.objects.items() if MARK in v]
+
+
+class TestDrainCapByLoginSupabase(TestDrainCapByLogin):
     SUPABASE = True
 
     def files_with_mark(self):
