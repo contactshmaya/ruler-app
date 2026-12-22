@@ -424,7 +424,7 @@ class TestColorlibWithoutFormex(unittest.TestCase):
         self.assertIn("ABET-842T", codes)
 
 
-class TestUploadScript(unittest.TestCase):
+class UploadBase(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="ruler-t036-up-"))
         self.src = make_assets(self.tmp / "src")
@@ -434,13 +434,21 @@ class TestUploadScript(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def run_main(self, args, env=None, storage=None):
-        self.lines = []
+        self.lines, self.sleeps = [], []
         code = upload.main(["--assets-dir", str(self.src), *args], env=env or {}, storage=storage,
-                           out=self.lines.append)
+                           out=self.lines.append, sleep=self.sleeps.append)        # T-036c: retry waits recorded
         self.text = "\n".join(self.lines)
         self.assertNotIn(KEY, self.text)
         return code
 
+    def assert_counts_only(self):
+        """T-036 QA: upload output = counts, sizes, 'hash OK', reason codes; no URL, bucket path or object path."""
+        for bad in (KEY, URL, "fake-assets", "supabase", "/storage/", "render-assets/", "colors/", "materials/",
+                    ".png", ".json", str(self.src)):
+            self.assertNotIn(bad, self.text)
+
+
+class TestUploadScript(UploadBase):
     def manifest_from_dry_run(self):
         start = next(i for i, l in enumerate(self.lines) if l.startswith("{"))
         return json.loads(self.lines[start])
@@ -472,12 +480,6 @@ class TestUploadScript(unittest.TestCase):
         g = ra.RenderAssets(str(dest), ra.StorageFetcher(URL, KEY, transport=bucket.transport()))
         with self.assertLogs("ruler.engine.render_assets", level="INFO"):
             self.assertTrue(g.load())
-
-    def assert_counts_only(self):
-        """T-036 QA: upload output = counts, sizes, 'hash OK', reason codes; no URL, bucket path or object path."""
-        for bad in (KEY, URL, "fake-assets", "supabase", "/storage/", "render-assets/", "colors/", "materials/",
-                    ".png", ".json", str(self.src)):
-            self.assertNotIn(bad, self.text)
 
     def test_upload_output_counts_and_hash_ok_only(self):
         bucket = FakeBucket()
@@ -527,6 +529,130 @@ class TestUploadScript(unittest.TestCase):
         (self.src / "materials" / "AC01" / "notes.txt").write_text("x", encoding="utf-8")
         self.assertEqual(self.run_main(["--dry-run"]), 2)
         self.assertIn("not a .json / .png / .jpg asset: materials/AC01/notes.txt", self.text)
+
+
+class FlakyStorage:
+    """In-memory storage that raises a chosen exception for the first `times` calls of one kind (put / get / manifest)."""
+
+    def __init__(self, fail_on, times, exc=None):
+        from cloud.supabase import SupabaseUnavailable
+        self.objects, self.fail_on, self.left = {}, fail_on, times
+        self.exc = exc or SupabaseUnavailable("down")
+        self.attempts = {"put": 0, "get": 0, "manifest": 0}
+
+    def _maybe_fail(self, kind):
+        self.attempts[kind] += 1
+        if kind == self.fail_on and self.left > 0:
+            self.left -= 1
+            raise self.exc
+
+    def put(self, key, data, content_type):
+        kind = "manifest" if key == ra.MANIFEST_KEY else "put"
+        if kind == "manifest" or key == "materials/AC01/slab.png":       # #2 in manifest order (library, slab, tile)
+            self._maybe_fail(kind)
+        self.objects[key] = data
+
+    def get(self, key):
+        if key == "materials/AC01/slab.png":
+            self._maybe_fail("get")
+        return self.objects.get(key)
+
+
+class TestUploadRetry(UploadBase):
+    """T-036c: SupabaseUnavailable on a put / read-back is retried (3 attempts, waits 1 s + 3 s); nothing else is."""
+
+    def go(self, store):
+        return self.run_main(["--exclude-formex"], storage=store)
+
+    def test_read_back_fails_once_then_succeeds(self):
+        store = FlakyStorage("get", 1)
+        self.assertEqual(self.go(store), 0, self.text)
+        self.assertIn(ra.MANIFEST_KEY, store.objects)
+        self.assertEqual(store.attempts["get"], 2)
+        self.assertEqual(self.sleeps, [1.0])
+        self.assertIn("retry 1 of 2: read-back 2 (SupabaseUnavailable)", self.text)
+        self.assertIn("hash OK: 3 of 3", self.text)
+        self.assert_counts_only()
+
+    def test_put_fails_twice_then_succeeds(self):
+        store = FlakyStorage("put", 2)
+        self.assertEqual(self.go(store), 0, self.text)
+        self.assertIn(ra.MANIFEST_KEY, store.objects)
+        self.assertEqual(store.attempts["put"], 3)
+        self.assertEqual(self.sleeps, [1.0, 3.0])
+        self.assertIn("retry 1 of 2: upload 2 (SupabaseUnavailable)", self.text)
+        self.assertIn("retry 2 of 2: upload 2 (SupabaseUnavailable)", self.text)
+        self.assert_counts_only()
+
+    def test_manifest_put_retried(self):
+        store = FlakyStorage("manifest", 1)
+        self.assertEqual(self.go(store), 0, self.text)
+        self.assertIn(ra.MANIFEST_KEY, store.objects)
+        self.assertEqual(store.attempts["manifest"], 2)
+        self.assertIn("retry 1 of 2: manifest (SupabaseUnavailable)", self.text)
+        self.assert_counts_only()
+
+    def test_read_back_fails_three_times_no_manifest(self):
+        store = FlakyStorage("get", 3)
+        self.assertEqual(self.go(store), 1, self.text)
+        self.assertEqual(store.attempts["get"], 3)
+        self.assertEqual(self.sleeps, [1.0, 3.0])
+        self.assertIn("FAILED check #2 of 3 (ASSETS_DOWNLOAD_FAILED SupabaseUnavailable)", self.text)
+        self.assertIn("hash check: 1 of 3 failed – manifest NOT sent", self.text)
+        self.assertNotIn(ra.MANIFEST_KEY, store.objects)
+        self.assert_counts_only()
+
+    def test_put_fails_three_times_no_manifest(self):
+        store = FlakyStorage("put", 3)
+        self.assertEqual(self.go(store), 1, self.text)
+        self.assertEqual(store.attempts["put"], 3)
+        self.assertIn("FAILED upload #2 of 3 (SupabaseUnavailable)", self.text)
+        self.assertNotIn(ra.MANIFEST_KEY, store.objects)
+        self.assert_counts_only()
+
+    def test_manifest_fails_three_times(self):
+        store = FlakyStorage("manifest", 3)
+        self.assertEqual(self.go(store), 1, self.text)
+        self.assertEqual(store.attempts["manifest"], 3)
+        self.assertIn("FAILED manifest upload (SupabaseUnavailable) – re-run", self.text)
+        self.assertNotIn(ra.MANIFEST_KEY, store.objects)
+
+    def test_other_exception_not_retried(self):
+        from cloud.supabase import SupabaseError
+        for kind, exc in (("get", RuntimeError("x")), ("put", SupabaseError(500, None, "x")),
+                          ("manifest", ValueError("x"))):
+            with self.subTest(kind=kind):
+                store = FlakyStorage(kind, 1, exc=exc)
+                self.assertEqual(self.go(store), 1, self.text)
+                self.assertEqual(store.attempts[kind], 1)
+                self.assertEqual(self.sleeps, [])
+                self.assertNotIn("retry", self.text)
+                self.assertNotIn(ra.MANIFEST_KEY, store.objects)
+
+    def test_missing_file_and_hash_mismatch_not_retried(self):
+        class Missing(FlakyStorage):
+            def get(self, key):
+                return None if key == "colors/library.json" else super().get(key)
+
+        class Bad(FlakyStorage):
+            def get(self, key):
+                return b"wrong" if key == "colors/library.json" else super().get(key)
+        for cls, code in ((Missing, "ASSETS_FILE_MISSING"), (Bad, "ASSETS_HASH_MISMATCH")):
+            with self.subTest(code=code):
+                store = cls(None, 0)
+                self.assertEqual(self.go(store), 1, self.text)
+                self.assertIn(f"FAILED check #1 of 3 ({code})", self.text)
+                self.assertEqual(self.sleeps, [])
+                self.assertNotIn("retry", self.text)
+
+    def test_real_client_outage_retried_then_fails(self):
+        bucket = FakeBucket()
+        bucket.down.add("materials/AC01/slab.png")
+        store = upload.SupabaseAssetStorage(URL, KEY, transport=bucket.transport())
+        self.assertEqual(self.go(store), 1, self.text)
+        self.assertEqual(bucket.calls.count(("POST", "materials/AC01/slab.png")), 3)
+        self.assertEqual(self.sleeps, [1.0, 3.0])
+        self.assert_counts_only()
 
 
 if __name__ == "__main__":

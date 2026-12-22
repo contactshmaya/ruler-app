@@ -19,11 +19,13 @@ SUPABASE_SECRET_KEY). Their values are never printed, logged or put in an error.
                                                           [--url-env NAME] [--key-env NAME] [--production]
 Output: file counts, sizes, "hash OK" and reason codes only – never the key, the project URL or an object URL / path
 (a failed file is named by its number in the manifest order that --dry-run prints).
+Each put and read-back is tried up to 3 times (waits 1 s, 3 s) when the error is SupabaseUnavailable only (T-036c).
 Exit: 0 = done · 1 = some uploads / checks failed (re-run uploads again, manifest not sent) · 2 = refused.
 """
 import argparse
 import os
 import sys
+import time
 from pathlib import Path
 
 SERVER = Path(__file__).resolve().parent.parent
@@ -31,11 +33,12 @@ sys.path.insert(0, str(SERVER))
 
 from cloud.render_assets import (BUCKET, FORMEX_RAW, MANIFEST_KEY, AssetsUnavailable, build_manifest,  # noqa: E402
                                  manifest_bytes, parse_manifest, sha256_bytes)
-from cloud.supabase import quiet_http_logs  # noqa: E402
+from cloud.supabase import SupabaseUnavailable, quiet_http_logs  # noqa: E402
 
 quiet_http_logs()                                # no request URLs from httpx, whatever logging the caller set up
 
 PRODUCTION_REF = "tndwcjvgmrhxysfatpii"          # production (D-107): only with --production (owner-gated)
+RETRY_DELAYS = (1.0, 3.0)                        # T-036c: waits before attempt 2 and 3, SupabaseUnavailable only
 CONTENT_TYPES = {".json": "application/json", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}
 
 
@@ -68,6 +71,21 @@ class SupabaseAssetStorage:
         self.c.close()
 
 
+def with_retry(fn, label: str, *, out, sleep):
+    """Run fn(); on SupabaseUnavailable (outage / network) try again after each RETRY_DELAYS wait (3 attempts in all).
+
+    Anything else (another exception, a missing file, a hash mismatch) is not retried: the caller fails as before.
+    The retry line names the step + number and the exception type only – never a URL, object path or key."""
+    for attempt in range(len(RETRY_DELAYS) + 1):
+        try:
+            return fn()
+        except SupabaseUnavailable as e:
+            if attempt == len(RETRY_DELAYS):
+                raise
+            out(f"retry {attempt + 1} of {len(RETRY_DELAYS)}: {label} ({type(e).__name__})")
+            sleep(RETRY_DELAYS[attempt])
+
+
 def check_env(env, url_name: str, key_name: str, production: bool) -> tuple[str, str]:
     url = (env.get(url_name) or "").strip().rstrip("/")
     if not url:
@@ -97,7 +115,7 @@ def make_manifest(assets_dir: Path, include_formex: bool) -> dict:
     return doc
 
 
-def main(argv=None, env=None, *, storage=None, out=print) -> int:
+def main(argv=None, env=None, *, storage=None, out=print, sleep=time.sleep) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--assets-dir", required=True)
     ap.add_argument("--dry-run", action="store_true", help="print the manifest only; read no variable, send nothing")
@@ -136,7 +154,9 @@ def main(argv=None, env=None, *, storage=None, out=print) -> int:
         for i, f in enumerate(doc["files"], 1):
             p = root.joinpath(*f["path"].split("/"))
             try:
-                storage.put(f["path"], p.read_bytes(), CONTENT_TYPES[p.suffix.lower()])
+                data = p.read_bytes()
+                with_retry(lambda: storage.put(f["path"], data, CONTENT_TYPES[p.suffix.lower()]),
+                           f"upload {i}", out=out, sleep=sleep)
             except Exception as e:                                         # noqa: BLE001 – type name only, never values
                 failed.append(i)
                 out(f"FAILED upload #{i} of {n} ({type(e).__name__})")
@@ -147,7 +167,7 @@ def main(argv=None, env=None, *, storage=None, out=print) -> int:
         bad = 0
         for i, f in enumerate(doc["files"], 1):                           # read back: what the engine will download
             try:
-                data = storage.get(f["path"])
+                data = with_retry(lambda: storage.get(f["path"]), f"read-back {i}", out=out, sleep=sleep)
                 code = None if data is None or (len(data) == f["size"] and sha256_bytes(data) == f["sha256"]) \
                     else "ASSETS_HASH_MISMATCH"
                 code = "ASSETS_FILE_MISSING" if data is None else code
@@ -161,7 +181,8 @@ def main(argv=None, env=None, *, storage=None, out=print) -> int:
             return 1
         out(f"hash OK: {n} of {n}")
         try:
-            storage.put(MANIFEST_KEY, manifest_bytes(doc), "application/json")
+            body = manifest_bytes(doc)
+            with_retry(lambda: storage.put(MANIFEST_KEY, body, "application/json"), "manifest", out=out, sleep=sleep)
         except Exception as e:                                             # noqa: BLE001
             out(f"FAILED manifest upload ({type(e).__name__}) – re-run")
             return 1
