@@ -347,8 +347,8 @@ for (const lang of LANGS) {
       await expect(page.locator('svg.op-svg polygon.op-front').first()).toBeVisible();
     });
 
-    test('8. T-048: the Openings step at phone size (upright and sideways) never scrolls the page sideways; sideways the content gets ≥ 65 % at first load', async () => {
-      for (const size of [{ width: 390, height: 844 }, { width: 844, height: 390 }, { width: 780, height: 360 }]) {
+    test('8. T-048: the Openings step at phone size (upright and sideways) never scrolls the page sideways; sideways the content gets ≥ 65 % at first load; T-050: labels ≥ 11 px, also on the narrow tablet', async () => {
+      for (const size of [{ width: 390, height: 844 }, { width: 844, height: 390 }, { width: 780, height: 360 }, { width: 700, height: 1000 }, { width: 768, height: 1024 }, { width: 1366, height: 1024 }]) {
         await page.setViewportSize(size);
         await expect(page.locator('section.op-draw')).toBeVisible();
         await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(null)))));
@@ -366,7 +366,7 @@ for (const lang of LANGS) {
         });
         expect(over.doc, `${size.width}×${size.height}`).toBeLessThanOrEqual(over.vw);
         expect(over.out, `${size.width}×${size.height}`).toEqual([]);
-        if (size.width > size.height) {
+        if (size.width > size.height && size.height <= 520) {
           // T-048 r3: the content (drawing + panel) is ≥ 65 % of the height at first load, not the bars around it
           const share = await page.evaluate(() => {
             const c = document.querySelector('.shell .content')!.getBoundingClientRect();
@@ -376,7 +376,20 @@ for (const lang of LANGS) {
           });
           expect(share, `${size.width}×${size.height} content share`).toBeGreaterThanOrEqual(0.65);
         }
-        if (SHOTS) await page.screenshot({ path: join(SHOTS, `openings_phone_${size.width}x${size.height}_${lang}.png`) });
+        // T-050: every label of the drawing is readable on the phone, upright and sideways: the front codes and the
+        // sizes ≥ 11 px on screen (the drawing is capped by the height sideways; its labels were ~7 px there)
+        const px = await page.evaluate(() => {
+          const svg = document.querySelector('svg.op-svg') as SVGSVGElement;
+          const k = svg.getScreenCTM()!.a;
+          const of = (sel: string) => [...svg.querySelectorAll(sel)].map((t) => Number(t.getAttribute('font-size')) * k);
+          return { code: of('text.op-code'), size: of('g.op-size text'), fronts: svg.querySelectorAll('polygon.op-front').length };
+        });
+        expect(px.code.length, `${size.width}×${size.height}: a code on every front`).toBe(px.fronts);
+        expect(Math.min(...px.code), `${size.width}×${size.height}: front codes ${JSON.stringify(px.code)}`).toBeGreaterThanOrEqual(11 - 0.01);
+        expect(px.size.length, `${size.width}×${size.height}: sizes shown`).toBeGreaterThan(0);
+        expect(Math.min(...px.size), `${size.width}×${size.height}: sizes ${JSON.stringify(px.size)}`).toBeGreaterThanOrEqual(11 - 0.01);
+        console.log(`openings labels ${size.width}x${size.height}: codes ≥ ${Math.min(...px.code).toFixed(1)} px, sizes ≥ ${Math.min(...px.size).toFixed(1)} px, ${await page.locator('svg.op-svg g.op-size').count()} of ${px.fronts} fronts with a size`);
+        if (SHOTS) await page.screenshot({ path: join(SHOTS, `openings_${size.width < 600 || size.height <= 520 ? 'phone_' : ''}${size.width}x${size.height}_${lang}.png`) });
       }
       await page.setViewportSize({ width: 1366, height: 1024 });
     });

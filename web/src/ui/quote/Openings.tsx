@@ -172,7 +172,14 @@ function FrontsDrawing({ map, selected, label, sizeOf, onPick, fixedWord, pushWo
   useEffect(() => {
     const el = svg.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
-    const read = () => { const vb = el.viewBox.baseVal; if (vb && vb.width) setPxPerUnit(el.getBoundingClientRect().width / vb.width); };
+    // T-050: the drawing keeps its proportions inside the box (preserveAspectRatio meet), so a box capped in height (a
+    // sideways phone) draws smaller than its width says: the scale is the smaller of the two ratios
+    const read = () => {
+      const vb = el.viewBox.baseVal;
+      if (!vb || !vb.width || !vb.height) return;
+      const r = el.getBoundingClientRect();
+      setPxPerUnit(Math.min(r.width / vb.width, r.height / vb.height));
+    };
     read();
     const ro = new ResizeObserver(read);
     ro.observe(el);
@@ -205,20 +212,23 @@ function FrontsDrawing({ map, selected, label, sizeOf, onPick, fixedWord, pushWo
         const z = sizeOf(f);
         // shared formatter: whole mm, width first (T-009d r2: never 633.3333333333334)
         const size = z.w !== null && z.h !== null ? sizeText(z.w, z.h, lang, !z.measured).replace(/[\u2066-\u2069]/g, '') : '';
-        const fs = Math.min(3.2 * u, w / 6);
+        // T-050: the code label never under 11 px on screen either (it was ~7–10 px on a sideways phone, where the drawing
+        // is capped by the height), unless the front itself is too narrow for it (a sixth of its width, as before)
+        const floor = pxPerUnit > 0 ? 11 / pxPerUnit : 0;
+        const fs = Math.max(Math.min(3.2 * u, w / 6), Math.min(floor, w / 4));
         const text = `${guess ? '? ' : ''}${label(f.id)}`;
         const bw = Math.min(w * 0.92, fs * (text.length * 0.62 + 1.2));
         // T-045 (owner's eye FIX 3): the size shrinks to an 11 px floor, then goes on two lines (width over height); it is
         // left out only on a front too small for that, never on the selected front (core sizeLabelFit)
         const top = cy + fs * 0.85;
-        const minSize = pxPerUnit > 0 ? 11 / pxPerUnit : fs * 0.5;   // never under 11 px on screen, even where the code label is smaller
+        const minSize = floor > 0 ? floor : fs * 0.5;   // never under 11 px on screen, even where the code label is smaller
         const fit = size ? sizeLabelFit(size, { w: w * 0.92, h: Math.max(0, yMax - top - 0.04 * w) }, Math.max(fs * 0.75, minSize), minSize, f.id === selected) : null;
         const sw = fit ? Math.max(...fit.lines.map((l) => [...l].length)) * SIZE_CHAR_W * fit.size + fit.size * 0.4 : 0;
         return (
           <g key={`l${f.id}`} pointerEvents="none">
             <rect x={cx - bw / 2} y={cy - fs * 0.85} width={bw} height={fs * 1.4} rx={fs * 0.25}
               fill={guess ? '#9A4A00' : '#FFFFFF'} stroke={guess ? 'none' : '#8C877D'} strokeWidth={0.8} vectorEffect="non-scaling-stroke" />
-            <text x={cx} y={cy + fs * 0.25} fontSize={fs} textAnchor="middle" fill={guess ? '#FFFFFF' : '#1B1A18'} fontWeight={600}
+            <text className="op-code" x={cx} y={cy + fs * 0.25} fontSize={fs} textAnchor="middle" fill={guess ? '#FFFFFF' : '#1B1A18'} fontWeight={600}
               style={{ direction: 'ltr', unicodeBidi: 'plaintext' }}>{text}</text>
             {fit && (
               <g className="op-size" data-size-front={f.id} data-size-lines={fit.lines.length}>

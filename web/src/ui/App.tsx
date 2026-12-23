@@ -247,11 +247,12 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
       </header>
       {menu && <div className="fixed inset-0 z-20 big:hidden" onClick={() => setMenu(false)} />}
 
-      <div className="flex min-h-0 flex-1 pport:flex-col">
+      {/* T-050 narrow tablet upright (ntab): the tool column at the start, the photo over the details panel */}
+      <div className="flex min-h-0 flex-1 pport:flex-col ntab:grid ntab:grid-cols-[auto_minmax(0,1fr)] ntab:grid-rows-[minmax(0,1fr)_auto]">
         {/* ---- tool rail (start side): the quick tools ---- */}
         {/* T-048 phone portrait: a bottom strip that scrolls sideways, under the photo and the details sheet; landscape: the side column scrolls */}
         <nav className="no-select flex w-20 shrink-0 flex-col gap-1.5 border-e border-slate-700 p-1.5
-          pport:order-2 pport:w-full pport:flex-row pport:overflow-x-auto pport:border-e-0 pport:border-t pport:pe-6 pport:ed-fade-x pland:w-auto pland:min-w-20 pland:overflow-y-auto pland:pb-6 pland:ed-fade-y" aria-label={t('rail.title')}>
+          ntab:row-span-2 ntab:overflow-y-auto pport:order-2 pport:w-full pport:flex-row pport:overflow-x-auto pport:border-e-0 pport:border-t pport:pe-6 pport:ed-fade-x pland:w-auto pland:min-w-20 pland:overflow-y-auto pland:pb-6 pland:ed-fade-y" aria-label={t('rail.title')}>
           <div className="contents big:hidden">
             <RailBtn on={sheet} onClick={() => setSheet((x) => !x)} label={t('rail.details')}><PanelBottom size={20} /></RailBtn>
           </div>
@@ -268,7 +269,7 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
         </nav>
 
         {/* ---- photo + view bar ---- */}
-        <main className="relative flex min-w-0 flex-1 flex-col pport:min-h-0">
+        <main className="relative flex min-w-0 flex-1 flex-col pport:min-h-0 ntab:min-h-0">
           <div className="relative min-h-0 flex-1">
             <EditorCanvas store={store} photoUrl={photoUrl} fitSignal={fit} idOf={idOf} />
             {!s.kitchen && <p className="absolute inset-0 flex items-center justify-center text-slate-400">{t('hint.pick')}</p>}
@@ -286,7 +287,8 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
             )}
           </div>
           <footer className="no-select flex flex-wrap items-center gap-1.5 border-t border-slate-700 px-2 py-1.5
-            phone:flex-nowrap phone:overflow-x-auto phone:[&>*]:shrink-0 phone:[&_span]:whitespace-nowrap phone:pe-6 ed-fade-x">
+            phone:flex-nowrap phone:overflow-x-auto phone:[&>*]:shrink-0 phone:[&_span]:whitespace-nowrap phone:pe-6
+            ntab:flex-nowrap ntab:overflow-x-auto ntab:[&>*]:shrink-0 ntab:[&_span]:whitespace-nowrap ntab:pe-6 ed-fade-x">
             <Btn small disabled={!s.map} onClick={() => { s.set({ inspect: null }); setFit((x) => x + 1); }} label={t('tool.fit')}><Maximize size={16} /></Btn>
             <span className="flex items-center gap-1" role="group" aria-label={t('view.inspect')}>
               <ZoomIn size={16} className="text-slate-400" />
@@ -312,7 +314,8 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
         {/* ---- inspector (end side): Advanced drawer, then what fits the selection ---- */}
         {/* T-048 phone: the details (rail "Details"), never over the photo – portrait: a sheet between the photo and the tool strip; landscape: the side panel */}
         <aside className={`no-select flex w-72 shrink-0 flex-col gap-3 overflow-y-auto border-s border-slate-700 p-3
-          pport:order-1 pport:max-h-[34dvh] pport:w-full pport:border-s-0 pport:border-t pport:p-2 ${sheet ? '' : 'phone:hidden'}`}>
+          pport:order-1 pport:max-h-[34dvh] pport:w-full pport:border-s-0 pport:border-t pport:p-2
+          ntab:max-h-[38dvh] ntab:w-auto ntab:border-s-0 ntab:border-t ${sheet ? '' : 'phone:hidden'}`}>
           {advanced && (
             <section className="flex flex-col gap-1.5 rounded-lg border border-slate-600 p-2">
               <div className="flex items-center justify-between font-medium">

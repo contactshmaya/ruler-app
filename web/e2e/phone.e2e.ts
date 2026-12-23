@@ -369,9 +369,12 @@ for (const lang of LANGS) {
     // Vera (T-048 r3): only real phones get the phone layouts. iPad mini upright, a 7" tablet upright, a 7" tablet
     // sideways in Chrome and a 700 × 600 window (sideways, < 768 wide, > 520 high: no gap between the rules) keep the
     // tablet layout of the editor and of the shell screens, cleanly (no sideways scroll).
-    test('5. tablet-like sizes keep the tablet layout: 744×1133, 600×960, 1024×500, 700×600', async () => {
+    // T-050: upright 600–767 px (a 7" tablet, iPad mini, 700 × 1000) keeps the tablet's tool column, with the details
+    // panel under the photo instead of beside it, so the photo gets the width (it was ~220 px next to the panel)
+    test('5. tablet-like sizes keep the tablet layout: 744×1133, 600×960, 700×1000, 768×1024, 1024×500, 700×600', async () => {
       const go = async (hash: string) => { await page.evaluate((h) => { location.hash = h; }, hash); };
-      for (const size of [{ width: 744, height: 1133 }, { width: 600, height: 960 }, { width: 1024, height: 500 }, { width: 700, height: 600 }]) {
+      for (const size of [{ width: 744, height: 1133 }, { width: 600, height: 960 }, { width: 700, height: 1000 }, { width: 768, height: 1024 },
+        { width: 1024, height: 500 }, { width: 700, height: 600 }]) {
         const where = sizeName(size);
         await page.setViewportSize(size);
         await openEditor();
@@ -385,6 +388,17 @@ for (const lang of LANGS) {
         expect.soft(Math.max(l.scroll.doc, l.scroll.body, l.scroll.root), `${where}: editor wider than the screen`).toBeLessThanOrEqual(l.vw);
         expect.soft(l.canvas!.width, `${where}: the canvas is seen`).toBeGreaterThan(100);
         console.log(`tablet layout ${where}: canvas ${Math.round(l.canvas!.width)}×${Math.round(l.canvas!.height)}`);
+        const aside = (await page.locator('aside').first().boundingBox())!;
+        if (size.width < 768 && size.height > size.width) {
+          // narrow tablet upright: the photo spans the width beside the tool column, the details sit under it
+          expect.soft(l.canvas!.width / l.vw, `${where}: canvas width share`).toBeGreaterThanOrEqual(0.8);
+          expect.soft(l.canvas!.height / l.vh, `${where}: canvas height share`).toBeGreaterThanOrEqual(0.4);
+          expect.soft(aside.y, `${where}: the details are under the photo`).toBeGreaterThanOrEqual(l.canvas!.y + l.canvas!.height - 1);
+          expect.soft(aside.y + aside.height, `${where}: the details end on the screen`).toBeLessThanOrEqual(l.vh + 1);
+          expect.soft(aside.width / l.vw, `${where}: the details panel width share`).toBeGreaterThanOrEqual(0.8);
+        } else {
+          expect.soft(aside.height, `${where}: the details are the side panel`).toBeGreaterThan(aside.width);
+        }
         await go(`#/jobs/${job}/quote/price`);
         const pad = page.getByRole('group', { name: t('quote.gate.pad') });
         await expect(pad.or(btn('quote.price.showCustomer'))).toBeVisible();

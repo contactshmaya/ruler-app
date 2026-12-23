@@ -9,6 +9,9 @@
 @custom-variant pland { @media (max-height: 520px) and (orientation: landscape) and (max-width: 950px) { @slot; } }
 @custom-variant phone { @media (max-width: 599px), (max-height: 520px) and (orientation: landscape) and (max-width: 950px) { @slot; } }
 @custom-variant big { @media (min-width: 600px) and (min-height: 521px), (min-width: 600px) and (orientation: portrait), (min-width: 951px) { @slot; } }
+/* T-050: ntab = a narrow tablet upright (600–767 px wide, portrait: 7" tablets, iPad mini 744 × 1133, small windows),
+ * a part of big: the tablet editor with the details under the photo instead of beside it (the photo was ~220 px wide) */
+@custom-variant ntab { @media (min-width: 600px) and (max-width: 767px) and (orientation: portrait) { @slot; } }
 
 /* app-CLAUDE §6a: no page zoom / pull-to-refresh; 100dvh; safe areas; no text selection on the editor and buttons */
 html, body, #root { height: 100dvh; width: 100vw; margin: 0; overflow: hidden; overscroll-behavior: none; }
@@ -22,5 +25,8 @@ button, .no-select { user-select: none; -webkit-user-select: none; }
 @utility ed-fade-x {
   @variant phone { mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent); }
   &:where([dir="rtl"], [dir="rtl"] *) { @variant phone { mask-image: linear-gradient(to left, #000 calc(100% - 24px), transparent); } }
+  /* T-050: the narrow tablet's view bar is one scrolling row too (it took three rows under the photo) */
+  @variant ntab { mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent); }
+  &:where([dir="rtl"], [dir="rtl"] *) { @variant ntab { mask-image: linear-gradient(to left, #000 calc(100% - 24px), transparent); } }
 }
 @utility ed-fade-y { mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent); }
