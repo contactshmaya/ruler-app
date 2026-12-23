@@ -3,12 +3,23 @@
 // in-memory backends whose writes the test resolves by hand; synthetic map only.
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+// T-061: the banner test's UI modules (ui/i18n, ui/quote/common with its icon library and stores) load with this file,
+// not inside the test: loading them took 1.3–2.8 s of that test's 5 s limit alone and ~5 s under a loaded CPU (the
+// one-off "1 failed"). Their device store is an in-memory stub from the start, as the test had before its import.
+vi.hoisted(() => {
+  const mem = new Map<string, string>();
+  Object.assign(globalThis, { localStorage: {
+    getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, v),
+    removeItem: (k: string) => void mem.delete(k), clear: () => mem.clear(), key: () => null, length: 0 } });
+});
 import en from '../messages/en.json';
 import he from '../messages/he.json';
 import { EngineError, type CloudClient } from './core/cloud';
 import { emptySettings, lastWriteWins, saveFailReason, type DefaultTexts, type JobQuote, type QuoteSettings } from './core/quoteFlow';
 import { createQuoteStore, type QuoteBackend } from './core/quoteStore';
+import i18next from './ui/i18n';
+import { JobSaveBanner } from './ui/quote/common';
 
 const EN: DefaultTexts = { taxLabel: 'VAT', salesTaxLabel: 'Sales tax', payments: ['a', 'b', 'c'], exclusions: ['x'] };
 const MAP = {
@@ -203,8 +214,6 @@ describe('a failed job save is shown with its reason (T-019 r7)', () => {
     Object.assign(globalThis, { localStorage: {
       getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, v),
       removeItem: (k: string) => void mem.delete(k), clear: () => mem.clear(), key: () => null, length: 0 } });
-    const { default: i18next } = await import('./ui/i18n');
-    const { JobSaveBanner } = await import('./ui/quote/common');
     const html = (state: 'failed' | 'saved', reason: 'STORAGE_FULL' | 'STORAGE_BLOCKED' | 'SAVE_FAILED' | null, onRetry?: () => void) =>
       renderToStaticMarkup(createElement(JobSaveBanner, { save: { state, reason }, onRetry }));
     for (const [lang, m] of [['en', en], ['he', he]] as const) {
