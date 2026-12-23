@@ -260,22 +260,28 @@ for (const lang of LANGS) {
         const h = await handle(1);
         // the corner's cross and target reach past the photo box (that is the case under test) ...
         expect(inside(crossBox, svgBox) && inside(h.r, svgBox), `${where}: the corner marker reaches past the photo box`).toBe(false);
-        // ... and nothing clips them: every overflow-clipping ancestor and the screen hold them whole
-        const clip = await page.evaluate(() => {
-          const el = document.querySelector('[data-tile-handle="1"]')!;
+        // ... and nothing clips them. For each marker, start AT the marker and walk up through every ancestor, the photo
+        // box (the <svg>, whose default overflow is hidden) included: each one that clips its overflow cuts the
+        // visible area to its own box, and so does the screen. The marker's whole box must lie in what is left.
+        const clipOf = (sel: string) => page.evaluate((q) => {
+          const el = document.querySelector(q)!;
           let c = { x: 0, y: 0, width: innerWidth, height: innerHeight };
+          const clipped: string[] = [];
           for (let a = el.parentElement; a; a = a.parentElement) {
             const st = getComputedStyle(a);
             if (st.overflowX !== 'visible' || st.overflowY !== 'visible') {
               const r = a.getBoundingClientRect();
+              clipped.push(`${a.tagName.toLowerCase()}.${String(a.getAttribute('class') ?? '').split(' ')[0]}`);
               const x0 = Math.max(c.x, r.left), y0 = Math.max(c.y, r.top), x1 = Math.min(c.x + c.width, r.right), y1 = Math.min(c.y + c.height, r.bottom);
               c = { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
             }
           }
-          return c;
-        });
-        expect(inside(crossBox, clip), `${where}: the corner point's whole cross is shown (not clipped)`).toBe(true);
-        expect(inside(h.r, clip), `${where}: its whole 44 px target is on screen and not clipped`).toBe(true);
+          return { c, clipped };
+        }, sel);
+        const crossClip = await clipOf('svg.scale-svg [data-tile-cross="1"]');
+        const targetClip = await clipOf('[data-tile-handle="1"]');
+        expect.soft(inside(crossBox, crossClip.c), `${where}: the corner point's whole cross is shown (clipped by ${crossClip.clipped.join(' > ') || 'nothing'})`).toBe(true);
+        expect.soft(inside(h.r, targetClip.c), `${where}: its whole 44 px target is on screen and not clipped (clipped by ${targetClip.clipped.join(' > ') || 'nothing'})`).toBe(true);
         expect(h.r.y + h.r.height, `${where}: the target is above the action bar`).toBeLessThanOrEqual(
           (await page.locator('.actionbar').boundingBox())!.y + 0.5);
         // the round target is what the finger hits at its outer edge too, toward the photo's corner (20 of its 22 px
