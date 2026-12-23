@@ -25,6 +25,11 @@
   "label": {
     "preview": "Preview – not a measurement"
   },
+  "zoom": {
+    "in": "Zoom in",
+    "out": "Zoom out",
+    "fit": "Whole photo"
+  },
   "hint": {
     "pick": "Choose a kitchen to start.",
     "add": "Tap the 4 corners of the new front, in any order (good for slanted parts like side panels). Or drag a box for a straight one.",

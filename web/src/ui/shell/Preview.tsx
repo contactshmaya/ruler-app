@@ -1,8 +1,9 @@
+// @NATIVE_MIGRATION photo: <img> with a CSS transform for pinch-zoom / pan, ResizeObserver + getBoundingClientRect + offsetLeft to turn a touch into box px, pointer capture (maths in core/zoom.ts); native: an Image in a gesture-handler view with the same core maths.
 // Colour preview of one photo (server render, $0, refused on any paint outside the fronts). Always labelled
 // "preview" (app-CLAUDE §6: no screen claims measurement accuracy).
 // T-023 (flag `straighten`, off = this screen exactly as before): a second button "Align fronts" (D-176 step 2) after
 // the as-is preview, on checked maps only (D-177); then a toggle As is | Aligned. Rules in core/straighten.ts.
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from 'zustand';
 import { AlignCenterVertical, Check, Palette, PenLine } from 'lucide-react';
@@ -12,6 +13,10 @@ import { jobOpen, reasonText } from '../../core/shell';
 import { straightenKey, straightenScreen, type NotShownCode } from '../../core/straighten';
 import { client, flags, shellStore, straightenStore } from './deps';
 import { ReasonBanner, Stepper, TopBar, useEngineImage } from './parts';
+import { isTap } from '../../core/scalePoints';
+import type { Pt } from '../../core/schema';
+import { isDoubleTap, type Frame } from '../../core/zoom';
+import { useZoom, ZoomButtons } from '../zoom';
 
 // neutral swatches only (no supplier catalogue colours without permission) – same set as the editor's preview
 const SWATCHES: readonly (readonly [string, string])[] = [['#4F7A6A', 'green'], ['#2F3E4E', 'navy'], ['#E8E4DA', 'cream'],
@@ -68,6 +73,56 @@ export default function Preview({ job, photo }: { job: string; photo: string }) 
   const base = useEngineImage(client.photoImagePath(photo));
   const rd = s.health?.render;
 
+  // T-053: pinch-zoom and pan on the render (and the photo before it), inside the stage. The image's own layout box is
+  // the zoom box (fit = the image as laid out); zoomed, a CSS transform moves it and the stage clips it. Not zoomed,
+  // one finger scrolls the page (pan-y); zoomed, it pans. A double tap zooms in one step, or back to the whole photo.
+  const stage = useRef<HTMLDivElement>(null);
+  const [imgEl, setImgEl] = useState<HTMLImageElement | null>(null);
+  const [ibox, setIbox] = useState<{ w: number; h: number } | null>(null);
+  useEffect(() => {
+    if (!imgEl) { setIbox(null); return; }
+    const ro = new ResizeObserver(() => { const w = imgEl.offsetWidth, h = imgEl.offsetHeight; setIbox(w && h ? { w, h } : null); });
+    ro.observe(imgEl);
+    return () => ro.disconnect();
+  }, [imgEl]);
+  const frame: Frame | null = useMemo(() => (ibox ? { imgW: ibox.w, imgH: ibox.h, boxW: ibox.w, boxH: ibox.h } : null), [ibox]);
+  const zm = useZoom(frame);
+  useEffect(() => { zm.fit(); }, [photo]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const press = useRef<{ id: number; at: Pt } | null>(null);
+  const lastTap = useRef<{ t: number; at: Pt } | null>(null);
+  const boxAt = (e: PointerEvent<HTMLDivElement>): Pt => {
+    const r = stage.current!.getBoundingClientRect();
+    return [e.clientX - r.left - (imgEl?.offsetLeft ?? 0), e.clientY - r.top - (imgEl?.offsetTop ?? 0)];
+  };
+  function zDown(e: PointerEvent<HTMLDivElement>) {
+    if (!imgEl || !stage.current || (e.target as Element).closest('button') || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    const at = boxAt(e);
+    const k = zm.down(e.pointerId, at);
+    if (k !== 'none') e.currentTarget.setPointerCapture(e.pointerId);
+    press.current = k === 'pinch' ? null : { id: e.pointerId, at };
+  }
+  function zMove(e: PointerEvent<HTMLDivElement>) {
+    if (!stage.current) return;
+    const at = boxAt(e);
+    if (zm.move(e.pointerId, at)) { press.current = null; return; }
+    const pr = press.current;
+    if (pr && pr.id === e.pointerId && !isTap(pr.at, at)) press.current = null;
+  }
+  function zUp(e: PointerEvent<HTMLDivElement>) {
+    zm.up(e.pointerId);
+    const pr = press.current;
+    if (!pr || pr.id !== e.pointerId || !stage.current) return;
+    press.current = null;
+    const at = boxAt(e);
+    if (!isTap(pr.at, at)) return;
+    if (isDoubleTap(lastTap.current, e.timeStamp, at)) {
+      lastTap.current = null;
+      if (zm.zoomed) zm.fit(); else zm.inAt(at);
+    } else lastTap.current = { t: e.timeStamp, at };
+  }
+  function zCancel(e: PointerEvent<HTMLDivElement>) { zm.up(e.pointerId); press.current = null; }
+  const zv = zm.zoomed ? zm.view : null;
+
   return (
     <>
       <TopBar title={n > 0 ? t('shell.photo', { n }) : t('shell.steps.preview')} screen="preview" context={{ job, photo }}
@@ -92,8 +147,10 @@ export default function Preview({ job, photo }: { job: string; photo: string }) 
           {rd && !rd.available && rd.reason && <ReasonBanner r={{ reason: rd.reason }} />}
           {pv?.error && <ReasonBanner r={pv.error} />}
           {sv.error && <ReasonBanner r={sv.error} />}
-          <div className="stage">
-            {(render.url ?? base.url) && <img src={render.url ?? base.url!} alt={t('shell.photo', { n: Math.max(n, 1) })} draggable={false} />}
+          <div ref={stage} className={`stage zoomable${zm.zoomed ? ' zoomed' : ''}`} data-zoomed={zm.zoomed ? 'true' : undefined}
+            onPointerDown={zDown} onPointerMove={zMove} onPointerUp={zUp} onPointerCancel={zCancel}>
+            {(render.url ?? base.url) && <img ref={setImgEl} src={render.url ?? base.url!} alt={t('shell.photo', { n: Math.max(n, 1) })} draggable={false}
+              style={zv ? { transform: `translate(${zv.tx}px, ${zv.ty}px) scale(${zv.scale})` } : undefined} />}
             {!base.url && !base.failed && <span className="spin" style={{ color: '#fff' }} />}
             {render.url && <span className="chip chip-est tag" data-label="preview">{t('label.preview')}</span>}
             {sv.toggle && key && (
@@ -104,6 +161,7 @@ export default function Preview({ job, photo }: { job: string; photo: string }) 
                   onClick={() => st.setView(key, 'aligned')}>{t('preview.straighten.aligned')}</button>
               </div>
             )}
+            {(render.url ?? base.url) && <ZoomButtons zoom={zm} />}
           </div>
           <div className="card hstack">
             <div className="swatches" role="group" aria-label={t('shell.preview.colour')}>

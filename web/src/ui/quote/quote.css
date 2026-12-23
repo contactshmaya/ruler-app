@@ -111,6 +111,9 @@
    clips, and that scroller's padding (16 px) + the frame's (8 px) = 24 px ≥ the 22 px target radius. */
 .shell .scale-svg { display: block; width: 100%; height: min(62dvh, 640px); touch-action: pan-y; user-select: none; overflow: visible; }
 .shell .scale-wrap .tile-handle { position: absolute; border-radius: 50%; touch-action: none; cursor: grab; }
+/* T-053: zoomed, the photo box holds every touch (one finger pans the photo, two pinch) and clips the zoomed photo;
+   not zoomed it stays as T-055 / T-054 r3 left it (pan-y, edge markers drawn past the box) */
+.shell .scale-wrap.zoomed, .shell .scale-wrap.zoomed .scale-svg { touch-action: none; overflow: hidden; }
 .shell .scale-svg .fr { fill: rgba(86, 180, 233, .18); stroke: #56B4E9; stroke-width: 2; cursor: pointer; }
 .shell .scale-svg .fr.on { fill: rgba(245, 184, 0, .35); stroke: var(--c-select); stroke-width: 4; }
 /* T-044 (owner's eye, P1b round 3): the big front number is solid dark (--c-text) on a thin white halo, like the small

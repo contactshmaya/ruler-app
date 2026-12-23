@@ -1,4 +1,4 @@
-// @NATIVE_MIGRATION photo: SVG <image> + getBoundingClientRect / ResizeObserver to turn a touch into photo pixels, pointer capture for a point drag (maths in core/view.ts, core/scalePoints.ts); native: react-native-svg + onLayout + a PanResponder.
+// @NATIVE_MIGRATION photo: SVG <image> + getBoundingClientRect / ResizeObserver to turn a touch into photo pixels, pointer capture for a point drag and for a pinch / pan (maths in core/view.ts, core/scalePoints.ts, core/zoom.ts); native: react-native-svg + onLayout + a PanResponder / gesture handler.
 // Scale step (D-111): the carpenter taps one front and types its real width; optionally marks a floor tile (two taps
 // across one whole tile) and its size, and the app cross-checks the two. One scale per photo. No how-to text (D-131).
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
@@ -6,7 +6,9 @@ import { useTranslation } from 'react-i18next';
 import { AlertTriangle, ArrowLeft, Coins, Grid2x2, Lock, Ruler as RulerIcon } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import { quads, centroid } from '../../core/geom';
-import { fitView, toImage, toScreen } from '../../core/view';
+import { fitView, toImage, toScreen, type View } from '../../core/view';
+import { viewBoxOf, type Frame } from '../../core/zoom';
+import { useZoom, ZoomButtons } from '../zoom';
 import { CROSS_ARM, CROSS_GAP, crossArms, dragTo, grabOffset, HANDLE_R, isTap, labelClear, loupe, pickPoint, trimLine } from '../../core/scalePoints';
 import type { Pt } from '../../core/schema';
 import {
@@ -69,18 +71,22 @@ export default function Scale({ job, s, q, maps, photoNo, update, measurer = fal
   const pts = drag ? shown.map((p, i) => (i === drag.i ? drag.p : p)) : shown;
   // T-054: a pen hovering over the photo while the tile is marked shows where it would land (no offset from the tip)
   const [hover, setHover] = useState<Pt | null>(null);
-  const view = pm && box ? fitView(pm.w, pm.h, box.w, box.h, 0) : null;
+  // T-053: pinch-zoom and pan inside the photo (core/zoom.ts). Not zoomed, one finger still scrolls the page (T-055);
+  // zoomed, one finger pans the photo (the box takes the touch: touch-action none) and the page scrolls from outside it.
+  const frame: Frame | null = useMemo(() => (pm && box ? { imgW: pm.w, imgH: pm.h, boxW: box.w, boxH: box.h } : null), [pm, box]);
+  const zm = useZoom(frame);
+  const view = zm.view;
 
   /** The touch in the photo box (screen px) and the photo's view there. */
-  function where(e: PointerEvent<HTMLDivElement>) {
+  function where(e: PointerEvent<HTMLDivElement>): { at: Pt; v: View } {
     const r = svg.current!.getBoundingClientRect();
-    return { at: [e.clientX - r.left, e.clientY - r.top] as Pt, v: fitView(pm!.w, pm!.h, r.width, r.height, 0) };
+    return { at: [e.clientX - r.left, e.clientY - r.top] as Pt, v: zm.view ?? fitView(pm!.w, pm!.h, r.width, r.height, 0) };
   }
 
   function tap(at: Pt, front: string | null) {
     if (!pm || !svg.current) return;
     const r = svg.current.getBoundingClientRect();
-    const p = toImage(fitView(pm.w, pm.h, r.width, r.height, 0), at);
+    const p = toImage(zm.view ?? fitView(pm.w, pm.h, r.width, r.height, 0), at);
     if (marking && !measured) { setMarking(null); return; }   // the width was cleared while marking: step 2 is shut again
     if (marking) {
       const next = [...marking, p];
@@ -93,18 +99,22 @@ export default function Scale({ job, s, q, maps, photoNo, update, measurer = fal
 
   function down(e: PointerEvent<HTMLDivElement>) {
     setHover(null);
-    if (!pm || !svg.current || !e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    if (!pm || !svg.current || (e.pointerType === 'mouse' && e.button !== 0)) return;   // T-053: a second finger (not primary) may pinch
     const { at, v } = where(e);
+    if (press.current?.grab) return;                              // a point is being dragged: other fingers do nothing
     const i = pickPoint(v, shown, at);
     const front = (e.target as Element).getAttribute('data-front');
-    if (i !== null) {
+    if (i !== null && e.isPrimary && zm.count() === 0) {       // a second finger on a point pinches
       // a point is pressed: this pointer is ours until it is lifted (the page does not scroll: the target has touch-action none)
       e.currentTarget.setPointerCapture(e.pointerId);
       press.current = { id: e.pointerId, at, front, grab: { i, off: grabOffset(v, shown[i]!, at) } };
       setDrag({ i, p: shown[i]! });
       return;
     }
-    press.current = { id: e.pointerId, at, front, grab: null };
+    const k = zm.down(e.pointerId, at);
+    // T-053: a second finger = a pinch (no tap); zoomed, the finger is held for the pan
+    if (k !== 'none') e.currentTarget.setPointerCapture(e.pointerId);
+    press.current = k === 'pinch' ? null : { id: e.pointerId, at, front, grab: null };
   }
   function move(e: PointerEvent<HTMLDivElement>) {
     const pr = press.current;
@@ -114,15 +124,23 @@ export default function Scale({ job, s, q, maps, photoNo, update, measurer = fal
       setHover(marking ? toImage(v, at) : null);
       return;
     }
+    if (pr?.grab) {
+      if (pr.id !== e.pointerId) return;
+      const { at, v } = where(e);
+      setDrag({ i: pr.grab.i, p: dragTo(v, at, pr.grab.off, pm.w, pm.h) });
+      return;
+    }
+    const { at } = where(e);
+    if (zm.move(e.pointerId, at)) { press.current = null; return; }   // a pinch or a pan: no tap
     if (!pr || pr.id !== e.pointerId) return;
-    const { at, v } = where(e);
-    if (pr.grab) setDrag({ i: pr.grab.i, p: dragTo(v, at, pr.grab.off, pm.w, pm.h) });
-    else if (!isTap(pr.at, at)) press.current = null;            // a scroll or a swipe: no tap
+    if (!isTap(pr.at, at)) press.current = null;                  // a scroll or a swipe: no tap
   }
   function up(e: PointerEvent<HTMLDivElement>) {
     const pr = press.current;
+    zm.up(e.pointerId);
+    if (pr && pr.id !== e.pointerId) return;                      // another finger of a pinch: the press stays
     press.current = null;
-    if (!pr || pr.id !== e.pointerId || !pm) return;
+    if (!pr || !pm) return;
     const { at, v } = where(e);
     if (!pr.grab) { if (isTap(pr.at, at)) tap(at, pr.front); return; }
     setDrag(null);
@@ -134,7 +152,7 @@ export default function Scale({ job, s, q, maps, photoNo, update, measurer = fal
     if (marking) setMarking(marking.map((q, i) => (i === pr.grab!.i ? p : q)));
     else if (sc?.tile) setScale({ tile: { ...sc.tile, [pr.grab.i ? 'b' : 'a']: p } });
   }
-  function cancel() { press.current = null; setDrag(null); }
+  function cancel(e: PointerEvent<HTMLDivElement>) { zm.up(e.pointerId); press.current = null; setDrag(null); }
 
   /** T-054: the tile point marker – a thin cross with a gap at the exact point (no dot hiding the tile seam): a dark
    * edge under a light core, so it reads on light and dark floors and the photo shows through. Sizes in screen px. */
@@ -165,8 +183,8 @@ export default function Scale({ job, s, q, maps, photoNo, update, measurer = fal
         {!pm ? <div className="banner banner-info"><div className="banner-text">{t('quote.scale.noMap')}</div></div> : (
           <div className="qgrid">
             <section className="cv" aria-label={t('quote.scale.photoAria', { n: maps.indexOf(pm) + 1 })}>
-              <div className="scale-wrap" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel} onPointerLeave={() => setHover(null)}>
-              <svg ref={svg} className="scale-svg" viewBox={`0 0 ${pm.w} ${pm.h}`} preserveAspectRatio="xMidYMid meet">
+              <div className={`scale-wrap${zm.zoomed ? ' zoomed' : ''}`} data-zoomed={zm.zoomed ? 'true' : undefined} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel} onPointerLeave={() => setHover(null)}>
+              <svg ref={svg} className="scale-svg" viewBox={(view && box ? viewBoxOf(view, box.w, box.h) : [0, 0, pm.w, pm.h]).join(' ')} preserveAspectRatio="xMidYMid meet">
                 {img.url && <image href={img.url} x={0} y={0} width={pm.w} height={pm.h} />}
                 {[...qs].map(([id, qd]) => {
                   const l = labels.get(id);
@@ -202,6 +220,7 @@ export default function Scale({ job, s, q, maps, photoNo, update, measurer = fal
                     {cross(drag.p, lp.size / lp.view[2], 'l', undefined, 'tile-x loupe-x')}
                   </svg>
                 </div>)}
+              <ZoomButtons zoom={zm} />
               </div>
               <span className="chip chip-est tag">{t('label.preview')}</span>
             </section>
