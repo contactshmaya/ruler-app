@@ -76,9 +76,9 @@ export default function Shell() {
   // D-149: the daily quota is read ($0) at login and on every screen change; the notice shows once when few are left
   useEffect(() => {
     if (session) void shellStore.getState().loadLimits();
-    else shellStore.setState({ limits: null, userId: null, limitWarn: null, country: null, account: 'idle', tz: null, uploadsClosed: false,
-      // T-056: the job list, the open job, its photos' maps, map jobs and previews leave memory too
-      projects: null, photoCounts: {}, project: null, maps: {}, jobs: {}, previews: {}, busy: false });   // logged out: nothing of that login stays
+    // T-056: the job list, the open job, its photos' maps, map jobs and previews leave memory too
+    else shellStore.setState({ projects: null, photoCounts: {}, project: null, maps: {}, jobs: {}, previews: {}, busy: false,
+      limits: null, userId: null, limitWarn: null, country: null, account: 'idle', tz: null, uploadsClosed: false });   // logged out: nothing of that login stays
   }, [session, route]);
   // D-201: no login (logged out, expired, ended, or opened without one): the open quote leaves memory; the device's
   // quotes stay whole under each login's own key prefix (shown again only to the same account)
