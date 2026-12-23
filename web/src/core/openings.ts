@@ -612,3 +612,32 @@ export function openingSymbols(map: MapSpec, f: Front, s: SizeMm = { w: null, h:
 }
 
 export { OPENINGS };
+
+// ---------------------------------------------------------------- size labels on the Openings drawing (T-045)
+
+/** How a front's size is written on the Openings drawing: one line «≈ W × H», or two lines «≈ W» over «× H». */
+export interface SizeLabelFit { lines: string[]; size: number }
+/** Rough width of one character of the size label, as a share of its font size (digits, fractions, ″, ×). */
+export const SIZE_CHAR_W = 0.6;
+const SIZE_LINE_H = 1.25;
+
+/**
+ * T-045 (owner's eye FIX 3): fit a front's size label in its front (drawing units). Shrink the text from `maxSize`
+ * down to `minSize` (the floor, e.g. 11 px on screen); if one line still does not fit, write it on two lines, width over
+ * height; if that does not fit either, the label is left out – except on the selected front, which always shows it
+ * (two lines at the floor). `room` = the front's width and the height free under its code label.
+ */
+export function sizeLabelFit(text: string, room: { w: number; h: number }, maxSize: number, minSize: number, selected: boolean): SizeLabelFit | null {
+  const t = text.trim();
+  if (!t || maxSize <= 0) return null;
+  const fitW = (s: string) => room.w / (Math.max(1, [...s].length) * SIZE_CHAR_W);
+  const one = Math.min(maxSize, fitW(t), room.h / SIZE_LINE_H);
+  if (one >= minSize) return { lines: [t], size: one };
+  const cut = t.indexOf(' × ') >= 0 ? t.indexOf(' × ') : t.indexOf(' × ');
+  const two = cut > 0 ? [t.slice(0, cut).trim(), t.slice(cut).trim()] : [t];
+  if (two.length === 2) {
+    const s = Math.min(maxSize, ...two.map(fitW), room.h / (2 * SIZE_LINE_H));
+    if (s >= minSize) return { lines: two, size: s };
+  }
+  return selected ? { lines: two, size: Math.min(maxSize, minSize) } : null;
+}

@@ -210,7 +210,7 @@
       "top": "למעלה",
       "middle": "באמצע",
       "bottom": "למטה",
-      "notSet": "לא נקבע"
+      "notSet": "לא נקבעה"
     },
     "row": {
       "W": "שורה עליונה",
@@ -230,7 +230,7 @@
     "default": "? ברירת מחדל",
     "handlesNotSet": "ידיות שלא נקבעו: {{n}}",
     "handleForAll": "אותה ידית לכל חזית בלי ידית ({{n}})",
-    "handleForAllAsk": "חזיתות בלי ידית: {{n}}. לתת לכל {{n}} את הידית «{{handle}}»?",
+    "handleForAllAsk": "לשים ידית על {{n}} החזיתות שאין להן?",
     "handleForAllYes": "כן, {{n}} חזיתות",
     "cancel": "ביטול",
     "measured": "נמדד",

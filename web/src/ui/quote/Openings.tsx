@@ -1,15 +1,16 @@
+// @NATIVE_MIGRATION layout: ResizeObserver + getBoundingClientRect give the drawing's on-screen scale (the size labels' 11 px floor, T-045); native: onLayout of the drawing view.
 // D-159: the Quote's Openings tab (addendum 2026-12-18): after the customer signed, the carpenter – or the measurer,
 // sizes only, never money (D-146) – sets each front's opening, hinges and handle on a schematic drawing of the fronts
 // (no photo). The map is edited through the editor store (one undo step per tap, saved to the engine at once); the
 // guess runs the first time the tab opens. An unset handle draws nothing; ordering only warns (Q13).
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from 'zustand';
 import { Check, PenLine } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import { quads } from '../../core/geom';
 import { frontKind } from '../../core/ops';
-import { handlesNotSet, isSet, needsOpening, openingSymbols, rowGuess, toConfirm, type Sym } from '../../core/openings';
+import { handlesNotSet, isSet, needsOpening, openingSymbols, rowGuess, sizeLabelFit, SIZE_CHAR_W, toConfirm, type Sym } from '../../core/openings';
 import {
   frontLabels, isMeasured, measureKey, mmPerPx, openingCounts, photoSizes, quoteUnits, type JobQuote, type PhotoMap, type QuoteKind,
 } from '../../core/quoteFlow';
@@ -132,14 +133,15 @@ function OpeningsBody({ store, pm, q, by }: { store: EditorStore; pm: PhotoMap; 
         <FrontsDrawing units={units} map={map} selected={s.selectedFront} label={label} sizeOf={sizeOf} onPick={(id) => s.selectFront(id)}
           fixedWord={t('openings.opening.fixed')} pushWord={t('openings.pushMark')} />
         <CodesKey codes={[...labels.values()].map((l) => l.code)} />
+        {/* T-045 (owner's eye FIX 6): "Set on …" + Undo sits over the drawing card, never over the inspector's buttons */}
+        {s.bulkSet && (
+          <div className="toast op-toast hstack" role="status">{t('openings.setOn', { list: s.bulkSet.map(label).join(', ') })}<span className="spacer" />
+            <button type="button" className="btn" onClick={() => s.undo()}>{t('quote.measure.undo')}</button></div>
+        )}
       </section>
       <aside className="card op-side">
         <OpeningsPanel units={units} s={s} label={label} mmPerPx={mmPx} sizeOf={sizeOf} onHandleForAll={(n) => setAsk(n)} />
       </aside>
-      {s.bulkSet && (
-        <div className="toast hstack" role="status">{t('openings.setOn', { list: s.bulkSet.map(label).join(', ') })}<span className="spacer" />
-          <button type="button" className="btn" onClick={() => s.undo()}>{t('quote.measure.undo')}</button></div>
-      )}
       {ask !== null && (
         <div className="scrim" role="dialog" aria-modal="true" aria-labelledby="op-ask">
           <div className="dialog">
@@ -164,6 +166,18 @@ function FrontsDrawing({ map, selected, label, sizeOf, onPick, fixedWord, pushWo
     onPick: (id: string) => void; fixedWord: string; pushWord: string }) {
   const lang = useTranslation().i18n.language;
   const { sizeText } = useSizes(units);   // T-020: whole mm, or inches to 1/16
+  // T-045: screen px per drawing unit, for the size labels' floor (11 px on screen)
+  const svg = useRef<SVGSVGElement>(null);
+  const [pxPerUnit, setPxPerUnit] = useState(0);
+  useEffect(() => {
+    const el = svg.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const read = () => { const vb = el.viewBox.baseVal; if (vb && vb.width) setPxPerUnit(el.getBoundingClientRect().width / vb.width); };
+    read();
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
   const qs = quads(map);
   const shown = map.fronts.filter((f) => qs.has(f.id) && frontKind(f) !== 'appliance' && frontKind(f) !== 'opening');
   const pts = shown.flatMap((f) => qs.get(f.id)!);
@@ -175,17 +189,18 @@ function FrontsDrawing({ map, selected, label, sizeOf, onPick, fixedWord, pushWo
   const u = Math.max(vw, vh) / 100;                                        // one drawing unit (~1 % of the drawing)
   const P = (p: Pt) => `${p[0]},${p[1]}`;
   return (
-    <svg viewBox={`${x0 - pad} ${y0 - pad} ${vw} ${vh}`} className="op-svg">
+    <svg ref={svg} viewBox={`${x0 - pad} ${y0 - pad} ${vw} ${vh}`} className="op-svg">
       {shown.map((f) => {
         const q = qs.get(f.id)!;
         return <polygon key={f.id} points={q.map(P).join(' ')} fill={FILL[frontKind(f)] ?? '#EEECE8'} stroke="#1B1A18"
-          strokeWidth={1.2} vectorEffect="non-scaling-stroke" className="op-front" onClick={() => onPick(f.id)} />;
+          strokeWidth={1.2} vectorEffect="non-scaling-stroke" className="op-front" data-front={f.id} data-selected={f.id === selected || undefined} onClick={() => onPick(f.id)} />;
       })}
       {shown.map((f) => openingSymbols(map, f, sizeOf(f)).map((sy, i) => <Symbol key={`${f.id}${i}`} s={sy} u={u} fixedWord={fixedWord} pushWord={pushWord} />))}
       {shown.map((f) => {
         const q = qs.get(f.id)!;
         const cx = q.reduce((a, p) => a + p[0], 0) / 4, cy = q.reduce((a, p) => a + p[1], 0) / 4;
         const w = Math.max(...q.map((p) => p[0])) - Math.min(...q.map((p) => p[0]));
+        const yMax = Math.max(...q.map((p) => p[1]));
         const guess = needsOpening(f) && !isSet(f);
         const z = sizeOf(f);
         // shared formatter: whole mm, width first (T-009d r2: never 633.3333333333334)
@@ -193,18 +208,27 @@ function FrontsDrawing({ map, selected, label, sizeOf, onPick, fixedWord, pushWo
         const fs = Math.min(3.2 * u, w / 6);
         const text = `${guess ? '? ' : ''}${label(f.id)}`;
         const bw = Math.min(w * 0.92, fs * (text.length * 0.62 + 1.2));
+        // T-045 (owner's eye FIX 3): the size shrinks to an 11 px floor, then goes on two lines (width over height); it is
+        // left out only on a front too small for that, never on the selected front (core sizeLabelFit)
+        const top = cy + fs * 0.85;
+        const minSize = pxPerUnit > 0 ? 11 / pxPerUnit : fs * 0.5;   // never under 11 px on screen, even where the code label is smaller
+        const fit = size ? sizeLabelFit(size, { w: w * 0.92, h: Math.max(0, yMax - top - 0.04 * w) }, Math.max(fs * 0.75, minSize), minSize, f.id === selected) : null;
+        const sw = fit ? Math.max(...fit.lines.map((l) => [...l].length)) * SIZE_CHAR_W * fit.size + fit.size * 0.4 : 0;
         return (
           <g key={`l${f.id}`} pointerEvents="none">
             <rect x={cx - bw / 2} y={cy - fs * 0.85} width={bw} height={fs * 1.4} rx={fs * 0.25}
               fill={guess ? '#9A4A00' : '#FFFFFF'} stroke={guess ? 'none' : '#8C877D'} strokeWidth={0.8} vectorEffect="non-scaling-stroke" />
             <text x={cx} y={cy + fs * 0.25} fontSize={fs} textAnchor="middle" fill={guess ? '#FFFFFF' : '#1B1A18'} fontWeight={600}
               style={{ direction: 'ltr', unicodeBidi: 'plaintext' }}>{text}</text>
-            {size && w > size.length * 0.62 * fs * 0.75 && (
-              <>
-                <rect x={cx - size.length * 0.29 * fs * 0.75} y={cy + fs * 0.85} width={size.length * 0.58 * fs * 0.75} height={fs * 1.05}
-                  rx={fs * 0.2} fill="#FFFFFF" fillOpacity={0.9} />
-                <text x={cx} y={cy + fs * 1.65} fontSize={fs * 0.75} textAnchor="middle" fill="#4A4740" style={{ direction: 'ltr' }}>{size}</text>
-              </>
+            {fit && (
+              <g className="op-size" data-size-front={f.id} data-size-lines={fit.lines.length}>
+                <rect x={cx - sw / 2} y={top} width={sw} height={fit.lines.length * 1.25 * fit.size + fit.size * 0.2}
+                  rx={fit.size * 0.25} fill="#FFFFFF" fillOpacity={0.9} />
+                {fit.lines.map((ln, i) => (
+                  <text key={i} x={cx} y={top + fit.size * (1.0 + 1.25 * i)} fontSize={fit.size} textAnchor="middle" fill="#4A4740"
+                    style={{ direction: 'ltr' }}>{ln}</text>
+                ))}
+              </g>
             )}
           </g>
         );
