@@ -79,3 +79,26 @@ export function trimLine(a: Pt, b: Pt, d: number): [Pt, Pt] | null {
   const ux = (b[0] - a[0]) / len, uy = (b[1] - a[1]) / len;
   return [[a[0] + ux * d, a[1] + uy * d], [b[0] - ux * d, b[1] - uy * d]];
 }
+
+/** T-054 r2: the photo is drawn this far (screen px) inside its box, so a point on the photo's edge keeps its whole
+ * cross and its whole 44 px touch target inside the box at every size (the point itself never moves). */
+export const PHOTO_INSET = HANDLE_R;
+
+/** The SVG viewBox (image px) that draws the photo as `v` places it in a cw × ch box (x, y, width, height). */
+export const viewBoxOf = (v: View, cw: number, ch: number): [number, number, number, number] =>
+  [-v.tx / v.scale, -v.ty / v.scale, cw / v.scale, ch / v.scale];
+
+/** T-054 r2: where a front's label goes so it stays clear of the tile crosses. `c` = the label's centre (image px),
+ * `k` = screen px per image px, `fs` = font size (image px), `chars` = the label's length. A label that would touch a
+ * cross (with `pad` screen px to spare) moves up or down, away from it; the point never moves. */
+export function labelClear(c: Pt, pts: readonly Pt[], k: number, fs: number, chars: number, pad = 4): Pt {
+  const halfW = 0.32 * fs * Math.max(1, chars), halfH = 0.6 * fs;
+  const reach = (CROSS_GAP + CROSS_ARM + pad) / k;
+  let y = c[1];
+  for (const p of pts) {
+    if (Math.abs(p[0] - c[0]) < halfW + reach && Math.abs(p[1] - y) < halfH + reach) {
+      y = p[1] <= y ? p[1] + reach + halfH : p[1] - reach - halfH;
+    }
+  }
+  return [c[0], y];
+}

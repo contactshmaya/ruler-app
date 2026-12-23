@@ -125,6 +125,9 @@
 .shell .scale-wrap .loupe { position: absolute; border-radius: 50%; overflow: hidden; pointer-events: none; z-index: 3;
   border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, .55), 0 4px 12px rgba(0, 0, 0, .35); background: #262626; }
 .shell .scale-wrap .loupe svg { display: block; }
+/* T-054 r2: the cross in the magnifier: the same white core on a dark edge, a little stronger over the 3 × photo */
+.shell .tile-x.loupe-x .tile-x-edge { stroke: rgba(0, 0, 0, .7); stroke-width: 3.5; }
+.shell .tile-x.loupe-x .tile-x-core { stroke: #fff; stroke-width: 1.5; }
 .shell .step-n { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--c-primary); color: #fff; font-weight: 700; font-size: 14px; flex: none; }
 .shell .step-n.opt { background: var(--c-surface-3); color: var(--c-text); }
 /* T-040: scale steps – a plain heading per step; step 2 (the tile) shut until a front is measured */

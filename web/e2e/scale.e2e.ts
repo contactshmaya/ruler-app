@@ -19,7 +19,9 @@ const SHOTS = process.env.RULER_E2E_SHOTS ?? '';
 const WIDTH: Record<'he' | 'en', string> = { he: '600', en: '24' };
 type Size = { width: number; height: number };
 const PHONE: Size = { width: 390, height: 844 };
-const SIZES: Size[] = [PHONE, { width: 844, height: 390 }, { width: 768, height: 1024 }, { width: 1366, height: 1024 }];
+const LAND: Size = { width: 844, height: 390 };
+const SIZES: Size[] = [PHONE, LAND, { width: 768, height: 1024 }, { width: 1366, height: 1024 }];
+const INSET = 22;
 const sizeName = (s: Size) => `${s.width}x${s.height}`;
 
 for (const lang of LANGS) {
@@ -52,9 +54,10 @@ for (const lang of LANGS) {
       await settle();
     }
     /** The photo's box on screen and where an image point is drawn there (viewBox + xMidYMid meet, no margin). */
+    /** T-054 r2: the photo is drawn INSET px inside its box (core PHOTO_INSET = the 22 px target radius). */
     async function photoBox() {
       const b = (await page.locator('svg.scale-svg').boundingBox())!;
-      const k = Math.min(b.width / PHOTO_W, b.height / PHOTO_H);
+      const k = Math.min((b.width - 2 * INSET) / PHOTO_W, (b.height - 2 * INSET) / PHOTO_H);
       const ox = b.x + (b.width - PHOTO_W * k) / 2, oy = b.y + (b.height - PHOTO_H * k) / 2;
       return { b, k, at: (p: [number, number]): [number, number] => [ox + p[0] * k, oy + p[1] * k],
         img: (s: [number, number]): [number, number] => [(s[0] - ox) / k, (s[1] - oy) / k] };
@@ -198,6 +201,8 @@ for (const lang of LANGS) {
         if (SHOTS) {
           mkdirSync(SHOTS, { recursive: true });
           await page.screenshot({ path: join(SHOTS, `scale_drag_loupe_${sizeName(PHONE)}_${lang}.png`), scale: 'css' });
+          const lb = (await page.locator('[data-loupe]').boundingBox())!;
+          await page.screenshot({ path: join(SHOTS, `scale_loupe_zoom_${sizeName(PHONE)}_${lang}.png`), scale: 'device', clip: lb });
         }
       });
       expect(loupe, 'the magnifier shows while dragging').toBe(true);
@@ -217,13 +222,78 @@ for (const lang of LANGS) {
       const mouse = async (type: string, x: number, y: number, buttons: number) => cdp.send('Input.dispatchMouseEvent',
         { type, x, y, button: 'left', buttons, clickCount: 1, pointerType: 'pen' } as never);
       await mouse('mousePressed', h.c[0], h.c[1], 1);
-      for (let i = 1; i <= 8; i++) await mouse('mouseMoved', h.c[0] + 3 * i, h.c[1] + 2 * i, 1);
-      await mouse('mouseReleased', h.c[0] + 24, h.c[1] + 16, 0);
+      // up and right: the tip stays on the photo (a point dragged past the photo's edge stops on it, test 5b)
+      for (let i = 1; i <= 8; i++) await mouse('mouseMoved', h.c[0] + 3 * i, h.c[1] - 2 * i, 1);
+      await mouse('mouseReleased', h.c[0] + 24, h.c[1] - 16, 0);
       await expect.poll(async () => (await savedTile())?.b[0], { timeout: 10_000 }).not.toBe(tile0.b[0]);
       const tile = (await savedTile())!;
-      const want = pb.img([h.c[0] + 24, h.c[1] + 16]);
+      const want = pb.img([h.c[0] + 24, h.c[1] - 16]);
       expect(Math.abs(tile.b[0] - want[0]), 'pen x, no offset').toBeLessThanOrEqual(1 / pb.k + 0.5);
       expect(Math.abs(tile.b[1] - want[1]), 'pen y, no offset').toBeLessThanOrEqual(1 / pb.k + 0.5);
+    });
+
+    test('5b. T-054 r2: a point on the photo corner keeps its whole cross and target in the box and can be grabbed; labels stay off the crosses', async () => {
+      const pen = async (type: string, x: number, y: number, buttons: number) => cdp.send('Input.dispatchMouseEvent',
+        { type, x, y, button: 'left', buttons, clickCount: 1, pointerType: 'pen' } as never);
+      /** Pen-drag point 2 past the photo's bottom-right corner: it stops on the corner (1800, 1200). */
+      const toCorner = async () => {
+        const pb = await photoBox();
+        const h = await handle(1);
+        const to = pb.at([PHOTO_W, PHOTO_H]);
+        await pen('mousePressed', h.c[0], h.c[1], 1);
+        for (let i = 1; i <= 6; i++) await pen('mouseMoved', h.c[0] + (to[0] + 30 - h.c[0]) * i / 6, h.c[1] + (to[1] + 30 - h.c[1]) * i / 6, 1);
+        await pen('mouseReleased', to[0] + 30, to[1] + 30, 0);
+        await expect.poll(async () => (await savedTile())?.b).toEqual([PHOTO_W, PHOTO_H]);
+      };
+      const inside = (a: { x: number; y: number; width: number; height: number }, b: { x: number; y: number; width: number; height: number }) =>
+        a.x >= b.x - 0.5 && a.y >= b.y - 0.5 && a.x + a.width <= b.x + b.width + 0.5 && a.y + a.height <= b.y + b.height + 0.5;
+      for (const size of [LAND, PHONE]) {
+        const where = sizeName(size);
+        await page.setViewportSize(size);
+        await page.locator('svg.scale-svg').evaluate((e) => e.scrollIntoView({ block: 'center' }));
+        await settle();
+        await toCorner();
+        await settle();
+        const svgBox = (await page.locator('svg.scale-svg').boundingBox())!;
+        const crossBox = (await page.locator('svg.scale-svg [data-tile-cross="1"]').boundingBox())!;
+        const h = await handle(1);
+        expect(inside(crossBox, svgBox), `${where}: the corner point's whole cross is inside the photo box`).toBe(true);
+        expect(inside(h.r, svgBox), `${where}: its whole 44 px target is inside the photo box`).toBe(true);
+        expect(h.r.y + h.r.height, `${where}: the target is above the action bar`).toBeLessThanOrEqual(
+          (await page.locator('.actionbar').boundingBox())!.y + 0.5);
+        // the round target is what the finger hits at its outer edge too, toward the photo's corner (20 of its 22 px
+        // radius, on the diagonal; nothing on top of it)
+        const hit = await page.evaluate(([x, y]) => (document.elementFromPoint(x!, y!) as HTMLElement | null)?.dataset.tileHandle ?? null,
+          [h.c[0] + 20 / Math.SQRT2, h.c[1] + 20 / Math.SQRT2]);
+        expect(hit, `${where}: the target's outer corner is touchable`).toBe('1');
+        // a finger on the target's outer part grabs the point; the page does not scroll
+        const pb = await photoBox();
+        const before = await scrollTop();
+        const from: [number, number] = [h.c[0] + 15, h.c[1] + 15];
+        await swipe(from, [from[0] - 30, from[1] - 20]);
+        expect(Math.abs((await scrollTop()) - before), `${where}: no page scroll`).toBeLessThanOrEqual(1);
+        const b = (await savedTile())!.b;
+        expect(Math.abs(b[0] - (PHOTO_W - 30 / pb.k)), `${where}: grabbed, x`).toBeLessThanOrEqual(2 / pb.k);
+        expect(Math.abs(b[1] - (PHOTO_H - 20 / pb.k)), `${where}: grabbed, y`).toBeLessThanOrEqual(2 / pb.k);
+      }
+      // labels stay off the crosses at every size (the label moves, never the point)
+      await page.setViewportSize(PHONE);
+      await toCorner();
+      for (const size of SIZES) {
+        await page.setViewportSize(size);
+        await settle();
+        const hits = await page.evaluate(() => {
+          const r = (e: Element) => e.getBoundingClientRect();
+          const meet = (a: DOMRect, b: DOMRect) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0;
+          const out: string[] = [];
+          for (const x of document.querySelectorAll('svg.scale-svg [data-tile-cross]')) {
+            for (const l of document.querySelectorAll('svg.scale-svg text.fr-label')) if (meet(r(x), r(l))) out.push(`cross ${(x as SVGElement).dataset.tileCross} × «${l.textContent}»`);
+          }
+          return out;
+        });
+        expect.soft(hits, `${sizeName(size)}: a label on a cross`).toEqual([]);
+      }
+      await page.setViewportSize(PHONE);
     });
 
     test('6. owner\'s eye shots (A10 sizes): the scale screen with both points, and zoomed crops of the cross', async () => {

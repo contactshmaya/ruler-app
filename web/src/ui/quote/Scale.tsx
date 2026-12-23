@@ -7,7 +7,7 @@ import { AlertTriangle, ArrowLeft, Coins, Grid2x2, Lock, Ruler as RulerIcon } fr
 import { go } from '../../adapters/nav';
 import { quads, centroid } from '../../core/geom';
 import { fitView, toImage, toScreen } from '../../core/view';
-import { CROSS_ARM, CROSS_GAP, crossArms, dragTo, grabOffset, HANDLE_R, isTap, loupe, pickPoint, trimLine } from '../../core/scalePoints';
+import { CROSS_ARM, CROSS_GAP, crossArms, dragTo, grabOffset, HANDLE_R, isTap, labelClear, loupe, PHOTO_INSET, pickPoint, trimLine, viewBoxOf } from '../../core/scalePoints';
 import type { Pt } from '../../core/schema';
 import {
   frontLabels, jobFronts, mmPerPx, quotedArea, quoteUnits, scaleMeasured, tileCheck, tileWidth, type JobQuote, type PhotoMap, type PhotoScale, type QuoteSettings,
@@ -69,18 +69,18 @@ export default function Scale({ job, s, q, maps, photoNo, update, measurer = fal
   const pts = drag ? shown.map((p, i) => (i === drag.i ? drag.p : p)) : shown;
   // T-054: a pen hovering over the photo while the tile is marked shows where it would land (no offset from the tip)
   const [hover, setHover] = useState<Pt | null>(null);
-  const view = pm && box ? fitView(pm.w, pm.h, box.w, box.h, 0) : null;
+  const view = pm && box ? fitView(pm.w, pm.h, box.w, box.h, PHOTO_INSET) : null;
 
   /** The touch in the photo box (screen px) and the photo's view there. */
   function where(e: PointerEvent<HTMLDivElement>) {
     const r = svg.current!.getBoundingClientRect();
-    return { at: [e.clientX - r.left, e.clientY - r.top] as Pt, v: fitView(pm!.w, pm!.h, r.width, r.height, 0) };
+    return { at: [e.clientX - r.left, e.clientY - r.top] as Pt, v: fitView(pm!.w, pm!.h, r.width, r.height, PHOTO_INSET) };
   }
 
   function tap(at: Pt, front: string | null) {
     if (!pm || !svg.current) return;
     const r = svg.current.getBoundingClientRect();
-    const p = toImage(fitView(pm.w, pm.h, r.width, r.height, 0), at);
+    const p = toImage(fitView(pm.w, pm.h, r.width, r.height, PHOTO_INSET), at);
     if (marking && !measured) { setMarking(null); return; }   // the width was cleared while marking: step 2 is shut again
     if (marking) {
       const next = [...marking, p];
@@ -128,6 +128,8 @@ export default function Scale({ job, s, q, maps, photoNo, update, measurer = fal
     setDrag(null);
     // a tap on a placed point while marking the tile places the next point there (the two may lie close together)
     if (marking && marking.length < 2 && isTap(pr.at, at)) { tap(at, null); return; }
+    // T-054 r2: a point pressed and lifted without moving is not saved again
+    if (at[0] === pr.at[0] && at[1] === pr.at[1]) return;
     const p = dragTo(v, at, pr.grab.off, pm.w, pm.h);
     if (marking) setMarking(marking.map((q, i) => (i === pr.grab!.i ? p : q)));
     else if (sc?.tile) setScale({ tile: { ...sc.tile, [pr.grab.i ? 'b' : 'a']: p } });
@@ -136,10 +138,10 @@ export default function Scale({ job, s, q, maps, photoNo, update, measurer = fal
 
   /** T-054: the tile point marker – a thin cross with a gap at the exact point (no dot hiding the tile seam): a dark
    * edge under a light core, so it reads on light and dark floors and the photo shows through. Sizes in screen px. */
-  const cross = (p: Pt, k: number, key: string | number, extra?: Record<string, string>) => {
+  const cross = (p: Pt, k: number, key: string | number, extra?: Record<string, string>, cls = 'tile-x') => {
     const arms = crossArms(p, k);
     return (
-      <g key={key} className="tile-x" {...extra}>
+      <g key={key} className={cls} {...extra}>
         {arms.map(([a, b], j) => <line key={`e${j}`} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} className="tile-x-edge" vectorEffect="non-scaling-stroke" />)}
         {arms.map(([a, b], j) => <line key={`c${j}`} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} className="tile-x-core" vectorEffect="non-scaling-stroke" />)}
       </g>
@@ -164,7 +166,7 @@ export default function Scale({ job, s, q, maps, photoNo, update, measurer = fal
           <div className="qgrid">
             <section className="cv" aria-label={t('quote.scale.photoAria', { n: maps.indexOf(pm) + 1 })}>
               <div className="scale-wrap" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel} onPointerLeave={() => setHover(null)}>
-              <svg ref={svg} className="scale-svg" viewBox={`0 0 ${pm.w} ${pm.h}`} preserveAspectRatio="xMidYMid meet">
+              <svg ref={svg} className="scale-svg" viewBox={view && box ? viewBoxOf(view, box.w, box.h).join(' ') : `0 0 ${pm.w} ${pm.h}`} preserveAspectRatio="xMidYMid meet">
                 {img.url && <image href={img.url} x={0} y={0} width={pm.w} height={pm.h} />}
                 {[...qs].map(([id, qd]) => {
                   const l = labels.get(id);
@@ -176,8 +178,9 @@ export default function Scale({ job, s, q, maps, photoNo, update, measurer = fal
                 {[...qs].map(([id, qd]) => {
                   const l = labels.get(id);
                   if (!l || l.kind === 'other') return null;
-                  const c = centroid(qd);
                   const fs = Math.max(pm.w, pm.h) / 40;
+                  // T-054 r2: the label moves off a tile cross (the point stays where it is)
+                  const c = view && pts.length ? labelClear(centroid(qd), pts, view.scale, fs, labelText(t, l, id).length) : centroid(qd);
                   return <text key={`t${id}`} x={c[0]} y={c[1] + fs / 3} fontSize={fs} className="fr-label"
                     direction={l.gid !== undefined ? 'ltr' : undefined}><SvgFrontName l={l} small={0.8} /></text>;
                 })}
@@ -196,7 +199,7 @@ export default function Scale({ job, s, q, maps, photoNo, update, measurer = fal
                 <div className="loupe" data-loupe="" aria-hidden="true" style={{ left: lp.left, top: lp.top, width: lp.size, height: lp.size }}>
                   <svg viewBox={lp.view.join(' ')} width={lp.size} height={lp.size}>
                     <image href={img.url} x={0} y={0} width={pm.w} height={pm.h} />
-                    {cross(drag.p, lp.size / lp.view[2], 'l')}
+                    {cross(drag.p, lp.size / lp.view[2], 'l', undefined, 'tile-x loupe-x')}
                   </svg>
                 </div>)}
               </div>
