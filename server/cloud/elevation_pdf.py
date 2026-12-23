@@ -167,6 +167,9 @@ class _Doc:
         # T-042 P1b (D-211): the job's kitchen-wide numbers (front id → number), when the job has a kitchen; a front
         # is then named by its number with the photo's code small beside it ("7 · B2"); empty = as before
         self.numbers: dict[str, int] = {}
+        # T-042 P1b owner's eye FIX 4: the page's photo number in a job of 2+ photos – its counts are that photo's, so
+        # the counts row says «תמונה N» / "Photo N", never «כל המטבח» / "Kitchen" (a customer would read a wrong total)
+        self.photo_no: int | None = None
 
     def name(self, w, k) -> str:
         """A front's name in the sheet's texts: "7 · B2" with a kitchen number, else its code (B2)."""
@@ -788,13 +791,14 @@ def table_rows(d: _Doc, A):
     walls = A["walls"]
     rows = []
     for i, w in enumerate(walls):
-        nm = f"{T['wall']} {wall_name(T, i)}" if len(walls) > 1 else T["kitchen"]
+        whole = T["photo_row"].format(n=d.photo_no) if d.photo_no else T["kitchen"]   # FIX 4: one photo's counts
+        nm = f"{T['wall']} {wall_name(T, i)}" if len(walls) > 1 else whole
         if not w["drawn"]:
             nm += " " + T["nd"]
         ct, (lo, hi) = w["counts"], w["units"]
         rows.append([nm, ct["door"], ct["drawer"], ct["panel"], ct["total"], f"{lo}" if lo == hi else f"{lo}–{hi}"])
     if len(walls) > 1:
-        tot = [T["kitchen"]] + [sum(r[j] for r in rows) for j in range(1, 5)]
+        tot = [whole] + [sum(r[j] for r in rows) for j in range(1, 5)]
         lo = sum(w["units"][0] for w in walls); hi = sum(w["units"][1] for w in walls)
         tot.append(f"{lo}" if lo == hi else f"{lo}–{hi}"); rows.append(tot)
     hdr, cw = list(T["qty"]), [92, 40, 44, 40, 36, 48]
@@ -1169,7 +1173,8 @@ def order_sizes(A, fronts: dict[str, dict], scales: dict[int, float], typed_id: 
 def render_pdf(A, fronts: list[dict], lang: str, *, title: str, date_text: str, font_path=None, bold_path=None,
                scale: dict | None = None, deadline: float | None = None, layout: dict | None = None,
                handle_default: dict | None = None, customer_openings: bool = False, pagesize=None, units: str = "mm",
-               measures: dict[str, tuple[float, float]] | None = None, numbers: dict[str, int] | None = None):
+               measures: dict[str, tuple[float, float]] | None = None, numbers: dict[str, int] | None = None,
+               photo_no: int | None = None):
     """Draw an analysed elevation. → (pdf bytes, strings drawn in display order). `layout` (tests): filled with the
     page's zones and every text box (rule L5). `customer_openings` (one switch, ELEVATION_CUSTOMER_OPENINGS; D-160 tentative: on by default): the
     customer copy draws openings and handles only when on; the ordering sheet always does. `pagesize` (tests, L5):
@@ -1203,6 +1208,7 @@ def render_pdf(A, fronts: list[dict], lang: str, *, title: str, date_text: str, 
     d.open = OP.has_openings(fronts) and (d.scaled or customer_openings)
     d.kitchen_handle = handle_default
     d.numbers = dict(numbers or {})
+    d.photo_no = photo_no
     if scales is not None:
         d.order = order_sizes(A, d.fronts, scales, scale["front_id"], units, measures)
         d.typed = {k for k in (measures or {}) if k in d.order}
@@ -1220,11 +1226,12 @@ def build_pdf(map_doc: dict, width: int, height: int, lang: str, *, title: str, 
               font_path: str | None = None, bold_path: str | None = None, scale: dict | None = None,
               max_fronts: int | None = None, timeout_s: float | None = None, customer_openings: bool = False,
               pagesize=None, units: str = "mm", measures: dict[str, tuple[float, float]] | None = None,
-              numbers: dict[str, int] | None = None):
+              numbers: dict[str, int] | None = None, photo_no: int | None = None):
     """→ (pdf bytes, strings drawn in display order). No scale = customer copy, no mm (D-91). `pagesize`: the account
     country's paper (T-018, cloud/locale.py pdf_pagesize: Letter or A4, landscape); default A4 landscape. `units`: the
     quote's stamp (T-020 r2: "in" – inches, no snapping; default mm). `measures`: the quote's typed sizes per front id.
     `numbers` (T-042 P1b, D-211): the job's kitchen-wide front numbers for this photo (front id → number), or None.
+    `photo_no` (P1b owner's eye FIX 4): the photo's number in a job of 2+ photos; the counts row is then "Photo N".
     Raises FontMissing, ElevationError, ScaleInvalid, TooManyFronts, ElevationTimeout."""
     if lang not in LANGS:
         raise ValueError(lang)
@@ -1239,4 +1246,4 @@ def build_pdf(map_doc: dict, width: int, height: int, lang: str, *, title: str, 
     return render_pdf(A, fronts, lang, title=title, date_text=date_text, font_path=font_path, bold_path=bold_path,
                       scale=scale, deadline=deadline, handle_default=map_doc.get("handle_default"),
                       customer_openings=customer_openings, pagesize=pagesize, units=units, measures=measures,
-                      numbers=numbers)
+                      numbers=numbers, photo_no=photo_no)

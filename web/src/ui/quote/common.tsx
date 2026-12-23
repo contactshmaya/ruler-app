@@ -353,10 +353,11 @@ export function FrontName({ l, fallback = '' }: { l: FrontLabel | null | undefin
   return <bdi dir="ltr" className="fname" data-gid={l.gid}><b>{l.gid}</b><small className="fcode"> · {l.code}</small></bdi>;
 }
 
-/** The same inside an SVG <text>: the number, then the code in a smaller tspan. */
-export function SvgFrontName({ l }: { l: FrontLabel }) {
+/** The same inside an SVG <text>: the number, then the code in a smaller tspan. `small`: the code's size against the
+ * number (the drawing 0.6; the photo canvas 0.8, owner's eye P1b FIX 2: the code stays ≥ 12 px there). */
+export function SvgFrontName({ l, small = 0.6 }: { l: FrontLabel; small?: number }) {
   if (l.gid === undefined) return <>{l.code}</>;
-  return <>{l.gid}<tspan className="fcode" fontSize="0.6em"> · {l.code}</tspan></>;
+  return <>{l.gid}<tspan className="fcode" fontSize={`${small}em`}> · {l.code}</tspan></>;
 }
 
 /** T-009d: the row the app guessed with no floor cue (core rowGuess): a soft note while nobody set it (warns only,

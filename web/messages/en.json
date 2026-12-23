@@ -456,14 +456,6 @@
         "glass": "glass",
         "other": "part"
       },
-      "letter": {
-        "door": "D",
-        "drawer": "DR",
-        "panel": "P",
-        "plinth": "PL",
-        "glass": "G",
-        "other": "X"
-      },
       "seenIn": "Seen in",
       "sizeFrom": "Size from",
       "sizeBest": "Auto (photo {{n}})",

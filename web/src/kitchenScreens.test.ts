@@ -73,6 +73,20 @@ describe('the Kitchen screen\'s "best photo" uses the job\'s scales (Vera P1 not
   });
 });
 
+describe('one kind letter everywhere (owner\'s eye P1b FIX 3: "Dr", never "DR" on the Kitchen chips)', () => {
+  it('the Kitchen chips use the quote\'s kind letters (the drawing legend\'s); no second set of letters', async () => {
+    const code = (readFileSync(new URL('./ui/shell/Kitchen.tsx', import.meta.url), 'utf8') as string);
+    expect(code).toMatch(/t\(`quote\.kindShort\.\$\{f\.kind\}`\)/);
+    expect(code).not.toMatch(/shell\.kitchen\.letter/);
+    for (const lang of ['en', 'he']) {
+      await i18next.changeLanguage(lang);
+      expect(i18next.exists('shell.kitchen.letter.drawer')).toBe(false);
+    }
+    await i18next.changeLanguage('en');
+    expect(i18next.t('quote.kindShort.drawer')).toBe('Dr');
+  });
+});
+
 describe('a front\'s name on the quote screens (D-211)', () => {
   const t = i18next.t.bind(i18next);
   it('with a kitchen: the number, the code small beside it, left to right (also in Hebrew)', async () => {

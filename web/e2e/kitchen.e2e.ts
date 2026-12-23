@@ -222,6 +222,10 @@ for (const lang of LANGS) {
       // the scale step: the photo's fronts by kitchen number
       await quoteStep('scale');
       await numbered(page.locator('.scale-svg text.fr-label'));
+      // owner's eye P1b FIX 2: the small code on the photo is at least 12 px on screen (its size × the photo's zoom)
+      const codePx = await page.locator('.scale-svg text.fr-label .fcode').evaluateAll((ts) => ts.map((t) =>
+        parseFloat(getComputedStyle(t).fontSize) * ((t as SVGGraphicsElement).ownerSVGElement!.getScreenCTM()!.a)));
+      expect(Math.min(...codePx)).toBeGreaterThanOrEqual(12);
       await shot('p1b_quote');
       // the drawing (elevation) and its PDF
       await quoteStep('elevation');

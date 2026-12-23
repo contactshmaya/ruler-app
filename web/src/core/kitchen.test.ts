@@ -238,7 +238,8 @@ describe('the Kitchen route and the quote store', () => {
   });
 
   const photo = (id: string, t: string): Photo => ({ photo_id: id, project_id: 'j1', width: 1000, height: 800, small_override: false, created_at: t });
-  function setup(o: { kitchenDown?: boolean; saved?: KitchenDoc | null; putFails?: string; draft?: KitchenDraft; deviceFull?: boolean } = {}) {
+  function setup(o: { kitchenDown?: boolean; saved?: KitchenDoc | null; putFails?: string; draft?: KitchenDraft; deviceFull?: boolean;
+    putGate?: Promise<void> } = {}) {
     const project: Project = { project_id: 'j1', job_number: 1, title: 'K', training_consent: false, created_at: '',
       photos: [photo('p1', '2026-12-22T00:00:01Z'), photo('p2', '2026-12-22T00:00:02Z')] };
     const maps = three();
@@ -255,6 +256,7 @@ describe('the Kitchen route and the quote store', () => {
         return { project_id: 'j1', version, saved_at: null, doc: o.saved ?? null };
       },
       putKitchen: async (_j: string, doc: KitchenDoc, base: number) => {
+        if (o.putGate) await o.putGate;
         puts.push({ doc, base });
         if (o.putFails) throw new EngineError(o.putFails, 409);
         version += 1;
@@ -360,6 +362,34 @@ describe('the Kitchen route and the quote store', () => {
     await other.store.getState().openJob('j1', TEXTS);
     expect(other.store.getState().kitchenError).toBe('KITCHEN_CONFLICT');
     expect(other.device.size).toBe(1);
+  });
+
+  it('P1b (Vera): a PDF asked for during a kitchen save waits for it (whenKitchenSaved), also for one started meanwhile', async () => {
+    let open!: () => void;
+    const gate = new Promise<void>((r) => { open = r; });
+    const { store, puts } = setup({ putGate: gate });
+    await store.getState().openJob('j1', TEXTS);
+    await store.getState().whenKitchenSaved();                       // nothing running: at once
+    const s = store.getState();
+    void s.saveKitchen(s.kitchen!);
+    let settled = false;
+    const wait = store.getState().whenKitchenSaved().then(() => { settled = true; });
+    void store.getState().saveKitchen(movePhoto(store.getState().kitchen!, 'p2', -1));   // a second save meanwhile
+    await new Promise((r) => setTimeout(r, 20));
+    expect(settled).toBe(false);                                    // the engine has not answered: the PDF still waits
+    open();
+    await wait;
+    expect(settled).toBe(true);
+    expect(store.getState().kitchenSave).toBe('saved');
+    expect(store.getState().kitchenVersion).toBe(puts.length);       // every save landed before the PDF goes
+  });
+
+  it('P1b (Vera): the Drawing\'s PDF button waits for kitchen saves and is off while it runs (wiring)', async () => {
+    // @ts-expect-error -- no Node types in this web project; vitest runs in Node
+    const { readFileSync } = await import('node:fs');
+    const code = (readFileSync(new URL('../ui/quote/Elevation.tsx', import.meta.url), 'utf8') as string).replace(/\r\n/g, '\n');
+    expect(code).toMatch(/await quoteStore\.getState\(\)\.whenKitchenSaved\(\);\n\s*await downloadPdf\(\);/);
+    expect(code).toMatch(/disabled=\{[^}]*pdfBusy\}/);
   });
 
   it('Q6: the engine can\'t be reached but the device has a copy: the copy is used (the quote counts once), with the reason', async () => {

@@ -102,11 +102,27 @@ class TestKitchenNumbersPdf(TestLayout):
             self.assertFalse([t for t in texts if "\u200e" in t], lang)       # the mark is never drawn
 
     def test_no_numbers_is_exactly_as_before(self):
-        for lang in ("en", "he"):
-            with_none, lay = self.render_k(lang, numbers=None)
-            before, _ = self.render(lang)
-            self.assertEqual(with_none, before)
-            self.assertEqual(sorted(t for t in with_none if re.fullmatch(r"[BWTPG]\d+", t)), sorted(EXPECTED_LABELS))
+        """Vera (P1b): pinned to the code BEFORE P1b, not to itself. tests/fixtures/pdf_no_kitchen_0a80b1f.json was made
+        by tests/pdf_snapshot.py run on api-v1 0a80b1f: the PDF's drawing operators (font, size and place of every
+        text, every line), every text drawn with its zone and box, the zones and the elevation JSON – synthetic kitchen
+        and openings maps, he + en, customer copy + ordering sheet. (A font-size change in the no-kitchen path fails it.)
+        A job without a kitchen must draw exactly that. The only addition allowed is the JSON's `gid: null`."""
+        import json
+        from tests import pdf_snapshot
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "pdf_no_kitchen_0a80b1f.json")
+        with open(path, encoding="utf-8") as f:
+            before = json.load(f)
+        now = pdf_snapshot.snapshot(numbers=None, photo_no=None)
+        self.assertEqual(sorted(now), sorted(before))
+        self.assertEqual(len(before), 8)
+        for name in before:
+            for wall in now[name]["elevation"]["walls"]:
+                for fr in wall["fronts"]:
+                    self.assertIsNone(fr.pop("gid"), name)                   # the one additive field, null without a kitchen
+            for part in ("pdf", "texts", "boxes", "zones", "elevation"):
+                self.assertEqual(now[name][part], before[name][part], (name, part))
+        labels = [t for t in now["kitchen-en-customer"]["texts"] if re.fullmatch(r"[BWTPG]\d+", t)]
+        self.assertEqual(sorted(labels), sorted(EXPECTED_LABELS))
 
 
 class TestKitchenNumbersApi(ApiCase):
@@ -178,6 +194,39 @@ class TestKitchenNumbersApi(ApiCase):
         shown = pdf_strings(r.content)
         self.assertIn("8", shown)
         self.assertTrue([t for t in shown if re.search(rf"\b8 . {codes['F1']}\b", t)], shown)
+
+    def test_counts_row_names_the_photo_not_the_kitchen(self):
+        """Owner's eye P1b FIX 4: a page of one photo in a job of 2+ photos counts that photo only – its counts row says
+        "Photo N" («תמונה N»), never "Kitchen" («כל המטבח», a wrong total for the customer)."""
+        self.save_kitchen(self.photos)
+        for lang, word, row in (("en", "Kitchen", "Photo {n}"), ("he", "כל המטבח", "תמונה {n}")):
+            for n, photo in enumerate(self.photos, 1):
+                r = self.a.post(f"/api/v1/photos/{photo}/elevation/pdf", json={"lang": lang})
+                self.assertEqual(r.status_code, 200, r.content)
+                from cloud.elevation_pdf import render_pdf
+                A = analyse_map(self.m, 1800, 1200)
+                lay = {}
+                render_pdf(A, self.m["fronts"], lang, title="t", date_text="d", font_path=FONT if lang == "he" else None,
+                           layout=lay, numbers=NUMBERS, photo_no=n)
+                table = [b[2] for b in lay["boxes"] if b[0] == "table"]
+                label = visual(row.format(n=n)) if lang == "he" else row.format(n=n)
+                self.assertIn(label, table, (lang, table))
+                self.assertNotIn(visual(word) if lang == "he" else word, table, lang)
+                # the label sits on the row of that photo's own counts (8 fronts here, not the kitchen's 15)
+                i = table.index(label)
+                self.assertIn("8", table[i - 6:i + 6] if lang == "he" else table[i:i + 6], (lang, table))
+            # the English page itself: "Photo 2" drawn, "Kitchen" not in its counts
+            if lang == "en":
+                shown = pdf_strings(self.a.post(f"/api/v1/photos/{self.photos[1]}/elevation/pdf", json={"lang": "en"}).content)
+                self.assertIn("Photo 2", shown)
+                self.assertNotIn("Kitchen", shown)
+
+    def test_one_photo_job_keeps_the_kitchen_row(self):
+        ph = self.photo()["photo_id"]
+        self.assertEqual(self.a.put(f"/api/v1/photos/{ph}/map", json={"map": self.m}).status_code, 200)
+        shown = pdf_strings(self.a.post(f"/api/v1/photos/{ph}/elevation/pdf", json={"lang": "en"}).content)
+        self.assertIn("Kitchen", shown)
+        self.assertFalse([t for t in shown if t.startswith("Photo ")])
 
     def test_hebrew_pdf_with_kitchen_numbers(self):
         self.save_kitchen(self.photos)

@@ -155,7 +155,7 @@ export default function Kitchen({ job }: { job: string }) {
                               aria-pressed={on} data-gid={kf?.gid} data-front={f.id} data-photo={pid}
                               aria-label={t('shell.kitchen.frontAria', { n: kf?.gid ?? 0, kind: t(`shell.kitchen.kind.${f.kind}`), photo: n })}
                               onClick={() => tap(s)}>
-                              <span className="num">{kf?.gid}{t(`shell.kitchen.letter.${f.kind}`)}{q ? '?' : ''}</span>
+                              <span className="num">{kf?.gid}{/* owner's eye P1b FIX 3: the kind letters of the quote and the drawing legend (one form everywhere: Dr, not DR) */}{t(`quote.kindShort.${f.kind}`)}{q ? '?' : ''}</span>
                               {kf && kf.sightings.length > 1 && <Link2 size={14} aria-hidden="true" />}
                             </button>
                           );

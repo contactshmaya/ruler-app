@@ -909,6 +909,12 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             return None
         return kitchen.photo_numbers(kv.doc if kv else None, ph.id)
 
+    def _photo_no(p: Profile, ph) -> int | None:
+        """The photo's number in its job (capture order, as the app's "Photo N") when the job has 2+ photos, else None
+        (one photo: its counts are the whole kitchen's, "Kitchen" as before)."""
+        ids = [x.id for x in repo.list_photos(p.user_id, ph.project_id)]
+        return ids.index(ph.id) + 1 if len(ids) >= 2 and ph.id in ids else None
+
     def _elevation_pdf(request: Request, p: Profile, photo_id: str, map_version, lang, scale, country=None,
                        units: str = "mm", measures: dict | None = None) -> Response:
         ph = own_photo(p, photo_id)
@@ -927,7 +933,8 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
                                max_fronts=s.elevation_max_fronts, timeout_s=s.elevation_timeout_s,
                                customer_openings=s.elevation_customer_openings, pagesize=pdf_pagesize(where),
                                units=units, measures=measures,   # T-020 r2: the quote's own units and sizes
-                               numbers=_kitchen_numbers(p, ph))   # T-042 P1b: kitchen-wide numbers
+                               numbers=_kitchen_numbers(p, ph),   # T-042 P1b: kitchen-wide numbers
+                               photo_no=_photo_no(p, ph))         # P1b FIX 4: "Photo N" counts in a 2+ photo job
         except FontMissing:
             raise ApiError("ELEVATION_FONT_MISSING")
         except ScaleInvalid:

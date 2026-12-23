@@ -96,7 +96,7 @@ export default function Scale({ job, s, q, maps, update, measurer = false }:
                   const c = centroid(qd);
                   const fs = Math.max(pm.w, pm.h) / 40;
                   return <text key={`t${id}`} x={c[0]} y={c[1] + fs / 3} fontSize={fs} className="fr-label"
-                    direction={l.gid !== undefined ? 'ltr' : undefined}><SvgFrontName l={l} /></text>;
+                    direction={l.gid !== undefined ? 'ltr' : undefined}><SvgFrontName l={l} small={0.8} /></text>;
                 })}
                 {(marking ?? (sc?.tile ? [sc.tile.a, sc.tile.b] : [])).map((p, i) => (
                   <circle key={i} cx={p[0]} cy={p[1]} r={Math.max(pm.w, pm.h) / 160} className="tile-pt" />

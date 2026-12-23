@@ -93,6 +93,9 @@ export interface QuoteActions {
   /** T-042 P1: a carpenter's change to the kitchen: shown at once, saved to the engine (one save at a time, the
    * newest wins). A refusal stays on screen with its reason; KITCHEN_CONFLICT needs a reload. */
   saveKitchen(next: KitchenDoc): Promise<void>;
+  /** T-042 P1b (Vera): resolves once no kitchen save is running any more (one that starts meanwhile is waited for
+   * too), so a drawing PDF asked for during a save is numbered from the saved kitchen. Never rejects. */
+  whenKitchenSaved(): Promise<void>;
   /** Read the job's kitchen again from the engine (after a conflict, or another device's change). */
   reloadKitchen(): Promise<void>;
 }
@@ -153,7 +156,8 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
   // T-042 Q6: a device copy not yet on the engine wins: same base = synced at once by the kitchen screen; the engine
   // moved on meanwhile (another device) = KITCHEN_CONFLICT, the device copy stays until "Reload"; engine not reachable
   // = the device copy is used (the quote still counts each front once) and the reason is shown.
-  let kitchenSeq = 0;   // counts kitchen edits (a load that started before one must not overwrite it)
+  let kitchenSeq = 0;
+  const kitchenRunning = new Set<Promise<void>>();   // kitchen saves still on their way (whenKitchenSaved)   // counts kitchen edits (a load that started before one must not overwrite it)
   async function readKitchen(job: string, maps: PhotoMap[], photoIds: string[]) {
     const draft = await d.backend.loadKitchenDraft?.(job).catch(() => null) ?? null;
     const fromDraft = (version: number, error: string | null) => ({ kitchen: syncKitchen(draft!.doc, maps, photoIds),
@@ -176,6 +180,28 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
       const reason = e instanceof EngineError ? e.reason : 'SERVER_ERROR';
       if (draft) return { ...fromDraft(draft.base, reason), kitchenDirty: false };
       return { kitchen: null, kitchenVersion: 0, kitchenError: reason, kitchenDirty: false };
+    }
+  }
+  async function saveKitchenNow(next: KitchenDoc) {
+    const job = get().job;
+    if (!job) return;
+    kitchenSeq += 1;
+    set({ kitchen: next, kitchenSave: 'saving', kitchenDirty: false });
+    // Q6 (app-CLAUDE §6a): on the device first, then to the engine. A device that can't keep it still syncs; the
+    // reason is shown if the sync fails too.
+    let deviceFailed: string | null = null;
+    try { await d.backend.saveKitchenDraft?.(job, { doc: next, base: get().kitchenVersion }); } catch (e) { deviceFailed = saveFailReason(e); }
+    try {
+      await writeLatest(`kitchen:${job}`, async () => {
+        const v = await d.client.putKitchen(job, next, get().kitchenVersion);
+        if (get().job !== job) return;
+        set({ kitchenVersion: v.version, kitchenError: null });
+        if (get().kitchen === next) await d.backend.forgetKitchenDraft?.(job).catch(() => undefined);   // synced
+        else await d.backend.saveKitchenDraft?.(job, { doc: get().kitchen!, base: v.version }).catch(() => undefined);
+      });
+      if (get().job === job) set({ kitchenSave: 'saved' });
+    } catch (e) {
+      if (get().job === job) set({ kitchenSave: 'failed', kitchenError: e instanceof EngineError ? e.reason : deviceFailed ?? 'SERVER_ERROR' });
     }
   }
   return {
@@ -268,27 +294,15 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
       await saving(() => savingJob(job, () => writeLatest(`job:${job}`, () => d.backend.saveJob(job, next))));
     },
 
-    async saveKitchen(next) {
-      const job = get().job;
-      if (!job) return;
-      kitchenSeq += 1;
-      set({ kitchen: next, kitchenSave: 'saving', kitchenDirty: false });
-      // Q6 (app-CLAUDE §6a): on the device first, then to the engine. A device that can't keep it still syncs; the
-      // reason is shown if the sync fails too.
-      let deviceFailed: string | null = null;
-      try { await d.backend.saveKitchenDraft?.(job, { doc: next, base: get().kitchenVersion }); } catch (e) { deviceFailed = saveFailReason(e); }
-      try {
-        await writeLatest(`kitchen:${job}`, async () => {
-          const v = await d.client.putKitchen(job, next, get().kitchenVersion);
-          if (get().job !== job) return;
-          set({ kitchenVersion: v.version, kitchenError: null });
-          if (get().kitchen === next) await d.backend.forgetKitchenDraft?.(job).catch(() => undefined);   // synced
-          else await d.backend.saveKitchenDraft?.(job, { doc: get().kitchen!, base: v.version }).catch(() => undefined);
-        });
-        if (get().job === job) set({ kitchenSave: 'saved' });
-      } catch (e) {
-        if (get().job === job) set({ kitchenSave: 'failed', kitchenError: e instanceof EngineError ? e.reason : deviceFailed ?? 'SERVER_ERROR' });
-      }
+    saveKitchen(next) {
+      const run = saveKitchenNow(next);
+      kitchenRunning.add(run);
+      void run.finally(() => kitchenRunning.delete(run));
+      return run;
+    },
+
+    async whenKitchenSaved() {
+      while (kitchenRunning.size) await Promise.allSettled([...kitchenRunning]);
     },
 
     async reloadKitchen() {
