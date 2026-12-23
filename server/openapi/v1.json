@@ -790,7 +790,8 @@
             "type": "boolean"
           },
           "render": {
-            "$ref": "#/components/schemas/RenderState"
+            "$ref": "#/components/schemas/ServiceState",
+            "description": "T-049: available + RENDER_OFF only; why it is off (asset gate / self-test code) is in the engine's log, never on this open route"
           },
           "straighten": {
             "anyOf": [
@@ -1641,53 +1642,6 @@
           "color"
         ],
         "title": "RenderIn",
-        "type": "object"
-      },
-      "RenderState": {
-        "properties": {
-          "available": {
-            "title": "Available",
-            "type": "boolean"
-          },
-          "detail": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "T-046, render only: why the renderer is off, as a code (ASSETS_<...> of the asset download, SELF_TEST_PENDING, SELF_TEST_<failure>); null when available or not known. For operators; the app shows `reason`'s text.",
-            "title": "Detail"
-          },
-          "paused_until": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Paused Until"
-          },
-          "reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reason"
-          }
-        },
-        "required": [
-          "available"
-        ],
-        "title": "RenderState",
         "type": "object"
       },
       "ScaleIn": {

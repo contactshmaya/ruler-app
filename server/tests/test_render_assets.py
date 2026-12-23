@@ -297,8 +297,8 @@ class TestEngineWiring(Base):
         self.assertEqual(h.status_code, 200)
         body = h.json()
         self.assertTrue(body["ok"])                             # the engine runs; only the renderer is off
-        self.assertEqual(body["render"], {"available": False, "reason": "RENDER_OFF", "paused_until": None,
-                                          "detail": "ASSETS_MANIFEST_MISSING"})     # T-046: the code, never a path
+        self.assertEqual(body["render"], {"available": False, "reason": "RENDER_OFF", "paused_until": None})
+        # T-049: the code (ASSETS_MANIFEST_MISSING) is in the log above, never on the open /health
         # the render routes answer 503 RENDER_OFF while render_engine.ready is False (tests/test_cloud_api.py
         # test_render_input_checks proves the route with an own photo)
 

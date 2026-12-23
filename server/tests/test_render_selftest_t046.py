@@ -263,8 +263,7 @@ class TestHealthFollowsSelfTest(ApiCase):
         self.make(renderer=eng)
         eng.start()
         h = Client(self.app).get("/api/v1/health").json()
-        self.assertEqual(h["render"], {"available": False, "reason": "RENDER_OFF", "paused_until": None,
-                                       "detail": "SELF_TEST_PENDING"})
+        self.assertEqual(h["render"], {"available": False, "reason": "RENDER_OFF", "paused_until": None})   # T-049
         ph = self.photo()
         r = self.a.post("/api/v1/jobs/render", json={"photo_id": ph["photo_id"], "request_id": rid(),
                                                      "color": "#112233"})
@@ -273,7 +272,7 @@ class TestHealthFollowsSelfTest(ApiCase):
             gate["go"] = True
             eng.join(30)
         h = Client(self.app).get("/api/v1/health").json()
-        self.assertEqual(h["render"], {"available": True, "reason": None, "paused_until": None, "detail": None})
+        self.assertEqual(h["render"], {"available": True, "reason": None, "paused_until": None})
 
     def test_health_says_self_test_failed(self):
         eng = YuvalRenderEngine(30.0, ReadyGate())
@@ -282,8 +281,8 @@ class TestHealthFollowsSelfTest(ApiCase):
         with self.assertLogs("ruler.engine.render_selftest", level="ERROR"):
             eng.run_self_test()
         h = Client(self.app).get("/api/v1/health").json()
-        self.assertEqual(h["render"]["detail"], "SELF_TEST_ERROR")
-        self.assertFalse(h["render"]["available"])
+        self.assertEqual(h["render"], {"available": False, "reason": "RENDER_OFF", "paused_until": None})   # T-049
+        self.assertEqual(eng.not_ready_code, "SELF_TEST_ERROR")       # internal only (log / tests)
 
 
 class TestJobLogsTheCause(ApiCase):
@@ -317,6 +316,8 @@ class TestRealSelfTestThroughTheChild(unittest.TestCase):
 
     def test_real_self_test_passes_with_uvicorn_like_path(self):
         e = YuvalRenderEngine(240.0, ReadyGate())
+        e.TIMING_SIZE = None                                   # T-049: the full-size timing render (~60 s here) is
+        # covered with stand-ins in test_render_selftest_t049.py; this test keeps proving the self-test path only
         with mock.patch.object(sys, "path", uvicorn_like_path()), \
                 self.assertLogs("ruler.engine.render_selftest", level="INFO") as cm:
             ok = e.run_self_test()

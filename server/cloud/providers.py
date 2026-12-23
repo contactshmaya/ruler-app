@@ -942,8 +942,11 @@ class YuvalRenderEngine:
         self.self_test = (assets is not None) if self_test is None else bool(self_test)
         self.self_test_state = "waiting" if self.self_test else "off"     # waiting / running / pass / fail / off
         self.self_test_code: str | None = None
+        self.self_test_tries = 0                         # T-049: start-up tries so far (retried with backoff)
+        self.timing: dict | None = None                  # T-049: the start-up full-size timing render (log only)
         self._start_lock = threading.Lock()
         self._thread: threading.Thread | None = None
+        self._stop = threading.Event()
 
     @property
     def ready(self) -> bool:
@@ -955,7 +958,8 @@ class YuvalRenderEngine:
 
     @property
     def not_ready_code(self) -> str | None:
-        """Why the renderer is off, as a code for /health `detail` (None when ready): ASSETS_<...> of the asset gate
+        """Why the renderer is off, as a code for logs / tests (T-049: not on the open /health) (None when ready):
+        ASSETS_<...> of the asset gate
         (ASSETS_LOADING while it runs), SELF_TEST_PENDING while the self-test waits or runs, or its failure code."""
         if self.ready:
             return None
@@ -965,20 +969,47 @@ class YuvalRenderEngine:
             return self.self_test_code or "SELF_TEST_ERROR"
         return "SELF_TEST_PENDING"
 
+    # T-049: a failed start-up self-test is tried again after 30 s, 1 min, 2 min, 4 min, 8 min, then every 10 min
+    # until it passes (render stays off – fail closed – between tries). Tests shrink these.
+    RETRY_FIRST_S = 30.0
+    RETRY_MAX_S = 600.0
+    # T-049: after the first pass, one real-size synthetic render (≈ a phone photo after the server's resize) is timed
+    # and logged with its headroom to timeout_s, so the Railway log shows both timings. None = skip (tests).
+    TIMING_SIZE: tuple[int, int] | None = (1800, 1200)
+
+    def retry_delay(self, tries: int) -> float:
+        """Seconds to wait after the `tries`-th failed try: 30 s doubling, capped at 10 min."""
+        return min(self.RETRY_MAX_S, self.RETRY_FIRST_S * 2 ** max(0, tries - 1))
+
     def run_self_test(self) -> bool:
         """T-046: one render of the built-in synthetic kitchen through the full render path (render process,
-        allow-listed environment, asset folder, bleed assert). Sets self_test_state; logs PASS / FAIL."""
-        from .render_selftest import run
+        allow-listed environment, asset folder, bleed assert). Sets self_test_state; logs PASS / FAIL.
+        T-049: on the first pass, the full-size timing render runs before the state turns to pass (so no user
+        render queues behind it); its result is logged only and never turns the renderer off."""
+        from .render_selftest import run, time_full_size
+        self.self_test_tries += 1
         self.self_test_state, self.self_test_code = "running", None
         ok, code, _text = run(self.render)
+        if ok and self.timing is None and self.TIMING_SIZE:
+            self.timing = time_full_size(self.render, self.timeout_s, self.TIMING_SIZE)
         self.self_test_state, self.self_test_code = ("pass", None) if ok else ("fail", code)
         return ok
 
     def _start_work(self) -> None:
+        from .render_selftest import log_retry
         if self.assets is not None and not self.assets.ready and not self.assets.load():
             return                                       # the gate logged its reason; the self-test can't run
-        if self.self_test and self.self_test_state != "pass":
-            self.run_self_test()
+        while self.self_test and self.self_test_state != "pass" and not self._stop.is_set():
+            if self.run_self_test():
+                return
+            delay = self.retry_delay(self.self_test_tries)
+            log_retry(self.self_test_tries, self.self_test_code, delay)
+            if self._stop.wait(delay):
+                return
+
+    def stop(self) -> None:
+        """T-049: end the retry loop (tests; the thread is a daemon in the server)."""
+        self._stop.set()
 
     def start(self) -> None:
         """Background start-up (idempotent): load the assets (T-036), then the self-test (T-046)."""

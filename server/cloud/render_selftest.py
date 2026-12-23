@@ -3,9 +3,11 @@
 Staging / production: after the render assets are ready (cloud/render_assets.py), the engine renders this kitchen once
 through YuvalRenderEngine.render – the same process start, allow-listed environment, asset folder, D-47 / D-115 cuts –
 and checks the result with the same bleed assert the job runner uses (engine/qa.assert_no_bleed, 0.00 %, never
-relaxed). Until that passes the renderer is not ready: /health render {available: false, reason: RENDER_OFF,
-detail: <code>} and the render routes answer 503 RENDER_OFF. So production proves its renderer without any user photo,
-and health never says "available" for a renderer that can't render.
+relaxed). Until that passes the renderer is not ready: /health render {available: false, reason: RENDER_OFF} and
+the render routes answer 503 RENDER_OFF. So production proves its renderer without any user photo, and health never
+says "available" for a renderer that can't render. T-049: the reason code (SELF_TEST_<...>, ASSETS_<...>) goes to the
+log only, never to the open /health; a failed self-test is tried again with backoff (providers.YuvalRenderEngine);
+after the first pass one full-size synthetic render is timed and its headroom to the render timeout logged.
 
 The kitchen is drawn rectangles generated here (same layout as make_synthetic.py / the tests' synthetic kitchen):
 never a customer photo. Logs: PASS / FAIL, a reason code, the failure text (exception type + code file:line, our own
@@ -87,3 +89,41 @@ def run(render) -> tuple[bool, str | None, str | None]:
         return True, None, None
     log.error("render self-test FAIL %s: %s (%.1f s) – renderer off (RENDER_OFF)", code, text, secs)
     return False, code, text
+
+
+HEADROOM_MIN = 2.0              # T-049: the render timeout should be at least 2x a real-size render
+
+
+def log_retry(tries: int, code: str | None, delay_s: float) -> None:
+    """T-049: one line per failed start-up try (the FAIL line above has the code location); render stays off."""
+    log.warning("render self-test try %d failed (%s) – renderer off (RENDER_OFF), next try in %.0f s",
+                tries, code or "SELF_TEST_ERROR", delay_s)
+
+
+def time_full_size(render, timeout_s: float, size: tuple[int, int] = (1800, 1200)) -> dict:
+    """T-049: one render of the synthetic kitchen at real size (≈ a phone photo after the server's resize), timed.
+    Logs the seconds and the headroom to the render timeout; WARNING when the headroom is under 2x (raise
+    RENDER_TIMEOUT_S or speed the render up). Log only: it never turns the renderer off (the self-test is the gate;
+    every job keeps its own bleed refusal)."""
+    from .providers import RenderTimeout
+    w, h = size
+    img, mp = kitchen(w, h), kitchen_map(w)
+    t0 = time.monotonic()
+    code = None
+    try:
+        render(img, mp, COLOR)
+    except RenderTimeout:
+        code = "TIMEOUT"
+    except Exception as e:                                           # noqa: BLE001 – log only
+        code = type(e).__name__
+    secs = time.monotonic() - t0
+    headroom = (timeout_s / secs) if secs > 0 else float("inf")
+    if code is not None:
+        log.warning("render timing %dx%d: failed %s after %.1f s (timeout %.0f s)", w, h, code, secs, timeout_s)
+    elif headroom < HEADROOM_MIN:
+        log.warning("render timing %dx%d: %.1f s, timeout %.0f s, headroom %.1fx < %.0fx – raise RENDER_TIMEOUT_S "
+                    "or speed the render up", w, h, secs, timeout_s, headroom, HEADROOM_MIN)
+    else:
+        log.info("render timing %dx%d: %.1f s, timeout %.0f s, headroom %.1fx", w, h, secs, timeout_s, headroom)
+    return {"size": [w, h], "seconds": round(secs, 1), "timeout_s": timeout_s, "headroom": round(headroom, 1),
+            "code": code}

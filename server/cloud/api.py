@@ -74,20 +74,14 @@ class ServiceState(BaseModel):
     paused_until: str | None = None
 
 
-class RenderState(ServiceState):
-    detail: str | None = Field(None, description="T-046, render only: why the renderer is off, as a code (ASSETS_<...> "
-                                                 "of the asset download, SELF_TEST_PENDING, SELF_TEST_<failure>); "
-                                                 "null when available or not known. For operators; the app shows "
-                                                 "`reason`'s text.")
-
-
 class Health(BaseModel):
     ok: bool
     api: str
     env: str | None = Field(None, description="The engine's RULER_ENV outside production; null in production (T-033: "
                                               "no environment detail on the open route)")
     auto_map: ServiceState
-    render: RenderState
+    render: ServiceState = Field(description="T-049: available + RENDER_OFF only; why it is off (asset gate / "
+                                                "self-test code) is in the engine's log, never on this open route")
     straighten: ServiceState | None = Field(None, description="T-023: the \"align fronts\" preview step (D-176); "
                                             "off unless STRAIGHTEN_PREVIEW is set and, for the engine, the pack has it on")
 
@@ -603,9 +597,8 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             am = ServiceState(available=False, reason=st["paused"], paused_until=st["paused_until"])
         else:
             am = ServiceState(available=True)
-        r_ok = render_engine.ready
-        r_why = None if r_ok else getattr(render_engine, "not_ready_code", None)   # T-046: a code, never a path
-        rd = RenderState(available=r_ok, reason=None if r_ok else "RENDER_OFF", detail=r_why)
+        r_ok = render_engine.ready                    # T-049: no internal code here (open route); it is logged
+        rd = ServiceState(available=r_ok, reason=None if r_ok else "RENDER_OFF")
         if not straightener.ready:
             sr = ServiceState(available=False, reason="STRAIGHTEN_OFF")
         else:
