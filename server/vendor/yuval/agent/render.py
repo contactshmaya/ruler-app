@@ -3515,9 +3515,15 @@ def draw_grooves(out, ref, spec, plan, keep_ids=()):
         fY = float(face @ YW)
 
         def col_detail(sel):
+            # RULER-APP (T-053): the median only over columns that have a sample; a column without one stays NaN, as
+            # nanmedian gave it (the caller turns NaN into its default). Same values; no "All-NaN slice" warning on
+            # every render and no median over empty columns.
             v = np.where(sel, Y / max(fY, 1e-6), np.nan)
-            with np.errstate(all="ignore"):
-                d = np.nanmedian(v, axis=0)
+            has = sel.any(axis=0)
+            d = np.full(v.shape[1], np.nan, dtype=v.dtype)
+            if has.any():
+                with np.errstate(all="ignore"):
+                    d[has] = np.nanmedian(v[:, has], axis=0)
             return d
         with np.errstate(all="ignore"):
             det_b = col_detail(past)
