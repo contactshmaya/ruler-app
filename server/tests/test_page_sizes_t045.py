@@ -139,5 +139,36 @@ class TestOrderingSheetEveryPaper(unittest.TestCase):
         self.assertEqual(EP._Doc.wrap(d, "abc", "Helvetica", 7.5, 1), ["a", "b", "c"])
 
 
+
+class TestAppPaper(unittest.TestCase):
+    """T-045 (Vera): the app prints only A4 or US Letter (landscape) – for every supported country, every language's
+    home country and any unknown country – so the 420×297 pt test page can never reach a user."""
+
+    def test_pdf_pagesize_is_a4_or_letter_only(self):
+        from cloud.locale import COUNTRIES, ROWS, country_of_lang, pdf_pagesize
+        allowed = {landscape(A4), landscape(LETTER)}
+        asked = list(COUNTRIES) + [country_of_lang(x) for x in ("he", "en", "fr", "", None)] + ["XX", "", "il", "us"]
+        for c in asked:
+            with self.subTest(country=c):
+                size = pdf_pagesize(c)
+                self.assertIn(tuple(size), allowed)
+                self.assertNotEqual(tuple(size), (420, 297))
+        self.assertTrue({r["paper"] for r in ROWS.values()} <= {"a4", "letter"}, ROWS)
+        self.assertEqual({tuple(pdf_pagesize(c)) for c in COUNTRIES}, allowed)    # both papers really in use
+
+    def test_the_pdf_route_takes_its_paper_from_the_locale(self):
+        """The only place the engine picks a page for a user's PDF is `pdf_pagesize` (no other pagesize= in cloud/)."""
+        import re
+        root = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "cloud")
+        calls = []
+        for name in os.listdir(root):
+            if name.endswith(".py") and name != "elevation_pdf.py":
+                with open(os.path.join(root, name), encoding="utf-8") as fh:
+                    calls += [(name, m) for m in re.findall(r"pagesize=([^,)]+)", fh.read())]
+        self.assertTrue(calls)
+        for name, arg in calls:
+            self.assertTrue(arg.strip().startswith("pdf_pagesize("), (name, arg))
+
+
 if __name__ == "__main__":
     unittest.main()

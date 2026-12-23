@@ -80,6 +80,25 @@ for (const lang of LANGS) {
     });
     /** Hebrew reads from the right: each piece is left of the one before it; English the other way. */
     const readsInOrder = (o: { x: number }[]) => o.every((p, i) => i === 0 || (lang === 'he' ? p.x < o[i - 1]!.x : p.x > o[i - 1]!.x));
+    type Box = { x: number; y: number; width: number; height: number };
+    const meet = (a: Box, b: Box) => Math.min(a.x + a.width, b.x + b.width) > Math.max(a.x, b.x) && Math.min(a.y + a.height, b.y + b.height) > Math.max(a.y, b.y);
+    const PRIMARY = 'rgb(31, 79, 191)';                                       // --c-primary, the selection blue
+    /** T-045 FIX 3: every front of a scaled photo shows its size on the drawing, ≥ 11 px on screen, inside its front. */
+    const sizesShown = async (all = true) => {
+      const fronts = await page.locator('svg.op-svg polygon.op-front').count();
+      const labels = page.locator('svg.op-svg g.op-size');
+      if (all) await expect(labels).toHaveCount(fronts);
+      else await expect(labels.first()).toBeVisible();
+      return labels.evaluateAll((gs) => gs.map((g) => {
+        const id = g.getAttribute('data-size-front')!;
+        const poly = document.querySelector(`svg.op-svg polygon.op-front[data-front="${id}"]`) as SVGGraphicsElement | null;
+        const texts = [...g.querySelectorAll('text')] as SVGTextElement[];
+        const k = (g as SVGGraphicsElement).ownerSVGElement!.getScreenCTM()!.a;
+        const gb = g.getBoundingClientRect(), pb = poly?.getBoundingClientRect();
+        return { id, lines: texts.map((t) => t.textContent), px: Math.min(...texts.map((t) => Number(t.getAttribute('font-size')) * k)),
+          inside: !!pb && gb.left >= pb.left - 0.5 && gb.right <= pb.right + 0.5 && gb.bottom <= pb.bottom + 0.5 };
+      }));
+    };
 
     test.beforeAll(async ({ browser }) => {
       ctx = await browser.newContext({ baseURL: BASE, locale: LOCALE[lang], timezoneId: DEVICE_TZ[lang], viewport: { width: 1366, height: 1024 } });
@@ -172,6 +191,31 @@ for (const lang of LANGS) {
       // the walk starts at the first front still on its default (the inspector is open on it, "? Default")
       await expect(heading()).toBeVisible();
       await expect(panel().locator('.op-head .chip')).toHaveText(t('openings.default'));
+      // T-045 FIX 2: an unconfirmed default is amber (to check), never the selection blue; the handle's «not set» chip
+      const guess = panel().locator('.op-btn.on.guess');
+      await expect(guess).toHaveCount(1);
+      expect(await guess.evaluate((e) => getComputedStyle(e).backgroundColor)).not.toBe(PRIMARY);
+      expect(await guess.evaluate((e) => getComputedStyle(e).outlineStyle)).toBe('dashed');
+      await expect(panel().locator('.op-handle .chip-unset')).toHaveText(t('openings.handle.notSet'));
+      // T-045 FIX 3: every front of photo 1 (it has the scale) shows its size, ≥ 11 px, inside its front; a long inch size
+      // goes on two lines (width over height) instead of vanishing
+      const sizes = await sizesShown();
+      for (const z of sizes) {
+        expect(z.px, JSON.stringify(z)).toBeGreaterThanOrEqual(11 - 0.01);
+        expect(z.inside, JSON.stringify(z)).toBe(true);
+      }
+      const sel = await page.locator('svg.op-svg polygon.op-front[data-selected]').getAttribute('data-front');
+      expect(sizes.map((z) => z.id)).toContain(sel);                         // the selected front always shows its size
+      // same-width fronts: «24″» and «23 3/4″» both show (the longer text is smaller, not gone)
+      if (lang === 'en') expect(sizes.filter((z) => /23\s3\/4/.test(z.lines.join(' '))).length, JSON.stringify(sizes)).toBeGreaterThan(0);
+      // on a 390 px phone the floor holds (≥ 11 px), the long sizes go on two lines and the selected front keeps its size
+      await page.setViewportSize({ width: 390, height: 844 });
+      const phone = await sizesShown(false);
+      for (const z of phone) expect(z.px, JSON.stringify(z)).toBeGreaterThanOrEqual(11 - 0.01);
+      expect(phone.map((z) => z.id)).toContain(sel);
+      expect(phone.some((z) => z.lines.length === 2), JSON.stringify(phone)).toBe(true);
+      await page.setViewportSize({ width: 1366, height: 1024 });
+      await expect(page.locator('svg.op-svg g.op-size')).toHaveCount(sizes.length);
       await expect(counts()).toContainText(/\d/);
       await shot('start');
     });
@@ -191,6 +235,9 @@ for (const lang of LANGS) {
       // the panel's targets: opening grid, hinge buttons, handle choices, the walk; every one ≥ 44 px
       await left.click();
       await expect(left).toHaveAttribute('aria-checked', 'true');
+      // T-045 FIX 2: the chosen (confirmed) opening is the selection blue
+      await expect(left).not.toHaveClass(/guess/);
+      expect(await left.evaluate((e) => getComputedStyle(e).backgroundColor)).toBe(PRIMARY);
       await expect(panel().locator('.op-head .chip')).toHaveText(t('openings.confirmed'));
       await expect.poll(async () => (await engineMap(photos[0]!)).version).toBeGreaterThan(map0.version);
       const id = await (async () => {
@@ -270,6 +317,11 @@ for (const lang of LANGS) {
       const toast = page.locator('.toast[role="status"]');
       await expect(toast).toContainText(t('openings.setOn', { list: '\u0000' }).split('\u0000')[0]!.trim());
       await expect.poll(toCheck).toBeLessThan(was);
+      // T-045 FIX 6: the toast sits on the drawing card and covers none of the inspector's buttons
+      const tb = (await toast.boundingBox())!;
+      for (const b of await panel().locator('button:visible').all()) expect(meet(tb, (await b.boundingBox())!), await b.innerText()).toBe(false);
+      const db = (await page.locator('section.op-draw').boundingBox())!;
+      expect(tb.x >= db.x - 0.5 && tb.x + tb.width <= db.x + db.width + 0.5 && tb.y + tb.height <= db.y + db.height + 0.5, JSON.stringify({ tb, db })).toBe(true);
       await shot('similar');
       await toast.getByRole('button', { name: exact(t('quote.measure.undo')) }).click();
       await expect.poll(toCheck).toBe(was);

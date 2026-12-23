@@ -6,7 +6,7 @@ import { parseMap, type Front, type MapSpec } from './schema';
 import {
   applyGuesses, confirmOpening, cupsOf, defaultHinges, frontSizeMm, guessOpening, handleForAll, handleOf, handlesNotSet,
   hingeCount, HINGE_RULES, inferRows, nextToConfirm, openingSymbols, readingOrder, sameForSimilar, setCup, setHandle, setHinges,
-  setOpening, similarFronts, stampSetBy, toConfirm, type Opening,
+  setOpening, similarFronts, sizeLabelFit, stampSetBy, toConfirm, type Opening,
 } from './openings';
 import { setFrontKind } from './ops';
 import { createEditorStore } from './store';
@@ -352,5 +352,32 @@ describe('shared rule cases (schema/rules.cases.json, the server runs the same o
     expect(r.ok).toBe(true);
     if (r.ok) expect(hingeCount(r.map.fronts.find((f) => f.id === 'W1')!, { w: 600, h: 760 })).toBe(3);
     expect(parseMap(JSON.parse(text.replace('"hinges":3.0', '"hinges":3.5'))).ok).toBe(false);
+  });
+});
+
+describe('T-045: size labels on the Openings drawing', () => {
+  it('one line when it fits, at most the label size', () => {
+    expect(sizeLabelFit('≈ 600 × 760', { w: 200, h: 100 }, 12, 4, false)).toEqual({ lines: ['≈ 600 × 760'], size: 12 });
+  });
+  it('a longer inch size shrinks first, then goes on two lines (width over height), never under the floor', () => {
+    const long = '≈ 23 3/4″ × 30 3/8″';
+    const shrunk = sizeLabelFit(long, { w: 100, h: 100 }, 12, 4, false)!;
+    expect(shrunk.lines).toEqual([long]);
+    expect(shrunk.size).toBeLessThan(12);
+    expect(shrunk.size).toBeGreaterThanOrEqual(4);
+    const two = sizeLabelFit(long, { w: 60, h: 100 }, 12, 6, false)!;
+    expect(two.lines).toEqual(['≈ 23 3/4″', '× 30 3/8″']);
+    expect(two.size).toBeGreaterThanOrEqual(6);
+  });
+  it('same-width fronts: «24″» and «23 3/4″» both get a size (no size vanishes by its text length)', () => {
+    const room = { w: 90, h: 60 };
+    expect(sizeLabelFit('≈ 24″ × 30 3/8″', room, 12, 6, false)).not.toBeNull();
+    expect(sizeLabelFit('≈ 23 3/4″ × 30 3/8″', room, 12, 6, false)).not.toBeNull();
+  });
+  it('a tiny front shows none, unless it is the selected one', () => {
+    expect(sizeLabelFit('≈ 600 × 760', { w: 10, h: 5 }, 12, 6, false)).toBeNull();
+    const sel = sizeLabelFit('≈ 600 × 760', { w: 10, h: 5 }, 12, 6, true)!;
+    expect(sel.lines).toEqual(['≈ 600', '× 760']);
+    expect(sel.size).toBe(6);
   });
 });

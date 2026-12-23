@@ -17,11 +17,11 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
-import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { childEnv, requireCleanChildren } from './childenv.mjs';
+import { takenPorts } from './ports.mjs';
 import { productionHeaders } from './vercel-headers.mjs';
 
 const web = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -31,20 +31,21 @@ function mainServer() {
   const r = spawnSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: web, encoding: 'utf8', env: childEnv() });
   return r.status === 0 && r.stdout.trim() ? join(dirname(r.stdout.trim()), 'server') : null;
 }
-const py = [process.env.RULER_PYTHON, venvPy(server), mainServer() && venvPy(mainServer())].find((p) => p && existsSync(p));
-if (!py) { console.error('e2e: no Python found (set RULER_PYTHON to the server venv python)'); process.exit(2); }
 const enginePort = Number(process.env.RULER_E2E_PORT || '8811');
 const appPort = enginePort + 1;
 const cap = '5';
 
-// 1. free ports only
-const free = (port) => new Promise((ok) => {
-  const s = createServer().once('error', () => ok(false)).once('listening', () => s.close(() => ok(true)));
-  s.listen(port, '127.0.0.1');
-});
-for (const p of [enginePort, appPort]) {
-  if (!await free(p)) { console.error(`e2e: port ${p} is in use – stop what runs there or set RULER_E2E_PORT`); process.exit(1); }
+// 1. free ports only, checked first (T-045, Vera): the engine's and the app's port must be free on every local address
+// and nothing may answer there – else the tests would run against whatever answers. Stop with the port and the reason.
+const taken = await takenPorts({ engine: enginePort, app: appPort });
+if (taken.length) {
+  for (const t of taken) {
+    console.error(`e2e: the ${t.name} port ${t.port} is taken (${t.why === 'answers' ? 'something answers there' : 'it cannot be bound'}) – stop what runs there or set RULER_E2E_PORT`);
+  }
+  process.exit(1);
 }
+const py = [process.env.RULER_PYTHON, venvPy(server), mainServer() && venvPy(mainServer())].find((p) => p && existsSync(p));
+if (!py) { console.error('e2e: no Python found (set RULER_PYTHON to the server venv python)'); process.exit(2); }
 
 const tmp = mkdtempSync(join(tmpdir(), 'ruler-e2e-'));
 const children = [];
@@ -134,6 +135,9 @@ async function waitOk(u) {
 for (const u of [`http://127.0.0.1:${enginePort}/api/v1/health`, `${appUrl}/app`, `${appUrl}/cloud/api/v1/health`]) {
   if (!await waitOk(u)) { console.error(`e2e: ${u} did not answer`); stop(); process.exit(1); }
 }
+// T-045 (Vera): what answered must be our own engine and app – a child that quit (its port taken after the check) fails
+const quit = children.filter((c) => c.exitCode !== null || c.signalCode !== null);
+if (quit.length) { console.error(`e2e: ${quit.length} of the started servers quit (port taken?) – the answers came from something else`); stop(); process.exit(1); }
 // the app page carries every production header with vercel.json's exact value (else the CSP would not be under test)
 const page = await fetch(`${appUrl}/app`);
 const wrong = Object.entries(productionHeaders()).filter(([k, v]) => page.headers.get(k) !== v).map(([k]) => k);
