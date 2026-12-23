@@ -33,7 +33,7 @@
 | `ui/quote/Estimate.tsx` | photo: Pointer Events + getBoundingClientRect on the signature pad; native: react-native-gesture-handler Pan + react-native-svg. |
 | `ui/quote/lock.ts` | navigation: window pointerdown + setTimeout for the price screen's idle lock; native: AppState + a touch responder on the screen root. |
 | `ui/quote/measurer.ts` | storage: the measurer lock lives in localStorage through the storage adapter (deviceKv) and follows other tabs by the window 'storage' event; native: AsyncStorage / MMKV through the same adapter, re-read on AppState 'active'. |
-| `ui/quote/Openings.tsx` | layout: ResizeObserver + getBoundingClientRect give the drawing's on-screen scale (the size labels' 11 px floor, T-045); native: onLayout of the drawing view. |
+| `ui/quote/Openings.tsx` | layout: ResizeObserver + getBoundingClientRect give the drawing's on-screen scale (the size labels' 11 px floor, T-045); matchMedia + the scroll box's place give the sideways phone's room above the bottom bar (T-050 F3b); native: onLayout of the drawing view + useWindowDimensions. |
 | `ui/quote/OpeningsPanel.tsx` | layout: IntersectionObserver + window.innerHeight pin Confirm · next only once the inspector fills the phone screen (F21); native: ScrollView onScroll + onLayout of the header. |
 | `ui/quote/Scale.tsx` | photo: SVG <image> + getBoundingClientRect / ResizeObserver to turn a touch into photo pixels, pointer capture for a point drag (maths in core/view.ts, core/scalePoints.ts); native: react-native-svg + onLayout + a PanResponder. |
 | `ui/shell/Photos.tsx` | photo: <input type="file"> picks camera or library photos (the OS offers both); native: expo-image-picker / camera. |

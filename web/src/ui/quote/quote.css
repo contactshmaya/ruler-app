@@ -291,6 +291,8 @@
 @media (max-height: 520px) and (orientation: landscape) and (max-width: 950px) { .shell .op-svg { max-height: none; } }
 /* T-050 F3b (B): sideways the drawing card's top is tighter (padding 8, counts gap 4), so the top row fits above the bar */
 @media (max-height: 520px) and (orientation: landscape) and (max-width: 950px) { .shell .op-draw { padding-block-start: var(--s-2); } .shell .op-counts { margin-block-end: var(--s-1); } }
+/* T-050 F3b (c): on a phone the counts sit in the photo tabs' row (Openings.tsx), with no gap of their own */
+.shell .tabs .op-counts { margin-block-end: 0; }
 .shell .op-front { cursor: pointer; }
 .shell .op-panel { display: flex; flex-direction: column; gap: var(--s-4); }
 .shell .op-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }

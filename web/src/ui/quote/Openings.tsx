@@ -28,6 +28,9 @@ export default function Openings({ job, q, maps, photoNo, kind, measurer, update
   const [photo, setPhoto] = useState<string | null>(maps[0]?.photo ?? null);
   const pm = maps.find((m) => m.photo === photo) ?? maps[0] ?? null;
   const counts = useMemo(() => openingCounts(maps), [maps]);
+  // T-050 F3b (c, owner's eye): on a phone (upright or sideways) the photo's counts sit beside the photo tabs, not on a
+  // line of their own above the drawing (it was nearly empty, A4), so the drawing's top row gets that height
+  const countsInTabs = useMedia(PHONE_LAYOUT) && maps.length > 1;
 
   if (!q.signed) {   // display only: core (quoteChrome, the editor store) refuses Openings before signing
     return (
@@ -49,9 +52,10 @@ export default function Openings({ job, q, maps, photoNo, kind, measurer, update
               <button key={m.photo} type="button" role="tab" aria-selected={m.photo === pm?.photo}
                 className={`chip chip-tap${m.photo === pm?.photo ? ' on' : ''}`} onClick={() => setPhoto(m.photo)}>{t('shell.photo', { n: photoNo.get(m.photo) ?? 0 })}</button>
             ))}
+            {countsInTabs && pm && <OpCounts map={pm.map} />}
           </div>
         )}
-        {pm && <PhotoOpenings key={pm.photo} pm={pm} q={q} measurer={measurer} />}
+        {pm && <PhotoOpenings key={pm.photo} pm={pm} q={q} measurer={measurer} countsInTabs={countsInTabs} />}
       </div>
       <ActionBar>
         <OpeningsWarn toCheck={counts.toCheck} noHandle={counts.noHandle} />
@@ -65,7 +69,7 @@ export default function Openings({ job, q, maps, photoNo, kind, measurer, update
 
 /** One photo's fronts: the photo's shared editor store (T-009d r2: the Drawing tab's W / B writes the same one; it is
  * refreshed from the engine when the tab opens), the drawing and the inspector. */
-function PhotoOpenings({ pm, q, measurer }: { pm: PhotoMap; q: JobQuote; measurer: boolean }) {
+function PhotoOpenings({ pm, q, measurer, countsInTabs }: { pm: PhotoMap; q: JobQuote; measurer: boolean; countsInTabs: boolean }) {
   const [store, setStore] = useState<EditorStore | null>(null);
   const by = measurer ? 'measurer' : 'carpenter';
   useEffect(() => {
@@ -80,10 +84,10 @@ function PhotoOpenings({ pm, q, measurer }: { pm: PhotoMap; q: JobQuote; measure
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pm.photo]);
   if (!store) return <span className="spin" />;
-  return <OpeningsBody store={store} pm={pm} q={q} by={by} />;
+  return <OpeningsBody store={store} pm={pm} q={q} by={by} countsInTabs={countsInTabs} />;
 }
 
-function OpeningsBody({ store, pm, q, by }: { store: EditorStore; pm: PhotoMap; q: JobQuote; by: 'measurer' | 'carpenter' }) {
+function OpeningsBody({ store, pm, q, by, countsInTabs }: { store: EditorStore; pm: PhotoMap; q: JobQuote; by: 'measurer' | 'carpenter'; countsInTabs: boolean }) {
   const { t } = useTranslation();
   const s = useStore(store);
   const ready = true;
@@ -115,19 +119,14 @@ function OpeningsBody({ store, pm, q, by }: { store: EditorStore; pm: PhotoMap; 
 
   if (ready && !map) return <ReasonBanner r={{ reason: s.message?.code === 'error.engineDown' ? 'ENGINE_DOWN' : 'SERVER_ERROR' }} />;
   if (!ready || !map) return <span className="spin" />;
-  const left = toConfirm(map).length;
-  const noHandle = handlesNotSet(map).length;
   const sel = map.fronts.find((f) => f.id === s.selectedFront) ?? null;
   const selHandle = sel?.handle?.type;
 
   return (
     <div className="qgrid op">
       <section className="card op-draw" aria-label={t('openings.drawing')}>
-        {/* the counts sit above the drawing, never over the top row (owner's eye F11) */}
-        <div className="hstack op-counts">
-          <span className={`chip ${left ? 'chip-warn' : 'chip-ok'}`}>{left ? t('openings.toCheck', { n: left }) : t('openings.allChecked')}</span>
-          {noHandle > 0 && <span className="chip chip-unset">{t('openings.handlesNotSet', { n: noHandle })}</span>}
-        </div>
+        {/* the counts sit above the drawing, never over the top row (owner's eye F11); on a phone beside the photo tabs (F3b) */}
+        {!countsInTabs && <OpCounts map={map} />}
         {/* T-009d: the row guessed with no floor cue – a soft note and W / B in one tap (carpenter or measurer) */}
         <RowGuessBar guess={rowGuess(map)} onSet={(r) => s.setRowType(r)} />
         <FrontsDrawing units={units} map={map} selected={s.selectedFront} label={label} sizeOf={sizeOf} onPick={(id) => s.selectFront(id)}
@@ -156,6 +155,33 @@ function OpeningsBody({ store, pm, q, by }: { store: EditorStore; pm: PhotoMap; 
     </div>
   );
 }
+
+/** The photo's counts: fronts to check and handles not set (one chip each). */
+function OpCounts({ map }: { map: MapSpec }) {
+  const { t } = useTranslation();
+  const left = toConfirm(map).length;
+  const noHandle = handlesNotSet(map).length;
+  return (
+    <div className="hstack op-counts">
+      <span className={`chip ${left ? 'chip-warn' : 'chip-ok'}`}>{left ? t('openings.toCheck', { n: left }) : t('openings.allChecked')}</span>
+      {noHandle > 0 && <span className="chip chip-unset">{t('openings.handlesNotSet', { n: noHandle })}</span>}
+    </div>
+  );
+}
+
+/** A media query's current answer, kept up to date (the phone rules of the shell, index.css `phone`). */
+function useMedia(query: string): boolean {
+  const [on, setOn] = useState(() => typeof window !== 'undefined' && window.matchMedia(query).matches);   // no window: markup tests
+  useEffect(() => {
+    const m = window.matchMedia(query);
+    const f = () => setOn(m.matches);
+    f();
+    m.addEventListener('change', f);
+    return () => m.removeEventListener('change', f);
+  }, [query]);
+  return on;
+}
+const PHONE_LAYOUT = '(max-width: 599px), (max-height: 520px) and (orientation: landscape) and (max-width: 950px)';
 
 /** The sideways phone (the shell's rule, index.css `pland`) and the gap kept under the top row above the bottom bar (px). */
 const SIDEWAYS_PHONE = '(max-height: 520px) and (orientation: landscape) and (max-width: 950px)';
