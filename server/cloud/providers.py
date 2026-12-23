@@ -32,6 +32,7 @@ Every engine returns (out_bgr, paint_mask, info); the job runner refuses the ren
 changed (engine/qa.assert_no_bleed, app-CLAUDE §0).
 """
 import json
+import logging
 import os
 import pickle
 import subprocess
@@ -46,6 +47,10 @@ import cv2
 import numpy as np
 
 from engine.quads import quads
+
+from .diag import SERVER_DIR, scrub
+
+log = logging.getLogger("ruler.engine.render")
 
 
 class NotConfigured(RuntimeError):
@@ -846,13 +851,50 @@ def child_env(parent=None) -> dict:
     return env
 
 
+def child_sys_path(path=None, cwd=None) -> list:
+    """T-046: the import path the render process gets – every entry ABSOLUTE, the server folder first.
+    The production server runs the `uvicorn` console script, whose sys.path holds "" (uvicorn's --app-dir default =
+    "the current folder") and no absolute /app/server; the render process runs in its own temp folder, so "" there
+    found nothing and `import cloud.providers` failed (ModuleNotFoundError) on every render. A relative entry is
+    resolved against the parent's current folder, which is what it meant in the parent."""
+    path = list(sys.path if path is None else path)
+    cwd = os.getcwd() if cwd is None else cwd
+    out, seen = [], set()
+    for p in [SERVER_DIR] + path:
+        a = os.path.abspath(os.path.join(cwd, p)) if isinstance(p, str) else None
+        if a is None or os.path.normcase(a) in seen:
+            continue
+        seen.add(os.path.normcase(a))
+        out.append(a)
+    return out
+
+
+class RenderChildFailed(RuntimeError):
+    """The render process raised (T-046): the message names the exception type and the code location only."""
+
+
+def child_failure_text(payload) -> str:
+    """Log / message text of a render process failure: exception type, the last frame (file:line function), our own
+    innermost frame when it differs, the module that failed to import. Never a message, a path or an image."""
+    if not isinstance(payload, dict):                    # an older child answers the type name only
+        return scrub(payload, 80)
+    parts = [scrub(payload.get("type") or "?", 60)]
+    if payload.get("where"):
+        parts.append(f"at {scrub(payload['where'], 120)}")
+    if payload.get("ours") and payload.get("ours") != payload.get("where"):
+        parts.append(f"(ours {scrub(payload['ours'], 120)})")
+    if payload.get("module"):
+        parts.append(f"module {scrub(payload['module'], 80)}")
+    return " ".join(parts)
+
+
 def _run_child(target, args, deadline: float, extra_env: dict | None = None) -> dict:
     """Runs target(args) in its own process (python -I, allow-listed environment), so a render that runs past its
     time can be stopped (and the lock freed) and the render never sees the server's keys."""
     with tempfile.TemporaryDirectory(prefix="render_ipc_", ignore_cleanup_errors=True) as ipc:
         job, ans = os.path.join(ipc, "job.pkl"), os.path.join(ipc, "answer.pkl")
         with open(job, "wb") as fh:
-            pickle.dump((list(sys.path), target.__module__, target.__qualname__, args, _CHILD_KEYS), fh,
+            pickle.dump((child_sys_path(), target.__module__, target.__qualname__, args, _CHILD_KEYS), fh,
                         protocol=pickle.HIGHEST_PROTOCOL)
         env = child_env()
         env.update(extra_env or {})                      # T-036: the downloaded assets folder (RENDER_ASSETS_DIR)
@@ -865,14 +907,17 @@ def _run_child(target, args, deadline: float, extra_env: dict | None = None) -> 
                 if p.poll() is not None:
                     if os.path.exists(ans):
                         break
-                    raise RuntimeError(f"render process ended without an answer (exit {p.returncode})")
+                    log.error("render process ended without an answer (exit %s)", p.returncode)
+                    raise RenderChildFailed(f"render process ended without an answer (exit {p.returncode})")
                 if time.monotonic() >= deadline:
                     raise RenderTimeout("render timed out")
                 time.sleep(0.05)
             with open(ans, "rb") as fh:
                 status, payload = pickle.load(fh)
             if status != "ok":
-                raise RuntimeError(f"render failed ({payload})")
+                text = child_failure_text(payload)
+                log.error("render process failed: %s", text)
+                raise RenderChildFailed(f"render failed ({text})")
             return payload
         finally:
             if p.poll() is None:
@@ -889,14 +934,63 @@ class YuvalRenderEngine:
     EDGE_OUT_PX = 1                                     # D-115: paint may go 1 px past a front's edge, no further
     target = staticmethod(_yuval_render_job)            # tests swap in a stand-in
 
-    def __init__(self, timeout_s: float = 90.0, assets=None):
+    def __init__(self, timeout_s: float = 90.0, assets=None, self_test: bool | None = None):
         self.timeout_s = float(timeout_s)
         self.assets = assets            # T-036: cloud/render_assets.RenderAssets (staging / production) or None (dev)
+        # T-046: with the asset gate (staging / production) the renderer is ready only after the start-up self-test
+        # (cloud/render_selftest.py) rendered the built-in synthetic kitchen through this engine. Dev / tests: off.
+        self.self_test = (assets is not None) if self_test is None else bool(self_test)
+        self.self_test_state = "waiting" if self.self_test else "off"     # waiting / running / pass / fail / off
+        self.self_test_code: str | None = None
+        self._start_lock = threading.Lock()
+        self._thread: threading.Thread | None = None
 
     @property
     def ready(self) -> bool:
-        """T-036: with an asset gate, ready only once every asset matches the bucket's manifest (fail closed)."""
-        return self.assets is None or self.assets.ready
+        """T-036: with an asset gate, ready only once every asset matches the bucket's manifest (fail closed).
+        T-046: and, when the self-test is on, only once it passed."""
+        if self.assets is not None and not self.assets.ready:
+            return False
+        return not self.self_test or self.self_test_state == "pass"
+
+    @property
+    def not_ready_code(self) -> str | None:
+        """Why the renderer is off, as a code for /health `detail` (None when ready): ASSETS_<...> of the asset gate
+        (ASSETS_LOADING while it runs), SELF_TEST_PENDING while the self-test waits or runs, or its failure code."""
+        if self.ready:
+            return None
+        if self.assets is not None and not self.assets.ready:
+            return getattr(self.assets, "code", None) or "ASSETS_LOADING"
+        if self.self_test_state == "fail":
+            return self.self_test_code or "SELF_TEST_ERROR"
+        return "SELF_TEST_PENDING"
+
+    def run_self_test(self) -> bool:
+        """T-046: one render of the built-in synthetic kitchen through the full render path (render process,
+        allow-listed environment, asset folder, bleed assert). Sets self_test_state; logs PASS / FAIL."""
+        from .render_selftest import run
+        self.self_test_state, self.self_test_code = "running", None
+        ok, code, _text = run(self.render)
+        self.self_test_state, self.self_test_code = ("pass", None) if ok else ("fail", code)
+        return ok
+
+    def _start_work(self) -> None:
+        if self.assets is not None and not self.assets.ready and not self.assets.load():
+            return                                       # the gate logged its reason; the self-test can't run
+        if self.self_test and self.self_test_state != "pass":
+            self.run_self_test()
+
+    def start(self) -> None:
+        """Background start-up (idempotent): load the assets (T-036), then the self-test (T-046)."""
+        with self._start_lock:
+            if self._thread is not None:
+                return
+            self._thread = threading.Thread(target=self._start_work, name="render-start", daemon=True)
+            self._thread.start()
+
+    def join(self, timeout: float | None = None) -> None:
+        if self._thread is not None:
+            self._thread.join(timeout)
 
     def child_extra_env(self) -> dict:
         return self.assets.child_env() if self.assets is not None else {}
@@ -944,7 +1038,11 @@ class YuvalRenderEngine:
     def _checked(self, r, image_bgr):
         out, mask = r.get("after_raw"), r.get("paint_mask")
         if r.get("error") or out is None or mask is None:
-            raise RuntimeError("render failed")
+            # T-046: the engine's own error text ("Type: message") with paths scrubbed, or what was missing
+            why = scrub(r.get("error"), 160) if r.get("error") else \
+                "no image" if out is None else "no paint mask"
+            log.error("render engine answered without a render: %s", why)
+            raise RenderChildFailed(f"render failed ({why})")
         if out.shape != image_bgr.shape or mask.shape != image_bgr.shape[:2]:
             raise RuntimeError("render size changed")
         return out, mask.astype(bool)
@@ -1022,9 +1120,9 @@ def make_map_provider(kind: str, settings=None) -> MapProvider:
     return {"off": OffMapProvider, "fake": FakeMapProvider}[kind]()
 
 
-def make_render_engine(kind: str, timeout_s: float = 90.0, assets=None) -> RenderEngine:
+def make_render_engine(kind: str, timeout_s: float = 90.0, assets=None, self_test: bool | None = None) -> RenderEngine:
     if kind == "yuval":
-        return YuvalRenderEngine(timeout_s, assets)
+        return YuvalRenderEngine(timeout_s, assets, self_test)
     return {"off": OffRenderEngine, "fake": FakeRenderEngine}[kind]()
 
 

@@ -270,7 +270,11 @@ class TestEngineWiring(Base):
         e = make_render_engine("yuval", 30.0, g)
         self.assertIsInstance(e, YuvalRenderEngine)
         self.assertFalse(e.ready)                               # not loaded yet: RENDER_OFF
+        self.assertEqual(e.not_ready_code, "ASSETS_LOADING")
         self.load(g)
+        self.assertFalse(e.ready)                               # T-046: assets ready, self-test not yet run
+        self.assertEqual(e.not_ready_code, "SELF_TEST_PENDING")
+        e.self_test_state = "pass"                              # (the self-test itself: tests/test_render_selftest_t046.py)
         self.assertTrue(e.ready)
         self.assertEqual(e.child_extra_env(), {"RENDER_ASSETS_DIR": str(self.dest)})
         self.assertTrue(make_render_engine("yuval").ready)      # development: no gate
@@ -293,7 +297,8 @@ class TestEngineWiring(Base):
         self.assertEqual(h.status_code, 200)
         body = h.json()
         self.assertTrue(body["ok"])                             # the engine runs; only the renderer is off
-        self.assertEqual(body["render"], {"available": False, "reason": "RENDER_OFF", "paused_until": None})
+        self.assertEqual(body["render"], {"available": False, "reason": "RENDER_OFF", "paused_until": None,
+                                          "detail": "ASSETS_MANIFEST_MISSING"})     # T-046: the code, never a path
         # the render routes answer 503 RENDER_OFF while render_engine.ready is False (tests/test_cloud_api.py
         # test_render_input_checks proves the route with an own photo)
 
@@ -307,9 +312,13 @@ class TestEngineWiring(Base):
         app = api.create_app(s, supabase_transport=self.bucket.transport())
         g = app.state.render_assets
         self.assertIsInstance(g, ra.RenderAssets)
-        self.assertFalse(app.state.runner.render_engine.ready)
+        eng = app.state.runner.render_engine
+        self.assertFalse(eng.ready)
+        self.assertTrue(eng.self_test)                          # T-046: the gate brings the start-up self-test
         self.load(g)
-        self.assertTrue(app.state.runner.render_engine.ready)
+        self.assertFalse(eng.ready)                             # ... and health stays RENDER_OFF until it passed
+        eng.self_test_state = "pass"
+        self.assertTrue(eng.ready)
 
 
 class TestNoUrlsInAnyLog(Base):
