@@ -6,7 +6,7 @@ import { EngineError, type CloudClient, type Health, type Job, type Limits, type
 import { isCountry, type Country } from './locale';
 import type { LoginNote } from './auth';
 import { seedPreviews, type PreviewStateOf } from './previews';
-import { jobOpen, NOT_INVITED, limitAckKey, limitDay, limitWarning, overLimitAckKey, photoCount, photoOrder, pollJob, stopsUploads, UPLOAD_NOT_ALLOWED, type ReasonLike } from './shell';
+import { jobOpen, MAP_CONSENT_VERSION, NOT_INVITED, limitAckKey, limitDay, limitWarning, overLimitAckKey, photoCount, photoOrder, pollJob, stopsUploads, UPLOAD_NOT_ALLOWED, type ReasonLike } from './shell';
 
 /** T-025: what the shell keeps on the device for a photo (request ids of its map and preview). */
 export const photoDeviceKeys = (photoId: string) => [requestKey('auto_map', photoId), requestKey('render', photoId),
@@ -252,7 +252,8 @@ export function createShellStore(d: ShellDeps) {
             maps[ph.photo_id] = mv?.version ?? null;
           }));
           const consent: Record<string, string> = {};
-          for (const ph of p.photos) { const v = d.kv.get(mapConsentKey(ph.photo_id)); if (v) consent[ph.photo_id] = v; }
+          // D-217: a tap stored on this device counts only for the notice text of today's version (else asked again)
+          for (const ph of p.photos) { const v = d.kv.get(mapConsentKey(ph.photo_id)); if (v === MAP_CONSENT_VERSION) consent[ph.photo_id] = v; }
           // T-041b: each photo's last finished preview from the engine (a reload, another device), unless this session
           // has a newer one or one on its way
           set({ project: { ...p, photos: photoOrder(p.photos) }, maps: { ...get().maps, ...maps }, refusal: null,

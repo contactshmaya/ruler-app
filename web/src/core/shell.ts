@@ -51,9 +51,11 @@ export function limitWarning(l: Limits | null, ackedDay: string | null, now: Dat
 export const overLimitAckKey = (userId: string, job: string) => `ruler.overLimit.${userId}.${job}`;
 
 // ---------------------------------------------------------------- provider notice (T-039, D-209)
-/** Version of the one-tap notice before automatic mapping (texts `shell.mapConsent.*`): sent with every automatic map
- * and stored on the engine's job. A new notice text gets a new version. */
-export const MAP_CONSENT_VERSION = '2026-12-22';
+/** Version of the one-tap notice before automatic mapping (texts `shell.mapConsent.*` and the privacy paragraph it
+ * opens, `privacy.autoMap.*`): sent with every automatic map and stored on the engine's job. A new notice text gets a
+ * new version, and a tap on an older version no longer counts (the notice is shown again).
+ * 2026-12-23 (D-217): the 30-day deletion sentence added to `privacy.autoMap.text`. */
+export const MAP_CONSENT_VERSION = '2026-12-23';
 
 /** Photos that still need the carpenter's tap before their automatic map: no map yet, no open map job, no consent. */
 export function photosNeedingConsent(photoIds: readonly string[], maps: Record<string, number | null>,
