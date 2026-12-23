@@ -326,6 +326,8 @@ for (const lang of LANGS) {
         await page.setViewportSize(size);
         await openEditor();
         const where = `editor ${sizeName(size)}`;
+        // Vera r3: the title is never hidden on a phone, a long one ends in …
+        await expect(page.locator('header > span.font-semibold').first(), `${where}: the title`).toBeVisible();
         // portrait: the photo spans the width (tools under it); landscape: the tools in a side column
         await editorChecks(where, 0.5, landscape(size) ? 0.75 : 0.9);
         // the "more" menu (language, help, feedback) on the phone: opens over the photo, closes on a tap outside
