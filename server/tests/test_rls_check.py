@@ -83,6 +83,18 @@ class TestCatchesEachHole(RlsCheckCase):
         self.assertIn("read B's kitchens", self.text)
         self.assertIn("sees rows of another user in kitchens", self.text)
 
+    def test_cross_read_feedback(self):                                # T-047: the new table is in the check
+        self.hole("read:feedback", "read A's feedback")
+        self.assertIn("read B's feedback", self.text)
+        self.assertIn("sees rows of another user in feedback", self.text)
+
+    def test_feedback_insert_for_another_user(self):                   # T-047: a note in the other user's name
+        self.hole("feedback:other", "B insert into feedback (row of A)")
+        self.assertIn("A insert into feedback (row of B)", self.text)
+
+    def test_feedback_own_insert_missing(self):                        # T-047: positive control (the policy exists)
+        self.hole("feedback:no_insert", "can't insert its own row into feedback")
+
     def test_insert_accepted(self):
         self.hole("insert", "insert into photos")
         self.assertIn("insert into business_profiles (row of A)", self.text)   # T-040

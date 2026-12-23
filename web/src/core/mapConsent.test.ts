@@ -36,7 +36,7 @@ describe('provider notice before automatic mapping (T-039)', () => {
     };
     await createCloudClient({ http, root: '/api/v1', token: async () => 'fake:u', lang: () => 'he' }).autoMap('p1', 'r1', MAP_CONSENT_VERSION);
     expect(calls[0]!.url).toBe('/api/v1/jobs/auto-map');
-    expect(JSON.parse(calls[0]!.body!)).toEqual({ photo_id: 'p1', request_id: 'r1', provider_consent: true, consent_version: '2026-12-22' });
+    expect(JSON.parse(calls[0]!.body!)).toEqual({ photo_id: 'p1', request_id: 'r1', provider_consent: true, consent_version: '2026-12-23' });   // D-217: the 30-day sentence = a new notice version
   });
 
   it('without the tap nothing is sent; the tap sends every unmapped photo with the version, once', async () => {
@@ -59,6 +59,25 @@ describe('provider notice before automatic mapping (T-039)', () => {
     expect(store.getState().mapConsent).toEqual({ p1: MAP_CONSENT_VERSION });
     await store.getState().startMaps();
     expect(sent).toEqual([{ id: 'p1', rid: 'kept', version: MAP_CONSENT_VERSION }]);   // p2 has no tap: not sent
+  });
+
+  it('D-217: a tap stored for an older notice text does not count – the notice is shown again, nothing is sent', async () => {
+    expect(MAP_CONSENT_VERSION).toBe('2026-12-23');
+    const kvData = new Map<string, string>([[mapConsentKey('p1'), '2026-12-22'], ['ruler.req.auto_map.p1', 'kept']]);
+    const { store, sent } = setup(kvData, ['p2']);
+    await store.getState().openProject('j1');
+    expect(store.getState().mapConsent).toEqual({});
+    expect(photosNeedingConsent(['p1', 'p2'], store.getState().maps, store.getState().jobs, store.getState().mapConsent)).toEqual(['p1']);
+    await store.getState().startMaps();
+    expect(sent).toEqual([]);
+    await store.getState().consentToMaps(MAP_CONSENT_VERSION);
+    expect(sent).toEqual([{ id: 'p1', rid: 'kept', version: MAP_CONSENT_VERSION }]);
+  });
+
+  it('D-217: the privacy paragraph says Anthropic deletes the photo within 30 days, right after the training sentence', () => {
+    type P = { privacy: { autoMap: { text: string } } };
+    expect((en as unknown as P).privacy.autoMap.text).toContain('it may not use the photo to train its models. Anthropic deletes it within 30 days, unless it must keep it longer for safety or by law. Nothing');
+    expect((he as unknown as P).privacy.autoMap.text).toContain('כדי לאמן את המודלים שלה. \u200fAnthropic מוחקת אותה תוך 30 יום, אלא אם עליה לשמור אותה יותר זמן מטעמי בטיחות או לפי חוק. שום');
   });
 
   it('the tap is a per-photo device key, deleted with the photo', () => {
@@ -87,7 +106,7 @@ describe('provider notice before automatic mapping (T-039)', () => {
     const [h, e] = [he, en] as unknown as P[];
     expect(e!.privacy.autoMap.title).toBe('Automatic mapping');
     expect(h!.privacy.autoMap.title).toBe('מיפוי אוטומטי');
-    expect(e!.privacy.autoMap.text).toBe('When you tap "Send for mapping", the app sends one copy of that photo to Anthropic, PBC (USA), which runs the AI model that marks the cabinet fronts. Before it is sent, our server automatically blurs people, faces, framed or printed photos, papers and screens it finds in the photo. The automatic blur can miss things, so please still avoid photographing them. Anthropic receives the photo only to make your map. Under Anthropic\'s commercial terms, it may not use the photo to train its models. Nothing is sent unless you tap "Send for mapping". You can always draw the map yourself instead.');
+    expect(e!.privacy.autoMap.text).toBe('When you tap "Send for mapping", the app sends one copy of that photo to Anthropic, PBC (USA), which runs the AI model that marks the cabinet fronts. Before it is sent, our server automatically blurs people, faces, framed or printed photos, papers and screens it finds in the photo. The automatic blur can miss things, so please still avoid photographing them. Anthropic receives the photo only to make your map. Under Anthropic\'s commercial terms, it may not use the photo to train its models. Anthropic deletes it within 30 days, unless it must keep it longer for safety or by law. Nothing is sent unless you tap "Send for mapping". You can always draw the map yourself instead.');   // D-217 sentence added
     expect(h!.privacy.autoMap.text).toContain('Anthropic, PBC');
     for (const m of [h!, e!]) {
       expect(m.privacy.autoMap.text).not.toMatch(/[[\]]|to verify|לבדיקה/);

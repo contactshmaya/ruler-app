@@ -29,9 +29,14 @@ export function TopBar({ title, onBack, screen, context, children }:
   async function send() {
     if (!fb?.trim()) return;
     // D-101: the job / photo is attached when there is one, never required; never a photo itself
-    await saveFeedback({ screen, text: fb, t: new Date().toISOString(), ...(context?.photo ?? context?.job ? { kitchen: context?.photo ?? context?.job } : {}) });
+    // T-047: sent now, or kept on this device with the reason (it goes by itself later); the dialog closes either way
+    const r = await saveFeedback({ screen, text: fb, t: new Date().toISOString(),
+      ...(context?.job ? { project_id: context.job } : {}), ...(context?.photo ? { photo_id: context.photo } : {}) });
     setFb(null);
-    setToast(t('shell.feedback.saved'));
+    setToast(r.state === 'sent' ? t('shell.feedback.sent')
+      : r.state === 'refused' ? t(r.kept ? 'shell.feedback.refusedKept' : 'shell.feedback.refusedDropped')
+      : r.reason === 'busy' ? (r.minutes !== undefined ? t('shell.feedback.queuedBusy', { minutes: r.minutes }) : t('shell.feedback.queuedBusyShort'))
+      : r.reason === 'offline' ? t('shell.feedback.queuedOffline') : t('shell.feedback.queuedOther'));
   }
 
   return (

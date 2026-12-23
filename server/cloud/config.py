@@ -289,6 +289,8 @@ class Settings:
     rate_render: tuple = (20, 300)          # recolour previews per user: per minute, per hour
     rate_straighten: tuple = (10, 100)      # align-fronts previews per user: per minute, per hour
     rate_pdf: tuple = (10, 120)             # elevation PDFs (both kinds) per user: per minute, per hour
+    rate_feedback: tuple = (30, 200)        # T-047: feedback notes per user: per minute, per hour (a device outbox
+                                            # holds at most 50 notes and sends them one after another)
     user_open_jobs: int = 12                # queued + running jobs per user (8 photo maps of one job + previews)
     job_queue_max: int = 40                 # queued + running jobs in this engine; new paid / background work refused
     maintenance_interval_s: float | None = None  # T-033: seconds between in-engine maintenance runs; 0 = off;
@@ -357,6 +359,7 @@ class Settings:
             rate_render=(r.num("RATE_RENDER_PER_MIN", 20, int), r.num("RATE_RENDER_PER_HOUR", 300, int)),
             rate_straighten=(r.num("RATE_STRAIGHTEN_PER_MIN", 10, int), r.num("RATE_STRAIGHTEN_PER_HOUR", 100, int)),
             rate_pdf=(r.num("RATE_PDF_PER_MIN", 10, int), r.num("RATE_PDF_PER_HOUR", 120, int)),
+            rate_feedback=(r.num("RATE_FEEDBACK_PER_MIN", 30, int), r.num("RATE_FEEDBACK_PER_HOUR", 200, int)),
             user_open_jobs=r.num("USER_OPEN_JOBS", 12, int),
             job_queue_max=r.num("JOB_QUEUE_MAX", 40, int),
             maintenance_interval_s=r.num("MAINTENANCE_INTERVAL_S", None),
@@ -543,6 +546,8 @@ class Settings:
                           ("RATE_STRAIGHTEN_PER_MIN", self.rate_straighten[0]),
                           ("RATE_STRAIGHTEN_PER_HOUR", self.rate_straighten[1]),
                           ("RATE_PDF_PER_MIN", self.rate_pdf[0]), ("RATE_PDF_PER_HOUR", self.rate_pdf[1]),
+                          ("RATE_FEEDBACK_PER_MIN", self.rate_feedback[0]),
+                          ("RATE_FEEDBACK_PER_HOUR", self.rate_feedback[1]),
                           ("USER_OPEN_JOBS", self.user_open_jobs), ("JOB_QUEUE_MAX", self.job_queue_max)):
             if not val > 0:
                 out.append(f"{name} must be > 0")

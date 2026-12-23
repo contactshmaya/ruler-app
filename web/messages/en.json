@@ -106,11 +106,7 @@
     "button": "Feedback",
     "title": "Note about the app, this screen or a kitchen",
     "send": "Send",
-    "cancel": "Cancel",
-    "hint": "Type your note, then press Send.",
-    "ready": "Ready to send.",
-    "withKitchen": "Saved with kitchen {{id}}.",
-    "noKitchen": "No kitchen open – that's fine, the note is saved without one."
+    "cancel": "Cancel"
   },
   "info": {
     "saveRecovered": "The server is back: all waiting edits are saved.",
@@ -119,6 +115,11 @@
     "finishedOpen": "Kitchen finished with {{n}} parts not confirmed (logged).",
     "reopened": "Kitchen open again – keep editing; press \"Finish kitchen\" when done.",
     "feedbackSent": "Note sent. Thank you.",
+    "feedbackQueuedOffline": "Note saved on this device; it is sent by itself once there is a connection. Everything else works.",
+    "feedbackQueuedBusy": "Many notes in a short time. Saved; it is sent by itself in a few minutes.",
+    "feedbackQueuedOther": "Note saved on this device; the app tries again in a few minutes. Everything else works.",
+    "feedbackRefusedKept": "The server didn't accept this note. It is kept and tried once more next time the app opens.",
+    "feedbackRefusedDropped": "This note couldn't be sent and wasn't kept. You can write it again.",
     "uncheckedByEdit": "The map changed, so the \"checked\" mark was removed. Mark it again when it is right.",
     "copyMove": "Copy added. Drag it from inside to move it as a whole, or drag a line to fix a side.",
     "straightened": "{{n}} line(s) turned to the perspective; {{kept}} kept because the photo shows otherwise. Undo if wrong.",
@@ -137,7 +138,7 @@
     "notNeighbours": "These two fronts don't share a side, so they can't be joined.",
     "addShape": "Those 4 corners don't make a front (they cross or are too close). Tap the 4 corners again, going around the shape.",
     "behind": "Can't: that front already stands behind this one.",
-    "feedback": "The note could not be sent (the engine server isn't answering). Your text is still in the box – try Send again.",
+    "feedback": "The note could not be sent (the server isn't answering). Your text is still in the box – try Send again.",
     "straighten": "Straightening failed ({{reason}}); the map is unchanged.",
     "setUnsaved": "{{n}} edits are not saved yet – the folder can't change until they are. The server retries by itself; editing still works.",
     "setOpen": "Couldn't open the folder. The previous folder is still open.",
@@ -408,6 +409,7 @@
     "RATE_RENDER": "Too many color previews in a short time. You can start previews again in {{minutes}} min; finished previews, the map and the quote still work.",
     "RATE_STRAIGHTEN": "Too many align-fronts previews in a short time. You can start them again in {{minutes}} min; the as-is preview, the map and the quote still work.",
     "RATE_PDF": "Too many PDFs made in a short time. You can make PDFs again in {{minutes}} min; the on-screen elevation, the map and the quote still work.",
+    "RATE_FEEDBACK": "Too many feedback notes in a short time. The note is kept on this device and sent by itself in {{minutes}} min; everything else still works.",
     "JOBS_BUSY": "You already have {{max}} maps or previews in progress. Wait until one of them has finished, then try again; marking by hand and the quote still work.",
     "QUEUE_FULL": "The server is busy with other carpenters' maps and previews right now, so this one wasn't started (nothing was charged). Try again in a few minutes; marking by hand, the map and the quote still work.",
     "LOGO_TYPE": "This file isn't an image the app can read, so the logo wasn't saved. Choose another image file.",
@@ -428,6 +430,7 @@
     "RATE_RENDER_short": "Too many color previews in a short time. You can start previews again in a few minutes; finished previews, the map and the quote still work.",
     "RATE_STRAIGHTEN_short": "Too many align-fronts previews in a short time. You can start them again in a few minutes; the as-is preview, the map and the quote still work.",
     "RATE_PDF_short": "Too many PDFs made in a short time. You can make PDFs again in a few minutes; the on-screen elevation, the map and the quote still work.",
+    "RATE_FEEDBACK_short": "Too many feedback notes in a short time. The note is kept on this device and sent by itself in a few minutes; everything else still works.",
     "JOBS_BUSY_short": "You already have several maps or previews in progress. Wait until one of them has finished, then try again; marking by hand and the quote still work."
   },
   "shell": {
@@ -566,7 +569,13 @@
       "needMap": "This photo is not mapped yet. Mark its fronts first (Map), then the preview can be made."
     },
     "feedback": {
-      "saved": "Feedback saved on this device. It will be sent once the app can send feedback."
+      "sent": "Note sent. Thank you.",
+      "queuedOffline": "Note saved on this device; it is sent by itself once there is a connection. Everything else works.",
+      "queuedBusy": "Many notes in a short time. Saved; it is sent by itself in {{minutes}} min.",
+      "queuedBusyShort": "Many notes in a short time. Saved; it is sent by itself in a few minutes.",
+      "queuedOther": "Note saved on this device; the app tries again in a few minutes. Everything else works.",
+      "refusedKept": "The server didn't accept this note. It is kept and tried once more next time the app opens.",
+      "refusedDropped": "This note couldn't be sent and wasn't kept. You can write it again."
     },
     "limitWarn": {
       "text": "Photos left for automatic maps today: {{n}}. After that you can still mark fronts by hand. The count starts again at {{time}}.",
@@ -1091,7 +1100,7 @@
   "privacy": {
     "autoMap": {
       "title": "Automatic mapping",
-      "text": "When you tap \"Send for mapping\", the app sends one copy of that photo to Anthropic, PBC (USA), which runs the AI model that marks the cabinet fronts. Before it is sent, our server automatically blurs people, faces, framed or printed photos, papers and screens it finds in the photo. The automatic blur can miss things, so please still avoid photographing them. Anthropic receives the photo only to make your map. Under Anthropic's commercial terms, it may not use the photo to train its models. Nothing is sent unless you tap \"Send for mapping\". You can always draw the map yourself instead."
+      "text": "When you tap \"Send for mapping\", the app sends one copy of that photo to Anthropic, PBC (USA), which runs the AI model that marks the cabinet fronts. Before it is sent, our server automatically blurs people, faces, framed or printed photos, papers and screens it finds in the photo. The automatic blur can miss things, so please still avoid photographing them. Anthropic receives the photo only to make your map. Under Anthropic's commercial terms, it may not use the photo to train its models. Anthropic deletes it within 30 days, unless it must keep it longer for safety or by law. Nothing is sent unless you tap \"Send for mapping\". You can always draw the map yourself instead."
     }
   }
 }

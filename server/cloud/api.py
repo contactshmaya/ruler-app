@@ -45,6 +45,7 @@ from .training import delete_copy as delete_training_copy, withdraw as withdraw_
 from . import retention
 from . import business                                      # T-040
 from . import kitchen                                       # T-042 P1
+from . import feedback                                      # T-047
 from .supabase import SupabaseClient, SupabaseError, SupabaseRepo, SupabaseSpendGuard, SupabaseStorage, SupabaseUnavailable
 
 API_VERSION = "1.0.0"
@@ -424,7 +425,8 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
     app.state.rate = RateLimiter({"upload": ((s.rate_upload[0], 60.0), (s.rate_upload[1], 3600.0)),
                                   "render": ((s.rate_render[0], 60.0), (s.rate_render[1], 3600.0)),
                                   "straighten": ((s.rate_straighten[0], 60.0), (s.rate_straighten[1], 3600.0)),
-                                  "pdf": ((s.rate_pdf[0], 60.0), (s.rate_pdf[1], 3600.0))})
+                                  "pdf": ((s.rate_pdf[0], 60.0), (s.rate_pdf[1], 3600.0)),
+                                  "feedback": ((s.rate_feedback[0], 60.0), (s.rate_feedback[1], 3600.0))})   # T-047
     app.state.uploads = InFlight(s.uploads_per_user)
     app.add_middleware(BodyLimit, max_bytes=s.max_body_kb * 1024, upload_max_bytes=int(s.max_upload_mb * 1024 * 1024),
                        upload=lambda sc: sc.get("method") == "POST" and UPLOAD_PATH.match(sc.get("path", "")) is not None,
@@ -667,6 +669,8 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
     business.add_routes(app, repo=repo, storage=storage, current_user=current_user, errors=ERRORS)
     # T-042 P1 (D-211, D-212): the job's kitchen – one numbering across its photos (cloud/kitchen.py)
     kitchen.add_routes(app, repo=repo, current_user=current_user, errors=ERRORS, own_id=_id)
+    # T-047 (D-101): feedback notes from any screen (cloud/feedback.py)
+    feedback.add_routes(app, repo=repo, current_user=current_user, errors=ERRORS, rate=rate, clock=clock)
 
     def _project_out(pr: Project, photos=()) -> ProjectOut:
         latest = _latest_renders(pr.user_id, photos, pr.photos_purged_at)
