@@ -4,6 +4,7 @@
 # is baked into the image. RULER_ENV is not set here on purpose: the engine refuses to start until Railway sets it
 # (T-027 audit fix 1, fail closed), and the fake login never starts with RULER_ENV=production or staging.
 # One process, one worker: jobs and the in-memory adapters live in that process.
+# Railway service settings live in the Railway dashboard: 1 replica; healthcheck /api/v1/health; restart On Failure; Dockerfile via the RAILWAY_DOCKERFILE_PATH variable (no config file in the repo).
 FROM python:3.13.1-slim-bookworm
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 \

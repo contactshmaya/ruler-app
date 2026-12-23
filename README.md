@@ -25,7 +25,7 @@ Local run (fake login, fake map, fake render, UTC; tokens are `fake:<uuid>`):
 `cd server; $env:RULER_ENV="development"; $env:APP_TZ="UTC"; $env:DEFAULT_USER_TZ="UTC"; $env:AUTO_MAP_PROVIDER="fake"; $env:RENDER_ENGINE="fake"; .\.venv\Scripts\python -m uvicorn cloud_app:app --port 8790`
 `RULER_ENV` has no default (T-027): missing, empty or unknown refuses to start; the fake login (`AUTH_MODE=fake`, the
 default) starts only with `RULER_ENV=development` or `test` and never with a `*_MODE=supabase` adapter.
-Docker (repo root): `docker build -f server/Dockerfile -t ruler-engine .` – Railway config `server/railway.json`.
+Docker (repo root): `docker build -f server/Dockerfile -t ruler-engine .` – Railway service settings live in the Railway dashboard: 1 replica; healthcheck `/api/v1/health`; restart On Failure; Dockerfile via the `RAILWAY_DOCKERFILE_PATH` variable (no config file in the repo; `server/railway.json` was never read and is gone).
 Supabase: migrations in `supabase/migrations/` (owner applies; production needs the owner's tap, C3); SQL for the DEV
 project only (never production) sits in `supabase/dev-only/` (see its README); after applying,
 `server/scripts/rls_check.py` checks from the browser side that no user reaches another user's rows or files.

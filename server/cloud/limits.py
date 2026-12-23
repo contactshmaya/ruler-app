@@ -25,7 +25,7 @@
   login ran out mid-upload still gets the clean AUTH_EXPIRED answer through a proxy; 10 s covers 4 MiB at ~3.4
   Mbit/s. The login is not checked a second time here: the route's check (same verifier, no extra key fetch, no
   database) has already run when its early answer starts.
-All state is in this process (the engine runs one process, railway.json numReplicas 1, --workers 1). Logs: ids only.
+All state is in this process (the engine runs one process, 1 replica in the Railway dashboard, --workers 1). Logs: ids only.
 """
 import asyncio
 import json
