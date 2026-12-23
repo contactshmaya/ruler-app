@@ -28,7 +28,9 @@ export interface FeedbackNote {
   client_id?: string; project_id?: string; photo_id?: string; job_id?: string;
 }
 /** T-047: what the cloud app's feedback store answers: sent now, or kept on the device with the reason (D-13). */
-export type FeedbackOutcome = { state: 'sent' } | { state: 'queued'; reason: 'offline' | 'busy' | 'other'; minutes?: number };
+export type FeedbackOutcome = { state: 'sent' } | { state: 'queued'; reason: 'offline' | 'busy' | 'other'; minutes?: number }
+  /** T-047 r3: the engine refused the note as invalid: kept for one more try at the next app start, or dropped. */
+  | { state: 'refused'; kept: boolean };
 
 export class ApiError extends Error {
   constructor(public code: string, public status: number) { super(code); }

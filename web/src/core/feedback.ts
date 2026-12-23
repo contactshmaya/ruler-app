@@ -42,7 +42,9 @@ export interface FeedbackDeps {
 /** Why the outbox could not be sent now (the screen tells which, D-13): no connection / engine down, too many notes
  * in a short time (`minutes` until it goes), or another refusal (it stays and is tried again later). */
 export type QueuedReason = 'offline' | 'busy' | 'other';
-export interface FlushResult { sent: string[]; left: number; stopped: QueuedReason | null; minutes?: number }
+/** `kept`: notes refused as invalid in this run, cleaned and kept for one more try (at the next app start, never by a
+ * timer); `dropped`: notes refused again on that try, or with no text left after cleaning – gone. Present when not empty. */
+export interface FlushResult { sent: string[]; left: number; stopped: QueuedReason | null; minutes?: number; kept?: string[]; dropped?: string[] }
 
 export function readOutbox(kv: Kv): OutboxNote[] {
   try {
@@ -115,18 +117,21 @@ function putNote(kv: Kv, clientId: string, next: OutboxNote | null): void {
  * again on its one retry, it is dropped. A note with nothing left after cleaning is dropped. */
 export async function flushOutbox(d: FeedbackDeps, uid: string | null): Promise<FlushResult> {
   const sent: string[] = [];
+  const kept: string[] = [];
+  const dropped: string[] = [];
   let stopped: QueuedReason | null = null;
   let minutes: number | undefined;
   for (const n of ensureClientIds(d)) {
     if (n.uid && uid && n.uid !== uid) continue;            // another login's note: waits for that login
     const id = n.client_id!;
-    if (!cleanText(n.text).trim()) { putNote(d.kv, id, null); continue; }   // nothing to send: dropped
+    if (!cleanText(n.text).trim()) { putNote(d.kv, id, null); dropped.push(id); continue; }   // nothing to send
     try {
       await d.send(toSend(n as OutboxNote & { client_id: string }));
     } catch (e) {
       const r = reasonOf(e);
       if (r.stop === null) {                               // about this note only: one more try, cleaned, then gone
         putNote(d.kv, id, n.bad ? null : { ...n, text: cleanText(n.text), screen: cleanText(n.screen || ''), bad: 1 });
+        (n.bad ? dropped : kept).push(id);
         continue;
       }
       stopped = r.stop; minutes = r.minutes;
@@ -135,7 +140,8 @@ export async function flushOutbox(d: FeedbackDeps, uid: string | null): Promise<
     sent.push(id);
     putNote(d.kv, id, null);                               // re-read inside: a note added meanwhile stays
   }
-  return { sent, left: readOutbox(d.kv).length, stopped, ...(minutes !== undefined ? { minutes } : {}) };
+  return { sent, left: readOutbox(d.kv).length, stopped, ...(minutes !== undefined ? { minutes } : {}),
+    ...(kept.length ? { kept } : {}), ...(dropped.length ? { dropped } : {}) };
 }
 
 /** T-047 r2: when the adapter tries the outbox again by itself after a run that left notes (CLAUDE.md §6: the toast

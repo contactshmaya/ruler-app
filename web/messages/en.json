@@ -118,6 +118,8 @@
     "feedbackQueuedOffline": "Feedback saved on this device: the app can't reach its server right now (no connection, or the server isn't answering). The app tries again by itself after 1, 2, 5 and 10 minutes, when the connection is back and each time it is opened; everything else keeps working.",
     "feedbackQueuedBusy": "Feedback saved on this device: too many notes were sent in a short time. The app sends it by itself in a few minutes (or the next time it is opened); everything else keeps working.",
     "feedbackQueuedOther": "Feedback saved on this device: the server did not take it this time. The app tries again by itself after 1, 2, 5 and 10 minutes and each time it is opened; everything else keeps working.",
+    "feedbackRefusedKept": "The server did not accept this note's text. It is kept on this device and tried once more the next time the app is opened; if it is refused again, it is deleted. Everything else keeps working.",
+    "feedbackRefusedDropped": "This note could not be sent (the server did not accept its text, or no readable text was left), so it was not kept. You can write it again; everything else keeps working.",
     "uncheckedByEdit": "The map changed, so the \"checked\" mark was removed. Mark it again when it is right.",
     "copyMove": "Copy added. Drag it from inside to move it as a whole, or drag a line to fix a side.",
     "straightened": "{{n}} line(s) turned to the perspective; {{kept}} kept because the photo shows otherwise. Undo if wrong.",
@@ -571,7 +573,9 @@
       "queuedOffline": "Feedback saved on this device: the app can't reach its server right now (no connection, or the server isn't answering). The app tries again by itself after 1, 2, 5 and 10 minutes, when the connection is back and each time it is opened; everything else keeps working.",
       "queuedBusy": "Feedback saved on this device: too many notes were sent in a short time. The app sends it by itself in {{minutes}} min (or the next time it is opened); everything else keeps working.",
       "queuedBusyShort": "Feedback saved on this device: too many notes were sent in a short time. The app sends it by itself in a few minutes (or the next time it is opened); everything else keeps working.",
-      "queuedOther": "Feedback saved on this device: the server did not take it this time. The app tries again by itself after 1, 2, 5 and 10 minutes and each time it is opened; everything else keeps working."
+      "queuedOther": "Feedback saved on this device: the server did not take it this time. The app tries again by itself after 1, 2, 5 and 10 minutes and each time it is opened; everything else keeps working.",
+      "refusedKept": "The server did not accept this note's text. It is kept on this device and tried once more the next time the app is opened; if it is refused again, it is deleted. Everything else keeps working.",
+      "refusedDropped": "This note could not be sent (the server did not accept its text, or no readable text was left), so it was not kept. You can write it again; everything else keeps working."
     },
     "limitWarn": {
       "text": "Photos left for automatic maps today: {{n}}. After that you can still mark fronts by hand. The count starts again at {{time}}.",

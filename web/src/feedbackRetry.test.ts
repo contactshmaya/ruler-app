@@ -86,6 +86,17 @@ describe('feedback retry timer (T-047 r2)', () => {
     expect(outbox()).toEqual([]);
   });
 
+  it('a note refused as invalid: the outcome says so (kept for one try at the next start, then dropped), no timer', async () => {
+    const m = await load();
+    failing = new Err('REQUEST_INVALID', 422);
+    expect(await m.saveFeedback({ screen: 's', text: 'note', t: 't' })).toEqual({ state: 'refused', kept: true });
+    await minutes(60);
+    expect(calls.length).toBe(1);                       // no timer promised, none run
+    expect(await m.saveFeedback({ screen: 's', text: '\u0000\u0001', t: 't' })).toEqual({ state: 'refused', kept: false });
+    expect(calls.length).toBe(2);                       // the kept note's one retry ran (and was refused again); the empty one never went
+    expect(outbox()).toEqual([]);
+  });
+
   it('never sends while the tab is hidden: the due try runs when the app comes to the front', async () => {
     const m = await load();
     failing = new Err('ENGINE_DOWN', 0);

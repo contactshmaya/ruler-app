@@ -181,7 +181,8 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
       const r = await api.feedback({ screen: 'editor', text: feedback, t: new Date().toISOString(), ...(s.kitchen ? { kitchen: s.kitchen, base: s.base } : {}) });
       setFeedback(null);
       // T-047: the cloud app keeps a note it could not send on the device and says why (D-13)
-      store.setState({ message: { code: r && r.state === 'queued' ? (r.reason === 'busy' ? 'info.feedbackQueuedBusy' : r.reason === 'offline' ? 'info.feedbackQueuedOffline' : 'info.feedbackQueuedOther') : 'info.feedbackSent' } });
+      store.setState({ message: { code: r && r.state === 'refused' ? (r.kept ? 'info.feedbackRefusedKept' : 'info.feedbackRefusedDropped')
+        : r && r.state === 'queued' ? (r.reason === 'busy' ? 'info.feedbackQueuedBusy' : r.reason === 'offline' ? 'info.feedbackQueuedOffline' : 'info.feedbackQueuedOther') : 'info.feedbackSent' } });
     } catch {
       store.setState({ message: { code: 'error.feedback' } });   // the text stays in the box
     }

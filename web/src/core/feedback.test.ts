@@ -64,11 +64,11 @@ describe('feedback outbox (T-047)', () => {
     const kv = memKv({ [FEEDBACK_OUTBOX_KEY]: JSON.stringify([bad, OLD[1]]) });
     const refuse = async (n: FeedbackSend) => { if (n.client_id === 'cid-1') throw new EngineError('REQUEST_INVALID', 422); };
     const r = await flushOutbox({ kv, newId: ids(), send: refuse }, 'u1');
-    expect(r).toEqual({ sent: ['cid-2'], left: 1, stopped: null });
+    expect(r).toEqual({ sent: ['cid-2'], left: 1, stopped: null, kept: ['cid-1'] });
     expect(readOutbox(kv)).toEqual([{ ...bad, text: 'bad note', client_id: 'cid-1', bad: 1 }]);
     // its one retry: refused again (any 4xx-invalid status) → gone, nothing blocks the outbox
     const r2 = await flushOutbox({ kv, newId: ids(), send: async () => { throw new EngineError('SERVER_ERROR', 413); } }, 'u1');
-    expect(r2).toEqual({ sent: [], left: 0, stopped: null });
+    expect(r2).toEqual({ sent: [], left: 0, stopped: null, dropped: ['cid-1'] });
     expect(kv.m.has(FEEDBACK_OUTBOX_KEY)).toBe(false);
     // the one retry can also succeed (the cleaned text goes)
     const kv3 = memKv({ [FEEDBACK_OUTBOX_KEY]: JSON.stringify([{ ...bad, client_id: 'k', bad: 1 }]) });
@@ -89,6 +89,7 @@ describe('feedback outbox (T-047)', () => {
     const r = await flushOutbox({ kv, newId, send: async (n) => { sent.push(n.text); } }, 'u1');
     expect(sent).toEqual(['ok']);
     expect(r.left).toBe(0);
+    expect(r.dropped).toEqual(['cid-3']);
   });
 
   it('retry timer plan: 1, 2, 5, 10 min, then none; a rate limit waits its own minutes; nothing left → none', () => {

@@ -90,5 +90,8 @@ export async function saveFeedback(note: FeedbackNote): Promise<FeedbackOutcome>
   const id = enqueueNote({ kv: deviceKv, newId }, note, uid);
   const r = await fromEvent(uid);
   if (r.sent.includes(id)) return { state: 'sent' };
+  // T-047 r3 (Vera): refused as invalid – no timer retries it, so the toast must not promise them
+  if (r.kept?.includes(id)) return { state: 'refused', kept: true };
+  if (r.dropped?.includes(id)) return { state: 'refused', kept: false };
   return { state: 'queued', reason: r.stopped ?? 'other', ...(r.minutes !== undefined ? { minutes: r.minutes } : {}) };
 }
