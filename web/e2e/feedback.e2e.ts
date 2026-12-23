@@ -1,6 +1,8 @@
 // T-047 (D-101): feedback reaches the engine, in a real browser, Hebrew (RTL) and English, tablet 1366 × 1024.
 // A note the T-013 stub left on the device (no client_id) goes at login; a new note says "sent"; with the connection
 // gone a note stays on the device and the toast says why; when the connection is back it goes by itself.
+// T-057: a double tap on Send while the engine is slow = one note in the outbox and one POST; the dialog closes before
+// the engine answers and the toast follows; every POST body carries the app's version (package version + git sha).
 // The local invite-only engine of scripts/e2e.mjs (in-memory data), $0, synthetic notes only.
 import { expect, test, type Page } from '@playwright/test';
 import { BASE, cspGuard, DEVICE_TZ, emailLogin, exact, firstLoginSetup, knownUser, LANGS, LOCALE, msg, openLogin, USERS, watchCsp } from './helpers';
@@ -20,6 +22,10 @@ for (const lang of LANGS) {
       const user = USERS[lang].feedback;
       const email = `feedback-${lang}@e2e.invalid`;
       const posts: { status: number; body: { client_id?: string; duplicate?: boolean } | null }[] = [];
+      const bodies: { client_id?: string; text?: string; app_version?: string }[] = [];   // T-057: what the app sent
+      page.on('request', (r) => {
+        if (r.method() === 'POST' && r.url().endsWith('/cloud/api/v1/feedback')) bodies.push(r.postDataJSON() as typeof bodies[number]);
+      });
       page.on('response', async (r) => {
         if (r.request().method() === 'POST' && r.url().endsWith('/cloud/api/v1/feedback')) {
           posts.push({ status: r.status(), body: await r.json().catch(() => null) });
@@ -61,6 +67,30 @@ for (const lang of LANGS) {
       await expect.poll(() => outbox(page)).toEqual([]);
       await expect.poll(() => posts.length).toBe(3);                 // the answers are read asynchronously
       expect(posts.filter((p) => p.body?.client_id === waiting[0]!.client_id)).toEqual([{ status: 200, body: expect.objectContaining({ duplicate: false }) }]);
+
+      // T-057: a slow engine and a double tap on Send: the dialog closes at once (the note is in the outbox before the
+      // network), one outbox entry, one POST; the toast comes when the engine answers
+      let release: () => void = () => undefined;
+      const held = new Promise<void>((ok) => { release = ok; });
+      await page.route('**/cloud/api/v1/feedback', async (r) => { await held; await r.continue(); });
+      await expect(page.getByRole('status')).toHaveCount(0);                                 // the last toast is gone
+      await page.getByRole('button', { name: t('feedback.button') }).click();
+      await page.getByRole('textbox', { name: t('feedback.title') }).fill('a double tap (synthetic)');
+      const before = bodies.length;
+      await page.getByRole('button', { name: exact(t('feedback.send')) }).evaluate((b: HTMLButtonElement) => { b.click(); b.click(); });
+      await expect(page.getByRole('dialog', { name: t('feedback.title') })).toHaveCount(0);   // closed, engine not answered yet
+      expect((await outbox(page)).map((n) => n.text)).toEqual(['a double tap (synthetic)']);
+      await expect.poll(() => bodies.length).toBe(before + 1);
+      await expect(page.getByRole('status')).toHaveCount(0);                                 // no toast before the answer
+      release();
+      await expect(page.getByRole('status')).toHaveText(t('shell.feedback.sent'));
+      await expect.poll(() => outbox(page)).toEqual([]);
+      await page.unroute('**/cloud/api/v1/feedback');
+      await page.waitForTimeout(500);                                                        // nothing else goes out
+      expect(bodies.filter((b) => b.text === 'a double tap (synthetic)').length).toBe(1);
+      // T-057: every note the app sent says which build wrote it
+      expect(bodies.length).toBeGreaterThanOrEqual(4);                                       // + the aborted offline try
+      for (const b of bodies) expect(b.app_version).toMatch(/^[0-9A-Za-z.-]{1,20}\+([0-9a-f]{7}|nogit)$/);
     });
   });
 }

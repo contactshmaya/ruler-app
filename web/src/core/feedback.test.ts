@@ -2,7 +2,7 @@
 // first send), removed only after the engine's OK, kept on every failure. Synthetic notes only.
 import { describe, expect, it } from 'vitest';
 import { EngineError } from './cloud';
-import { FEEDBACK_OUTBOX_KEY, FEEDBACK_OUTBOX_MAX, RETRY_MINUTES, cleanText, enqueueNote, ensureClientIds, flushOutbox, nextRetryMs, readOutbox, toSend, type FeedbackSend } from './feedback';
+import { APP_VERSION_MAX, FEEDBACK_OUTBOX_KEY, FEEDBACK_OUTBOX_MAX, RETRY_MINUTES, cleanText, enqueueNote, ensureClientIds, flushOutbox, nextRetryMs, readOutbox, sendOnce, toSend, versionLabel, type FeedbackSend } from './feedback';
 import type { Kv } from './shellStore';
 
 function memKv(init: Record<string, string> = {}): Kv & { m: Map<string, string> } {
@@ -147,5 +147,43 @@ describe('feedback outbox (T-047)', () => {
     expect(ensureClientIds({ kv, newId: ids() }).map((n) => n.client_id)).toEqual(['keep', 'cid-1']);
     expect(readOutbox(memKv({ [FEEDBACK_OUTBOX_KEY]: '{not json' }))).toEqual([]);
     expect(readOutbox(memKv({ [FEEDBACK_OUTBOX_KEY]: '{"a":1}' }))).toEqual([]);
+  });
+});
+
+describe('one tap = one note; app_version on every note (T-057)', () => {
+  it('sendOnce: only the first start after open says yes', () => {
+    const g = sendOnce();
+    expect([g.start(), g.start(), g.start()]).toEqual([true, false, false]);
+    g.open();
+    expect([g.start(), g.start()]).toEqual([true, false]);
+  });
+
+  it('a double tap through the guard puts ONE note in the outbox and sends it once, with app_version', async () => {
+    const kv = memKv();
+    const newId = ids();
+    const g = sendOnce();
+    g.open();
+    for (let tap = 0; tap < 2; tap++) {
+      if (g.start()) enqueueNote({ kv, newId, appVersion: '0.0.0+69be163' }, { screen: 'photos', text: 'one note', t: 't' }, 'u1');
+    }
+    expect(readOutbox(kv).map((n) => [n.text, n.app_version])).toEqual([['one note', '0.0.0+69be163']]);
+    const sent: FeedbackSend[] = [];
+    await flushOutbox({ kv, newId, appVersion: '0.0.0+69be163', send: async (n) => { sent.push(n); } }, 'u1');
+    expect(sent).toEqual([{ client_id: 'cid-1', screen: 'photos', text: 'one note', t: 't', app_version: '0.0.0+69be163' }]);
+  });
+
+  it("a note keeps the version that wrote it; an older note without one gets the sending build's", async () => {
+    const kv = memKv({ [FEEDBACK_OUTBOX_KEY]: JSON.stringify([{ ...OLD[1], client_id: 'old' }, { screen: 's', text: 'mine', t: 't', client_id: 'v1', app_version: '0.0.0+aaaaaaa' }]) });
+    const sent: FeedbackSend[] = [];
+    await flushOutbox({ kv, newId: ids(), appVersion: '0.0.0+bbbbbbb', send: async (n) => { sent.push(n); } }, 'u1');
+    expect(sent.map((n) => [n.client_id, n.app_version])).toEqual([['old', '0.0.0+bbbbbbb'], ['v1', '0.0.0+aaaaaaa']]);
+  });
+
+  it('versionLabel: no control characters, at most the engine limit, empty → none', () => {
+    expect(versionLabel('0.0.0+abc\u0000\n1234')).toBe('0.0.0+abc1234');
+    expect(versionLabel('x'.repeat(50))!.length).toBe(APP_VERSION_MAX);
+    expect(versionLabel('  ')).toBeUndefined();
+    expect(versionLabel(undefined)).toBeUndefined();
+    expect(toSend({ client_id: 'c', screen: 's', text: 't', t: 't' }, '')).toEqual({ client_id: 'c', screen: 's', text: 't', t: 't' });
   });
 });

@@ -1,11 +1,12 @@
 // Shared pieces of the app shell: top bar with feedback (D-101) on every screen, job step bar, reason banner (D-13),
 // the one-time daily-limit notice (D-149), owner-only image (fetched with the login header).
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useStore } from 'zustand';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, ArrowLeft, Clock, Languages, MessageSquare } from 'lucide-react';
 import { fetchImageUrl, releaseImageUrl } from '../../adapters/authImage';
-import { saveFeedback } from '../../adapters/feedback';
+import { queueFeedback } from '../../adapters/feedback';
+import { sendOnce } from '../../core/feedback';
 import { go } from '../../adapters/nav';
 import type { QuoteStep } from '../../core/quoteFlow';
 import { formatTime } from '../../core/dates';
@@ -19,6 +20,8 @@ export function TopBar({ title, onBack, screen, context, children }:
   const { t, i18n } = useTranslation();
   const [fb, setFb] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const once = useRef(sendOnce()).current;   // T-057: one tap = one note, also before the screen redraws
   const lang = i18n.language as Lang;
   useEffect(() => {
     if (!toast) return;
@@ -26,17 +29,26 @@ export function TopBar({ title, onBack, screen, context, children }:
     return () => clearTimeout(id);
   }, [toast]);
 
-  async function send() {
-    if (!fb?.trim()) return;
+  function openFeedback() {
+    once.open();
+    setBusy(false);
+    setFb('');
+  }
+
+  function send() {
+    if (!fb?.trim() || !once.start()) return;
+    setBusy(true);
     // D-101: the job / photo is attached when there is one, never required; never a photo itself
-    // T-047: sent now, or kept on this device with the reason (it goes by itself later); the dialog closes either way
-    const r = await saveFeedback({ screen, text: fb, t: new Date().toISOString(),
+    // T-057: the note is in the device outbox the moment queueFeedback returns, so the dialog closes at once (before
+    // the network); the toast follows when the send settles (T-047: sent, or kept on this device with the reason)
+    const { settled } = queueFeedback({ screen, text: fb, t: new Date().toISOString(),
       ...(context?.job ? { project_id: context.job } : {}), ...(context?.photo ? { photo_id: context.photo } : {}) });
     setFb(null);
-    setToast(r.state === 'sent' ? t('shell.feedback.sent')
+    void settled.then((r) => setToast(r.state === 'sent' ? t('shell.feedback.sent')
       : r.state === 'refused' ? t(r.kept ? 'shell.feedback.refusedKept' : 'shell.feedback.refusedDropped')
       : r.reason === 'busy' ? (r.minutes !== undefined ? t('shell.feedback.queuedBusy', { minutes: r.minutes }) : t('shell.feedback.queuedBusyShort'))
-      : r.reason === 'offline' ? t('shell.feedback.queuedOffline') : t('shell.feedback.queuedOther'));
+      : r.reason === 'offline' ? t('shell.feedback.queuedOffline') : t('shell.feedback.queuedOther')),
+    () => setToast(t('shell.feedback.queuedOther')));   // the note is in the outbox already: it goes later
   }
 
   return (
@@ -48,7 +60,7 @@ export function TopBar({ title, onBack, screen, context, children }:
       {children}
       <button type="button" className="btn btn-outline" onClick={() => setLang(lang === 'he' ? 'en' : 'he')}>
         <Languages size={20} /><span>{t('lang.other')}</span></button>
-      <button type="button" className="btn btn-outline" onClick={() => setFb('')} aria-label={t('feedback.button')}>
+      <button type="button" className="btn btn-outline" onClick={openFeedback} aria-label={t('feedback.button')}>
         <MessageSquare size={20} /><span className="hide-phone">{t('feedback.button')}</span></button>
       {fb !== null && (
         <div className="scrim" role="dialog" aria-modal="true" aria-label={t('feedback.title')}>
@@ -57,7 +69,7 @@ export function TopBar({ title, onBack, screen, context, children }:
             <textarea className="input" autoFocus value={fb} maxLength={5000} onChange={(e) => setFb(e.target.value)} aria-label={t('feedback.title')} />
             <div className="hstack" style={{ justifyContent: 'flex-end' }}>
               <button type="button" className="btn btn-outline" onClick={() => setFb(null)}>{t('feedback.cancel')}</button>
-              <button type="button" className="btn btn-primary" disabled={!fb.trim()} onClick={() => void send()}>{t('feedback.send')}</button>
+              <button type="button" className="btn btn-primary" disabled={busy || !fb.trim()} aria-busy={busy} onClick={send}>{t('feedback.send')}</button>
             </div>
           </div>
         </div>

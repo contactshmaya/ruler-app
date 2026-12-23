@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
@@ -15,6 +17,20 @@ import { productionHeaders } from './scripts/vercel-headers.mjs';
 //   RULER_FLAGS  feature flags for dev / local builds (comma list; core/flags.ts). Production: all off. The local test
 //                build (mode localtest) has `straighten` on (T-023).
 const engineRoot = process.env.ENGINE_ROOT || '/cloud/api/v1';
+
+/** T-057: the app version every feedback note carries: package.json version + the build's short git sha (hosting:
+ * VERCEL_GIT_COMMIT_SHA; local: `git rev-parse`; neither: `nogit`). Only a version number and hex digits, never an
+ * environment value of any other kind. At most 32 characters (the engine's limit). */
+function appVersionOf(): string {
+  const pkg = (JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version?: string }).version ?? '0.0.0';
+  let sha = process.env.VERCEL_GIT_COMMIT_SHA ?? '';
+  if (!sha) {
+    try { sha = execFileSync('git', ['rev-parse', '--short=7', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { sha = ''; }
+  }
+  sha = /^[0-9a-f]{7,40}$/i.test(sha) ? sha.slice(0, 7).toLowerCase() : 'nogit';
+  const version = /^[0-9A-Za-z.-]{1,20}$/.test(pkg) ? pkg : '0.0.0';
+  return `${version}+${sha}`;
+}
 
 // Local dev mode only: everything on 127.0.0.1.
 //   /api   → the local map editor's server (server/app.py, port 8765)
@@ -60,6 +76,8 @@ export default defineConfig(({ command, mode }) => {
     __FLAGS__: JSON.stringify(buildFlags({ production: auth.production, mode, list: process.env.RULER_FLAGS })),
     // T-024 feature flag `glass` (D-178 glass fronts): on everywhere (CTO 2026-12-19: D-178 is decided, D-179 no wait)
     __GLASS_FLAG__: JSON.stringify(true),
+    // T-057: feedback notes say which build wrote them (package version + short git sha; not a secret)
+    __APP_VERSION__: JSON.stringify(appVersionOf()),
   },
   server: {
     host: '127.0.0.1',

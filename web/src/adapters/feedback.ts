@@ -10,6 +10,7 @@ import type { FeedbackNote, FeedbackOutcome } from '../core/api';
 import type { CloudClient } from '../core/cloud';
 import { enqueueNote, flushOutbox, nextRetryMs, type FeedbackDeps, type FlushResult } from '../core/feedback';
 import { deviceKv, lastLogin, newId } from './storage';
+import { appVersion } from './config';
 
 let client: CloudClient | null = null;
 let running: Promise<FlushResult> | null = null;
@@ -19,7 +20,7 @@ let attempt = 0;                 // timer retries since the last event-started r
 let dueWhileHidden = false;      // the timer fired while the tab was hidden: send when it comes to the front
 
 function deps(c: CloudClient): FeedbackDeps {
-  return { kv: deviceKv, newId, send: (n) => c.sendFeedback(n) };
+  return { kv: deviceKv, newId, appVersion: appVersion(), send: (n) => c.sendFeedback(n) };
 }
 
 const hidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden';
@@ -84,10 +85,20 @@ export function flushFeedback(uid: string | null = lastLogin()): Promise<FlushRe
   return fromEvent(uid);
 }
 
-/** Keep the note on the device, then try to send the outbox. 'sent' only when the engine took THIS note. */
-export async function saveFeedback(note: FeedbackNote): Promise<FeedbackOutcome> {
+/** T-057: keep the note on the device NOW (synchronously, with this build's app version), then send the outbox.
+ * `settled` says what happened to THIS note; the screen closes its dialog as soon as this returns, before the network. */
+export function queueFeedback(note: FeedbackNote): { id: string; settled: Promise<FeedbackOutcome> } {
   const uid = lastLogin();
-  const id = enqueueNote({ kv: deviceKv, newId }, note, uid);
+  const id = enqueueNote({ kv: deviceKv, newId, appVersion: appVersion() }, note, uid);
+  return { id, settled: outcome(id, uid) };
+}
+
+/** Keep the note on the device, then try to send the outbox. 'sent' only when the engine took THIS note. */
+export function saveFeedback(note: FeedbackNote): Promise<FeedbackOutcome> {
+  return queueFeedback(note).settled;
+}
+
+async function outcome(id: string, uid: string | null): Promise<FeedbackOutcome> {
   const r = await fromEvent(uid);
   if (r.sent.includes(id)) return { state: 'sent' };
   // T-047 r3 (Vera): refused as invalid – no timer retries it, so the toast must not promise them

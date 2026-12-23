@@ -22,3 +22,9 @@ export function appConfig(): AppConfig {
     glass: __GLASS_FLAG__,
   };
 }
+
+/** T-057: this build's version for feedback notes: the web app's package version + the short git sha of the build
+ * (vite.config.ts `define`, e.g. `0.0.0+69be163`). Not a secret. Tests without the define: `dev`. */
+export function appVersion(): string {
+  return typeof __APP_VERSION__ === 'string' && __APP_VERSION__ ? __APP_VERSION__ : 'dev';
+}

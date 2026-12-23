@@ -17,7 +17,10 @@ export const FEEDBACK_MAX_TEXT = 5000;
 
 /** A note in the device outbox (older ones have only screen / text / t / kitchen). `bad`: the engine refused it once as
  * invalid; it is cleaned and tried once more, then dropped – one bad note never blocks the outbox. */
-export interface OutboxNote extends FeedbackNote { uid?: string; bad?: number }
+export interface OutboxNote extends FeedbackNote { uid?: string; bad?: number; app_version?: string }
+
+/** T-057: the engine keeps at most this many characters of a note's app version (server cloud/feedback.py). */
+export const APP_VERSION_MAX = 32;
 
 /** U+0000 and the other C0 controls (and DEL) out of a note, except new line and tab (the engine does the same; Postgres
  * text can't hold U+0000). A Windows line end (CR LF) becomes LF. */
@@ -31,12 +34,16 @@ export function cleanText(v: string): string {
 export interface FeedbackSend {
   client_id: string; screen: string; text: string; t?: string;
   project_id?: string; photo_id?: string; job_id?: string; ref?: string;
+  /** T-057: the app build that wrote the note (build version + short git sha, vite.config.ts). */
+  app_version?: string;
 }
 
 export interface FeedbackDeps {
   kv: Kv;
   send(note: FeedbackSend): Promise<unknown>;
   newId(): string;
+  /** T-057: this build's version (build version + short git sha); stamped on every new note and sent with each. */
+  appVersion?: string;
 }
 
 /** Why the outbox could not be sent now (the screen tells which, D-13): no connection / engine down, too many notes
@@ -70,24 +77,35 @@ export function ensureClientIds(d: Pick<FeedbackDeps, 'kv' | 'newId'>): OutboxNo
 }
 
 /** Put a new note at the end of the outbox (text cut to FEEDBACK_MAX_TEXT); returns its client_id. */
-export function enqueueNote(d: Pick<FeedbackDeps, 'kv' | 'newId'>, note: FeedbackNote, uid: string | null): string {
+export function enqueueNote(d: Pick<FeedbackDeps, 'kv' | 'newId' | 'appVersion'>, note: FeedbackNote, uid: string | null): string {
   const list = readOutbox(d.kv);
   const client_id = note.client_id || d.newId();
-  list.push({ ...note, client_id, screen: cleanText(note.screen), text: cleanText(note.text).slice(0, FEEDBACK_MAX_TEXT), ...(uid ? { uid } : {}) });
+  const app_version = versionLabel(d.appVersion);
+  list.push({ ...note, client_id, screen: cleanText(note.screen), text: cleanText(note.text).slice(0, FEEDBACK_MAX_TEXT),
+    ...(uid ? { uid } : {}), ...(app_version ? { app_version } : {}) });
   writeOutbox(d.kv, list);
   return client_id;
 }
 
+/** An app version as the engine keeps it: no control characters, at most APP_VERSION_MAX characters; none → undefined. */
+export function versionLabel(v: string | undefined): string | undefined {
+  const s = cleanText(v ?? '').replace(/[\n\t]/g, '').trim().slice(0, APP_VERSION_MAX);
+  return s || undefined;
+}
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** The engine's body for one outbox note: never a photo or a map, only ids. */
-export function toSend(n: OutboxNote & { client_id: string }): FeedbackSend {
+/** The engine's body for one outbox note: never a photo or a map, only ids. T-057: the note's own app version (the
+ * build that wrote it); an older note without one gets `appVersion` (the build that sends it). */
+export function toSend(n: OutboxNote & { client_id: string }, appVersion?: string): FeedbackSend {
   const out: FeedbackSend = { client_id: n.client_id, screen: (cleanText(n.screen || '') || 'unknown').slice(0, 64), text: cleanText(n.text).slice(0, FEEDBACK_MAX_TEXT) };
   if (n.t) out.t = n.t;
   if (n.project_id) out.project_id = n.project_id;
   if (n.photo_id) out.photo_id = n.photo_id;
   if (n.job_id) out.job_id = n.job_id;
   if (!n.project_id && !n.photo_id && n.kitchen && UUID.test(n.kitchen)) out.ref = n.kitchen;
+  const v = versionLabel(n.app_version) ?? versionLabel(appVersion);
+  if (v) out.app_version = v;
   return out;
 }
 
@@ -126,7 +144,7 @@ export async function flushOutbox(d: FeedbackDeps, uid: string | null): Promise<
     const id = n.client_id!;
     if (!cleanText(n.text).trim()) { putNote(d.kv, id, null); dropped.push(id); continue; }   // nothing to send
     try {
-      await d.send(toSend(n as OutboxNote & { client_id: string }));
+      await d.send(toSend(n as OutboxNote & { client_id: string }, d.appVersion));
     } catch (e) {
       const r = reasonOf(e);
       if (r.stop === null) {                               // about this note only: one more try, cleaned, then gone
@@ -154,4 +172,15 @@ export function nextRetryMs(attempt: number, r: Pick<FlushResult, 'left' | 'stop
   if (attempt >= RETRY_MINUTES.length) return null;
   if (r.stopped === 'busy' && typeof r.minutes === 'number' && r.minutes > 0) return Math.min(r.minutes, 60) * 60_000 + 5_000;
   return RETRY_MINUTES[attempt]! * 60_000;
+}
+
+/** T-057: one tap = one note. The send button's guard: the first `start()` after `open()` says yes, every later one
+ * says no until the dialog is opened again (a second tap that lands before the screen redraws, a double tap, or a
+ * tap while a slow engine answers). */
+export function sendOnce(): { open(): void; start(): boolean } {
+  let done = false;
+  return {
+    open() { done = false; },
+    start() { if (done) return false; done = true; return true; },
+  };
 }

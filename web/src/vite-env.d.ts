@@ -11,3 +11,5 @@ declare const __FAKE_LOGIN__: boolean;
 declare const __FLAGS__: import('./core/flags').Flags;
 /** T-024 feature flag `glass` (core/glass.ts): on in every build (CTO 2026-12-19, D-178/D-179). */
 declare const __GLASS_FLAG__: boolean;
+/** T-057: the app's version for feedback notes: package version + short git sha (vite.config.ts appVersionOf). */
+declare const __APP_VERSION__: string;

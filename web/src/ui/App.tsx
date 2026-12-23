@@ -3,7 +3,7 @@
 // end-side inspector (only what fits the selection) · Advanced drawer for the precision tools.
 import { fillsOf } from '../core/fill';
 import { currentPixels } from './pixels';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from 'zustand';
 import {
@@ -18,6 +18,7 @@ import { inQuote, neverQuoted, partsToCheck, sizeSettled } from '../core/quote';
 import { classChoices, quoteClass } from '../core/classes';
 import { glassHintOpen, glassHints, glassIncluded, glassOn, glassToggleFor, isGlass, kindKey, shownKind } from '../core/glass';
 import { featuresOf, messageFor, type Edition } from '../core/edition';
+import { sendOnce } from '../core/feedback';
 import { appliancesOver, floorHints, isPlinth, missingAppliances, pairOf, sizePairs, towerGaps } from '../core/rules';
 import { canSplitSeam, nudgeAxis, seamGap, seamOf, splittableSeams } from '../core/seams';
 import { INSPECT_MARGINS } from '../core/view';
@@ -80,6 +81,8 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
   const s = useStore(store);
   const [fit, setFit] = useState(0);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [fbBusy, setFbBusy] = useState(false);
+  const fbOnce = useRef(sendOnce()).current;   // T-057: one tap = one note (the send waits for the engine here)
   const [help, setHelp] = useState(false);
   const [advanced, setAdvanced] = useState(false);
   const [folders, setFolders] = useState(false);
@@ -176,7 +179,8 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
   }
 
   async function sendFeedback() {
-    if (!feedback?.trim()) return;
+    if (!feedback?.trim() || !fbOnce.start()) return;
+    setFbBusy(true);
     try {
       // D-101: the open kitchen is attached when there is one, never required
       const r = await api.feedback({ screen: 'editor', text: feedback, t: new Date().toISOString(), ...(s.kitchen ? { kitchen: s.kitchen, base: s.base } : {}) });
@@ -186,7 +190,8 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
         : r && r.state === 'queued' ? (r.reason === 'busy' ? 'info.feedbackQueuedBusy' : r.reason === 'offline' ? 'info.feedbackQueuedOffline' : 'info.feedbackQueuedOther') : 'info.feedbackSent' } });
     } catch {
       store.setState({ message: { code: 'error.feedback' } });   // the text stays in the box
-    }
+      fbOnce.open();                                               // ... and Send works again for it
+    } finally { setFbBusy(false); }
   }
 
   return (
@@ -241,7 +246,7 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
           {s.kitchen && <span className="px-1 text-xs text-slate-300 big:hidden">{t(`save.${s.saveState}`)} · {t('top.edits', { n: s.edits })} · {t('undoSteps', { n: s.past.length })}</span>}
           <Btn onClick={() => setLang(lang === 'he' ? 'en' : 'he')} label={t('lang.other')}><Languages size={18} /></Btn>
           <Btn tight onClick={() => setHelp(true)} label={t('help.button')}><CircleHelp size={18} /></Btn>
-          <Btn tight onClick={() => setFeedback('')} label={t('feedback.button')}><MessageSquare size={18} /></Btn>
+          <Btn tight onClick={() => { fbOnce.open(); setFbBusy(false); setFeedback(''); }} label={t('feedback.button')}><MessageSquare size={18} /></Btn>
           </div>
           {extra}
         </div>
@@ -576,7 +581,7 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
             <textarea autoFocus className="min-h-28 rounded bg-slate-900 p-2" value={feedback} aria-label={t('feedback.title')} onChange={(e) => setFeedback(e.target.value)} />
             <div className="flex justify-end gap-2">
               <Btn onClick={() => setFeedback(null)} label={t('feedback.cancel')} />
-              <Btn on disabled={!feedback.trim()} onClick={() => void sendFeedback()} label={t('feedback.send')} />
+              <Btn on disabled={fbBusy || !feedback.trim()} onClick={() => void sendFeedback()} label={t('feedback.send')} />
             </div>
           </div>
         </div>
