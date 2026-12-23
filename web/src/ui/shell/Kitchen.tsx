@@ -12,14 +12,41 @@ import { go } from '../../adapters/nav';
 import { defaultPhoto } from '../../core/photoPick';
 import {
   autoSighting, confirmAll, confirmPair, frontOfSighting, link, linkRefusal, movePhoto, photoFronts, renumber, setQuoteFrom,
-  split, unchecked, type KitchenRow, type LinkRefusal, type Sighting,
+  split, unchecked, type KitchenDoc, type KitchenFront, type KitchenRow, type LinkRefusal, type Sighting,
 } from '../../core/kitchen';
+import type { PhotoMap, PhotoScale } from '../../core/quoteFlow';
 import { quoteStore } from '../quote/deps';
 import { defaultTexts } from '../quote/common';
 import { client } from './deps';
 import { EngineImage, ReasonBanner, Stepper, TopBar } from './parts';
 
 const ROWS_SHOWN: KitchenRow[] = [1, 0, 2];   // upper fronts above the base row, plinths under it
+
+/** "Size from": the best photo (automatic) or the carpenter's pick, for a front seen in several photos. The automatic
+ * choice is the quote's own (finding 2, core autoSighting): a typed width first, then the best photo WITH A SCALE –
+ * `scales` (the job quote's, required) so the label can never name another photo than the quote sizes from (Vera's
+ * P1 delta note 2; markup + wiring test in kitchenScreens.test.ts). Nothing for a front seen in one photo. */
+export function SizeFrom({ doc, front, maps, scales, photoNo, onSave }:
+  { doc: KitchenDoc; front: KitchenFront; maps: readonly PhotoMap[]; scales: Record<string, PhotoScale> | undefined;
+    photoNo: ReadonlyMap<string, number>; onSave: (next: KitchenDoc) => void }) {
+  const { t } = useTranslation();
+  if (front.sightings.length < 2) return null;
+  const best = autoSighting(front, maps, scales);
+  return (
+    <div className="vstack" style={{ gap: 6 }} role="group" aria-label={t('shell.kitchen.sizeFrom')} data-k-size="">
+      <span>{t('shell.kitchen.sizeFrom')}:</span>
+      <div className="hstack">
+        <button type="button" className="btn btn-outline" aria-pressed={!front.quote_from} data-k-size-best={best.photo}
+          onClick={() => onSave(setQuoteFrom(doc, front.gid, null))}>{t('shell.kitchen.sizeBest', { n: photoNo.get(best.photo) ?? 0 })}</button>
+        {front.sightings.map((s) => (
+          <button key={`${s.photo}/${s.front}`} type="button" className="btn btn-outline"
+            aria-pressed={!!front.quote_from && front.quote_from.photo === s.photo && front.quote_from.front === s.front}
+            onClick={() => onSave(setQuoteFrom(doc, front.gid, s))}>{t('shell.photo', { n: photoNo.get(s.photo) ?? 0 })}</button>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 export default function Kitchen({ job }: { job: string }) {
   const { t } = useTranslation();
@@ -69,8 +96,6 @@ export default function Kitchen({ job }: { job: string }) {
   else if (!maps.length) body = <div className="banner banner-info" role="status"><div className="banner-text">{t('shell.kitchen.noMaps')}</div></div>;
   else if (!doc) body = null;   // the kitchen could not be read: the reason banner above says why
   else {
-    // the same choice the quote makes (finding 2): typed width first, then the best photo with a scale
-    const best = front && front.sightings.length > 1 ? autoSighting(front, maps, st.quote?.scales) : null;
     body = (
       <>
         {/* photo order: physical left → right, never mirrored */}
@@ -130,7 +155,7 @@ export default function Kitchen({ job }: { job: string }) {
                               aria-pressed={on} data-gid={kf?.gid} data-front={f.id} data-photo={pid}
                               aria-label={t('shell.kitchen.frontAria', { n: kf?.gid ?? 0, kind: t(`shell.kitchen.kind.${f.kind}`), photo: n })}
                               onClick={() => tap(s)}>
-                              <span className="num">{kf?.gid}{t(`shell.kitchen.letter.${f.kind}`)}{q ? '?' : ''}</span>
+                              <span className="num">{kf?.gid}{/* owner's eye P1b FIX 3: the kind letters of the quote and the drawing legend (one form everywhere: Dr, not DR) */}{t(`quote.kindShort.${f.kind}`)}{q ? '?' : ''}</span>
                               {kf && kf.sightings.length > 1 && <Link2 size={14} aria-hidden="true" />}
                             </button>
                           );
@@ -151,20 +176,7 @@ export default function Kitchen({ job }: { job: string }) {
             <div className="hstack"><span>{t('shell.kitchen.seenIn')}:</span>
               {front.sightings.map((s) => <span key={`${s.photo}/${s.front}`} className="chip chip-info num">{t('shell.photo', { n: photoNo.get(s.photo) ?? 0 })}</span>)}
             </div>
-            {best && (
-              <div className="vstack" style={{ gap: 6 }} role="group" aria-label={t('shell.kitchen.sizeFrom')} data-k-size="">
-                <span>{t('shell.kitchen.sizeFrom')}:</span>
-                <div className="hstack">
-                  <button type="button" className="btn btn-outline" aria-pressed={!front.quote_from} data-k-size-best=""
-                    onClick={() => save(setQuoteFrom(doc, front.gid, null))}>{t('shell.kitchen.sizeBest', { n: photoNo.get(best.photo) ?? 0 })}</button>
-                  {front.sightings.map((s) => (
-                    <button key={`${s.photo}/${s.front}`} type="button" className="btn btn-outline"
-                      aria-pressed={!!front.quote_from && front.quote_from.photo === s.photo && front.quote_from.front === s.front}
-                      onClick={() => save(setQuoteFrom(doc, front.gid, s))}>{t('shell.photo', { n: photoNo.get(s.photo) ?? 0 })}</button>
-                  ))}
-                </div>
-              </div>
-            )}
+            <SizeFrom doc={doc} front={front} maps={maps} scales={st.quote?.scales} photoNo={photoNo} onSave={save} />
             <div className="hstack">
               <button type="button" className="btn btn-primary" data-k-same-as="" disabled={!!linking}
                 onClick={() => { setLinking(sel); setRefused(null); }}><Link2 size={20} />{t('shell.kitchen.sameAs')}</button>

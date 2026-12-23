@@ -15,7 +15,7 @@ import { whenSaved } from '../../core/store';
 import { client, shellStore } from '../shell/deps';
 import type { Country } from '../../core/locale';
 import { ReasonBanner } from '../shell/parts';
-import { ActionBar, CodesKey, labelText, quoteWord, RowGuessBar } from './common';
+import { ActionBar, CodesKey, quoteWord, RowGuessBar, SvgFrontName } from './common';
 import { quoteEditors, quoteStore } from './deps';
 
 const FILLS: Fill[] = ['door', 'drawer', 'plinth', 'panel', 'glass', 'other'];
@@ -27,6 +27,7 @@ export default function Elevation({ job, maps, kind = 'calculated', measurer = f
   const [photo, setPhoto] = useState<string | null>(maps[0]?.photo ?? null);
   const [data, setData] = useState<Record<string, Elev | { reason: string }>>({});
   const [pdfErr, setPdfErr] = useState<string | null>(null);
+  const [pdfBusy, setPdfBusy] = useState(false);   // P1b (Vera): one PDF at a time, the button waits
   const pm = maps.find((m) => m.photo === photo) ?? maps[0] ?? null;
   const n = pm ? maps.indexOf(pm) + 1 : 0;
   useEffect(() => {
@@ -55,6 +56,20 @@ export default function Elevation({ job, maps, kind = 'calculated', measurer = f
   async function pdf() {
     if (!pm) return;
     setPdfErr(null);
+    // T-042 P1b: the engine numbers the PDF from the saved kitchen – a kitchen change still on this device goes first
+    // (a failed save does not stop the PDF; the kitchen screen shows its reason)
+    // (Vera, P1b): and a save already on its way is waited for, so a second tap never prints the old numbers
+    setPdfBusy(true);
+    try {
+      const ks = quoteStore.getState();
+      if (ks.kitchen && ks.kitchenDirty && ks.kitchenVersion > 0) await ks.saveKitchen(ks.kitchen);
+      await quoteStore.getState().whenKitchenSaved();
+      await downloadPdf();
+    } finally { setPdfBusy(false); }
+  }
+
+  async function downloadPdf() {
+    if (!pm) return;
     const lang = i18n.language === 'en' ? 'en' : 'he';
     // T-018 / T-019: the PDF's date and paper follow the quote's own country, else the account's (the engine falls
     // back to the stored one)
@@ -79,7 +94,7 @@ export default function Elevation({ job, maps, kind = 'calculated', measurer = f
         <RowGuessBar guess={guess} onSet={(r) => void setRow(r)} />
         {!pm ? null : !el ? <span className="spin" /> : 'reason' in el ? <ReasonBanner r={el} /> : (
           el.walls.map((w, wi) => {
-            const d = elevationDrawing(w, pm.map);
+            const d = elevationDrawing(w, pm.map, pm.gids);
             const fs = d ? Math.max(d.view[2], d.view[3]) / 26 : 0;
             return (
               <div key={wi} className="qgrid el">
@@ -100,7 +115,8 @@ export default function Elevation({ job, maps, kind = 'calculated', measurer = f
                         const size = Math.min(fs, r.h * 0.6, r.w * 0.5);
                         // a label on a thin strip (side panel) is too small to read on a phone: there it is left to the legend
                         return <text key={`t${r.id}`} x={r.x + r.w / 2} y={r.y + r.h / 2 + size / 3} fontSize={size}
-                          className={size < fs * 0.5 ? 'lbl lbl-thin' : 'lbl'}>{labelText(t, r.label)}</text>;
+                          direction={r.label.gid !== undefined ? 'ltr' : undefined}
+                          className={size < fs * 0.5 ? 'lbl lbl-thin' : 'lbl'}><SvgFrontName l={r.label} /></text>;
                       })}
                     </svg>
                   )}
@@ -129,7 +145,7 @@ export default function Elevation({ job, maps, kind = 'calculated', measurer = f
         {!measurer && <button type="button" className="btn btn-outline btn-lg" onClick={() => go({ name: 'quote', job, step: 'estimate' })}>
           <ArrowLeft size={20} className="rtl-flip" /><span className="hide-phone">{t(quoteWord('quote.elevation.back', kind))}</span></button>}
         <span className="spacer" />
-        <button type="button" className="btn btn-primary btn-lg" disabled={!el || 'reason' in el} onClick={() => void pdf()}><FileText size={20} />{t('quote.elevation.pdf')}</button>
+        <button type="button" className="btn btn-primary btn-lg" disabled={!el || 'reason' in el || pdfBusy} aria-busy={pdfBusy || undefined} onClick={() => void pdf()}><FileText size={20} />{t('quote.elevation.pdf')}</button>
       </ActionBar>
     </>
   );

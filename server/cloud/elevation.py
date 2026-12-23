@@ -374,15 +374,17 @@ def analyse_map(map_doc: dict, width: int, height: int) -> dict:
         raise ElevationError(type(e).__name__) from e
 
 
-def elevation_json(map_doc: dict, width: int, height: int) -> dict:
-    """Elevation without measurements for one photo's map. Raises ElevationError when it can't be drawn."""
+def elevation_json(map_doc: dict, width: int, height: int, numbers: dict[str, int] | None = None) -> dict:
+    """Elevation without measurements for one photo's map. Raises ElevationError when it can't be drawn.
+    `numbers` (T-042 P1b): the job's kitchen-wide front numbers for this photo (front id → number); each front then
+    carries its `gid` (null without a kitchen)."""
     a = analyse_map(map_doc, width, height)
     walls = []
     for w in a["walls"]:
         base = w.get("base")
         walls.append({
             "drawn": bool(w["drawn"]), "view_deg": _num(w["view"], 1),
-            "fronts": [{"id": k, "label": w["label"].get(k), "category": w["cat"][k],
+            "fronts": [{"id": k, "label": w["label"].get(k), "category": w["cat"][k], "gid": (numbers or {}).get(k),
                         "box": [_num(v) for v in w["boxes"][k]]} for k in sorted(w["boxes"])],
             "holes": [{"name": h["name"], "box": [_num(v) for v in h["box"]]} for h in w["holes"]],
             "base": None if base is None else {k: _num(v) for k, v in base.items()},

@@ -278,3 +278,35 @@ export const quoteSkips = (doc: KitchenDoc | null | undefined, maps: readonly Ph
 export const numbersBySighting = (doc: KitchenDoc): Map<string, number> =>
   new Map(doc.fronts.flatMap((f) => f.sightings.map((s) => [sKey(s), f.gid] as const)));
 
+/** T-042 P1b: the same kitchen as the engine's document? The engine writes an empty size pick out as `quote_from:
+ * null`, the app leaves it out – that alone is no change, so a kitchen read and found in line with its maps is not
+ * saved again as a new version each time a screen opens it. */
+export function sameKitchen(a: KitchenDoc | null | undefined, b: KitchenDoc | null | undefined): boolean {
+  const norm = (d: KitchenDoc | null | undefined) => (d ? JSON.stringify({ ...d, fronts: d.fronts.map((f) => {
+    const { quote_from, ...rest } = f;
+    return quote_from ? { ...rest, quote_from } : rest;
+  }) }) : null);
+  return norm(a) === norm(b);
+}
+
+// ---------------------------------------------------------------- P1b: kitchen numbers on the quote screens (D-211)
+
+/** A job "has a kitchen" once one is saved on the engine (version ≥ 1) with two photos or more; then the quote screens
+ * and the drawing's PDFs name each front by its kitchen number, the photo's code small beside it ("7 · B2"). One photo,
+ * or nothing saved yet: the codes alone, exactly as before. Same rule as the engine (server/cloud/kitchen.py
+ * MIN_KITCHEN_PHOTOS, photo_numbers). */
+export const KITCHEN_MIN_PHOTOS = 2;
+export const hasKitchen = (doc: KitchenDoc | null | undefined, version: number): doc is KitchenDoc =>
+  !!doc && version > 0 && doc.order.length >= KITCHEN_MIN_PHOTOS;
+
+/** The maps with each front's kitchen number (`PhotoMap.gids`) when the job has a kitchen; otherwise the same maps,
+ * untouched. A front with no number yet (drawn after the last renumbering pass) has none and keeps its code alone. */
+export function withKitchenNumbers(maps: PhotoMap[], doc: KitchenDoc | null | undefined, version: number): PhotoMap[] {
+  if (!hasKitchen(doc, version)) return maps;
+  const byPhoto = new Map<string, Record<string, number>>();
+  for (const f of doc.fronts) {
+    for (const s of f.sightings) byPhoto.set(s.photo, { ...byPhoto.get(s.photo), [s.front]: f.gid });
+  }
+  return maps.map((m) => { const g = byPhoto.get(m.photo); return g ? { ...m, gids: g } : m; });
+}
+

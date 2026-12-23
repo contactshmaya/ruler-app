@@ -456,14 +456,6 @@
         "glass": "זכוכית",
         "other": "חלק"
       },
-      "letter": {
-        "door": "ד",
-        "drawer": "מ",
-        "panel": "פ",
-        "plinth": "צ",
-        "glass": "ז",
-        "other": "ח"
-      },
       "seenIn": "נראית בתמונות",
       "sizeFrom": "המידה לפי",
       "sizeBest": "אוטומטי (תמונה {{n}})",

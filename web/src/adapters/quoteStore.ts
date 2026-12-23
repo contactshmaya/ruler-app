@@ -58,7 +58,8 @@ export function createDeviceQuoteBackend(user: () => Promise<string | null>): Qu
     pinWait: async () => pinBlockedMs(read<PinTries>(await key('pinTries')) ?? NO_TRIES, Date.now()),
     clearPin: async () => deviceKv.set(await key('pin'), ''),
     forgetJob: async (job) => { deviceKv.del(await key(`job.${job}`)); deviceKv.del(await key(`kitchen.${job}`)); },   // T-025 (+ T-042 kitchen copy)
-    // T-042 (Q6): the kitchen's device copy until the engine has it (same login prefix: the account delete removes it)
+    // T-042 (Q6): the kitchen's device copy until the engine has it (same login prefix: the account delete removes it;
+    // T-042 P1b, §6a: the login's end removes it too – ui/quote/deps.ts forgetKitchenCopiesHere)
     loadKitchenDraft: async (job) => read<KitchenDraft>(await key(`kitchen.${job}`)),
     saveKitchenDraft: async (job, k) => deviceKvSave(await key(`kitchen.${job}`), JSON.stringify(k)),
     forgetKitchenDraft: async (job) => deviceKv.del(await key(`kitchen.${job}`)),

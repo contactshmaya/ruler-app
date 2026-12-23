@@ -65,6 +65,16 @@ export function orphanMoves(keys: readonly string[], userId: string): { from: st
   });
 }
 
+/** T-042 P1b (app-CLAUDE §6a, decided by George, accepted by the CTO): the kitchen's device copies of one login – its
+ * own (`ruler.quote.<user>.kitchen.<job>`) and the ones saved while no login was active and tied to it, plus untied
+ * ones. They go when that login ends, like the map copies (the editor stores, dropped from memory at logout whether
+ * their edits reached the engine or not – the kitchen follows that exactly: an edit not synced yet goes too). The
+ * engine keeps the last saved kitchen. The job quotes are not touched (D-201 keeps them). */
+export function kitchenCopyKeys(keys: readonly string[], userId: string | null): string[] {
+  const mine = userId ? [`${QUOTE_PREFIX}${userId}.kitchen.`, `${NONE_PREFIX}${userId}.kitchen.`] : [];
+  return keys.filter((k) => [...mine, `${NONE_PREFIX}kitchen.`].some((p) => k.startsWith(p)));
+}
+
 /** Which value the account keeps when an orphan moves in. Job quotes and settings: the orphan (it was saved after
  * everything under the account's own prefix: orphans move in at each login of that account). The price-screen code:
  * the account's own if it has one. Wrong-code count: the stricter (later wait, then more fails), so moving never

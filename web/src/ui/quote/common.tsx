@@ -16,7 +16,7 @@ import {
 import { ROW_TYPES, type RowGuess, type RowType } from '../../core/openings';
 import { rateBoxText, rateToSave, shownArea, shownRate, type AreaUnit, type TaxMode } from '../../core/pricing';
 import { quoteStore } from './deps';
-import { quotePlan, unchecked } from '../../core/kitchen';
+import { quotePlan, unchecked, withKitchenNumbers } from '../../core/kitchen';
 import { shellStore } from '../shell/deps';
 import { formatDateTime, formatDay, localeOf } from '../../core/dates';
 import { countryOfLang, type Country } from '../../core/locale';
@@ -61,13 +61,15 @@ export function useJobQuote(job: string) {
   // the area in the quote's unit (QuoteRoute, core withQuoteUnits)
   // T-042 P1: each kitchen front once – a front linked across photos is sized from its main photo (core/kitchen.ts)
   const kitchen = mine ? st.kitchen : null;
+  // T-042 P1b (D-211): once the job has a kitchen every quote screen names a front by its kitchen number ("7 · B2")
+  const maps = useMemo(() => withKitchenNumbers(st.maps, kitchen, st.kitchenVersion), [st.maps, kitchen, st.kitchenVersion]);
   const fronts = useMemo(() => {
     if (!q) return null;
-    const plan = quotePlan(kitchen, st.maps, q.scales);
-    return jobFronts(st.maps, q.scales, quoteUnits(q), plan.skip, plan.typedW);
-  }, [q, st.maps, kitchen]);
+    const plan = quotePlan(kitchen, maps, q.scales);
+    return jobFronts(maps, q.scales, quoteUnits(q), plan.skip, plan.typedW);
+  }, [q, maps, kitchen]);
   return {
-    s: settings, q, title: mine ? st.title : '', maps: mine ? st.maps : [], photos: mine ? st.photos : [], fronts,
+    s: settings, q, title: mine ? st.title : '', maps: mine ? maps : [], photos: mine ? st.photos : [], fronts,
     loading: st.loading || !q || !settings, error: st.error, codesError: mine ? st.codesError : null,
     kind: (settings && q ? kindOf(settings, q) : 'calculated') as QuoteKind,
     // T-019 r7: a failed save is shown by JobSaveBanner (store jobSave, with its reason), so it is not thrown on here
@@ -338,7 +340,25 @@ export function CodesKey({ codes }: { codes: Iterable<string> }) {
   );
 }
 
-export const labelText = (_t: TFunction, l: FrontLabel | null | undefined, fallback = '') => (l ? l.code : fallback);
+/** A front's name as plain text (lists, messages, aria labels): its code (B2), or with a kitchen (T-042 P1b, D-211) its
+ * kitchen number and the code, "7 · B2", isolated left to right (LRI … PDI) so a Hebrew line never turns it round. */
+export const labelText = (_t: TFunction, l: FrontLabel | null | undefined, fallback = '') =>
+  (!l ? fallback : l.gid !== undefined ? `\u2066${l.gid} · ${l.code}\u2069` : l.code);
+
+/** T-042 P1b: a front's name on screen – the kitchen number, with the photo's code small beside it; the code alone
+ * without a kitchen (as before). Left to right in both languages. */
+export function FrontName({ l, fallback = '' }: { l: FrontLabel | null | undefined; fallback?: string }) {
+  if (!l) return <>{fallback}</>;
+  if (l.gid === undefined) return <>{l.code}</>;
+  return <bdi dir="ltr" className="fname" data-gid={l.gid}><b>{l.gid}</b><small className="fcode"> · {l.code}</small></bdi>;
+}
+
+/** The same inside an SVG <text>: the number, then the code in a smaller tspan. `small`: the code's size against the
+ * number (the drawing 0.6; the photo canvas 0.8, owner's eye P1b FIX 2: the code stays ≥ 12 px there). */
+export function SvgFrontName({ l, small = 0.6 }: { l: FrontLabel; small?: number }) {
+  if (l.gid === undefined) return <>{l.code}</>;
+  return <>{l.gid}<tspan className="fcode" fontSize={`${small}em`}> · {l.code}</tspan></>;
+}
 
 /** T-009d: the row the app guessed with no floor cue (core rowGuess): a soft note while nobody set it (warns only,
  * never blocks) and W / B in one tap (core setRowType through the editor store). Nothing when no row was guessed. */

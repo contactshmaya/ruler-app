@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { MapSpec } from './schema';
 import {
   autoSighting, bestSighting, quotePlan, confirmAll, confirmPair, emptyKitchen, link, linkRefusal, mainSighting, movePhoto, numbersBySighting, photoFronts,
-  quoteSkips, renumber, setQuoteFrom, split, syncKitchen, unchecked, type KitchenDoc,
+  quoteSkips, renumber, sameKitchen, setQuoteFrom, split, syncKitchen, unchecked, type KitchenDoc,
 } from './kitchen';
 import { jobFronts, mapCounts, type PhotoMap, type PhotoScale } from './quoteFlow';
 import { EngineError, type CloudClient, type Photo, type Project } from './cloud';
@@ -238,7 +238,8 @@ describe('the Kitchen route and the quote store', () => {
   });
 
   const photo = (id: string, t: string): Photo => ({ photo_id: id, project_id: 'j1', width: 1000, height: 800, small_override: false, created_at: t });
-  function setup(o: { kitchenDown?: boolean; saved?: KitchenDoc | null; putFails?: string; draft?: KitchenDraft; deviceFull?: boolean } = {}) {
+  function setup(o: { kitchenDown?: boolean; saved?: KitchenDoc | null; putFails?: string; draft?: KitchenDraft; deviceFull?: boolean;
+    putGate?: Promise<void> } = {}) {
     const project: Project = { project_id: 'j1', job_number: 1, title: 'K', training_consent: false, created_at: '',
       photos: [photo('p1', '2026-12-22T00:00:01Z'), photo('p2', '2026-12-22T00:00:02Z')] };
     const maps = three();
@@ -255,6 +256,7 @@ describe('the Kitchen route and the quote store', () => {
         return { project_id: 'j1', version, saved_at: null, doc: o.saved ?? null };
       },
       putKitchen: async (_j: string, doc: KitchenDoc, base: number) => {
+        if (o.putGate) await o.putGate;
         puts.push({ doc, base });
         if (o.putFails) throw new EngineError(o.putFails, 409);
         version += 1;
@@ -294,6 +296,14 @@ describe('the Kitchen route and the quote store', () => {
     await store.getState().openJob('j1', TEXTS);
     expect(store.getState().kitchenDirty).toBe(false);
     expect(store.getState().kitchenVersion).toBe(3);
+    // P1b: also as the engine returns it (empty picks written out as null): no new version each time a screen opens
+    const asEngine = { ...saved, fronts: saved.fronts.map((f) => ({ ...f, quote_from: null })) } as unknown as KitchenDoc;
+    const again = setup({ saved: asEngine });
+    await again.store.getState().openJob('j1', TEXTS);
+    expect(again.store.getState().kitchenDirty).toBe(false);
+    expect(sameKitchen(saved, asEngine)).toBe(true);
+    expect(sameKitchen(saved, movePhoto(saved, 'p2', -1))).toBe(false);
+    expect(sameKitchen(saved, setQuoteFrom(saved, 1, { photo: 'p1', front: 'A' }))).toBe(false);
   });
 
   it('the kitchen can\'t be read: the quote still opens (per photo, as before) and the reason is kept', async () => {
@@ -335,6 +345,51 @@ describe('the Kitchen route and the quote store', () => {
     await store.getState().reloadKitchen();
     expect([store.getState().kitchenError, store.getState().kitchen!.order, store.getState().kitchenVersion]).toEqual([null, ['p1', 'p2'], 3]);
     expect(device.size).toBe(0);
+  });
+
+  it('P1b (Vera\'s note 4): the tab closed after a save went through, before its copy went: no false conflict', async () => {
+    const saved = syncKitchen(emptyKitchen(), three().slice(0, 2), ['p1', 'p2']);
+    // the device copy was made on version 2 and its PUT made version 3 – the engine holds that very document
+    // (as the engine returns it: an empty pick written out as null)
+    const asEngine = { ...saved, fronts: saved.fronts.map((f) => ({ ...f, quote_from: null })) } as unknown as KitchenDoc;
+    const { store, device } = setup({ saved: asEngine, draft: { doc: saved, base: 2 } });
+    await store.getState().openJob('j1', TEXTS);
+    expect([store.getState().kitchenError, store.getState().kitchenVersion]).toEqual([null, 3]);
+    expect(store.getState().kitchen).toEqual(saved);
+    expect(device.size).toBe(0);                          // synced: the copy goes
+    // a different document on an older base is still a conflict (another device's edit is never overwritten)
+    const other = setup({ saved: asEngine, draft: { doc: movePhoto(saved, 'p2', -1), base: 2 } });
+    await other.store.getState().openJob('j1', TEXTS);
+    expect(other.store.getState().kitchenError).toBe('KITCHEN_CONFLICT');
+    expect(other.device.size).toBe(1);
+  });
+
+  it('P1b (Vera): a PDF asked for during a kitchen save waits for it (whenKitchenSaved), also for one started meanwhile', async () => {
+    let open!: () => void;
+    const gate = new Promise<void>((r) => { open = r; });
+    const { store, puts } = setup({ putGate: gate });
+    await store.getState().openJob('j1', TEXTS);
+    await store.getState().whenKitchenSaved();                       // nothing running: at once
+    const s = store.getState();
+    void s.saveKitchen(s.kitchen!);
+    let settled = false;
+    const wait = store.getState().whenKitchenSaved().then(() => { settled = true; });
+    void store.getState().saveKitchen(movePhoto(store.getState().kitchen!, 'p2', -1));   // a second save meanwhile
+    await new Promise((r) => setTimeout(r, 20));
+    expect(settled).toBe(false);                                    // the engine has not answered: the PDF still waits
+    open();
+    await wait;
+    expect(settled).toBe(true);
+    expect(store.getState().kitchenSave).toBe('saved');
+    expect(store.getState().kitchenVersion).toBe(puts.length);       // every save landed before the PDF goes
+  });
+
+  it('P1b (Vera): the Drawing\'s PDF button waits for kitchen saves and is off while it runs (wiring)', async () => {
+    // @ts-expect-error -- no Node types in this web project; vitest runs in Node
+    const { readFileSync } = await import('node:fs');
+    const code = (readFileSync(new URL('../ui/quote/Elevation.tsx', import.meta.url), 'utf8') as string).replace(/\r\n/g, '\n');
+    expect(code).toMatch(/await quoteStore\.getState\(\)\.whenKitchenSaved\(\);\n\s*await downloadPdf\(\);/);
+    expect(code).toMatch(/disabled=\{[^}]*pdfBusy\}/);
   });
 
   it('Q6: the engine can\'t be reached but the device has a copy: the copy is used (the quote counts once), with the reason', async () => {

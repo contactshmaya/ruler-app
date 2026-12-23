@@ -5,7 +5,7 @@
 // size photo can be picked; an automatic pair (as P2 will write) starts unchecked and warns (kitchen + quote) until
 // "Confirm all"; "Renumber" makes the numbers dense; the engine keeps the kitchen (seen after a reload).
 import { randomUUID } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { copyFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import {
@@ -39,7 +39,8 @@ for (const lang of LANGS) {
       if (!SHOTS) return;
       if (focus) await focus.evaluate((e) => e.scrollIntoView({ block: 'center' }));
       await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r(null))));
-      await page.screenshot({ path: join(SHOTS, `kitchen_${state}_${lang}.png`) });
+      // T-042 P1b shots are named p1b_<state>_<lang>.png (the card's list), the P1 ones kitchen_<state>_<lang>.png
+      await page.screenshot({ path: join(SHOTS, `${state.startsWith('p1b_') ? '' : 'kitchen_'}${state}_${lang}.png`) });
     };
 
     test.beforeAll(async ({ browser }) => {
@@ -199,6 +200,82 @@ for (const lang of LANGS) {
       if (lang === 'en') await page.getByRole('button', { name: exact(msg('he', 'lang.other')) }).click();
       await expect(page.locator('[data-k-count]')).toHaveText(t('shell.kitchen.count', { n }));
       expect(await gids(photos[1]!)).toEqual([perPhoto, ...range(perPhoto + 1, 2 * perPhoto - 1)]);
+    });
+
+    test('5. P1b (D-211): the quote screens and the drawing PDF name each front by its kitchen number, the code small beside it', async () => {
+      // photo 1's chips on the Kitchen screen: its kitchen numbers (dense after "Renumber")
+      const want = await gids(photos[0]!);
+      const quoteStep = async (step: string) => {
+        await page.evaluate(([j, s]) => { location.hash = `#/jobs/${j}/quote/${s}`; }, [job, step]);
+        await expect(page.locator('.quote-screen .spin')).toHaveCount(0, { timeout: 15_000 });
+      };
+      const numbered = async (labels: Locator) => {
+        await expect(labels.first()).toBeVisible();
+        const texts = await labels.evaluateAll((ls) => ls.map((l) => [l.childNodes[0]?.textContent ?? '', l.querySelector('.fcode')?.textContent ?? '']));
+        for (const [num, code] of texts) {
+          expect(num).toMatch(/^\d+$/);
+          expect(code).toMatch(/^ · [WTBPG]\d+$/);                         // the photo's code, small, beside it
+        }
+        expect(texts.map(([num]) => Number(num)).sort((a, b) => a - b)).toEqual(want);
+        expect(await labels.first().evaluate((e) => getComputedStyle(e).direction)).toBe('ltr');   // "7 · B2" in Hebrew too
+      };
+      // the scale step: the photo's fronts by kitchen number
+      await quoteStep('scale');
+      await numbered(page.locator('.scale-svg text.fr-label'));
+      // owner's eye P1b FIX 2: the small code on the photo is at least 12 px on screen (its size × the photo's zoom)
+      const codePx = await page.locator('.scale-svg text.fr-label .fcode').evaluateAll((ts) => ts.map((t) =>
+        parseFloat(getComputedStyle(t).fontSize) * ((t as SVGGraphicsElement).ownerSVGElement!.getScreenCTM()!.a)));
+      expect(Math.min(...codePx)).toBeGreaterThanOrEqual(12);
+      // round 2: the code is dark grey (--c-text-2) on a white halo, ≥ 4.5:1 on the light-blue front (WCAG luminance)
+      const codeFill = await page.locator('.scale-svg text.fr-label .fcode').first().evaluate((t) => getComputedStyle(t).fill);
+      expect(codeFill).toBe('rgb(79, 76, 70)');
+      const lum = (rgb: number[]) => {
+        const [r, g, b] = rgb.map((v) => { const c = v / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const front = [203, 217, 224];   // the front's blue (18 % #56B4E9) over the synthetic photo, as on screen
+      expect((lum(front) + 0.05) / (lum([79, 76, 70]) + 0.05)).toBeGreaterThanOrEqual(4.5);
+      await shot('p1b_quote');
+      // the drawing (elevation) and its PDF
+      await quoteStep('elevation');
+      await numbered(page.locator('svg.elev text.lbl'));
+      await page.locator('svg.elev').first().evaluate((e) => e.scrollIntoView({ block: 'center' }));
+      await shot('p1b_drawing');
+      const dl = page.waitForEvent('download');
+      await page.getByRole('button', { name: exact(t('quote.elevation.pdf')) }).click();
+      const file = await (await dl).path();
+      const bytes = readFileSync(file);
+      expect(bytes.subarray(0, 5).toString('latin1')).toBe('%PDF-');
+      if (SHOTS) copyFileSync(file, join(SHOTS, `p1b_pdf_${lang}.pdf`));   // made into a picture after the run (owner's eye)
+      // the engine's drawing of photo 1 carries the same numbers (gid per front)
+      const el = (await (await page.request.post(`${API}/photos/${photos[0]}/elevation`, { headers: auth, data: {} })).json()) as
+        { walls: { fronts: { gid: number | null }[] }[] };
+      expect(el.walls.flatMap((w) => w.fronts.map((f) => f.gid!)).sort((a, b) => a - b)).toEqual(want);
+    });
+
+    test('6. Vera P1 note 3: a kitchen change that did not reach the engine is kept on the device; "Try again" sends it', async () => {
+      await page.evaluate((j) => { location.hash = `#/jobs/${j}/kitchen`; }, job);
+      await expect(page.locator('.k-strip')).toHaveAttribute('data-k-order', photos.join(','));
+      const before = (await kitchen()).version;
+      const copies = () => page.evaluate(() => Object.keys(localStorage).filter((k) => k.includes('.kitchen.')).length);
+      // the engine can't be reached for the next save
+      await page.route('**/cloud/api/v1/projects/*/kitchen', (r) => (r.request().method() === 'PUT'
+        ? r.fulfill({ status: 503, json: { reason: 'ENGINE_DOWN', message: 'engine down (test)' } }) : r.fallback()));
+      await page.getByRole('button', { name: exact(t('shell.kitchen.moveLeft', { n: 3 })) }).click();
+      await expect(page.locator('.k-strip')).toHaveAttribute('data-k-order', [photos[0], photos[2], photos[1]].join(','));
+      await expect(page.locator('[data-k-kept]')).toHaveText(t('shell.kitchen.keptHere'));
+      const retry = page.locator('[data-k-retry]');
+      await expect(retry).toHaveText(t('shell.kitchen.retry'));
+      expect(await copies()).toBe(1);                                       // kept on this device
+      expect((await kitchen()).version).toBe(before);                       // nothing reached the engine
+      // the engine answers again: "Try again" sends the kept change; the banner and the device copy go
+      await page.unroute('**/cloud/api/v1/projects/*/kitchen');
+      await retry.click();
+      await expect(retry).toHaveCount(0);
+      await expect(page.locator('[data-k-kept]')).toHaveCount(0);
+      await expect.poll(async () => (await kitchen()).doc!.order).toEqual([photos[0], photos[2], photos[1]]);
+      expect((await kitchen()).version).toBe(before + 1);
+      await expect.poll(copies).toBe(0);
     });
   });
 }

@@ -1,7 +1,7 @@
 // The quote screens' single store: the engine client of the shell + the device stub for quote data (adapters/quoteStore.ts).
 import { createDeviceQuoteBackend } from '../../adapters/quoteStore';
-import { removeDeviceKeys } from '../../adapters/storage';
-import { accountDeviceKeys, deleteAccount, type DeleteAccountResult } from '../../core/account';
+import { lastLogin, removeDeviceKeys } from '../../adapters/storage';
+import { accountDeviceKeys, deleteAccount, kitchenCopyKeys, type DeleteAccountResult } from '../../core/account';
 import { saveFeedback } from '../../adapters/feedback';
 import { createCloudEditorApi } from '../../core/cloudEditor';
 import { createEditorRegistry } from '../../core/editorRegistry';
@@ -49,12 +49,14 @@ export async function forgetJobHere(job: string, photos: string[]): Promise<void
 /** The logout button. D-201 (owner 2026-12-21, "Keep everything"): the device quotes stay whole – customer name,
  * signature and site note included – under this login's key prefix (`ruler.quote.<user id>.`), so they show again only
  * when the same account logs back in, never to another login on this device. Only the open quote and the editor
- * stores leave memory (forgetOpenQuoteHere). Account delete still removes this login's device data (deleteAccountHere). */
+ * stores leave memory (forgetOpenQuoteHere), and the kitchen's device copies go (T-042 P1b, §6a). Account delete still removes this login's device data (deleteAccountHere). */
 export async function signOutAndForget(): Promise<boolean> {
   if (isMeasuring()) return false;   // measurer mode: no logout until the carpenter's code ends it (T-016c)
   lockPrice();
   clearMeasurerAtLogin();   // no lock is on here (checked above); a new login starts in carpenter mode (T-016c)
+  const userId = (await auth.session().catch(() => null))?.userId ?? null;
   forgetOpenQuoteHere();
+  if (userId) forgetKitchenCopiesHere(userId);   // T-042 P1b: this login's kitchen copies, by its own id
   await auth.signOut();
   return true;
 }
@@ -67,6 +69,14 @@ export function forgetOpenQuoteHere(): void {
   quoteEditors.clear();
   editorApis.clear();
   forgetMapConsentHere();
+  forgetKitchenCopiesHere();
+}
+
+/** T-042 P1b (app-CLAUDE §6a): the kitchen's device copies of the login that ends (the device's last login: the logout
+ * button runs this before the login is gone) are deleted, like the map copies above (quoteEditors.clear: dropped
+ * whether synced or not). The engine keeps the last saved kitchen. A blocked storage kept nothing to remove. */
+export function forgetKitchenCopiesHere(userId: string | null = lastLogin()): void {
+  try { removeDeviceKeys((keys) => kitchenCopyKeys(keys, userId)); } catch { /* storage blocked */ }
 }
 
 /** T-039 QA (Vera): every way a login ends (the logout button, expiry, an engine refusal, account delete, the app opened

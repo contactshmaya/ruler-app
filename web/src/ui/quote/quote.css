@@ -177,6 +177,13 @@
 .shell .elev .wm { fill: rgba(0, 0, 0, .07); font-weight: 700; }
 .shell .elev .lbl { fill: #1B1A18; font-weight: 700; text-anchor: middle; }
 @media (max-width: 599px) { .shell .elev .lbl-thin { display: none; } }
+/* T-042 P1b (D-211): a front's kitchen number, the photo's code small and grey beside it ("7 · B2") */
+.shell .fname { white-space: nowrap; }
+.shell .fname .fcode { font-size: 0.8em; font-weight: 400; color: var(--c-text-3); }
+.shell .elev .lbl .fcode { font-weight: 400; fill: #4F4C46; }
+/* owner's eye P1b FIX 2: on the photo the small code gets a thin halo (1 px each side), not the number's heavy outline;
+   round 2: dark grey on a white halo (--c-text-2, ≥ 4.5:1 on the blue front), not pale and fading */
+.shell .scale-svg .fr-label .fcode { fill: var(--c-text-2); stroke: #fff; stroke-width: 2px; font-weight: 600; }
 .shell .cnt { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px 10px; align-items: center; font-size: var(--fs-label); }
 .shell .sw { display: inline-grid; place-items: center; min-width: 26px; height: 26px; padding-inline: 3px; border-radius: 7px; border: 1.5px solid #1B1A18; color: #1B1A18; font-size: 13px; font-weight: 700; }
 

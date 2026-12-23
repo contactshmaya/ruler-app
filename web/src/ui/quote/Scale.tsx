@@ -14,7 +14,7 @@ import {
 import { client } from '../shell/deps';
 import { useEngineImage } from '../shell/parts';
 import { MM_PER_IN } from '../../core/numbers';
-import { ActionBar, InchField, labelText, NumField, useFmt, useSizes, withHead } from './common';
+import { ActionBar, InchField, labelText, NumField, SvgFrontName, useFmt, useSizes, withHead } from './common';
 
 export default function Scale({ job, s, q, maps, update, measurer = false }:
   { job: string; s: QuoteSettings; q: JobQuote; maps: PhotoMap[]; update: (f: (q: JobQuote) => JobQuote) => Promise<void>;
@@ -30,7 +30,7 @@ export default function Scale({ job, s, q, maps, update, measurer = false }:
   const [tileMm, setTileMm] = useState<number | null>(null);   // typed before the tile is marked
   const pm = maps.find((m) => m.photo === photo) ?? maps[0] ?? null;
   const sc: PhotoScale | null = pm ? q.scales[pm.photo] ?? null : null;
-  const labels = useMemo(() => (pm ? frontLabels(pm.map, pm.codes) : new Map()), [pm]);
+  const labels = useMemo(() => (pm ? frontLabels(pm.map, pm.codes, pm.gids) : new Map()), [pm]);
   const qs = useMemo(() => (pm ? quads(pm.map) : new Map<string, Pt[]>()), [pm]);
   const img = useEngineImage(pm ? client.photoImagePath(pm.photo) : null);
   const tc = pm && sc ? tileCheck(pm.map, sc) : null;
@@ -95,7 +95,8 @@ export default function Scale({ job, s, q, maps, update, measurer = false }:
                   if (!l || l.kind === 'other') return null;
                   const c = centroid(qd);
                   const fs = Math.max(pm.w, pm.h) / 40;
-                  return <text key={`t${id}`} x={c[0]} y={c[1] + fs / 3} fontSize={fs} className="fr-label">{labelText(t, l)}</text>;
+                  return <text key={`t${id}`} x={c[0]} y={c[1] + fs / 3} fontSize={fs} className="fr-label"
+                    direction={l.gid !== undefined ? 'ltr' : undefined}><SvgFrontName l={l} small={0.8} /></text>;
                 })}
                 {(marking ?? (sc?.tile ? [sc.tile.a, sc.tile.b] : [])).map((p, i) => (
                   <circle key={i} cx={p[0]} cy={p[1]} r={Math.max(pm.w, pm.h) / 160} className="tile-pt" />

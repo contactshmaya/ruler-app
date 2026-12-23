@@ -51,6 +51,7 @@
     "Units*"
   ],
   "kitchen": "Kitchen",
+  "photo_row": "Photo {n}",
   "nd": "(not drawn)",
   "qnote": "Quantities from the photo – hidden fronts are not counted.",
   "unote": "*Units (cabinets) – rough estimate: two adjacent equal doors may be one cabinet or two.",
