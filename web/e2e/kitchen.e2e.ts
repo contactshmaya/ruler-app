@@ -226,6 +226,15 @@ for (const lang of LANGS) {
       const codePx = await page.locator('.scale-svg text.fr-label .fcode').evaluateAll((ts) => ts.map((t) =>
         parseFloat(getComputedStyle(t).fontSize) * ((t as SVGGraphicsElement).ownerSVGElement!.getScreenCTM()!.a)));
       expect(Math.min(...codePx)).toBeGreaterThanOrEqual(12);
+      // round 2: the code is dark grey (--c-text-2) on a white halo, ≥ 4.5:1 on the light-blue front (WCAG luminance)
+      const codeFill = await page.locator('.scale-svg text.fr-label .fcode').first().evaluate((t) => getComputedStyle(t).fill);
+      expect(codeFill).toBe('rgb(79, 76, 70)');
+      const lum = (rgb: number[]) => {
+        const [r, g, b] = rgb.map((v) => { const c = v / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const front = [203, 217, 224];   // the front's blue (18 % #56B4E9) over the synthetic photo, as on screen
+      expect((lum(front) + 0.05) / (lum([79, 76, 70]) + 0.05)).toBeGreaterThanOrEqual(4.5);
       await shot('p1b_quote');
       // the drawing (elevation) and its PDF
       await quoteStep('elevation');
