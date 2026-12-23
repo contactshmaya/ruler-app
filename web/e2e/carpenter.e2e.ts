@@ -106,6 +106,10 @@ for (const lang of LANGS) {
       await expect(more).toHaveAttribute('aria-expanded', 'true');
       await expect(notice.locator('#map-consent-privacy')).toContainText(t('privacy.autoMap.title'));
       await expect(notice.locator('#map-consent-privacy')).toContainText(t('privacy.autoMap.text'));
+      // D-217: the 30-day deletion sentence is on screen (owner's-eye shot of the open notice)
+      await expect(notice.locator('#map-consent-privacy')).toContainText(lang === 'en' ? 'Anthropic deletes it within 30 days' : 'Anthropic מוחקת אותה תוך 30 יום');
+      await notice.scrollIntoViewIfNeeded();
+      await shot('', 'consent_notice_privacy');
       await notice.getByRole('button', { name: t('shell.mapConsent.send') }).click();
       await expect(notice).toHaveCount(0);
       const card = page.locator('article.job');
