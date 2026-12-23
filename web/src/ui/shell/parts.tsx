@@ -183,20 +183,21 @@ export function LimitNotice() {
     onOk={() => shellStore.getState().ackLimitWarning()} />;
 }
 
-/** An owner-only image from the engine (work image or preview), released when it leaves the screen. */
+/** An owner-only image from the engine (work image or preview), released when it leaves the screen. T-053: only the
+ * image of the path asked now is returned (while a new path downloads: null, never the last path's released address). */
 export function useEngineImage(path: string | null): { url: string | null; failed: boolean } {
-  const [state, setState] = useState<{ url: string | null; failed: boolean }>({ url: null, failed: false });
+  const [state, setState] = useState<{ path: string | null; url: string | null; failed: boolean }>({ path: null, url: null, failed: false });
   useEffect(() => {
-    if (!path) { setState({ url: null, failed: false }); return; }
+    if (!path) { setState({ path: null, url: null, failed: false }); return; }
     let alive = true;
     let made: string | null = null;
     client.authHeaders()
       .then((h) => fetchImageUrl(path, h))
-      .then((u) => { made = u; if (alive) setState({ url: u, failed: false }); else releaseImageUrl(u); })
-      .catch(() => { if (alive) setState({ url: null, failed: true }); });
+      .then((u) => { made = u; if (alive) setState({ path, url: u, failed: false }); else releaseImageUrl(u); })
+      .catch(() => { if (alive) setState({ path, url: null, failed: true }); });
     return () => { alive = false; if (made) releaseImageUrl(made); };
   }, [path]);
-  return state;
+  return state.path === path ? { url: state.url, failed: state.failed } : { url: null, failed: false };
 }
 
 export function EngineImage({ path, alt }: { path: string; alt: string }) {

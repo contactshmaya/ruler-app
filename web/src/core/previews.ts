@@ -46,3 +46,26 @@ export function shownPreviewJob(cur: PreviewStateOf<unknown> | undefined, lr: La
   if (done && !(lr && lr.job_id !== done.job_id && newer(lr.finished_at, done.finished_at))) return done.job_id;
   return lr?.job_id ?? null;
 }
+
+/** T-053: what the preview button waits for. 'queued' / 'painting' = the render job (asked or queued / running on the
+ * server); 'loading' = the job is done but its picture is not on screen yet (being downloaded, or decoded – the image's
+ * load event has not come); 'idle' = nothing to wait for (the button is on again). The button stays busy until the new
+ * picture has actually appeared, not only until the job ends (owner's note 2026-12-23: it came on 3–4 s too early). */
+export type PreviewPhase = 'idle' | 'queued' | 'painting' | 'loading';
+
+export function previewPhase(o: {
+  /** The render was asked and has not ended (request on its way, queued or running). */
+  running: boolean;
+  /** Its job's status, null while the request is on its way. */
+  status: Job['status'] | null;
+  /** The done render job whose picture should show, or null. */
+  shownJob: string | null;
+  /** The picture's address once downloaded for that job (null while downloading), and whether the download failed. */
+  imageUrl: string | null; imageFailed: boolean;
+  /** The address of the last picture whose load (or error) event came. */
+  loadedUrl: string | null;
+}): PreviewPhase {
+  if (o.running) return o.status === 'running' ? 'painting' : 'queued';
+  if (!o.shownJob || o.imageFailed) return 'idle';
+  return o.imageUrl !== null && o.loadedUrl === o.imageUrl ? 'idle' : 'loading';
+}

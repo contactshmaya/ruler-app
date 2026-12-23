@@ -1,7 +1,7 @@
 // T-041b: a finished preview shows after a reload and on another device (the engine's latest_render seeds the store).
 import { describe, expect, it } from 'vitest';
 import type { CloudClient, Job, LatestRender, Photo, Project } from './cloud';
-import { renderJobOf, seedPreview, seedPreviews, shownPreviewJob } from './previews';
+import { previewPhase, renderJobOf, seedPreview, seedPreviews, shownPreviewJob } from './previews';
 import { createShellStore, type Kv } from './shellStore';
 
 const lr = (job_id: string, finished_at: string, color = '#4F7A6A'): LatestRender => ({ job_id, color, finished_at, map_version: 1 });
@@ -106,5 +106,25 @@ describe('shell store: previews after a reload (a fresh store)', () => {
     s.setState({ previews: { p1: { color: '#2F3E4E', job: { ...done('mine', T2), photo_id: 'p1' }, error: null } } });
     await s.getState().openProject('j1');
     expect(s.getState().previews.p1?.job?.job_id).toBe('mine');
+  });
+});
+
+describe('T-053 the preview button waits for the picture', () => {
+  const base = { running: false, status: null, shownJob: null, imageUrl: null, imageFailed: false, loadedUrl: null } as const;
+  it('asked or queued → queued; running on the server → painting', () => {
+    expect(previewPhase({ ...base, running: true })).toBe('queued');
+    expect(previewPhase({ ...base, running: true, status: 'queued' })).toBe('queued');
+    expect(previewPhase({ ...base, running: true, status: 'running' })).toBe('painting');
+  });
+  it('the job is done but its picture is still downloading or decoding → loading (the button stays busy)', () => {
+    expect(previewPhase({ ...base, status: 'done', shownJob: 'j1' })).toBe('loading');
+    expect(previewPhase({ ...base, status: 'done', shownJob: 'j1', imageUrl: 'blob:new' })).toBe('loading');
+    expect(previewPhase({ ...base, status: 'done', shownJob: 'j1', imageUrl: 'blob:new', loadedUrl: 'blob:old' })).toBe('loading');
+  });
+  it('the new picture has loaded → idle; a failed download or no preview → idle (never stuck)', () => {
+    expect(previewPhase({ ...base, status: 'done', shownJob: 'j1', imageUrl: 'blob:new', loadedUrl: 'blob:new' })).toBe('idle');
+    expect(previewPhase({ ...base, status: 'done', shownJob: 'j1', imageFailed: true })).toBe('idle');
+    expect(previewPhase(base)).toBe('idle');
+    expect(previewPhase({ ...base, status: 'failed' })).toBe('idle');
   });
 });

@@ -9,6 +9,7 @@ import { useStore } from 'zustand';
 import { AlignCenterVertical, Check, Palette, PenLine } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import { mappedFirst } from '../../core/photoPick';
+import { previewPhase } from '../../core/previews';
 import { jobOpen, reasonText } from '../../core/shell';
 import { straightenKey, straightenScreen, type NotShownCode } from '../../core/straighten';
 import { client, flags, shellStore, straightenStore } from './deps';
@@ -72,6 +73,36 @@ export default function Preview({ job, photo }: { job: string; photo: string }) 
   const render = useEngineImage(shownJob ? client.jobImagePath(shownJob.job_id) : null);
   const base = useEngineImage(client.photoImagePath(photo));
   const rd = s.health?.render;
+
+  // T-053 part 2: the button stays busy until the new picture is on screen (its load event), not only until the job
+  // ends (it came back on 3–4 s early: the download and decode were not waited for). The status line names the step and,
+  // after a tap, the seconds since it; the step times are kept on the stage (data-preview-ms: tap → job done, job done
+  // → picture shown) for the timing check.
+  const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
+  const phase = previewPhase({ running, status: pv?.job?.status ?? null, shownJob: shownJob?.job_id ?? null,
+    imageUrl: render.url, imageFailed: render.failed, loadedUrl });
+  const busy = phase !== 'idle';
+  const [since, setSince] = useState<number | null>(null);
+  const [now, setNow] = useState(0);
+  const doneAt = useRef<number | null>(null);
+  const [stepMs, setStepMs] = useState<string | null>(null);
+  useEffect(() => {
+    if (since === null) return;
+    const at = Date.now();
+    if (phase === 'loading' && doneAt.current === null) doneAt.current = at;
+    if (phase === 'idle') {
+      if (doneAt.current !== null) setStepMs(`${doneAt.current - since},${at - doneAt.current}`);
+      doneAt.current = null;
+      setSince(null);
+    }
+  }, [phase, since]);
+  useEffect(() => {
+    if (since === null) return;
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [since]);
+  const phaseText = phase === 'queued' ? t('shell.preview.queued') : phase === 'painting' ? t('shell.preview.running') : t('shell.preview.loading');
+  const secs = since !== null ? Math.max(0, Math.floor((now - since) / 1000)) : null;
 
   // T-053: pinch-zoom and pan on the render (and the photo before it), inside the stage. The image's own layout box is
   // the zoom box (fit = the image as laid out); zoomed, a CSS transform moves it and the stage clips it. Not zoomed,
@@ -148,8 +179,10 @@ export default function Preview({ job, photo }: { job: string; photo: string }) 
           {pv?.error && <ReasonBanner r={pv.error} />}
           {sv.error && <ReasonBanner r={sv.error} />}
           <div ref={stage} className={`stage zoomable${zm.zoomed ? ' zoomed' : ''}`} data-zoomed={zm.zoomed ? 'true' : undefined}
+            data-preview-ms={stepMs ?? undefined}
             onPointerDown={zDown} onPointerMove={zMove} onPointerUp={zUp} onPointerCancel={zCancel}>
             {(render.url ?? base.url) && <img ref={setImgEl} src={render.url ?? base.url!} alt={t('shell.photo', { n: Math.max(n, 1) })} draggable={false}
+              onLoad={(e) => setLoadedUrl(e.currentTarget.getAttribute('src'))} onError={(e) => setLoadedUrl(e.currentTarget.getAttribute('src'))}
               style={zv ? { transform: `translate(${zv.tx}px, ${zv.ty}px) scale(${zv.scale})` } : undefined} />}
             {!base.url && !base.failed && <span className="spin" style={{ color: '#fff' }} />}
             {render.url && <span className="chip chip-est tag" data-label="preview">{t('label.preview')}</span>}
@@ -171,11 +204,13 @@ export default function Preview({ job, photo }: { job: string; photo: string }) 
               ))}
             </div>
             <span className="spacer" />
-            {running && <span className="muted"><span className="spin" /> {t('shell.preview.running')}</span>}
+            {busy && <span className="muted" role="status" data-preview-phase={phase}><span className="spin" /> {phaseText}
+              {secs !== null && <> · <span className="num">{t('shell.preview.seconds', { n: secs })}</span></>}</span>}
             {noMap
               ? <span className="muted" role="status" data-why="notMapped">{t('shell.preview.needMap')}</span>
-              : <button type="button" className="btn btn-primary btn-lg" disabled={running || s.maps[photo] == null || (rd ? !rd.available : false)}
-                onClick={() => void s.preview(photo, color)}><Palette size={20} />{t('shell.preview.make')}</button>}
+              : <button type="button" className="btn btn-primary btn-lg" disabled={busy || s.maps[photo] == null || (rd ? !rd.available : false)}
+                data-busy={busy ? 'true' : undefined}
+                onClick={() => { const at = Date.now(); doneAt.current = null; setSince(at); setNow(at); void s.preview(photo, color); }}><Palette size={20} />{t('shell.preview.make')}</button>}
             {sv.button && (
               <div className="straighten-step">
                 {sv.running && <span className="muted"><span className="spin" /> {t('preview.straighten.running')}</span>}

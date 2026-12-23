@@ -3,7 +3,8 @@
 //   Scale screen: two fingers pinch the photo bigger; zoomed, one finger pans the photo (the page stays) and a tap still
 //   picks the front / places the point exactly under the finger; the whole-photo button goes back to fit, and then a
 //   swipe on the photo scrolls the page again (T-055). The + / − / whole-photo buttons are ≥ 44 px.
-//   Preview: a double tap zooms in and back out; + zooms; zoomed, one finger pans the picture.
+//   Preview: a double tap zooms in and back out; + zooms; zoomed, one finger pans the picture. The preview button stays
+//   busy until the new picture is on screen (part 2).
 // Touches go through Chromium's own input pipeline (CDP Input.dispatchTouchEvent), so touch-action is under test.
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
@@ -216,9 +217,32 @@ for (const lang of LANGS) {
       expect(await zoomLevel()).toBe(1);
     });
 
-    test('6. preview: a double tap zooms in and back out; + zooms; zoomed, one finger pans the picture and the page stays', async () => {
+    test('5b. preview: the button stays busy until the new picture is on screen, not only until the job ends', async () => {
       await page.evaluate((x) => { location.hash = `#/jobs/${x.j}/photo/${x.p}/preview`; }, { j: job, p: photo });
-      await btn('shell.preview.make').click();
+      const make = btn('shell.preview.make');
+      await expect(make).toBeEnabled({ timeout: 15_000 });
+      // hold the finished render's picture download for 2.5 s (a slow phone line)
+      const HOLD = 2500;
+      let held = 0;
+      await page.route(/\/jobs\/[^/]+\/image$/, async (r) => { held++; await new Promise((ok) => setTimeout(ok, HOLD)); await r.continue(); });
+      await make.click();
+      await expect(page.locator('[data-preview-phase]')).toBeVisible();
+      await expect.poll(async () => page.locator('[data-preview-phase]').getAttribute('data-preview-phase'), { timeout: 30_000 }).toBe('loading');
+      await expect(make, 'the job is done but the picture is not shown yet: still busy').toBeDisabled();
+      await expect(page.getByText(t('shell.preview.loading'))).toBeVisible();
+      await expect(make).toBeEnabled({ timeout: 30_000 });
+      expect(held, 'the picture download was held').toBeGreaterThan(0);
+      // when the button came back the new picture was on screen (decoded)
+      const shown = await page.locator('.stage img').evaluate((e) => (e as HTMLImageElement).complete && (e as HTMLImageElement).naturalWidth > 0);
+      expect(shown, 'the picture had loaded when the button came back').toBe(true);
+      await expect(page.locator('[data-label="preview"]')).toBeVisible();
+      const ms = (await page.locator('.stage').getAttribute('data-preview-ms'))!.split(',').map(Number);
+      console.log(`T-053 ${lang}: tap → job done ${ms[0]} ms, job done → picture shown ${ms[1]} ms (download held ${HOLD} ms)`);
+      expect(ms[1], 'the wait covered the held download').toBeGreaterThanOrEqual(HOLD - 100);
+      await page.unroute(/\/jobs\/[^/]+\/image$/);
+    });
+
+    test('6. preview: a double tap zooms in and back out; + zooms; zoomed, one finger pans the picture and the page stays', async () => {
       await expect(page.locator('[data-label="preview"]')).toBeVisible({ timeout: 30_000 });
       await expect(btn('shell.preview.make')).toBeEnabled({ timeout: 15_000 });
       const stage = page.locator('.stage');
