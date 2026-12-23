@@ -6,7 +6,7 @@ import { parseMap, type Front, type MapSpec } from './schema';
 import {
   applyGuesses, confirmOpening, cupsOf, defaultHinges, frontSizeMm, guessOpening, handleForAll, handleOf, handlesNotSet,
   hingeCount, HINGE_RULES, inferRows, nextToConfirm, openingSymbols, readingOrder, sameForSimilar, setCup, setHandle, setHinges,
-  labelRows, setOpening, similarFronts, sizeLabelFit, stampSetBy, toConfirm, type Opening,
+  firstRowWidth, labelRows, setOpening, sidewaysInchSize, similarFronts, sizeLabelFit, stampSetBy, toConfirm, type Opening,
 } from './openings';
 import { setFrontKind } from './ops';
 import { createEditorStore } from './store';
@@ -393,5 +393,39 @@ describe('labelRows (T-050, one size per row on the Openings drawing)', () => {
   it('keeps a front that only touches the row apart; empty in, empty out', () => {
     expect(labelRows([{ id: 'a', y0: 0, y1: 100 }, { id: 'b', y0: 90, y1: 300 }])).toEqual([['a'], ['b']]);
     expect(labelRows([])).toEqual([]);
+  });
+});
+
+describe('firstRowWidth (T-050 F3b, the sideways phone: the top row fits above the bottom bar)', () => {
+  // a wall row 0–30 units high and a base row 50–100, drawing from y −5, 200 units wide
+  const items = [{ id: 'W1', y0: 0, y1: 30 }, { id: 'W2', y0: 0, y1: 30 }, { id: 'B1', y0: 50, y1: 100 }, { id: 'D1', y0: 50, y1: 70 }];
+  it('caps the width so the first row ends at the room below the drawing\'s top', () => {
+    // row bottom 35 units below the top; 140 px of room → 4 px per unit → 800 px wide, capped by a 720 px card
+    expect(firstRowWidth(items, -5, 200, 140, 720)).toBe(720);
+    // 105 px of room → 3 px per unit → 600 px
+    expect(firstRowWidth(items, -5, 200, 105, 720)).toBeCloseTo(600, 6);
+  });
+  it('uses only the top row, whatever the order of the fronts', () => {
+    expect(firstRowWidth([...items].reverse(), -5, 200, 105, 720)).toBeCloseTo(600, 6);
+  });
+  it('falls back to the card\'s width when nothing can be measured', () => {
+    expect(firstRowWidth([], -5, 200, 105, 720)).toBe(720);
+    expect(firstRowWidth(items, -5, 200, 0, 720)).toBe(720);
+    expect(firstRowWidth(items, -5, 0, 105, 720)).toBe(720);
+  });
+});
+
+describe('sidewaysInchSize (T-050 F3b, the inch size on a sideways phone drawing)', () => {
+  const t = '≈ 23 3/4″ × 30 3/8″';                       // 19 characters; at 11 px: 0.6 × 11 = 6.6 px each
+  it('keeps the text when it fits on one line', () => {
+    expect(sidewaysInchSize(t, 19 * 6.6, 11)).toBe(t);
+  });
+  it('drops the spaces around × first, then the ≈, only as far as needed; the figures stay', () => {
+    expect(sidewaysInchSize(t, 17 * 6.6, 11)).toBe('≈ 23 3/4″×30 3/8″');
+    expect(sidewaysInchSize(t, 15 * 6.6, 11)).toBe('23 3/4″×30 3/8″');
+    expect(sidewaysInchSize('24″ × 30 3/8″', 11 * 6.6, 11)).toBe('24″×30 3/8″');
+  });
+  it('leaves the text whole when even the shortest form does not fit (two lines, as before)', () => {
+    expect(sidewaysInchSize(t, 14 * 6.6, 11)).toBe(t);
   });
 });

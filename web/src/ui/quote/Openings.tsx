@@ -1,4 +1,4 @@
-// @NATIVE_MIGRATION layout: ResizeObserver + getBoundingClientRect give the drawing's on-screen scale (the size labels' 11 px floor, T-045); native: onLayout of the drawing view.
+// @NATIVE_MIGRATION layout: ResizeObserver + getBoundingClientRect give the drawing's on-screen scale (the size labels' 11 px floor, T-045); matchMedia + the scroll box's place give the sideways phone's room above the bottom bar (T-050 F3b); native: onLayout of the drawing view + useWindowDimensions.
 // D-159: the Quote's Openings tab (addendum 2026-12-18): after the customer signed, the carpenter – or the measurer,
 // sizes only, never money (D-146) – sets each front's opening, hinges and handle on a schematic drawing of the fronts
 // (no photo). The map is edited through the editor store (one undo step per tap, saved to the engine at once); the
@@ -10,7 +10,7 @@ import { Check, PenLine } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import { quads } from '../../core/geom';
 import { frontKind } from '../../core/ops';
-import { handlesNotSet, isSet, labelRows, needsOpening, openingSymbols, rowGuess, sizeLabelFit, SIZE_CHAR_W, toConfirm, type Sym } from '../../core/openings';
+import { firstRowWidth, handlesNotSet, isSet, labelRows, needsOpening, openingSymbols, rowGuess, sidewaysInchSize, sizeLabelFit, SIZE_CHAR_W, toConfirm, type Sym } from '../../core/openings';
 import {
   frontLabels, isMeasured, measureKey, mmPerPx, openingCounts, photoSizes, quoteUnits, type JobQuote, type PhotoMap, type QuoteKind,
 } from '../../core/quoteFlow';
@@ -157,6 +157,10 @@ function OpeningsBody({ store, pm, q, by }: { store: EditorStore; pm: PhotoMap; 
   );
 }
 
+/** The sideways phone (the shell's rule, index.css `pland`) and the gap kept under the top row above the bottom bar (px). */
+const SIDEWAYS_PHONE = '(max-height: 520px) and (orientation: landscape) and (max-width: 950px)';
+const ROW_GAP = 8;
+
 const FILL: Record<string, string> = { door: '#D6E4F2', drawer: '#FFFFFF', panel: '#F3D9DF', plinth: '#DCEBD5', glass: '#E8F1F4' };
 
 /** The fronts as a schematic drawing in photo px (no photo, never mirrored): kind fills, the PDF's symbols from core,
@@ -185,6 +189,36 @@ function FrontsDrawing({ map, selected, label, sizeOf, onPick, fixedWord, pushWo
     ro.observe(el);
     return () => ro.disconnect();
   });
+  // T-050 F3b (owner's eye): on a phone held sideways the drawing is as wide as the card only while its top row (codes and
+  // sizes inside the fronts) still ends above the bottom bar on the first view; else it is capped to the width where it does
+  const [cap, setCap] = useState<number | null>(null);
+  const [sideways, setSideways] = useState(false);
+  const rowRef = useRef<{ items: { id: string; y0: number; y1: number }[]; top: number; width: number } | null>(null);
+  useEffect(() => {
+    const el = svg.current;
+    if (!el || typeof window === 'undefined' || typeof ResizeObserver === 'undefined') return;
+    const mq = window.matchMedia(SIDEWAYS_PHONE);
+    const box = el.closest('.content') as HTMLElement | null;
+    const read = () => {
+      const row = rowRef.current;
+      const parent = el.parentElement;
+      setSideways(mq.matches);
+      if (!mq.matches || !row || !parent) { setCap(null); return; }
+      const ps = getComputedStyle(parent);
+      const card = parent.clientWidth - parseFloat(ps.paddingLeft) - parseFloat(ps.paddingRight);
+      const bar = document.querySelector('.shell .actionbar');
+      const bottom = Math.min(box ? box.getBoundingClientRect().bottom : innerHeight, innerHeight, bar ? bar.getBoundingClientRect().top : innerHeight);
+      const topAtRest = el.getBoundingClientRect().top + (box?.scrollTop ?? 0);   // where the drawing starts on the first view
+      const w = firstRowWidth(row.items, row.top, row.width, bottom - topAtRest - ROW_GAP, card);
+      setCap((old) => (w >= card - 1 ? null : old !== null && Math.abs(old - w) < 1 ? old : Math.floor(w)));
+    };
+    read();
+    const ro = new ResizeObserver(read);
+    if (box) ro.observe(box);
+    if (el.parentElement) ro.observe(el.parentElement);
+    mq.addEventListener('change', read);
+    return () => { ro.disconnect(); mq.removeEventListener('change', read); };
+  }, [map]);
   const qs = quads(map);
   const shown = map.fronts.filter((f) => qs.has(f.id) && frontKind(f) !== 'appliance' && frontKind(f) !== 'opening');
   const pts = shown.flatMap((f) => qs.get(f.id)!);
@@ -194,6 +228,8 @@ function FrontsDrawing({ map, selected, label, sizeOf, onPick, fixedWord, pushWo
   const pad = 0.04 * Math.max(x1 - x0, y1 - y0);
   const vw = x1 - x0 + 2 * pad, vh = y1 - y0 + 2 * pad;
   const u = Math.max(vw, vh) / 100;                                        // one drawing unit (~1 % of the drawing)
+  // T-050 F3b (B): on a sideways phone the margin above the top row is a quarter (the 4 px selection line still fits)
+  const padTop = sideways ? pad / 4 : pad;
   const P = (p: Pt) => `${p[0]},${p[1]}`;
   // T-050: the code label never under 11 px on screen either (it was ~7–10 px on a sideways phone), and never wider than
   // its front (Vera: «? W12» ran past its box on a narrow front – the text shrinks to the box instead)
@@ -206,7 +242,7 @@ function FrontsDrawing({ map, selected, label, sizeOf, onPick, fixedWord, pushWo
     const guess = needsOpening(f) && !isSet(f);
     const z = sizeOf(f);
     // shared formatter: whole mm, width first (T-009d r2: never 633.3333333333334)
-    const size = z.w !== null && z.h !== null ? sizeText(z.w, z.h, lang, !z.measured).replace(/[\u2066-\u2069]/g, '') : '';
+    const full = z.w !== null && z.h !== null ? sizeText(z.w, z.h, lang, !z.measured).replace(/[\u2066-\u2069]/g, '') : '';
     const text = `${guess ? '? ' : ''}${label(f.id)}`;
     const ems = text.length * 0.62 + 1.2;                                  // the code box's width, in font sizes
     const fs = Math.min(Math.max(Math.min(3.2 * u, w / 6), floor), (w * 0.92) / ems);
@@ -216,10 +252,13 @@ function FrontsDrawing({ map, selected, label, sizeOf, onPick, fixedWord, pushWo
     const top = cy + fs * 0.85;
     const minSize = floor > 0 ? floor : fs * 0.5;   // never under 11 px on screen, even where the code label is smaller
     const room = { w: w * 0.92, h: Math.max(0, yMax - top - 0.04 * w) };
+    // T-050 F3b (D): on a sideways phone an inch size is shortened only as far as it needs to stay on one line
+    const size = sideways && units === 'in' ? sidewaysInchSize(full, room.w, minSize) : full;
     return { id: f.id, cx, cy, y0, y1: yMax, fs, bw, top, guess, text, size, room, minSize, maxSize: Math.max(fs * 0.75, minSize) };
   });
   // T-050 (owner's note O1): one size-label font size per row of fronts – the smallest that row needs
   // (the selected front's forced fallback does not count, so picking a front never resizes its row)
+  rowRef.current = { items: labels, top: y0 - padTop, width: vw };
   const own = new Map(labels.map((l) => [l.id, l.size ? sizeLabelFit(l.size, l.room, l.maxSize, l.minSize, false)?.size : undefined]));
   const rowSize = new Map<string, number>();
   for (const row of labelRows(labels)) {
@@ -227,7 +266,8 @@ function FrontsDrawing({ map, selected, label, sizeOf, onPick, fixedWord, pushWo
     if (sizes.length) for (const id of row) rowSize.set(id, Math.min(...sizes));
   }
   return (
-    <svg ref={svg} viewBox={`${x0 - pad} ${y0 - pad} ${vw} ${vh}`} className="op-svg">
+    <svg ref={svg} viewBox={`${x0 - pad} ${y0 - padTop} ${vw} ${vh - pad + padTop}`} className="op-svg"
+      style={cap !== null ? { maxWidth: cap, marginInline: 'auto' } : undefined} data-cap={cap ?? undefined}>
       {shown.map((f) => {
         const q = qs.get(f.id)!;
         return <polygon key={f.id} points={q.map(P).join(' ')} fill={FILL[frontKind(f)] ?? '#EEECE8'} stroke="#1B1A18"

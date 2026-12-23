@@ -289,6 +289,8 @@
 /* T-050 (owner's eye F3): on a phone held sideways the drawing is scaled to the card's width (height-capped it was
    ~290 px of 844, labels at their floor); the content scrolls instead */
 @media (max-height: 520px) and (orientation: landscape) and (max-width: 950px) { .shell .op-svg { max-height: none; } }
+/* T-050 F3b (B): sideways the drawing card's top is tighter (padding 8, counts gap 4), so the top row fits above the bar */
+@media (max-height: 520px) and (orientation: landscape) and (max-width: 950px) { .shell .op-draw { padding-block-start: var(--s-2); } .shell .op-counts { margin-block-end: var(--s-1); } }
 .shell .op-front { cursor: pointer; }
 .shell .op-panel { display: flex; flex-direction: column; gap: var(--s-4); }
 .shell .op-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }

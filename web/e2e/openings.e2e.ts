@@ -401,22 +401,41 @@ for (const lang of LANGS) {
           const card = document.querySelector('section.op-draw')!;
           const cs = getComputedStyle(card);
           const inner = card.getBoundingClientRect().width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+          // T-050 F3b: the first view (scrolled to the top): the top row's fronts, codes and sizes end above the bottom bar
+          for (const el of [document.scrollingElement, ...document.querySelectorAll('.shell, .shell .content')]) if (el) el.scrollTop = 0;
+          const fronts = [...svg.querySelectorAll('polygon.op-front')].map((p) => ({ id: p.getAttribute('data-front')!, r: p.getBoundingClientRect() }))
+            .sort((a, c) => a.r.top - c.r.top);
+          const top: typeof fronts = [];
+          for (const f of fronts) {
+            const y0 = Math.min(...top.map((x) => x.r.top)), y1 = Math.max(...top.map((x) => x.r.bottom));
+            if (!top.length || Math.min(y1, f.r.bottom) - Math.max(y0, f.r.top) > 0.5 * Math.min(y1 - y0, f.r.height)) top.push(f);
+          }
+          const ids = new Set(top.map((f) => f.id));
+          const sizesOf = [...svg.querySelectorAll('g.op-size')].filter((g) => ids.has(g.getAttribute('data-size-front')!));
+          const rowBottom = Math.max(...top.map((f) => f.r.bottom), ...sizesOf.map((g) => g.getBoundingClientRect().bottom));
+          const bar = document.querySelector('.shell .actionbar');
+          const box = document.querySelector('.shell .content')!.getBoundingClientRect();
+          const barTop = Math.min(innerHeight, box.bottom, bar ? bar.getBoundingClientRect().top : innerHeight);
           return { code: of('text.op-code'), size: of('g.op-size text'), fronts: svg.querySelectorAll('polygon.op-front').length, overflow,
+            topRow: { fronts: top.length, sizes: sizesOf.length, bottom: rowBottom, barTop }, width: svg.getBoundingClientRect().width,
             rowSpread: rows.map((r) => Math.max(...r.fs) - Math.min(...r.fs)), drawn: svg.viewBox.baseVal.width * k / inner,
             twoLines: svg.querySelectorAll('g.op-size[data-size-lines="2"]').length };
         });
         expect(px.overflow, `${size.width}×${size.height}: codes past their box`).toEqual([]);
         for (const d of px.rowSpread) expect(d, `${size.width}×${size.height}: one size per row`).toBeLessThan(0.05);
         if (size.height <= 520) {
-          // owner's eye F3: sideways the drawing takes the card's width (it was ~290 px of 844, height-capped)
-          expect(px.drawn, `${size.width}×${size.height}: drawing width share of the card`).toBeGreaterThanOrEqual(0.95);
+          // owner's eye F3 → F3b: sideways the drawing takes the card's width only while the top row still fits: the whole
+          // top row (fronts, codes and every size) ends above the bottom bar on the first view; it is as wide as that allows
+          expect(px.topRow.sizes, `${size.width}×${size.height}: a size on every top-row front`).toBe(px.topRow.fronts);
+          expect(px.topRow.bottom, `${size.width}×${size.height}: top row ends above the bottom bar`).toBeLessThanOrEqual(px.topRow.barTop);
+          if (px.drawn < 0.95) expect(px.topRow.barTop - px.topRow.bottom, `${size.width}×${size.height}: capped no more than needed`).toBeLessThanOrEqual(16);
           expect(px.twoLines, `${size.width}×${size.height}: sizes on one line`).toBe(0);
         }
         expect(px.code.length, `${size.width}×${size.height}: a code on every front`).toBe(px.fronts);
         expect(Math.min(...px.code), `${size.width}×${size.height}: front codes ${JSON.stringify(px.code)}`).toBeGreaterThanOrEqual(11 - 0.01);
         expect(px.size.length, `${size.width}×${size.height}: sizes shown`).toBeGreaterThan(0);
         expect(Math.min(...px.size), `${size.width}×${size.height}: sizes ${JSON.stringify(px.size)}`).toBeGreaterThanOrEqual(11 - 0.01);
-        console.log(`openings labels ${size.width}x${size.height}: codes ≥ ${Math.min(...px.code).toFixed(1)} px, sizes ≥ ${Math.min(...px.size).toFixed(1)} px, ${await page.locator('svg.op-svg g.op-size').count()} of ${px.fronts} fronts with a size, ${px.twoLines} on two lines, drawing ${Math.round(px.drawn * 100)} % of the card`);
+        console.log(`openings labels ${size.width}x${size.height}: codes ≥ ${Math.min(...px.code).toFixed(1)} px, sizes ≥ ${Math.min(...px.size).toFixed(1)} px, ${await page.locator('svg.op-svg g.op-size').count()} of ${px.fronts} fronts with a size, ${px.twoLines} on two lines, drawing ${Math.round(px.drawn * 100)} % of the card (${Math.round(px.width)} px), top row ${px.topRow.fronts} fronts ends ${Math.round(px.topRow.bottom)} / bar ${Math.round(px.topRow.barTop)} px`);
         if (SHOTS) await page.screenshot({ path: join(SHOTS, `openings_${size.width < 600 || size.height <= 520 ? 'phone_' : ''}${size.width}x${size.height}_${lang}.png`) });
       }
       await page.setViewportSize({ width: 1366, height: 1024 });

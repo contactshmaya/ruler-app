@@ -659,3 +659,31 @@ export function labelRows(items: readonly { id: string; y0: number; y1: number }
   }
   return rows.map((r) => r.ids);
 }
+
+/**
+ * T-050 F3b (owner's eye): on a phone held sideways the Openings drawing is as wide as it can be while its first (top)
+ * row of fronts, codes and sizes included, still ends above the bottom bar on the first view. `items`: the fronts in
+ * drawing units (as for labelRows); `top`: the drawing's top edge (viewBox y) and `width` its width, in drawing units;
+ * `room`: screen px from the drawing's top to the bottom bar; `card`: the card's inner width in px. Returns the drawing's
+ * width in px: the card's width when the row already fits there, else the width at which the row's bottom meets `room`.
+ */
+export function firstRowWidth(items: readonly { id: string; y0: number; y1: number }[], top: number, width: number,
+  room: number, card: number): number {
+  const first = new Set(labelRows(items)[0] ?? []);
+  const bottom = Math.max(...items.filter((i) => first.has(i.id)).map((i) => i.y1));
+  if (!first.size || !(bottom > top) || !(width > 0) || !(room > 0)) return card;
+  return Math.min(card, (room * width) / (bottom - top));
+}
+
+/**
+ * T-050 F3b (D): the inch size on the Openings drawing of a sideways phone, shortened only as far as it needs to stay on
+ * one line at `minSize` in a box `roomW` wide: as it is; else no spaces around the × ("≈ 23 3/4″×30 3/8″"); else also
+ * without the ≈ ("23 3/4″×30 3/8″"). Same figures. If even that does not fit, the text as it is (two lines, as before).
+ * Millimetres, every other screen, the quote and the PDF keep the shared format.
+ */
+export function sidewaysInchSize(text: string, roomW: number, minSize: number): string {
+  const fits = (t: string) => [...t].length * SIZE_CHAR_W * minSize <= roomW + 1e-9;
+  const tight = text.replace(/\s*×\s*/g, '×');
+  const bare = tight.replace(/^\s*≈\s*/, '');
+  return [text, tight, bare].find(fits) ?? text;
+}
