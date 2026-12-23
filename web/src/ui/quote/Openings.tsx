@@ -10,7 +10,7 @@ import { Check, PenLine } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import { quads } from '../../core/geom';
 import { frontKind } from '../../core/ops';
-import { handlesNotSet, isSet, needsOpening, openingSymbols, rowGuess, sizeLabelFit, SIZE_CHAR_W, toConfirm, type Sym } from '../../core/openings';
+import { handlesNotSet, isSet, labelRows, needsOpening, openingSymbols, rowGuess, sizeLabelFit, SIZE_CHAR_W, toConfirm, type Sym } from '../../core/openings';
 import {
   frontLabels, isMeasured, measureKey, mmPerPx, openingCounts, photoSizes, quoteUnits, type JobQuote, type PhotoMap, type QuoteKind,
 } from '../../core/quoteFlow';
@@ -195,6 +195,37 @@ function FrontsDrawing({ map, selected, label, sizeOf, onPick, fixedWord, pushWo
   const vw = x1 - x0 + 2 * pad, vh = y1 - y0 + 2 * pad;
   const u = Math.max(vw, vh) / 100;                                        // one drawing unit (~1 % of the drawing)
   const P = (p: Pt) => `${p[0]},${p[1]}`;
+  // T-050: the code label never under 11 px on screen either (it was ~7–10 px on a sideways phone), and never wider than
+  // its front (Vera: «? W12» ran past its box on a narrow front – the text shrinks to the box instead)
+  const floor = pxPerUnit > 0 ? 11 / pxPerUnit : 0;
+  const labels = shown.map((f) => {
+    const q = qs.get(f.id)!;
+    const cx = q.reduce((a, p) => a + p[0], 0) / 4, cy = q.reduce((a, p) => a + p[1], 0) / 4;
+    const w = Math.max(...q.map((p) => p[0])) - Math.min(...q.map((p) => p[0]));
+    const y0 = Math.min(...q.map((p) => p[1])), yMax = Math.max(...q.map((p) => p[1]));
+    const guess = needsOpening(f) && !isSet(f);
+    const z = sizeOf(f);
+    // shared formatter: whole mm, width first (T-009d r2: never 633.3333333333334)
+    const size = z.w !== null && z.h !== null ? sizeText(z.w, z.h, lang, !z.measured).replace(/[\u2066-\u2069]/g, '') : '';
+    const text = `${guess ? '? ' : ''}${label(f.id)}`;
+    const ems = text.length * 0.62 + 1.2;                                  // the code box's width, in font sizes
+    const fs = Math.min(Math.max(Math.min(3.2 * u, w / 6), floor), (w * 0.92) / ems);
+    const bw = fs * ems;
+    // T-045 (owner's eye FIX 3): the size shrinks to an 11 px floor, then goes on two lines (width over height); it is
+    // left out only on a front too small for that, never on the selected front (core sizeLabelFit)
+    const top = cy + fs * 0.85;
+    const minSize = floor > 0 ? floor : fs * 0.5;   // never under 11 px on screen, even where the code label is smaller
+    const room = { w: w * 0.92, h: Math.max(0, yMax - top - 0.04 * w) };
+    return { id: f.id, cx, cy, y0, y1: yMax, fs, bw, top, guess, text, size, room, minSize, maxSize: Math.max(fs * 0.75, minSize) };
+  });
+  // T-050 (owner's note O1): one size-label font size per row of fronts – the smallest that row needs
+  // (the selected front's forced fallback does not count, so picking a front never resizes its row)
+  const own = new Map(labels.map((l) => [l.id, l.size ? sizeLabelFit(l.size, l.room, l.maxSize, l.minSize, false)?.size : undefined]));
+  const rowSize = new Map<string, number>();
+  for (const row of labelRows(labels)) {
+    const sizes = row.map((id) => own.get(id)).filter((x): x is number => x !== undefined);
+    if (sizes.length) for (const id of row) rowSize.set(id, Math.min(...sizes));
+  }
   return (
     <svg ref={svg} viewBox={`${x0 - pad} ${y0 - pad} ${vw} ${vh}`} className="op-svg">
       {shown.map((f) => {
@@ -203,35 +234,18 @@ function FrontsDrawing({ map, selected, label, sizeOf, onPick, fixedWord, pushWo
           strokeWidth={1.2} vectorEffect="non-scaling-stroke" className="op-front" data-front={f.id} data-selected={f.id === selected || undefined} onClick={() => onPick(f.id)} />;
       })}
       {shown.map((f) => openingSymbols(map, f, sizeOf(f)).map((sy, i) => <Symbol key={`${f.id}${i}`} s={sy} u={u} fixedWord={fixedWord} pushWord={pushWord} />))}
-      {shown.map((f) => {
-        const q = qs.get(f.id)!;
-        const cx = q.reduce((a, p) => a + p[0], 0) / 4, cy = q.reduce((a, p) => a + p[1], 0) / 4;
-        const w = Math.max(...q.map((p) => p[0])) - Math.min(...q.map((p) => p[0]));
-        const yMax = Math.max(...q.map((p) => p[1]));
-        const guess = needsOpening(f) && !isSet(f);
-        const z = sizeOf(f);
-        // shared formatter: whole mm, width first (T-009d r2: never 633.3333333333334)
-        const size = z.w !== null && z.h !== null ? sizeText(z.w, z.h, lang, !z.measured).replace(/[\u2066-\u2069]/g, '') : '';
-        // T-050: the code label never under 11 px on screen either (it was ~7–10 px on a sideways phone, where the drawing
-        // is capped by the height), unless the front itself is too narrow for it (a sixth of its width, as before)
-        const floor = pxPerUnit > 0 ? 11 / pxPerUnit : 0;
-        const fs = Math.max(Math.min(3.2 * u, w / 6), Math.min(floor, w / 4));
-        const text = `${guess ? '? ' : ''}${label(f.id)}`;
-        const bw = Math.min(w * 0.92, fs * (text.length * 0.62 + 1.2));
-        // T-045 (owner's eye FIX 3): the size shrinks to an 11 px floor, then goes on two lines (width over height); it is
-        // left out only on a front too small for that, never on the selected front (core sizeLabelFit)
-        const top = cy + fs * 0.85;
-        const minSize = floor > 0 ? floor : fs * 0.5;   // never under 11 px on screen, even where the code label is smaller
-        const fit = size ? sizeLabelFit(size, { w: w * 0.92, h: Math.max(0, yMax - top - 0.04 * w) }, Math.max(fs * 0.75, minSize), minSize, f.id === selected) : null;
-        const sw = fit ? Math.max(...fit.lines.map((l) => [...l].length)) * SIZE_CHAR_W * fit.size + fit.size * 0.4 : 0;
+      {labels.map((l) => {
+        const fit = l.size ? sizeLabelFit(l.size, l.room, Math.min(l.maxSize, rowSize.get(l.id) ?? l.maxSize), l.minSize, l.id === selected) : null;
+        const { cx, cy, fs, bw, top, guess, text } = l;
+        const sw = fit ? Math.max(...fit.lines.map((ln) => [...ln].length)) * SIZE_CHAR_W * fit.size + fit.size * 0.4 : 0;
         return (
-          <g key={`l${f.id}`} pointerEvents="none">
+          <g key={`l${l.id}`} pointerEvents="none">
             <rect x={cx - bw / 2} y={cy - fs * 0.85} width={bw} height={fs * 1.4} rx={fs * 0.25}
               fill={guess ? '#9A4A00' : '#FFFFFF'} stroke={guess ? 'none' : '#8C877D'} strokeWidth={0.8} vectorEffect="non-scaling-stroke" />
             <text className="op-code" x={cx} y={cy + fs * 0.25} fontSize={fs} textAnchor="middle" fill={guess ? '#FFFFFF' : '#1B1A18'} fontWeight={600}
               style={{ direction: 'ltr', unicodeBidi: 'plaintext' }}>{text}</text>
             {fit && (
-              <g className="op-size" data-size-front={f.id} data-size-lines={fit.lines.length}>
+              <g className="op-size" data-size-front={l.id} data-size-lines={fit.lines.length}>
                 <rect x={cx - sw / 2} y={top} width={sw} height={fit.lines.length * 1.25 * fit.size + fit.size * 0.2}
                   rx={fit.size * 0.25} fill="#FFFFFF" fillOpacity={0.9} />
                 {fit.lines.map((ln, i) => (

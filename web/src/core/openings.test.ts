@@ -6,7 +6,7 @@ import { parseMap, type Front, type MapSpec } from './schema';
 import {
   applyGuesses, confirmOpening, cupsOf, defaultHinges, frontSizeMm, guessOpening, handleForAll, handleOf, handlesNotSet,
   hingeCount, HINGE_RULES, inferRows, nextToConfirm, openingSymbols, readingOrder, sameForSimilar, setCup, setHandle, setHinges,
-  setOpening, similarFronts, sizeLabelFit, stampSetBy, toConfirm, type Opening,
+  labelRows, setOpening, similarFronts, sizeLabelFit, stampSetBy, toConfirm, type Opening,
 } from './openings';
 import { setFrontKind } from './ops';
 import { createEditorStore } from './store';
@@ -379,5 +379,19 @@ describe('T-045: size labels on the Openings drawing', () => {
     const sel = sizeLabelFit('≈ 600 × 760', { w: 10, h: 5 }, 12, 6, true)!;
     expect(sel.lines).toEqual(['≈ 600', '× 760']);
     expect(sel.size).toBe(6);
+  });
+});
+
+describe('labelRows (T-050, one size per row on the Openings drawing)', () => {
+  it('puts the wall doors in one row and the base doors with their stacked drawers in another', () => {
+    const rows = labelRows([
+      { id: 'B2', y0: 600, y1: 720 }, { id: 'W2', y0: 100, y1: 400 }, { id: 'B1', y0: 600, y1: 900 },
+      { id: 'W1', y0: 100, y1: 400 }, { id: 'B3', y0: 720, y1: 900 }, { id: 'B4', y0: 600, y1: 900 },
+    ]);
+    expect(rows.map((r) => [...r].sort())).toEqual([['W1', 'W2'], ['B1', 'B2', 'B3', 'B4']]);
+  });
+  it('keeps a front that only touches the row apart; empty in, empty out', () => {
+    expect(labelRows([{ id: 'a', y0: 0, y1: 100 }, { id: 'b', y0: 90, y1: 300 }])).toEqual([['a'], ['b']]);
+    expect(labelRows([])).toEqual([]);
   });
 });

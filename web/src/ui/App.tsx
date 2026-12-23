@@ -32,7 +32,8 @@ import { setLang, type Lang } from './i18n';
 const SWATCHES: readonly (readonly [string, string])[] = [['#4f7a6a', 'green'], ['#2f3e4e', 'navy'], ['#e8e4da', 'cream'],
   ['#8a6f55', 'brown'], ['#b85c4a', 'brick'], ['#7d8590', 'grey']];
 
-function Btn(p: { on?: boolean; disabled?: boolean; onClick: () => void; label: string; children?: React.ReactNode; small?: boolean; ltr?: boolean }) {
+/** `tight`: icon only on an upright tablet under 1024 px (T-050 F1: the top bar stays two rows); the label stays the accessible name. */
+function Btn(p: { on?: boolean; disabled?: boolean; onClick: () => void; label: string; children?: React.ReactNode; small?: boolean; ltr?: boolean; tight?: boolean }) {
   return (
     <button
       type="button"
@@ -44,7 +45,7 @@ function Btn(p: { on?: boolean; disabled?: boolean; onClick: () => void; label: 
         ${p.small ? 'text-xs' : 'text-sm'} ${p.on ? 'bg-amber-400 text-slate-900' : 'bg-slate-700 text-slate-100'} disabled:opacity-40`}
     >
       {p.children}
-      <span dir={p.ltr ? 'ltr' : undefined}>{p.label}</span>
+      <span dir={p.ltr ? 'ltr' : undefined} className={p.tight ? 'ntab:sr-only' : undefined}>{p.label}</span>
     </button>
   );
 }
@@ -222,8 +223,8 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
           {s.kitchen ? `${s.fromEdit || s.edits ? t('top.editedCopy') : t('top.original')} · ${t('top.edits', { n: s.edits })} · ${t(`save.${s.saveState}`)}` : ''}
         </span>
         <div className="ms-auto flex flex-wrap items-center gap-1.5 phone:flex-nowrap phone:gap-1">
-          <Btn disabled={!s.past.length} onClick={s.undo} label={t('tool.undo')}><Undo2 size={18} /></Btn>
-          <Btn disabled={!s.future.length} onClick={s.redo} label={t('tool.redo')}><Redo2 size={18} /></Btn>
+          <Btn tight disabled={!s.past.length} onClick={s.undo} label={t('tool.undo')}><Undo2 size={18} /></Btn>
+          <Btn tight disabled={!s.future.length} onClick={s.redo} label={t('tool.redo')}><Redo2 size={18} /></Btn>
           {s.map && (
             <>
               <Btn on={finishedNow(s)} onClick={finish} label={t(finishedNow(s) ? 'finish.reopen' : 'finish.button')}><Flag size={18} /></Btn>
@@ -239,15 +240,15 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
             onClick={() => setMenu(false)}>
           {s.kitchen && <span className="px-1 text-xs text-slate-300 big:hidden">{t(`save.${s.saveState}`)} · {t('top.edits', { n: s.edits })} · {t('undoSteps', { n: s.past.length })}</span>}
           <Btn onClick={() => setLang(lang === 'he' ? 'en' : 'he')} label={t('lang.other')}><Languages size={18} /></Btn>
-          <Btn onClick={() => setHelp(true)} label={t('help.button')}><CircleHelp size={18} /></Btn>
-          <Btn onClick={() => setFeedback('')} label={t('feedback.button')}><MessageSquare size={18} /></Btn>
+          <Btn tight onClick={() => setHelp(true)} label={t('help.button')}><CircleHelp size={18} /></Btn>
+          <Btn tight onClick={() => setFeedback('')} label={t('feedback.button')}><MessageSquare size={18} /></Btn>
           </div>
           {extra}
         </div>
       </header>
       {menu && <div className="fixed inset-0 z-20 big:hidden" onClick={() => setMenu(false)} />}
 
-      {/* T-050 narrow tablet upright (ntab): the tool column at the start, the photo over the details panel */}
+      {/* T-050 upright tablet under 1024 px (ntab): the tool column at the start, the photo over the details panel */}
       <div className="flex min-h-0 flex-1 pport:flex-col ntab:grid ntab:grid-cols-[auto_minmax(0,1fr)] ntab:grid-rows-[minmax(0,1fr)_auto]">
         {/* ---- tool rail (start side): the quick tools ---- */}
         {/* T-048 phone portrait: a bottom strip that scrolls sideways, under the photo and the details sheet; landscape: the side column scrolls */}

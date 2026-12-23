@@ -9,9 +9,11 @@
 @custom-variant pland { @media (max-height: 520px) and (orientation: landscape) and (max-width: 950px) { @slot; } }
 @custom-variant phone { @media (max-width: 599px), (max-height: 520px) and (orientation: landscape) and (max-width: 950px) { @slot; } }
 @custom-variant big { @media (min-width: 600px) and (min-height: 521px), (min-width: 600px) and (orientation: portrait), (min-width: 951px) { @slot; } }
-/* T-050: ntab = a narrow tablet upright (600–767 px wide, portrait: 7" tablets, iPad mini 744 × 1133, small windows),
- * a part of big: the tablet editor with the details under the photo instead of beside it (the photo was ~220 px wide) */
-@custom-variant ntab { @media (min-width: 600px) and (max-width: 767px) and (orientation: portrait) { @slot; } }
+/* T-050: ntab = a tablet upright under 1024 px wide (600–1023 px, portrait: 7" tablets, iPad mini 744 × 1133, iPad
+ * 768 × 1024 / 810 × 1080 / 820 × 1180 / 834 × 1194, small windows), a part of big: the tablet editor with the details
+ * under the photo instead of beside it (the photo was ~220–400 px wide); 1024 × 1366 and every landscape size keep the
+ * side panel */
+@custom-variant ntab { @media (min-width: 600px) and (max-width: 1023px) and (orientation: portrait) { @slot; } }
 
 /* app-CLAUDE §6a: no page zoom / pull-to-refresh; 100dvh; safe areas; no text selection on the editor and buttons */
 html, body, #root { height: 100dvh; width: 100vw; margin: 0; overflow: hidden; overscroll-behavior: none; }

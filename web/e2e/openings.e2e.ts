@@ -348,7 +348,7 @@ for (const lang of LANGS) {
     });
 
     test('8. T-048: the Openings step at phone size (upright and sideways) never scrolls the page sideways; sideways the content gets ≥ 65 % at first load; T-050: labels ≥ 11 px, also on the narrow tablet', async () => {
-      for (const size of [{ width: 390, height: 844 }, { width: 844, height: 390 }, { width: 780, height: 360 }, { width: 700, height: 1000 }, { width: 768, height: 1024 }, { width: 1366, height: 1024 }]) {
+      for (const size of [{ width: 390, height: 844 }, { width: 844, height: 390 }, { width: 780, height: 360 }, { width: 700, height: 1000 }, { width: 768, height: 1024 }, { width: 834, height: 1194 }, { width: 1366, height: 1024 }]) {
         await page.setViewportSize(size);
         await expect(page.locator('section.op-draw')).toBeVisible();
         await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(null)))));
@@ -382,13 +382,41 @@ for (const lang of LANGS) {
           const svg = document.querySelector('svg.op-svg') as SVGSVGElement;
           const k = svg.getScreenCTM()!.a;
           const of = (sel: string) => [...svg.querySelectorAll(sel)].map((t) => Number(t.getAttribute('font-size')) * k);
-          return { code: of('text.op-code'), size: of('g.op-size text'), fronts: svg.querySelectorAll('polygon.op-front').length };
+          // Vera: a code never runs past its box (« ? W12» on a narrow front)
+          const overflow = [...svg.querySelectorAll('text.op-code')].map((t) => {
+            const box = t.previousElementSibling as SVGRectElement;
+            return { text: t.textContent, over: (t as SVGTextElement).getBBox().width - Number(box.getAttribute('width')) };
+          }).filter((o) => o.over > 0.5 / k);
+          // owner's note O1: one size-label font size per row of fronts (rows: overlapping vertical spans, as in core)
+          const items = [...svg.querySelectorAll('g.op-size')].map((g) => {
+            const p = svg.querySelector(`polygon.op-front[data-front="${g.getAttribute('data-size-front')}"]`)!.getBoundingClientRect();
+            return { y0: p.top, y1: p.bottom, fs: Number(g.querySelector('text')!.getAttribute('font-size')) * k };
+          }).sort((a, c) => a.y0 - c.y0);
+          const rows: { y0: number; y1: number; fs: number[] }[] = [];
+          for (const it of items) {
+            const r = rows[rows.length - 1];
+            if (r && Math.min(r.y1, it.y1) - Math.max(r.y0, it.y0) > 0.5 * Math.min(r.y1 - r.y0, it.y1 - it.y0)) { r.fs.push(it.fs); r.y0 = Math.min(r.y0, it.y0); r.y1 = Math.max(r.y1, it.y1); }
+            else rows.push({ y0: it.y0, y1: it.y1, fs: [it.fs] });
+          }
+          const card = document.querySelector('section.op-draw')!;
+          const cs = getComputedStyle(card);
+          const inner = card.getBoundingClientRect().width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+          return { code: of('text.op-code'), size: of('g.op-size text'), fronts: svg.querySelectorAll('polygon.op-front').length, overflow,
+            rowSpread: rows.map((r) => Math.max(...r.fs) - Math.min(...r.fs)), drawn: svg.viewBox.baseVal.width * k / inner,
+            twoLines: svg.querySelectorAll('g.op-size[data-size-lines="2"]').length };
         });
+        expect(px.overflow, `${size.width}×${size.height}: codes past their box`).toEqual([]);
+        for (const d of px.rowSpread) expect(d, `${size.width}×${size.height}: one size per row`).toBeLessThan(0.05);
+        if (size.height <= 520) {
+          // owner's eye F3: sideways the drawing takes the card's width (it was ~290 px of 844, height-capped)
+          expect(px.drawn, `${size.width}×${size.height}: drawing width share of the card`).toBeGreaterThanOrEqual(0.95);
+          expect(px.twoLines, `${size.width}×${size.height}: sizes on one line`).toBe(0);
+        }
         expect(px.code.length, `${size.width}×${size.height}: a code on every front`).toBe(px.fronts);
         expect(Math.min(...px.code), `${size.width}×${size.height}: front codes ${JSON.stringify(px.code)}`).toBeGreaterThanOrEqual(11 - 0.01);
         expect(px.size.length, `${size.width}×${size.height}: sizes shown`).toBeGreaterThan(0);
         expect(Math.min(...px.size), `${size.width}×${size.height}: sizes ${JSON.stringify(px.size)}`).toBeGreaterThanOrEqual(11 - 0.01);
-        console.log(`openings labels ${size.width}x${size.height}: codes ≥ ${Math.min(...px.code).toFixed(1)} px, sizes ≥ ${Math.min(...px.size).toFixed(1)} px, ${await page.locator('svg.op-svg g.op-size').count()} of ${px.fronts} fronts with a size`);
+        console.log(`openings labels ${size.width}x${size.height}: codes ≥ ${Math.min(...px.code).toFixed(1)} px, sizes ≥ ${Math.min(...px.size).toFixed(1)} px, ${await page.locator('svg.op-svg g.op-size').count()} of ${px.fronts} fronts with a size, ${px.twoLines} on two lines, drawing ${Math.round(px.drawn * 100)} % of the card`);
         if (SHOTS) await page.screenshot({ path: join(SHOTS, `openings_${size.width < 600 || size.height <= 520 ? 'phone_' : ''}${size.width}x${size.height}_${lang}.png`) });
       }
       await page.setViewportSize({ width: 1366, height: 1024 });

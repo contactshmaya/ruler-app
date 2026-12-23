@@ -369,12 +369,14 @@ for (const lang of LANGS) {
     // Vera (T-048 r3): only real phones get the phone layouts. iPad mini upright, a 7" tablet upright, a 7" tablet
     // sideways in Chrome and a 700 × 600 window (sideways, < 768 wide, > 520 high: no gap between the rules) keep the
     // tablet layout of the editor and of the shell screens, cleanly (no sideways scroll).
-    // T-050: upright 600–767 px (a 7" tablet, iPad mini, 700 × 1000) keeps the tablet's tool column, with the details
-    // panel under the photo instead of beside it, so the photo gets the width (it was ~220 px next to the panel)
-    test('5. tablet-like sizes keep the tablet layout: 744×1133, 600×960, 700×1000, 768×1024, 1024×500, 700×600', async () => {
+    // T-050: every upright tablet under 1024 px (a 7" tablet, iPad mini, 700 × 1000, iPad 768 × 1024, 834 × 1194) keeps
+    // the tablet's tool column, with the details panel under the photo instead of beside it, so the photo gets the width
+    // (it was ~220–400 px next to the panel); the top bar stays two rows (owner's eye F1). Old layout at 768 × 1024: canvas
+    // 400 px wide (52 %) and the panel beside it from the top – both checks below fail there.
+    test('5. tablet-like sizes keep the tablet layout: 744×1133, 600×960, 700×1000, 768×1024, 834×1194, 1024×500, 700×600', async () => {
       const go = async (hash: string) => { await page.evaluate((h) => { location.hash = h; }, hash); };
       for (const size of [{ width: 744, height: 1133 }, { width: 600, height: 960 }, { width: 700, height: 1000 }, { width: 768, height: 1024 },
-        { width: 1024, height: 500 }, { width: 700, height: 600 }]) {
+        { width: 834, height: 1194 }, { width: 1024, height: 500 }, { width: 700, height: 600 }]) {
         const where = sizeName(size);
         await page.setViewportSize(size);
         await openEditor();
@@ -389,13 +391,18 @@ for (const lang of LANGS) {
         expect.soft(l.canvas!.width, `${where}: the canvas is seen`).toBeGreaterThan(100);
         console.log(`tablet layout ${where}: canvas ${Math.round(l.canvas!.width)}×${Math.round(l.canvas!.height)}`);
         const aside = (await page.locator('aside').first().boundingBox())!;
-        if (size.width < 768 && size.height > size.width) {
-          // narrow tablet upright: the photo spans the width beside the tool column, the details sit under it
+        if (size.width < 1024 && size.height > size.width) {
+          // upright tablet under 1024 px: the photo spans the width beside the tool column, the details sit under it
           expect.soft(l.canvas!.width / l.vw, `${where}: canvas width share`).toBeGreaterThanOrEqual(0.8);
           expect.soft(l.canvas!.height / l.vh, `${where}: canvas height share`).toBeGreaterThanOrEqual(0.4);
           expect.soft(aside.y, `${where}: the details are under the photo`).toBeGreaterThanOrEqual(l.canvas!.y + l.canvas!.height - 1);
           expect.soft(aside.y + aside.height, `${where}: the details end on the screen`).toBeLessThanOrEqual(l.vh + 1);
           expect.soft(aside.width / l.vw, `${where}: the details panel width share`).toBeGreaterThanOrEqual(0.8);
+          // F1: the top bar's buttons sit on at most two rows (a third row held only "Preview" at 600 / 700)
+          const rows = await page.locator('header').first().evaluate((h) => new Set([...h.querySelectorAll('button, select')]
+            .filter((b) => (b as HTMLElement).offsetParent !== null && getComputedStyle(b).display !== 'none' && b.getBoundingClientRect().height > 1)
+            .map((b) => Math.round(b.getBoundingClientRect().top / 8))).size);
+          expect.soft(rows, `${where}: top bar rows`).toBeLessThanOrEqual(2);
         } else {
           expect.soft(aside.height, `${where}: the details are the side panel`).toBeGreaterThan(aside.width);
         }

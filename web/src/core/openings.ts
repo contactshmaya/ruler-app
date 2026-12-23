@@ -641,3 +641,21 @@ export function sizeLabelFit(text: string, room: { w: number; h: number }, maxSi
   }
   return selected ? { lines: two, size: Math.min(maxSize, minSize) } : null;
 }
+
+/**
+ * T-050 (owner's note O1): the fronts of one row on the Openings drawing, so their size labels can share one font size
+ * (W1 no longer bigger than W2–W4 beside it). Fronts are taken top to bottom; a front joins the current row when its
+ * vertical span overlaps the row's span by more than half of the smaller height (stacked drawers join the doors beside
+ * them). Returns the ids, row by row.
+ */
+export function labelRows(items: readonly { id: string; y0: number; y1: number }[]): string[][] {
+  const rows: { ids: string[]; y0: number; y1: number }[] = [];
+  for (const it of [...items].sort((a, b) => a.y0 - b.y0 || a.y1 - b.y1)) {
+    const row = rows[rows.length - 1];
+    const overlap = row ? Math.min(row.y1, it.y1) - Math.max(row.y0, it.y0) : 0;
+    if (row && overlap > 0.5 * Math.min(row.y1 - row.y0, it.y1 - it.y0)) {
+      row.ids.push(it.id); row.y0 = Math.min(row.y0, it.y0); row.y1 = Math.max(row.y1, it.y1);
+    } else rows.push({ ids: [it.id], y0: it.y0, y1: it.y1 });
+  }
+  return rows.map((r) => r.ids);
+}

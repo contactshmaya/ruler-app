@@ -267,6 +267,9 @@
 .shell .quote-screen .op-toast { position: absolute; inset-block-end: var(--s-3); inset-inline: var(--s-3); margin-inline: auto; max-width: 560px; }
 .shell .op-counts { flex-wrap: wrap; gap: var(--s-2); margin-block-end: var(--s-3); }
 .shell .op-svg { display: block; width: 100%; height: auto; max-height: 62dvh; touch-action: manipulation; }
+/* T-050 (owner's eye F3): on a phone held sideways the drawing is scaled to the card's width (height-capped it was
+   ~290 px of 844, labels at their floor); the content scrolls instead */
+@media (max-height: 520px) and (orientation: landscape) and (max-width: 950px) { .shell .op-svg { max-height: none; } }
 .shell .op-front { cursor: pointer; }
 .shell .op-panel { display: flex; flex-direction: column; gap: var(--s-4); }
 .shell .op-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
