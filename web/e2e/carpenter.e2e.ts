@@ -104,7 +104,8 @@ for (const lang of LANGS) {
       await more.focus();
       await page.keyboard.press('Enter');
       await expect(more).toHaveAttribute('aria-expanded', 'true');
-      await expect(notice.locator('#map-consent-privacy')).toContainText(t('privacy.autoMap.title'));
+      // T-047 r4 (owner's eye): the card already has the heading; the open details don't repeat it
+      await expect(notice.getByText(t('shell.mapConsent.title'), { exact: true })).toHaveCount(1);
       await expect(notice.locator('#map-consent-privacy')).toContainText(t('privacy.autoMap.text'));
       // D-217: the 30-day deletion sentence is on screen (owner's-eye shot of the open notice)
       await expect(notice.locator('#map-consent-privacy')).toContainText(lang === 'en' ? 'Anthropic deletes it within 30 days' : 'Anthropic מוחקת אותה תוך 30 יום');

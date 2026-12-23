@@ -65,7 +65,6 @@ export default function Processing({ job }: { job: string }) {
                 onClick={() => setMorePrivacy((x) => !x)}>{t('shell.mapConsent.more')}</button>
               {morePrivacy && (
                 <div id="map-consent-privacy" className="vstack" data-map-consent-privacy="">
-                  <strong>{t('privacy.autoMap.title')}</strong>
                   <p>{t('privacy.autoMap.text')}</p>
                 </div>
               )}
