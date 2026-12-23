@@ -64,6 +64,11 @@ for (const lang of LANGS) {
       await settle();
     }
     async function tapAt(p: Pt) { await touch('touchStart', [p]); await touch('touchEnd', []); await settle(); }
+    /** Two taps back to back (the double-tap window is 300 ms; nothing waits between them). */
+    async function doubleTap(p: Pt) {
+      for (let i = 0; i < 2; i++) { await touch('touchStart', [p]); await touch('touchEnd', []); }
+      await settle();
+    }
     /** The scale photo's box and its view (from the SVG viewBox: screen = (image − vb.xy) × box / vb.wh). */
     async function scaleView() {
       const svg = page.locator('svg.scale-svg');
@@ -251,9 +256,7 @@ for (const lang of LANGS) {
       await settle();
       const r = (await img.boundingBox())!;
       const c: Pt = [r.x + r.width / 2, r.y + r.height / 2];
-      await tapAt(c);
-      await page.waitForTimeout(80);
-      await tapAt(c);
+      await doubleTap(c);
       await expect(stage).toHaveAttribute('data-zoomed', 'true');
       expect(await zoomLevel()).toBeCloseTo(2, 2);
       const before = await scrollTop();
@@ -263,9 +266,7 @@ for (const lang of LANGS) {
       expect(await img.evaluate((e) => getComputedStyle(e).transform), 'the picture moved').not.toBe(tr0);
       if (SHOTS) { mkdirSync(SHOTS, { recursive: true }); await page.screenshot({ path: join(SHOTS, `preview_zoomed_${sizeName(PHONE)}_${lang}.png`), scale: 'css' }); }
       await page.waitForTimeout(400);                     // not a double tap with the swipe's end
-      await tapAt(c);
-      await page.waitForTimeout(80);
-      await tapAt(c);
+      await doubleTap(c);
       await expect(stage).not.toHaveAttribute('data-zoomed', 'true');
       await btn('zoom.in').click();
       await expect(stage).toHaveAttribute('data-zoomed', 'true');
