@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { defaultPhoto, mappedFirst, mappedPhotos } from './photoPick';
+import { defaultPhoto, mappedFirst, mappedPhotos, photoNumbers } from './photoPick';
 
 const ids = ['p1', 'p2', 'p3'];
 const mapped = (...m: string[]) => (id: string) => m.includes(id);
@@ -30,3 +30,18 @@ describe('T-041 photo pick (D-210)', () => {
     expect(mappedFirst([], mapped())).toEqual([]);
   });
 });
+
+describe('T-044 one photo number (Vera, P1b): the place in the job\'s photo list, every photo counted', () => {
+  it('photo 1 has no map: the mapped photos 2 and 3 keep "Photo 2" and "Photo 3" (never 1 and 2)', () => {
+    const no = photoNumbers(ids);
+    expect(mappedPhotos(ids, mapped('p2', 'p3')).map((id) => no.get(id))).toEqual([2, 3]);
+    expect(no.get('p1')).toBe(1);
+    expect(no.get('p9')).toBeUndefined();
+  });
+
+  it('job order as given (the app sorts the job\'s photos by when they were taken, as the engine does)', () => {
+    expect([...photoNumbers(['b', 'a', 'c'])]).toEqual([['b', 1], ['a', 2], ['c', 3]]);
+    expect(photoNumbers([]).size).toBe(0);
+  });
+});
+

@@ -32,7 +32,7 @@ async function sheet(country: 'US' | 'IL', lang: 'en' | 'he', stamp = true, meas
   const units = quoteUnits(q);
   const s = withQuoteUnits(emptySettings(TEXTS, country), q);
   const fronts = jobFronts([PM], q.scales, units).fronts;
-  return renderToStaticMarkup(createElement(Measure, { job: 'j1', s, q, fronts, maps: [PM], update: async () => {} }));
+  return renderToStaticMarkup(createElement(Measure, { job: 'j1', s, q, fronts, maps: [PM], photoNo: new Map([['p1', 1]]), update: async () => {} }));
 }
 const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/&#x27;/g, "'").replace(/&quot;/g, '"');
 

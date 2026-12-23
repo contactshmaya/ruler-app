@@ -106,6 +106,8 @@ class TestKitchenNumbersPdf(TestLayout):
         by tests/pdf_snapshot.py run on api-v1 0a80b1f: the PDF's drawing operators (font, size and place of every
         text, every line), every text drawn with its zone and box, the zones and the elevation JSON – synthetic kitchen
         and openings maps, he + en, customer copy + ordering sheet. (A font-size change in the no-kitchen path fails it.)
+        T-044 (Vera): + 7 cases where the label's width term, height term and 5.5 pt minimum set the size (420×297 pt
+        pages), US Letter and inch ordering sheets – a change to any of those terms fails it too.
         A job without a kitchen must draw exactly that. The only addition allowed is the JSON's `gid: null`."""
         import json
         from tests import pdf_snapshot
@@ -114,7 +116,7 @@ class TestKitchenNumbersPdf(TestLayout):
             before = json.load(f)
         now = pdf_snapshot.snapshot(numbers=None, photo_no=None)
         self.assertEqual(sorted(now), sorted(before))
-        self.assertEqual(len(before), 8)
+        self.assertEqual(len(before), 15)
         for name in before:
             for wall in now[name]["elevation"]["walls"]:
                 for fr in wall["fronts"]:
@@ -220,6 +222,27 @@ class TestKitchenNumbersApi(ApiCase):
                 shown = pdf_strings(self.a.post(f"/api/v1/photos/{self.photos[1]}/elevation/pdf", json={"lang": "en"}).content)
                 self.assertIn("Photo 2", shown)
                 self.assertNotIn("Kitchen", shown)
+
+    def test_photo_number_counts_unmapped_photos(self):
+        """T-044 (Vera, P1b): one photo number in the app and the PDF – the photo's place in the job's photo list (capture
+        order, every photo counted, mapped or not; web core/photoPick.ts photoNumbers). A job whose first photo has no
+        map: its second photo is "Photo 2" in the PDF (never "Photo 1", its place among the mapped photos)."""
+        pid = self.project()
+        ids = []
+        for _ in range(3):
+            r = self.a.post(f"/api/v1/projects/{pid}/photos", content=jpeg(synthetic_kitchen()),
+                            params={"request_id": rid()}, headers={"content-type": "image/jpeg"})
+            self.assertEqual(r.status_code, 201, r.content)
+            ids.append(r.json()["photo_id"])
+        for ph in ids[1:]:                                                # photo 1 stays without a map
+            self.assertEqual(self.a.put(f"/api/v1/photos/{ph}/map", json={"map": self.m}).status_code, 200)
+        listed = self.a.get(f"/api/v1/projects/{pid}").json()["photos"]
+        self.assertEqual([x["photo_id"] for x in sorted(listed, key=lambda x: x["created_at"])], ids)   # the app's list
+        self.assertEqual(self.a.get(f"/api/v1/photos/{ids[0]}/map").status_code, 404)
+        for n, ph in ((2, ids[1]), (3, ids[2])):
+            shown = pdf_strings(self.a.post(f"/api/v1/photos/{ph}/elevation/pdf", json={"lang": "en"}).content)
+            self.assertIn(f"Photo {n}", shown)
+            self.assertFalse([t for t in shown if t.startswith("Photo ") and t != f"Photo {n}"], shown)
 
     def test_one_photo_job_keeps_the_kitchen_row(self):
         ph = self.photo()["photo_id"]

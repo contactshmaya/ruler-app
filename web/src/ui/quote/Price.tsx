@@ -105,7 +105,8 @@ export default function Price({ job, s, q, fronts, maps, update }:
                 <div className="li static"><span className="kind k-door">{t('quote.kindShort.door')}</span>
                   <div className="vstack" style={{ gap: 0 }}><span className="t">{t('quote.price.inQuote', { n: quoted.length })}</span>
                     <span className="s">{t('quote.price.detail', { doors: n('door'), drawers: n('drawer'), other: others })}</span></div>
-                  <span className="spacer" />{ledger && <span className="estv">≈ {f.area(ledger.area)} {unit}</span>}</div>
+                  <span className="spacer" />{/* T-044: «≈ n unit» runs in the page direction (as Scale / Measure), so ≈ comes first in Hebrew too */}
+                  {ledger && <span className="estv wh" dir={i18n.dir()} data-price-area="">≈ {f.area(ledger.area)} {unit}</span>}</div>
                 <div className="li static"><span className="kind k-other">{t('quote.kindShort.other')}</span>
                   <span className="t">{t('quote.price.paintOnly', { n: fronts.filter((x) => x.cls === 'paintOnly').length })}</span>
                   <span className="spacer" /><span className="t">{t('quote.price.notReplaced', { n: fronts.filter((x) => x.cls === 'notReplaced').length })}</span></div>

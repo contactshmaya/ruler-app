@@ -13,8 +13,8 @@ import {
 } from '../../core/quoteFlow';
 import { ActionBar, FrontName, InchField, labelText, NumField, OpeningsWarn, quoteWord, useFmt, useSizes, withHead } from './common';
 
-export default function Measure({ job, s, q, fronts, maps, update, measurer = false }:
-  { job: string; s: QuoteSettings; q: JobQuote; fronts: JobFront[]; maps: PhotoMap[]; update: (f: (q: JobQuote) => JobQuote) => Promise<void>;
+export default function Measure({ job, s, q, fronts, maps, photoNo, update, measurer = false }:
+  { job: string; s: QuoteSettings; q: JobQuote; fronts: JobFront[]; maps: PhotoMap[]; photoNo: ReadonlyMap<string, number>; update: (f: (q: JobQuote) => JobQuote) => Promise<void>;
     measurer?: boolean }) {
   const { t, i18n } = useTranslation();
   const f = useFmt(quoteCountry(q));   // T-019: signed / measured dates in the quote's own locale
@@ -77,11 +77,11 @@ export default function Measure({ job, s, q, fronts, maps, update, measurer = fa
               <thead><tr><th>{t('quote.measure.part')}</th><th>{t('quote.measure.fromPhoto')} <span className="chip chip-est sm">{t('quote.estSize')}</span></th>
                 <th>{withHead(t('quote.measure.realW'), head, t)}</th><th>{withHead(t('quote.measure.realH'), head, t)}</th><th>{t('quote.measure.note')}</th></tr></thead>
               <tbody>
-                {maps.map((pm, pi) => {
+                {maps.map((pm) => {
                   const rows = list.filter((x) => x.photo === pm.photo);
                   if (!rows.length) return null;
                   return [
-                    <tr key={pm.photo} className="grp"><td colSpan={5}>{t('quote.measure.group', { photo: t('shell.photo', { n: pi + 1 }), n: rows.length })}</td></tr>,
+                    <tr key={pm.photo} className="grp"><td colSpan={5}>{t('quote.measure.group', { photo: t('shell.photo', { n: photoNo.get(pm.photo) ?? 0 }), n: rows.length })}</td></tr>,
                     ...rows.map((x) => {
                       const m = q.measures[x.key];
                       const g = groups.find((gg) => gg.includes(x.key));

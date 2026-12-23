@@ -29,7 +29,8 @@
 .shell .private-band b { font-size: var(--fs-body); }
 
 /* segmented control */
-.shell .seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: var(--r-sm); background: var(--c-surface-2); flex-wrap: wrap; }
+.shell .seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: var(--r-sm); background: var(--c-surface-2); flex-wrap: wrap;
+  inline-size: fit-content; max-inline-size: 100%; }   /* T-044: as wide as its options (a stretched grey track showed once the shell rule stopped hiding it) */
 .shell .seg button { min-height: 42px; min-width: 44px; padding-inline: var(--s-3); border-radius: 8px; border: 0; background: transparent;
   font: inherit; font-size: var(--fs-label); font-weight: 500; color: var(--c-text-2); cursor: pointer; }
 .shell .seg button.on { background: var(--c-surface); color: var(--c-text); box-shadow: var(--e-1); }
@@ -60,11 +61,7 @@
 /* banners and chips used here */
 .shell .banner-ok { background: var(--c-success-soft); border-color: color-mix(in srgb, var(--c-success) 30%, transparent); }
 .shell .banner-ok > svg { color: var(--c-success); }
-.shell .chip-tap { min-height: var(--t-min); border: 1.5px solid var(--c-border); background: var(--c-surface); cursor: pointer; font: inherit; font-size: var(--fs-label); }
-.shell .chip-tap.on { border-color: var(--c-primary); background: var(--c-primary-soft); color: var(--c-on-primary-soft); }
 .shell .chip.sm { min-height: 20px; font-size: 11px; padding: 0 6px; }
-/* T-043 FIX 1: the scale panel's "Mark a tile" is a full touch target (the base .chip height wins over .chip-tap) */
-.shell .chip-tap.tile-mark { min-height: var(--t-min); padding-inline: var(--s-3); }
 .shell .estv { color: var(--c-estimate); font-variant-numeric: tabular-nums; direction: ltr; unicode-bidi: isolate; display: inline-block; }
 /* T-009d r3: width × height runs in the page's direction (numbers isolated by core/numbers.ts sizeText): width read first in Hebrew too */
 .shell .estv.wh { direction: inherit; }
@@ -109,7 +106,10 @@
 .shell .scale-svg { display: block; width: 100%; height: min(62dvh, 640px); touch-action: none; user-select: none; }
 .shell .scale-svg .fr { fill: rgba(86, 180, 233, .18); stroke: #56B4E9; stroke-width: 2; cursor: pointer; }
 .shell .scale-svg .fr.on { fill: rgba(245, 184, 0, .35); stroke: var(--c-select); stroke-width: 4; }
-.shell .scale-svg .fr-label { fill: #fff; stroke: #000; stroke-width: 4px; paint-order: stroke; font-weight: 700; text-anchor: middle; pointer-events: none; }
+/* T-044 (owner's eye, P1b round 3): the big front number is solid dark (--c-text) on a thin white halo, like the small
+   code – no longer a white glyph in a black outline that read as hollow. The halo follows the number's size (0.14 em,
+   half of it outside the glyph: about 1 px on screen at the smallest size), so it stays thin and never fills the counters. */
+.shell .scale-svg .fr-label { fill: var(--c-text); stroke: #fff; stroke-width: 0.14em; stroke-linejoin: round; paint-order: stroke; font-weight: 700; text-anchor: middle; pointer-events: none; }
 .shell .scale-svg .tile-pt { fill: #56B4E9; stroke: #fff; stroke-width: 3; pointer-events: none; }
 .shell .scale-svg .tile-ln { stroke: #56B4E9; stroke-width: 4; pointer-events: none; }
 .shell .step-n { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--c-primary); color: #fff; font-weight: 700; font-size: 14px; flex: none; }

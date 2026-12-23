@@ -9,7 +9,7 @@ import { useTranslation } from 'react-i18next';
 import { useStore } from 'zustand';
 import { Check, ChevronLeft, ChevronRight, Link2, ListOrdered, X } from 'lucide-react';
 import { go } from '../../adapters/nav';
-import { defaultPhoto } from '../../core/photoPick';
+import { defaultPhoto, photoNumbers } from '../../core/photoPick';
 import {
   autoSighting, confirmAll, confirmPair, frontOfSighting, link, linkRefusal, movePhoto, photoFronts, renumber, setQuoteFrom,
   split, unchecked, type KitchenDoc, type KitchenFront, type KitchenRow, type LinkRefusal, type Sighting,
@@ -65,7 +65,7 @@ export default function Kitchen({ job }: { job: string }) {
     if (mine && !st.loading && st.kitchenDirty && doc) void quoteStore.getState().saveKitchen(doc);
   }, [mine, st.loading, st.kitchenDirty, doc]);
 
-  const photoNo = useMemo(() => new Map(photos.map((p, i) => [p.photo_id, i + 1] as const)), [photos]);
+  const photoNo = useMemo(() => photoNumbers(photos.map((p) => p.photo_id)), [photos]);   // T-044: one rule with the quote and the PDF
   const mapOf = useMemo(() => new Map(maps.map((m) => [m.photo, m] as const)), [maps]);
   const openPhoto = defaultPhoto(photos.map((x) => x.photo_id), (id) => mapOf.has(id)) ?? undefined;
   const save = (next: typeof doc) => { if (next) void quoteStore.getState().saveKitchen(next); };

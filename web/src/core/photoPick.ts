@@ -16,3 +16,11 @@ export function mappedFirst(photoIds: readonly string[], isMapped: (id: string) 
 export function mappedPhotos(photoIds: readonly string[], isMapped: (id: string) => boolean): string[] {
   return photoIds.filter((id) => isMapped(id));
 }
+
+/** T-044 (Vera, P1b): the one number a photo carries everywhere ("Photo N"): its place in the job's photo list
+ * (capture order, as the Photos screen numbers it), counting every photo, mapped or not. The quote's tabs, the
+ * drawing's heading and the engine's drawing PDF ("Photo N" counts row, api `_photo_no`) all use it, so a job whose
+ * first photo has no map shows "Photo 2" for its second photo in every place. Photo id → N (from 1). */
+export function photoNumbers(photoIds: readonly string[]): ReadonlyMap<string, number> {
+  return new Map(photoIds.map((id, i) => [id, i + 1] as const));
+}

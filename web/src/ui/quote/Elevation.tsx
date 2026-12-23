@@ -21,15 +21,15 @@ import { quoteEditors, quoteStore } from './deps';
 const FILLS: Fill[] = ['door', 'drawer', 'plinth', 'panel', 'glass', 'other'];
 
 /** `country`: the job quote's own locale (T-019): the PDF's date and paper keep it after the account's country changes. */
-export default function Elevation({ job, maps, kind = 'calculated', measurer = false, country }:
-  { job: string; maps: PhotoMap[]; kind?: QuoteKind; measurer?: boolean; country?: Country }) {
+export default function Elevation({ job, maps, photoNo, kind = 'calculated', measurer = false, country }:
+  { job: string; maps: PhotoMap[]; photoNo: ReadonlyMap<string, number>; kind?: QuoteKind; measurer?: boolean; country?: Country }) {
   const { t, i18n } = useTranslation();
   const [photo, setPhoto] = useState<string | null>(maps[0]?.photo ?? null);
   const [data, setData] = useState<Record<string, Elev | { reason: string }>>({});
   const [pdfErr, setPdfErr] = useState<string | null>(null);
   const [pdfBusy, setPdfBusy] = useState(false);   // P1b (Vera): one PDF at a time, the button waits
   const pm = maps.find((m) => m.photo === photo) ?? maps[0] ?? null;
-  const n = pm ? maps.indexOf(pm) + 1 : 0;
+  const n = pm ? photoNo.get(pm.photo) ?? 0 : 0;   // T-044: the job's photo-list number, as the engine's PDF
   useEffect(() => {
     if (!pm || data[pm.photo]) return;
     client.elevation(pm.photo)
@@ -83,9 +83,9 @@ export default function Elevation({ job, maps, kind = 'calculated', measurer = f
       <div className="content">
         {maps.length > 1 && (
           <div className="hstack tabs" role="tablist">
-            {maps.map((m, i) => (
+            {maps.map((m) => (
               <button key={m.photo} type="button" role="tab" aria-selected={m.photo === pm?.photo}
-                className={`chip chip-tap${m.photo === pm?.photo ? ' on' : ''}`} onClick={() => setPhoto(m.photo)}>{t('shell.photo', { n: i + 1 })}</button>
+                className={`chip chip-tap${m.photo === pm?.photo ? ' on' : ''}`} onClick={() => setPhoto(m.photo)}>{t('shell.photo', { n: photoNo.get(m.photo) ?? 0 })}</button>
             ))}
           </div>
         )}

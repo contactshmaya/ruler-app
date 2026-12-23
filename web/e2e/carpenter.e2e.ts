@@ -6,7 +6,7 @@
 //  estimate → print (window.print) → PDF of the print view   6b-6e (D-201) the customer signs; logout, expiry and
 //  NOT_INVITED keep the quote whole; another login on the device sees none of it; the same account sees it again   7 delete account → login screen says it was deleted
 import { join } from 'node:path';
-import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { readPdf } from './pdf';
 import {
   BASE, CAP, corners, COUNTRY, cspGuard, DEVICE_TZ, emailLogin, engine, exact, firstLoginSetup, fitScale, fitToScreen, knownUser, LANGS,
@@ -31,12 +31,24 @@ for (const lang of LANGS) {
     const t = (key: string, params?: Record<string, string | number>) => msg(lang, key, params);
     const btn = (key: string, params?: Record<string, string | number>) => page.getByRole('button', { name: exact(t(key, params)) });
     // T-043 owner's-eye shots of the scale panel (D-143): only when RULER_E2E_SHOTS names a folder; synthetic kitchen only (A9)
-    const shot = async (state: string) => {
+    // (T-044: `name` = the whole file name, after what the shot shows)
+    const shot = async (state: string, name = `scale_${state}`) => {
       if (!SHOTS) return;
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());   // no open number picker in the shot
       await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r(null))));
-      await page.screenshot({ path: join(SHOTS, `scale_${state}_${lang}.png`) });
+      await page.screenshot({ path: join(SHOTS, `${name}_${lang}.png`) });
     };
+    /** Left edge of «≈» minus the left edge of the first digit inside `el` (> 0: ≈ right of the number, as Hebrew reads). */
+    const approxSide = (el: Locator) => el.evaluate((root) => {
+      const nodes: Text[] = [];
+      const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let n = w.nextNode(); n; n = w.nextNode()) nodes.push(n as Text);
+      const x = (re: RegExp) => {
+        for (const n of nodes) { const i = n.data.search(re); if (i >= 0) { const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1); return r.getBoundingClientRect().left; } }
+        throw new Error('not found');
+      };
+      return x(/≈/) - x(/\d/);
+    });
 
     test.beforeAll(async ({ browser }) => {
       ctx = await browser.newContext({ baseURL: BASE, locale: LOCALE[lang], timezoneId: DEVICE_TZ[lang], viewport: { width: 1366, height: 1024 } });
@@ -162,12 +174,14 @@ for (const lang of LANGS) {
       await expect(page.getByRole('heading', { level: 1, name: exact(t('quote.settings.title')) })).toHaveCount(0);
       await typePin(page, PIN);
       await expect(page.getByRole('heading', { level: 1, name: exact(t('quote.settings.title')) })).toBeVisible();
-      await page.getByRole('textbox', { name: exact(t('quote.settings.business')) }).fill(BUSINESS);
-      await page.getByRole('textbox', { name: exact(t('quote.settings.materialName', { n: 1 })) }).fill(MATERIAL);
+      await page.getByRole('textbox', { name: exact(t('quote.settings.business')) }).fill(BUSINESS[lang]);
+      await page.getByRole('textbox', { name: exact(t('quote.settings.materialName', { n: 1 })) }).fill(MATERIAL[lang]);
       const unit = t(`quote.settings.perUnit.${lang === 'he' ? 'm2' : 'ft2'}`);
       await page.getByRole('textbox', { name: exact(t('quote.settings.rate', { unit, n: 1 })) }).fill(RATE[lang]);
       await expect(page.locator('[data-save="saved"]')).toBeVisible();
       await expect(page.locator('[data-save="invalid"], [data-save="failed"]')).toHaveCount(0);
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await shot('settings', 'settings_segments');   // T-044 FIX a: the quote's segmented controls get their own look back
     });
 
     test('6. quote: scale → price behind the code → customer estimate → print → the PDF of the print view, labelled estimate', async () => {
@@ -218,16 +232,7 @@ for (const lang of LANGS) {
         await expect(tileBox.locator(':scope > span').first()).toHaveText(t('quote.withUnit', { label: t('quote.scale.tileSize'), unit: t('quote.inch') }));
       }
       // T-043 FIX 3: «≈» sits on the reading-start side of the area number (right of it in Hebrew, left in English)
-      const side = await page.locator('[data-scale-area]').evaluate((el) => {
-        const nodes: Text[] = [];
-        const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-        for (let n = w.nextNode(); n; n = w.nextNode()) nodes.push(n as Text);
-        const x = (re: RegExp) => {                          // left edge of the first character matching re
-          for (const n of nodes) { const i = n.data.search(re); if (i >= 0) { const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1); return r.getBoundingClientRect().left; } }
-          throw new Error('not found');
-        };
-        return x(/≈/) - x(/\d/);
-      });
+      const side = await approxSide(page.locator('[data-scale-area]'));
       if (lang === 'he') expect(side).toBeGreaterThan(0); else expect(side).toBeLessThan(0);
       await shot('set');
       await btn('quote.scale.next').click();
@@ -239,6 +244,43 @@ for (const lang of LANGS) {
       await expect(btn('quote.price.showCustomer')).toHaveCount(0);
       await typePin(page, PIN);
       await expect(btn('quote.price.showCustomer')).toBeEnabled();
+      // T-044: the material chips are full touch targets (≥ 44 px), and «≈ area unit» reads ≈ first in Hebrew too: ≈ right
+      // of the number and the unit left of it (Hebrew), ≈ left of the number (English)
+      // T-044 FIX a: the price-form control in the dark band shows every option: each label stands out from what is behind
+      // it (its own fill, else the control's) by ≥ 4.5:1 (on 6c86eec the control was white, its white labels invisible)
+      const form = page.getByRole('radiogroup', { name: exact(t('quote.price.form')) });
+      await expect(form.getByRole('radio')).toHaveCount(3);
+      const looks = await form.getByRole('radio').evaluateAll((bs) => bs.map((b) => {
+        const rgb = (c: string) => (c.match(/[\d.]+/g) ?? []).map(Number);
+        const own = getComputedStyle(b), box = getComputedStyle(b.parentElement!);
+        const bg = rgb(own.backgroundColor)[3] === 0 ? box.backgroundColor : own.backgroundColor;
+        return { text: rgb(own.color).slice(0, 3), bg: rgb(bg).slice(0, 3), label: b.textContent ?? '' };
+      }));
+      const lum = (c: number[]) => {
+        const [r, g, b] = c.map((v) => { const x = v / 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; });
+        return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+      };
+      for (const l of looks) {
+        const [a, b] = [lum(l.text), lum(l.bg)];
+        expect((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05), `«${l.label}» on its fill`).toBeGreaterThanOrEqual(4.5);
+      }
+      const mats = page.getByRole('radiogroup', { name: exact(t('quote.price.material')) }).getByRole('radio');
+      await expect(mats).toHaveCount(1);
+      for (const m of await mats.all()) expect((await m.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      const area = page.locator('[data-price-area]');
+      await expect(area).toContainText(t(`quote.unit.${lang === 'he' ? 'm2' : 'ft2'}`));
+      const pSide = await approxSide(area);
+      if (lang === 'he') expect(pSide).toBeGreaterThan(0); else expect(pSide).toBeLessThan(0);
+      const unitSide = await area.evaluate((root) => {
+        const r = document.createRange(); r.selectNodeContents(root);
+        const t = root.textContent ?? ''; const d = t.search(/\d/), u = t.search(/[^\s≈\d.,]/);
+        const at = (i: number) => { const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); let k = i;
+          for (let n = w.nextNode() as Text | null; n; n = w.nextNode() as Text | null) { if (k < n.data.length) { r.setStart(n, k); r.setEnd(n, k + 1); return r.getBoundingClientRect().left; } k -= n.data.length; }
+          throw new Error('not found'); };
+        return at(u) - at(d);
+      });
+      if (lang === 'he') expect(unitSide).toBeLessThan(0); else expect(unitSide).toBeGreaterThan(0);
+      await shot('price', 'price');
       await btn('quote.price.showCustomer').click();
 
       // the customer's estimate: labelled estimate, one total, final price after measuring
@@ -272,7 +314,7 @@ for (const lang of LANGS) {
       // the quote's text and figures, labelled estimate (Chromium writes Hebrew runs in visual order: checked either way)
       const has = (s: string) => pdf.text.includes(s) || pdf.text.includes([...s].reverse().join(''));
       for (const s of [t('quote.estimate.titleCalc'), t('quote.est'), t('quote.estimate.total'), t('quote.estimate.finalAfter'),
-        total, BUSINESS, MATERIAL, jobName]) expect(has(s), `PDF text has «${s}»`).toBe(true);
+        total, BUSINESS[lang], MATERIAL[lang], jobName]) expect(has(s), `PDF text has «${s}»`).toBe(true);
       // only the page: no app bars, buttons or anything of the login
       for (const s of [t('feedback.button'), t('lang.other'), t('shell.steps.quote'), t('quote.estimate.back'), email, user]) {
         expect(has(s), `PDF text has no «${s}»`).toBe(false);
@@ -410,8 +452,9 @@ for (const lang of LANGS) {
   });
 }
 
-const BUSINESS = 'Synthetic Carpentry';
+const BUSINESS: Record<'he' | 'en', string> = { he: 'נגרייה סינתטית', en: 'Synthetic Carpentry' };   // T-044 B2, as MATERIAL
 const CUSTOMER = 'Synthetic Customer';
-const MATERIAL = 'Synthetic board';
+// T-044 FIX b (owner's eye B2): a Hebrew run has a Hebrew material name, no English line on its screens
+const MATERIAL: Record<'he' | 'en', string> = { he: 'לוח סינתטי', en: 'Synthetic board' };
 const RATE: Record<'he' | 'en', string> = { he: '500', en: '50' };          // per m² (IL) / per sq ft (US)
 const WIDTH: Record<'he' | 'en', string> = { he: '600', en: '24' };         // mm (IL) / inches (US)

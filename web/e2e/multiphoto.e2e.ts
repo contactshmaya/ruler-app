@@ -6,6 +6,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { engineStrings } from './pdf';
 import {
   API, BASE, cspGuard, DEVICE_TZ, emailLogin, exact, firstLoginSetup, knownUser, LANGS, LOCALE, msg, openLogin, PHOTO, USERS, watchCsp,
 } from './helpers';
@@ -138,6 +139,18 @@ for (const lang of LANGS) {
       await expect(page.locator('[data-why="notMapped"]')).toHaveText(t('shell.preview.needMap'));
       await expect(page.getByRole('button', { name: exact(t('shell.preview.make')) })).toHaveCount(0);
       await expect(page.locator('[data-label="preview"]')).toHaveCount(0);
+    });
+
+    test('5. T-044 (Vera, P1b): one photo number – the Drawing names photo 2 "Photo 2" (its place in the job\'s photo list), as its PDF does', async () => {
+      await page.evaluate((j) => { location.hash = `#/jobs/${j}/quote/elevation`; }, job);
+      const head = page.locator('.sheet-paper h2').first();
+      await expect(head).toHaveText(t('quote.elevation.title', { photo: t('shell.photo', { n: 2 }) }), { timeout: 15_000 });
+      // the engine's PDF of the same photo: its counts row says "Photo 2" (3 photos in the job; English, Helvetica text)
+      const r = await page.request.post(`${API}/photos/${photos[1]}/elevation/pdf`, { headers: auth, data: { lang: 'en' } });
+      expect(r.status()).toBe(200);
+      const shown = engineStrings(await r.body());
+      expect(shown).toContain('Photo 2');
+      expect(shown).not.toContain('Photo 1');
     });
   });
 }
