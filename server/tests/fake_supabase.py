@@ -161,6 +161,8 @@ class FakeSupabase:
                     if "resolution=ignore-duplicates" in prefer:
                         continue
                     return self._json(409, {"code": "23505", "message": "duplicate key"})
+                if any(isinstance(v, str) and "\x00" in v for v in r.values()):   # Postgres text: no U+0000
+                    return self._json(400, {"code": "22P05", "message": "unsupported Unicode escape sequence"})
                 if table == "feedback":                      # T-047: column default received_at = now()
                     r = {**r, "received_at": r.get("received_at") or self.clock().isoformat()}
                 rows.append(copy.deepcopy(r)); made.append(r)

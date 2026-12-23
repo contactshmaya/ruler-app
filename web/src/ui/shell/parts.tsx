@@ -34,7 +34,7 @@ export function TopBar({ title, onBack, screen, context, children }:
       ...(context?.job ? { project_id: context.job } : {}), ...(context?.photo ? { photo_id: context.photo } : {}) });
     setFb(null);
     setToast(r.state === 'sent' ? t('shell.feedback.sent')
-      : r.reason === 'busy' ? t('shell.feedback.queuedBusy')
+      : r.reason === 'busy' ? (r.minutes !== undefined ? t('shell.feedback.queuedBusy', { minutes: r.minutes }) : t('shell.feedback.queuedBusyShort'))
       : r.reason === 'offline' ? t('shell.feedback.queuedOffline') : t('shell.feedback.queuedOther'));
   }
 

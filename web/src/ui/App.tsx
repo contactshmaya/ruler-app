@@ -565,12 +565,10 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
 
       {feedback !== null && (
         <div className="absolute inset-0 flex items-center justify-center bg-black/60">
+          {/* T-047 r2 (owner's eye): no raw id and no how-to line in the box; the open kitchen's id is still sent */}
           <div className="flex w-96 max-w-[95vw] flex-col gap-2 rounded-xl bg-slate-800 p-4">
             <div className="font-medium">{t('feedback.title')}</div>
-            <textarea autoFocus className="min-h-28 rounded bg-slate-900 p-2" value={feedback} onChange={(e) => setFeedback(e.target.value)} />
-            <span className="text-xs text-slate-300">
-              {s.kitchen ? t('feedback.withKitchen', { id: s.kitchen }) : t('feedback.noKitchen')} {feedback.trim() ? t('feedback.ready') : t('feedback.hint')}
-            </span>
+            <textarea autoFocus className="min-h-28 rounded bg-slate-900 p-2" value={feedback} aria-label={t('feedback.title')} onChange={(e) => setFeedback(e.target.value)} />
             <div className="flex justify-end gap-2">
               <Btn onClick={() => setFeedback(null)} label={t('feedback.cancel')} />
               <Btn on disabled={!feedback.trim()} onClick={() => void sendFeedback()} label={t('feedback.send')} />

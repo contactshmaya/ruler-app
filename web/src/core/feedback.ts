@@ -15,8 +15,16 @@ export const FEEDBACK_OUTBOX_KEY = 'ruler.feedback.outbox';
 export const FEEDBACK_OUTBOX_MAX = 50;
 export const FEEDBACK_MAX_TEXT = 5000;
 
-/** A note in the device outbox (older ones have only screen / text / t / kitchen). */
-export interface OutboxNote extends FeedbackNote { uid?: string }
+/** A note in the device outbox (older ones have only screen / text / t / kitchen). `bad`: the engine refused it once as
+ * invalid; it is cleaned and tried once more, then dropped – one bad note never blocks the outbox. */
+export interface OutboxNote extends FeedbackNote { uid?: string; bad?: number }
+
+/** U+0000 and the other C0 controls (and DEL) out of a note, except new line and tab (the engine does the same; Postgres
+ * text can't hold U+0000). A Windows line end (CR LF) becomes LF. */
+export function cleanText(v: string): string {
+  // eslint-disable-next-line no-control-regex
+  return v.replace(/[\u0000-\u0008\u000B-\u001F\u007F]/g, '');
+}
 
 /** What the engine takes (server/openapi/v1.json FeedbackIn). `ref`: an older note's `kitchen` id (a photo or a job,
  * not said which; the engine keeps it only when it is one of the caller's own). */
@@ -63,7 +71,7 @@ export function ensureClientIds(d: Pick<FeedbackDeps, 'kv' | 'newId'>): OutboxNo
 export function enqueueNote(d: Pick<FeedbackDeps, 'kv' | 'newId'>, note: FeedbackNote, uid: string | null): string {
   const list = readOutbox(d.kv);
   const client_id = note.client_id || d.newId();
-  list.push({ ...note, client_id, text: note.text.slice(0, FEEDBACK_MAX_TEXT), ...(uid ? { uid } : {}) });
+  list.push({ ...note, client_id, screen: cleanText(note.screen), text: cleanText(note.text).slice(0, FEEDBACK_MAX_TEXT), ...(uid ? { uid } : {}) });
   writeOutbox(d.kv, list);
   return client_id;
 }
@@ -72,7 +80,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** The engine's body for one outbox note: never a photo or a map, only ids. */
 export function toSend(n: OutboxNote & { client_id: string }): FeedbackSend {
-  const out: FeedbackSend = { client_id: n.client_id, screen: (n.screen || 'unknown').slice(0, 64), text: n.text.slice(0, FEEDBACK_MAX_TEXT) };
+  const out: FeedbackSend = { client_id: n.client_id, screen: (cleanText(n.screen || '') || 'unknown').slice(0, 64), text: cleanText(n.text).slice(0, FEEDBACK_MAX_TEXT) };
   if (n.t) out.t = n.t;
   if (n.project_id) out.project_id = n.project_id;
   if (n.photo_id) out.photo_id = n.photo_id;
@@ -81,12 +89,12 @@ export function toSend(n: OutboxNote & { client_id: string }): FeedbackSend {
   return out;
 }
 
-/** A refusal that sending again later can't fix for this note alone (it stays; the next notes still go). */
+/** A refusal about this note alone (it is marked and the next notes still go). */
 const NOTE_ONLY = new Set(['REQUEST_INVALID', 'REQUEST_TOO_LARGE']);
 
 function reasonOf(e: unknown): { stop: QueuedReason | null; minutes?: number } {
   if (!(e instanceof EngineError)) return { stop: 'offline' };
-  if (NOTE_ONLY.has(e.reason)) return { stop: null };
+  if (NOTE_ONLY.has(e.reason) || e.status === 400 || e.status === 413 || e.status === 422) return { stop: null };
   if (e.reason === 'RATE_FEEDBACK') {
     const m = e.params?.minutes;
     return { stop: 'busy', ...(typeof m === 'number' ? { minutes: m } : {}) };
@@ -95,26 +103,49 @@ function reasonOf(e: unknown): { stop: QueuedReason | null; minutes?: number } {
   return { stop: 'other' };
 }
 
+/** Replace one note in the outbox by client_id (re-read, so a note added meanwhile stays); `null` removes it. */
+function putNote(kv: Kv, clientId: string, next: OutboxNote | null): void {
+  const list = readOutbox(kv);
+  writeOutbox(kv, next ? list.map((x) => (x.client_id === clientId ? next : x)) : list.filter((x) => x.client_id !== clientId));
+}
+
 /** Send the outbox, oldest first, under login `uid`. Each note is removed only after the engine's OK; the first
  * refusal that is not about the note itself (no connection, engine down, rate limit, login) stops the run and
- * leaves the rest for later. */
+ * leaves the rest for later. A note refused as invalid is cleaned and marked (`bad`) and the run goes on; refused
+ * again on its one retry, it is dropped. A note with nothing left after cleaning is dropped. */
 export async function flushOutbox(d: FeedbackDeps, uid: string | null): Promise<FlushResult> {
   const sent: string[] = [];
   let stopped: QueuedReason | null = null;
   let minutes: number | undefined;
   for (const n of ensureClientIds(d)) {
     if (n.uid && uid && n.uid !== uid) continue;            // another login's note: waits for that login
+    const id = n.client_id!;
+    if (!cleanText(n.text).trim()) { putNote(d.kv, id, null); continue; }   // nothing to send: dropped
     try {
       await d.send(toSend(n as OutboxNote & { client_id: string }));
     } catch (e) {
       const r = reasonOf(e);
-      if (r.stop === null) continue;                       // stays in the outbox; the next notes still go
+      if (r.stop === null) {                               // about this note only: one more try, cleaned, then gone
+        putNote(d.kv, id, n.bad ? null : { ...n, text: cleanText(n.text), screen: cleanText(n.screen || ''), bad: 1 });
+        continue;
+      }
       stopped = r.stop; minutes = r.minutes;
       break;
     }
-    sent.push(n.client_id!);
-    // re-read: a note added while this one was on its way must not be lost
-    writeOutbox(d.kv, readOutbox(d.kv).filter((x) => x.client_id !== n.client_id));
+    sent.push(id);
+    putNote(d.kv, id, null);                               // re-read inside: a note added meanwhile stays
   }
   return { sent, left: readOutbox(d.kv).length, stopped, ...(minutes !== undefined ? { minutes } : {}) };
+}
+
+/** T-047 r2: when the adapter tries the outbox again by itself after a run that left notes (CLAUDE.md §6: the toast
+ * tells what really happens). Attempt 0, 1, 2, 3 → 1, 2, 5, 10 min; after that no timer (app start, connection back
+ * and the app coming to the front still send it). A rate-limit refusal waits exactly its `minutes` (+ 5 s), at most
+ * 60 min. Nothing left or nothing stopped → no timer. */
+export const RETRY_MINUTES = [1, 2, 5, 10] as const;
+export function nextRetryMs(attempt: number, r: Pick<FlushResult, 'left' | 'stopped' | 'minutes'>): number | null {
+  if (!r.left || !r.stopped) return null;
+  if (attempt >= RETRY_MINUTES.length) return null;
+  if (r.stopped === 'busy' && typeof r.minutes === 'number' && r.minutes > 0) return Math.min(r.minutes, 60) * 60_000 + 5_000;
+  return RETRY_MINUTES[attempt]! * 60_000;
 }

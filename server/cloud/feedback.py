@@ -5,7 +5,7 @@ Route (added by `add_routes`, so api.py only gains a line):
                           (project), photo or background-job id it was written on where there is one.
 Idempotent on `client_id`: the app keeps a note in its device outbox until the server says OK and sends it again
 after a failure, so the same client_id from the same user is the same note (200, duplicate true, stored once).
-Checks and clamps (the app is not trusted): text trimmed, empty → REQUEST_INVALID, over MAX_TEXT characters cut;
+Checks and clamps (the app is not trusted): control characters except tab / new line removed, text trimmed, empty → REQUEST_INVALID, over MAX_TEXT characters cut;
 screen cut to MAX_SCREEN; the note's time clamped to [now - MAX_AGE_DAYS, now] (missing / unreadable → now); ids
 must be UUIDs (anything else is dropped, never stored). `ref` (the id an older app version kept as "kitchen": a photo
 id or a job id, not said which) is looked up among the caller's own photos and jobs; not found → dropped.
@@ -30,6 +30,9 @@ MAX_SCREEN = 64
 MAX_APP_VERSION = 32
 MAX_AGE_DAYS = 400         # a note can wait in a device outbox for a long time; older times are clamped to this
 CLIENT_ID = r"^[A-Za-z0-9_.:-]{1,64}$"
+# T-047 r2: C0 controls (U+0000..U+001F) and DEL, except tab and new line, are removed from the note's text (a CR LF
+# line end becomes LF); the same rule as the app (web/src/core/feedback.ts cleanText)
+CONTROLS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
 
 def _uuid_or_none(v) -> str | None:
@@ -62,7 +65,7 @@ class FeedbackIn(BaseModel):
     @field_validator("text")
     @classmethod
     def _text(cls, v: str) -> str:
-        v = v.strip()
+        v = CONTROLS.sub("", v).strip()          # T-047 r2: U+0000 etc. out (Postgres text can't hold U+0000)
         if not v:
             raise ValueError("empty note")
         return v[:MAX_TEXT].rstrip() or v[:MAX_TEXT]

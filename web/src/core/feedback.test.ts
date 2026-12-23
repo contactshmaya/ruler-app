@@ -2,7 +2,7 @@
 // first send), removed only after the engine's OK, kept on every failure. Synthetic notes only.
 import { describe, expect, it } from 'vitest';
 import { EngineError } from './cloud';
-import { FEEDBACK_OUTBOX_KEY, FEEDBACK_OUTBOX_MAX, enqueueNote, ensureClientIds, flushOutbox, readOutbox, toSend, type FeedbackSend } from './feedback';
+import { FEEDBACK_OUTBOX_KEY, FEEDBACK_OUTBOX_MAX, RETRY_MINUTES, cleanText, enqueueNote, ensureClientIds, flushOutbox, nextRetryMs, readOutbox, toSend, type FeedbackSend } from './feedback';
 import type { Kv } from './shellStore';
 
 function memKv(init: Record<string, string> = {}): Kv & { m: Map<string, string> } {
@@ -59,11 +59,48 @@ describe('feedback outbox (T-047)', () => {
     }
   });
 
-  it('a note the engine refuses as invalid stays, and the notes after it still go', async () => {
-    const kv = memKv({ [FEEDBACK_OUTBOX_KEY]: JSON.stringify(OLD) });
-    const r = await flushOutbox({ kv, newId: ids(), send: async (n) => { if (n.client_id === 'cid-1') throw new EngineError('REQUEST_INVALID', 422); } }, 'u1');
+  it('a note refused as invalid is marked and cleaned, the notes after it still go; refused again it is dropped', async () => {
+    const bad = { screen: 'photos', text: 'bad\u0000 note\u0007', t: 't1' };
+    const kv = memKv({ [FEEDBACK_OUTBOX_KEY]: JSON.stringify([bad, OLD[1]]) });
+    const refuse = async (n: FeedbackSend) => { if (n.client_id === 'cid-1') throw new EngineError('REQUEST_INVALID', 422); };
+    const r = await flushOutbox({ kv, newId: ids(), send: refuse }, 'u1');
     expect(r).toEqual({ sent: ['cid-2'], left: 1, stopped: null });
-    expect(readOutbox(kv)[0]!.text).toBe('first (oldest)');
+    expect(readOutbox(kv)).toEqual([{ ...bad, text: 'bad note', client_id: 'cid-1', bad: 1 }]);
+    // its one retry: refused again (any 4xx-invalid status) → gone, nothing blocks the outbox
+    const r2 = await flushOutbox({ kv, newId: ids(), send: async () => { throw new EngineError('SERVER_ERROR', 413); } }, 'u1');
+    expect(r2).toEqual({ sent: [], left: 0, stopped: null });
+    expect(kv.m.has(FEEDBACK_OUTBOX_KEY)).toBe(false);
+    // the one retry can also succeed (the cleaned text goes)
+    const kv3 = memKv({ [FEEDBACK_OUTBOX_KEY]: JSON.stringify([{ ...bad, client_id: 'k', bad: 1 }]) });
+    const got: string[] = [];
+    expect((await flushOutbox({ kv: kv3, newId: ids(), send: async (n) => { got.push(n.text); } }, 'u1')).sent).toEqual(['k']);
+    expect(got).toEqual(['bad note']);
+  });
+
+  it('control characters (U+0000 and the other C0 except new line / tab) never reach the engine', async () => {
+    expect(cleanText('a\u0000b\u0007c\r\nd\te\u001bf\u007fg')).toBe('abc\nd\tefg');
+    const kv = memKv();
+    const newId = ids();
+    enqueueNote({ kv, newId }, { screen: 'ph\u0000otos', text: 'x\u0000y', t: 't' }, null);
+    expect(readOutbox(kv)[0]).toMatchObject({ screen: 'photos', text: 'xy' });
+    // an old outbox note with U+0000 is cleaned when sent; one with nothing left is dropped, not sent
+    kv.set(FEEDBACK_OUTBOX_KEY, JSON.stringify([{ screen: 's', text: 'o\u0000k', t: 't' }, { screen: 's', text: '\u0000\u0001 ', t: 't' }]));
+    const sent: string[] = [];
+    const r = await flushOutbox({ kv, newId, send: async (n) => { sent.push(n.text); } }, 'u1');
+    expect(sent).toEqual(['ok']);
+    expect(r.left).toBe(0);
+  });
+
+  it('retry timer plan: 1, 2, 5, 10 min, then none; a rate limit waits its own minutes; nothing left → none', () => {
+    const off = { left: 2, stopped: 'offline' as const };
+    expect(RETRY_MINUTES).toEqual([1, 2, 5, 10]);
+    expect([0, 1, 2, 3, 4, 9].map((a) => nextRetryMs(a, off))).toEqual([60_000, 120_000, 300_000, 600_000, null, null]);
+    expect(nextRetryMs(0, { left: 1, stopped: 'busy', minutes: 3 })).toBe(3 * 60_000 + 5_000);
+    expect(nextRetryMs(0, { left: 1, stopped: 'busy', minutes: 500 })).toBe(60 * 60_000 + 5_000);
+    expect(nextRetryMs(0, { left: 1, stopped: 'busy' })).toBe(60_000);
+    expect(nextRetryMs(0, { left: 1, stopped: 'other' })).toBe(60_000);
+    expect(nextRetryMs(0, { left: 0, stopped: 'offline' })).toBeNull();
+    expect(nextRetryMs(0, { left: 1, stopped: null })).toBeNull();
   });
 
   it('removes only the sent note: one added while a send was on its way stays', async () => {

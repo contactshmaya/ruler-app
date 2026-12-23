@@ -106,6 +106,15 @@ class FeedbackApiTest(ApiCase):
         self.assertEqual(len(fb.screen), MAX_SCREEN)
         self.assertEqual(len(fb.app_version), 32)
 
+    def test_control_characters_removed(self):                         # T-047 r2 (Vera): U+0000 gave a 500
+        self.assertEqual(self.post(text="a\x00b\x07c\r\nd\te\x1bf\x7fg", screen="sc\x00reen").status_code, 200)
+        fb = self.stored()[0]
+        self.assertEqual((fb.text, fb.screen), ("abc\nd\tefg", "screen"))
+        for only in ("\x00", "\x00\x01 \x02", "\r\n\x00"):
+            r = self.post(text=only)
+            self.assertEqual((r.status_code, r.json()["reason"]), (422, "REQUEST_INVALID"), repr(only))
+        self.assertEqual(len(self.stored()), 1)
+
     def test_time_clamped(self):
         now = self.clock()
         for t, want in ((None, now), ("not a time", now), ((now + timedelta(days=3)).isoformat(), now),
