@@ -1,11 +1,14 @@
 @import "tailwindcss";
 
-/* T-048: phone layouts of the map editor. phone = narrower than a tablet (< 768 px) or a short screen (≤ 520 px high,
- * a phone held sideways); big = the tablet layout (never a phone). pport / pland = the phone held upright / sideways. */
-@custom-variant phone { @media (max-width: 767.98px), (max-height: 520px) { @slot; } }
-@custom-variant big { @media (min-width: 768px) and (min-height: 521px) { @slot; } }
-@custom-variant pport { @media (max-width: 767.98px) and (orientation: portrait) { @slot; } }
-@custom-variant pland { @media (max-height: 520px) and (orientation: landscape) { @slot; } }
+/* T-048: phone layouts of the map editor; the same breakpoints as the shell screens (shell.css), real phones only:
+ *   pport = upright phone: narrower than 600 px (unless it is a short sideways window, see pland);
+ *   pland = sideways phone: at most 520 px high, landscape, at most 950 px wide;
+ *   phone = pport or pland; big = everything else (the tablet layout), e.g. iPad mini 744 × 1133, a 7" tablet
+ *   600 × 960 or 1024 × 500 sideways, a 700 × 600 window. phone and big never overlap and leave no gap. */
+@custom-variant pport { @media (max-width: 599px) and (min-height: 521px), (max-width: 599px) and (orientation: portrait) { @slot; } }
+@custom-variant pland { @media (max-height: 520px) and (orientation: landscape) and (max-width: 950px) { @slot; } }
+@custom-variant phone { @media (max-width: 599px), (max-height: 520px) and (orientation: landscape) and (max-width: 950px) { @slot; } }
+@custom-variant big { @media (min-width: 600px) and (min-height: 521px), (min-width: 600px) and (orientation: portrait), (min-width: 951px) { @slot; } }
 
 /* app-CLAUDE §6a: no page zoom / pull-to-refresh; 100dvh; safe areas; no text selection on the editor and buttons */
 html, body, #root { height: 100dvh; width: 100vw; margin: 0; overflow: hidden; overscroll-behavior: none; }
@@ -14,3 +17,10 @@ html, body, #root { touch-action: pan-x pan-y; }
 body { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); box-sizing: border-box; }
 button, .no-select { user-select: none; -webkit-user-select: none; }
 .editor-canvas { touch-action: none; user-select: none; -webkit-user-select: none; display: block; }
+/* T-048 r3 (owner's eye FIX 1): a strip that scrolls fades out at its end edge (the inline end: right in English, left
+ * in Hebrew), so a chip cut there reads as "more"; the strip's end padding lets the last chip clear the fade */
+@utility ed-fade-x {
+  @variant phone { mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent); }
+  &:where([dir="rtl"], [dir="rtl"] *) { @variant phone { mask-image: linear-gradient(to left, #000 calc(100% - 24px), transparent); } }
+}
+@utility ed-fade-y { mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent); }

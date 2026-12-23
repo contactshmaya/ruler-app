@@ -210,10 +210,10 @@
 .shell .k-pair { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; min-block-size: var(--t-min);
   padding-block: var(--s-1); border-block-start: 1px solid var(--c-border); }
 .shell .photo-howto { margin: 0; padding-inline-start: var(--s-6); display: flex; flex-direction: column; gap: 4px; }
-/* T-048 r2: on a phone (upright ≤ 599 px, or held sideways ≤ 520 px high) the screen scrolls as one page, so the top bar,
+/* T-048 r2: on a phone (upright ≤ 599 px, or held sideways ≤ 520 px high and ≤ 950 px wide; the same rules as the editor, index.css) the screen scrolls as one page, so the top bar,
  * the step bar and the quote's tabs scroll away and the photo / preview / price gets the height; the quote's action bar
  * stays at the bottom. Tablets keep their fixed bars and the inner scroll (none of this applies there). */
-@media (max-width: 599px), (max-height: 520px) and (orientation: landscape) {
+@media (max-width: 599px), (max-height: 520px) and (orientation: landscape) and (max-width: 950px) {
   .shell { overflow-y: auto; overscroll-behavior: contain; }
   .shell > *, .shell .quote-screen > * { flex-shrink: 0; }
   .shell .quote-screen { flex: 1 0 auto; min-height: auto; }
@@ -221,7 +221,7 @@
   .shell .actionbar { position: sticky; inset-block-end: 0; z-index: 2; }
 }
 /* sideways: slim bars (44 px targets kept), labels of icon buttons hidden as on an upright phone */
-@media (max-height: 520px) and (orientation: landscape) {
+@media (max-height: 520px) and (orientation: landscape) and (max-width: 950px) {
   .shell .topbar { min-height: 52px; padding-block: 4px; flex-wrap: nowrap; }
   .shell .topbar h1 { font-size: 18px; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .shell .topbar .spacer { display: none; }
@@ -230,4 +230,21 @@
   .shell .hide-phone { display: none; }
   .shell .content { padding-block: var(--s-2); }
   .shell .stage { min-height: 0; }   /* the preview photo (≤ 62dvh) is seen whole under the slim bars */
+}
+/* T-048 r3 (owner's eye FIX 3): a sideways phone inside the quote shows two slim bars only. Top row: the top bar beside
+ * the quote's tabs (they scroll, the open one kept in view); bottom row: the price band's choices beside the action bar.
+ * The 5-step bar is not shown there (the top bar's back and the quote's tabs lead on); the content scrolls between. */
+@media (max-height: 520px) and (orientation: landscape) and (max-width: 950px) {
+  .shell .quote-screen { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr) auto;
+    flex: 1 1 0; min-height: 0; }
+  .shell .quote-screen > * { grid-column: 1 / -1; min-width: 0; }
+  .shell .quote-screen > .topbar { grid-row: 1; grid-column: 1; border-block-end: 1px solid var(--c-border); }
+  .shell .quote-screen:not(:has(> .qflow)) > .topbar { grid-column: 1 / -1; }
+  .shell .quote-screen > .qflow { grid-row: 1; grid-column: 2; padding-block: 4px; align-self: stretch; }
+  .shell .quote-screen > .stepper { display: none; }
+  .shell .quote-screen > .content { grid-row: 3; overflow-y: auto; min-height: 0; }
+  .shell .quote-screen > .private-band { grid-row: 4; grid-column: 1; flex-wrap: nowrap; }
+  .shell .quote-screen > .actionbar { grid-row: 4; position: static; padding-block: 4px; }
+  .shell .quote-screen:has(> .private-band) > .actionbar { grid-column: 2; }
+  .shell .quote-screen > .actionbar .btn { min-height: var(--t-min); }
 }

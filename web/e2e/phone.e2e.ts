@@ -16,7 +16,7 @@ import {
 
 /** Owner's-eye shots (D-143): only when RULER_E2E_SHOTS names a folder; the synthetic kitchen only (rule A9). */
 const SHOTS = process.env.RULER_E2E_SHOTS ?? '';
-const MATERIAL = 'Synthetic board';
+const MATERIAL: Record<'he' | 'en', string> = { he: 'לוח סינתטי', en: 'Synthetic board' };   // T-044's fixture
 const RATE: Record<'he' | 'en', string> = { he: '500', en: '50' };
 const WIDTH: Record<'he' | 'en', string> = { he: '600', en: '24' };
 type Size = { width: number; height: number };
@@ -27,7 +27,7 @@ const TABLETS: Size[] = [{ width: 1366, height: 1024 }, { width: 1024, height: 1
 const LAND: Size = { width: 844, height: 390 };
 const LAND_SMALL: Size = { width: 780, height: 360 };
 const PHONES = { he: [PHONE, SMALL, LAND, LAND_SMALL], en: [PHONE, LAND] } as const;
-const SCREENS = { he: [PHONE, SMALL, LAND], en: [PHONE, LAND] } as const;
+const SCREENS = { he: [PHONE, SMALL, LAND, LAND_SMALL], en: [PHONE, LAND] } as const;
 const landscape = (s: Size) => s.width > s.height;
 
 type Box = { x: number; y: number; width: number; height: number };
@@ -126,6 +126,8 @@ for (const lang of LANGS) {
     const shot = async (name: string, size: Size) => {
       if (!SHOTS) return;
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      // every image loaded first (thumbnails), so the before / after pairs compare layout, not load timing
+      await page.waitForFunction(() => [...document.images].every((i) => i.complete && i.naturalWidth > 0));
       await settle();
       await page.screenshot({ path: join(SHOTS, `${name}_${sizeName(size)}_${lang}.png`) });
     };
@@ -135,9 +137,10 @@ for (const lang of LANGS) {
       expect.soft(l.sideways, `${where}: past the screen's side`).toEqual([]);
       return l;
     };
-    /** T-048 r2 (coordinator): on the shell screens the content (photo / preview / price …) gets ≥ 65 % of the height:
-     * the visible part of the screen's scrolling body (`.content`), not the top bar, the step bar or the quote's tabs. */
-    const contentShareOn = async (where: string) => {
+    /** T-048 r2 / r3 (coordinator): on the shell screens the content (photo / preview / price …) gets ≥ 65 % of the
+     * height: the visible part of the screen's body (`.content`), not the top bar, the step bar, the quote's tabs or its
+     * action bar. Sideways (≤ 520 px high) already at FIRST LOAD (r3); upright once the bars have scrolled away (r2). */
+    const contentShareOn = async (where: string, sideways: boolean) => {
       // on a phone the bars scroll away with the page: scroll the content to the top first (as the carpenter does)
       const share = await page.evaluate(async () => {
         const vh = innerHeight;
@@ -156,7 +159,8 @@ for (const lang of LANGS) {
         document.querySelector('.shell')!.scrollTop = 0;
         return { atLoad, scrolled };
       });
-      expect.soft(share.scrolled, `${where}: content height share (at load ${share.atLoad.toFixed(2)})`).toBeGreaterThanOrEqual(0.65);
+      if (sideways) expect.soft(share.atLoad, `${where}: content height share at first load`).toBeGreaterThanOrEqual(0.65);
+      else expect.soft(share.scrolled, `${where}: content height share (at load ${share.atLoad.toFixed(2)})`).toBeGreaterThanOrEqual(0.65);
       console.log(`content share ${where}: at load ${share.atLoad.toFixed(2)}, bars scrolled away ${share.scrolled.toFixed(2)}`);
     };
     const openEditor = async () => {
@@ -229,7 +233,7 @@ for (const lang of LANGS) {
       await btn('quote.settings.open').click();
       await typePin(page, PIN);
       await expect(page.getByRole('heading', { level: 1, name: exact(t('quote.settings.title')) })).toBeVisible();
-      await page.getByRole('textbox', { name: exact(t('quote.settings.materialName', { n: 1 })) }).fill(MATERIAL);
+      await page.getByRole('textbox', { name: exact(t('quote.settings.materialName', { n: 1 })) }).fill(MATERIAL[lang]);
       const unit = t(`quote.settings.perUnit.${lang === 'he' ? 'm2' : 'ft2'}`);
       await page.getByRole('textbox', { name: exact(t('quote.settings.rate', { unit, n: 1 })) }).fill(RATE[lang]);
       await expect(page.locator('[data-save="saved"]')).toBeVisible();
@@ -258,7 +262,7 @@ for (const lang of LANGS) {
         const n = sizeName(size);
         const phone = !TABLETS.includes(size);
         const noSideways = async (w: string) => { if (phone) await noSidewaysOn(w); };
-        const contentShare = async (w: string) => { if (phone) await contentShareOn(w); };
+        const contentShare = async (w: string) => { if (phone) await contentShareOn(w, landscape(size)); };
         await go(`#/jobs/${job}/photos`);
         await expect(page.locator('[data-photo-howto]')).toBeVisible();
         await noSideways(`photos ${n}`); await contentShare(`photos ${n}`); await shot('photos', size);
@@ -359,5 +363,39 @@ for (const lang of LANGS) {
       }
     });
 
+
+    // Vera (T-048 r3): only real phones get the phone layouts. iPad mini upright, a 7" tablet upright, a 7" tablet
+    // sideways in Chrome and a 700 × 600 window (sideways, < 768 wide, > 520 high: no gap between the rules) keep the
+    // tablet layout of the editor and of the shell screens, cleanly (no sideways scroll).
+    test('5. tablet-like sizes keep the tablet layout: 744×1133, 600×960, 1024×500, 700×600', async () => {
+      const go = async (hash: string) => { await page.evaluate((h) => { location.hash = h; }, hash); };
+      for (const size of [{ width: 744, height: 1133 }, { width: 600, height: 960 }, { width: 1024, height: 500 }, { width: 700, height: 600 }]) {
+        const where = sizeName(size);
+        await page.setViewportSize(size);
+        await openEditor();
+        await expect(page.getByRole('button', { name: exact(t('rail.more')) }), where).toBeHidden();
+        await expect(btn('help.button'), where).toBeVisible();
+        await expect(page.getByRole('button', { name: exact(t('rail.details')) }), where).toBeHidden();
+        const rail = (await page.getByRole('navigation', { name: t('rail.title') }).boundingBox())!;
+        expect(rail.height, `${where}: the tool rail is the tablet's side column`).toBeGreaterThan(rail.width);
+        await shot('editor', size);
+        const l = await page.evaluate(measure);
+        expect.soft(Math.max(l.scroll.doc, l.scroll.body, l.scroll.root), `${where}: editor wider than the screen`).toBeLessThanOrEqual(l.vw);
+        expect.soft(l.canvas!.width, `${where}: the canvas is seen`).toBeGreaterThan(100);
+        console.log(`tablet layout ${where}: canvas ${Math.round(l.canvas!.width)}×${Math.round(l.canvas!.height)}`);
+        await go(`#/jobs/${job}/quote/price`);
+        const pad = page.getByRole('group', { name: t('quote.gate.pad') });
+        await expect(pad.or(btn('quote.price.showCustomer'))).toBeVisible();
+        if (await pad.isVisible()) await typePin(page, PIN);
+        await expect(btn('quote.price.showCustomer')).toBeVisible();
+        await expect(page.getByRole('navigation', { name: t('shell.steps.title') }), `${where}: the 5-step bar is shown`).toBeVisible();
+        await settle();
+        await shot('price', size);
+        const p = await page.evaluate(measure);
+        expect.soft(Math.max(p.scroll.doc, p.scroll.body, p.scroll.root), `${where}: price wider than the screen`).toBeLessThanOrEqual(p.vw);
+        expect.soft(p.sideways, `${where}: price past the screen's side`).toEqual([]);
+      }
+      await page.setViewportSize(PHONE);
+    });
   });
 }

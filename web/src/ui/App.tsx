@@ -82,7 +82,7 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
   const [help, setHelp] = useState(false);
   const [advanced, setAdvanced] = useState(false);
   const [folders, setFolders] = useState(false);
-  // T-048 phone (index.css variants: phone = < 768 px wide or ≤ 520 px high; pport / pland = its portrait / landscape): the "more" menu (language, help, feedback) and the details sheet under the photo
+  // T-048 phone (index.css variants: pport = upright phone < 600 px, pland = sideways ≤ 520 px high and ≤ 950 px wide, phone = either): the "more" menu (language, help, feedback) and the details sheet under the photo
   const [menu, setMenu] = useState(false);
   const [sheet, setSheet] = useState(false);
   useEffect(() => { if (s.selectedFront || s.selectedLine) setSheet(true); }, [s.selectedFront, s.selectedLine]);
@@ -193,7 +193,7 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
       <header className="no-select relative flex flex-wrap items-center gap-2 border-b border-slate-700 px-3 py-2
         phone:flex-nowrap phone:gap-1 phone:px-2 phone:py-1.5 phone:[&>button>span]:sr-only phone:[&>div>button>span]:sr-only">
         {onBack && <Btn onClick={onBack} label={t('shell.back')}><ArrowLeft size={18} className="rtl-flip" /></Btn>}
-        <span className="me-1 font-semibold phone:min-w-0 phone:flex-1 phone:truncate max-[380px]:hidden">{title ?? t('app.title')}</span>
+        <span className="me-1 font-semibold phone:min-w-0 phone:flex-1 phone:truncate">{title ?? t('app.title')}</span>
         {edition === 'internal' && <span className="rounded bg-indigo-900 px-1.5 py-0.5 text-xs">{t('edition.internal')}</span>}
         {feat.folders && <button type="button" className="flex min-h-11 max-w-56 items-center gap-1 rounded-lg bg-slate-700 px-2"
           disabled={s.busy} onClick={() => setFolders(true)} aria-label={t('set.button')} title={s.setInfo?.path}>
@@ -235,7 +235,7 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
           <div className={`big:contents phone:absolute phone:end-2 phone:top-full phone:z-30 phone:mt-1 phone:flex phone:flex-col
             phone:items-stretch phone:gap-1.5 phone:rounded-xl phone:bg-slate-800 phone:p-2 phone:shadow-xl ${menu ? '' : 'phone:hidden'}`}
             onClick={() => setMenu(false)}>
-          {s.kitchen && <span className="px-1 text-xs text-slate-300 big:hidden">{t(`save.${s.saveState}`)} · {t('top.edits', { n: s.edits })}</span>}
+          {s.kitchen && <span className="px-1 text-xs text-slate-300 big:hidden">{t(`save.${s.saveState}`)} · {t('top.edits', { n: s.edits })} · {t('undoSteps', { n: s.past.length })}</span>}
           <Btn onClick={() => setLang(lang === 'he' ? 'en' : 'he')} label={t('lang.other')}><Languages size={18} /></Btn>
           <Btn onClick={() => setHelp(true)} label={t('help.button')}><CircleHelp size={18} /></Btn>
           <Btn onClick={() => setFeedback('')} label={t('feedback.button')}><MessageSquare size={18} /></Btn>
@@ -249,7 +249,7 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
         {/* ---- tool rail (start side): the quick tools ---- */}
         {/* T-048 phone portrait: a bottom strip that scrolls sideways, under the photo and the details sheet; landscape: the side column scrolls */}
         <nav className="no-select flex w-20 shrink-0 flex-col gap-1.5 border-e border-slate-700 p-1.5
-          pport:order-2 pport:w-full pport:flex-row pport:overflow-x-auto pport:border-e-0 pport:border-t pland:w-auto pland:min-w-20 pland:overflow-y-auto" aria-label={t('rail.title')}>
+          pport:order-2 pport:w-full pport:flex-row pport:overflow-x-auto pport:border-e-0 pport:border-t pport:pe-6 pport:ed-fade-x pland:w-auto pland:min-w-20 pland:overflow-y-auto pland:pb-6 pland:ed-fade-y" aria-label={t('rail.title')}>
           <div className="contents big:hidden">
             <RailBtn on={sheet} onClick={() => setSheet((x) => !x)} label={t('rail.details')}><PanelBottom size={20} /></RailBtn>
           </div>
@@ -284,7 +284,7 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
             )}
           </div>
           <footer className="no-select flex flex-wrap items-center gap-1.5 border-t border-slate-700 px-2 py-1.5
-            phone:flex-nowrap phone:overflow-x-auto phone:[&>*]:shrink-0 phone:[&_span]:whitespace-nowrap">
+            phone:flex-nowrap phone:overflow-x-auto phone:[&>*]:shrink-0 phone:[&_span]:whitespace-nowrap phone:pe-6 ed-fade-x">
             <Btn small disabled={!s.map} onClick={() => { s.set({ inspect: null }); setFit((x) => x + 1); }} label={t('tool.fit')}><Maximize size={16} /></Btn>
             <span className="flex items-center gap-1" role="group" aria-label={t('view.inspect')}>
               <ZoomIn size={16} className="text-slate-400" />
@@ -346,7 +346,7 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
             </section>
           )}
 
-          {s.map && <p className="text-xs text-slate-400">{t('undoSteps', { n: s.past.length })}</p>}
+          {s.map && <p className="text-xs text-slate-400 phone:hidden">{t('undoSteps', { n: s.past.length })}</p>}
 
           {/* selected line: seam (two edges), nudge, last move */}
           {line && s.tool === 'select' && (

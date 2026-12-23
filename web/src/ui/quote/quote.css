@@ -342,3 +342,5 @@
 .shell .frac-row.grid .frac { padding-inline: 2px; }
 .shell .frac-more { background: var(--c-surface); border-style: dashed; }
 .shell .frac-more[aria-pressed="true"] { border-style: solid; border-color: var(--c-primary); background: var(--c-primary-soft); }
+/* T-048 r3 (owner's eye FIX 5): «≈ 3.61 מ״ר» – the number and its unit stay on one line */
+.shell .estv[data-price-area] { white-space: nowrap; }
