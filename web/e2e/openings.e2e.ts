@@ -440,5 +440,47 @@ for (const lang of LANGS) {
       }
       await page.setViewportSize({ width: 1366, height: 1024 });
     });
+
+    test('9. T-050 F3b (owner\'s eye): 7 photos on an upright phone – the photo tabs wrap, ≥ 44 px, and never crowd or cover the counts beside them', async () => {
+      // 5 more synthetic photos, each given photo 1\'s map through the editor\'s own save (no automatic map, $0)
+      const m = await engineMap(photos[0]!);
+      const bytes = readFileSync(PHOTO);
+      for (let i = 0; i < 5; i++) {
+        const u = await page.request.post(`${API}/projects/${job}/photos?request_id=${randomUUID()}&allow_small=false`,
+          { headers: { ...auth, 'Content-Type': 'image/jpeg' }, data: bytes });
+        expect(u.status()).toBeLessThan(300);
+        const id = ((await u.json()) as { photo_id: string }).photo_id;
+        const put = await page.request.put(`${API}/photos/${id}/map`, { headers: auth, data: { map: m.map, base_version: null, openings_signed: true } });
+        expect(put.status(), 'map saved').toBeLessThan(300);
+      }
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.reload();
+      if (lang === 'en') await page.getByRole('button', { name: exact(msg('he', 'lang.other')) }).click();
+      const tabs = page.getByRole('tablist').getByRole('tab');
+      await expect(tabs).toHaveCount(7);
+      await expect(page.locator('.tabs .op-counts .chip').first()).toBeVisible();
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(null)))));
+      const row = await page.getByRole('tablist').evaluate((el) => {
+        const box = (e: Element) => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height, right: r.right }; };
+        const items = [...el.querySelectorAll('[role=tab], .op-counts .chip')].map((e) => ({ what: e.textContent ?? '', ...box(e) }));
+        return { items, vw: document.documentElement.clientWidth, doc: document.documentElement.scrollWidth };
+      });
+      for (const it of row.items) {
+        expect(it.x, `${it.what}: inside the screen`).toBeGreaterThanOrEqual(0);
+        expect(it.right, `${it.what}: inside the screen`).toBeLessThanOrEqual(row.vw);
+      }
+      const tabBoxes = row.items.slice(0, 7);
+      for (const b of tabBoxes) expect(b.height, `${b.what}: tab height`).toBeGreaterThanOrEqual(44);
+      // no two items overlap (crowding / covering), with a gap of at least 4 px between neighbours on a line
+      for (let i = 0; i < row.items.length; i++) for (let j = i + 1; j < row.items.length; j++) {
+        const a = row.items[i]!, b = row.items[j]!;
+        const overlapX = Math.min(a.right, b.right) - Math.max(a.x, b.x), overlapY = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+        expect(overlapX > -4 && overlapY > 0, `${a.what} / ${b.what} crowd or overlap`).toBe(false);
+      }
+      expect(row.doc, 'no sideways scroll').toBeLessThanOrEqual(row.vw);
+      console.log(`openings 7 photos 390x844 ${lang}: ${new Set(row.items.map((x) => Math.round(x.y))).size} line(s) of tabs + counts, tabs ${Math.min(...tabBoxes.map((b) => b.height)).toFixed(0)} px high`);
+      if (SHOTS) await page.screenshot({ path: join(SHOTS, `openings_phone_390x844_7photos_${lang}.png`) });
+      await page.setViewportSize({ width: 1366, height: 1024 });
+    });
   });
 }

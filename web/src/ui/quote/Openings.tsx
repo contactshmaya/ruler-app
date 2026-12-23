@@ -10,7 +10,7 @@ import { Check, PenLine } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import { quads } from '../../core/geom';
 import { frontKind } from '../../core/ops';
-import { firstRowWidth, handlesNotSet, isSet, labelRows, needsOpening, openingSymbols, rowGuess, sidewaysInchSize, sizeLabelFit, SIZE_CHAR_W, toConfirm, type Sym } from '../../core/openings';
+import { firstRowWidth, handlesNotSet, isSet, labelRows, needsOpening, openingSymbols, rowGuess, sidewaysInchRow, sizeLabelFit, SIZE_CHAR_W, toConfirm, type Sym } from '../../core/openings';
 import {
   frontLabels, isMeasured, measureKey, mmPerPx, openingCounts, photoSizes, quoteUnits, type JobQuote, type PhotoMap, type QuoteKind,
 } from '../../core/quoteFlow';
@@ -278,13 +278,20 @@ function FrontsDrawing({ map, selected, label, sizeOf, onPick, fixedWord, pushWo
     const top = cy + fs * 0.85;
     const minSize = floor > 0 ? floor : fs * 0.5;   // never under 11 px on screen, even where the code label is smaller
     const room = { w: w * 0.92, h: Math.max(0, yMax - top - 0.04 * w) };
-    // T-050 F3b (D): on a sideways phone an inch size is shortened only as far as it needs to stay on one line
-    const size = sideways && units === 'in' ? sidewaysInchSize(full, room.w, minSize) : full;
-    return { id: f.id, cx, cy, y0, y1: yMax, fs, bw, top, guess, text, size, room, minSize, maxSize: Math.max(fs * 0.75, minSize) };
+    return { id: f.id, cx, cy, y0, y1: yMax, fs, bw, top, guess, text, size: full, room, minSize, maxSize: Math.max(fs * 0.75, minSize) };
   });
+  // T-050 F3b (D): on a sideways phone an inch row whose size would break onto 2 lines uses the tight × form, the whole
+  // row alike (core sidewaysInchRow; the ≈ always stays)
+  if (sideways && units === 'in') {
+    const byId = new Map(labels.map((l) => [l.id, l]));
+    for (const row of labelRows(labels)) {
+      const ls = row.map((id) => byId.get(id)!);
+      sidewaysInchRow(ls.map((l) => ({ text: l.size, roomW: l.room.w })), ls[0]!.minSize).forEach((x, i) => { ls[i]!.size = x; });
+    }
+  }
+  rowRef.current = { items: labels, top: y0 - padTop, width: vw };
   // T-050 (owner's note O1): one size-label font size per row of fronts – the smallest that row needs
   // (the selected front's forced fallback does not count, so picking a front never resizes its row)
-  rowRef.current = { items: labels, top: y0 - padTop, width: vw };
   const own = new Map(labels.map((l) => [l.id, l.size ? sizeLabelFit(l.size, l.room, l.maxSize, l.minSize, false)?.size : undefined]));
   const rowSize = new Map<string, number>();
   for (const row of labelRows(labels)) {

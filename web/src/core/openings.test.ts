@@ -6,7 +6,7 @@ import { parseMap, type Front, type MapSpec } from './schema';
 import {
   applyGuesses, confirmOpening, cupsOf, defaultHinges, frontSizeMm, guessOpening, handleForAll, handleOf, handlesNotSet,
   hingeCount, HINGE_RULES, inferRows, nextToConfirm, openingSymbols, readingOrder, sameForSimilar, setCup, setHandle, setHinges,
-  firstRowWidth, labelRows, setOpening, sidewaysInchSize, similarFronts, sizeLabelFit, stampSetBy, toConfirm, type Opening,
+  firstRowWidth, labelRows, setOpening, sidewaysInchRow, similarFronts, sizeLabelFit, stampSetBy, toConfirm, type Opening,
 } from './openings';
 import { setFrontKind } from './ops';
 import { createEditorStore } from './store';
@@ -415,17 +415,17 @@ describe('firstRowWidth (T-050 F3b, the sideways phone: the top row fits above t
   });
 });
 
-describe('sidewaysInchSize (T-050 F3b, the inch size on a sideways phone drawing)', () => {
-  const t = '≈ 23 3/4″ × 30 3/8″';                       // 19 characters; at 11 px: 0.6 × 11 = 6.6 px each
-  it('keeps the text when it fits on one line', () => {
-    expect(sidewaysInchSize(t, 19 * 6.6, 11)).toBe(t);
+describe('sidewaysInchRow (T-050 F3b, the inch sizes of one row on a sideways phone drawing)', () => {
+  const t = '≈ 23 3/4″ × 30 3/8″';                       // 19 characters; at 11 px: 0.6 × 11 = 6.6 px each; tight: 17
+  const w1 = '≈ 24″ × 30 3/8″';                          // 15 characters
+  it('keeps every text when each fits on one line', () => {
+    expect(sidewaysInchRow([{ text: t, roomW: 19 * 6.6 }, { text: w1, roomW: 19 * 6.6 }], 11)).toEqual([t, w1]);
   });
-  it('drops the spaces around × first, then the ≈, only as far as needed; the figures stay', () => {
-    expect(sidewaysInchSize(t, 17 * 6.6, 11)).toBe('≈ 23 3/4″×30 3/8″');
-    expect(sidewaysInchSize(t, 15 * 6.6, 11)).toBe('23 3/4″×30 3/8″');
-    expect(sidewaysInchSize('24″ × 30 3/8″', 11 * 6.6, 11)).toBe('24″×30 3/8″');
+  it('one size needing the tight form puts the whole row in it; the ≈ stays', () => {
+    expect(sidewaysInchRow([{ text: w1, roomW: 17 * 6.6 }, { text: t, roomW: 17 * 6.6 }], 11))
+      .toEqual(['≈ 24″×30 3/8″', '≈ 23 3/4″×30 3/8″']);
   });
-  it('leaves the text whole when even the shortest form does not fit (two lines, as before)', () => {
-    expect(sidewaysInchSize(t, 14 * 6.6, 11)).toBe(t);
+  it('never drops the ≈: when even the tight form does not fit, the row stays as it is (two lines, as before)', () => {
+    expect(sidewaysInchRow([{ text: t, roomW: 16 * 6.6 }, { text: w1, roomW: 16 * 6.6 }], 11)).toEqual([t, w1]);
   });
 });

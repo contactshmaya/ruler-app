@@ -676,14 +676,15 @@ export function firstRowWidth(items: readonly { id: string; y0: number; y1: numb
 }
 
 /**
- * T-050 F3b (D): the inch size on the Openings drawing of a sideways phone, shortened only as far as it needs to stay on
- * one line at `minSize` in a box `roomW` wide: as it is; else no spaces around the × ("≈ 23 3/4″×30 3/8″"); else also
- * without the ≈ ("23 3/4″×30 3/8″"). Same figures. If even that does not fit, the text as it is (two lines, as before).
- * Millimetres, every other screen, the quote and the PDF keep the shared format.
+ * T-050 F3b (D): the inch sizes of one row of fronts on the Openings drawing of a sideways phone. A size that does not fit
+ * on one line at `minSize` in its box (`roomW`) but would without the spaces around the × ("≈ 23 3/4″×30 3/8″") makes
+ * the **whole row** use that tight form (one form per row, like the one font size per row of O1). The ≈ is never dropped:
+ * it marks an estimate (app-CLAUDE §6). Same figures. Millimetres, every other screen, the quote and the PDF keep the
+ * shared format. Returns the texts in the order given.
  */
-export function sidewaysInchSize(text: string, roomW: number, minSize: number): string {
-  const fits = (t: string) => [...t].length * SIZE_CHAR_W * minSize <= roomW + 1e-9;
-  const tight = text.replace(/\s*×\s*/g, '×');
-  const bare = tight.replace(/^\s*≈\s*/, '');
-  return [text, tight, bare].find(fits) ?? text;
+export function sidewaysInchRow(items: readonly { text: string; roomW: number }[], minSize: number): string[] {
+  const fits = (t: string, w: number) => [...t].length * SIZE_CHAR_W * minSize <= w + 1e-9;
+  const tight = (t: string) => t.replace(/\s*×\s*/g, '×');
+  const needs = items.some((i) => i.text && !fits(i.text, i.roomW) && fits(tight(i.text), i.roomW));
+  return items.map((i) => (needs ? tight(i.text) : i.text));
 }
