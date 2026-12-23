@@ -21,7 +21,6 @@ type Size = { width: number; height: number };
 const PHONE: Size = { width: 390, height: 844 };
 const LAND: Size = { width: 844, height: 390 };
 const SIZES: Size[] = [PHONE, LAND, { width: 768, height: 1024 }, { width: 1366, height: 1024 }];
-const INSET = 22;
 const sizeName = (s: Size) => `${s.width}x${s.height}`;
 
 for (const lang of LANGS) {
@@ -54,10 +53,9 @@ for (const lang of LANGS) {
       await settle();
     }
     /** The photo's box on screen and where an image point is drawn there (viewBox + xMidYMid meet, no margin). */
-    /** T-054 r2: the photo is drawn INSET px inside its box (core PHOTO_INSET = the 22 px target radius). */
     async function photoBox() {
       const b = (await page.locator('svg.scale-svg').boundingBox())!;
-      const k = Math.min((b.width - 2 * INSET) / PHOTO_W, (b.height - 2 * INSET) / PHOTO_H);
+      const k = Math.min(b.width / PHOTO_W, b.height / PHOTO_H);
       const ox = b.x + (b.width - PHOTO_W * k) / 2, oy = b.y + (b.height - PHOTO_H * k) / 2;
       return { b, k, at: (p: [number, number]): [number, number] => [ox + p[0] * k, oy + p[1] * k],
         img: (s: [number, number]): [number, number] => [(s[0] - ox) / k, (s[1] - oy) / k] };
@@ -222,17 +220,16 @@ for (const lang of LANGS) {
       const mouse = async (type: string, x: number, y: number, buttons: number) => cdp.send('Input.dispatchMouseEvent',
         { type, x, y, button: 'left', buttons, clickCount: 1, pointerType: 'pen' } as never);
       await mouse('mousePressed', h.c[0], h.c[1], 1);
-      // up and right: the tip stays on the photo (a point dragged past the photo's edge stops on it, test 5b)
-      for (let i = 1; i <= 8; i++) await mouse('mouseMoved', h.c[0] + 3 * i, h.c[1] - 2 * i, 1);
-      await mouse('mouseReleased', h.c[0] + 24, h.c[1] - 16, 0);
+      for (let i = 1; i <= 8; i++) await mouse('mouseMoved', h.c[0] + 3 * i, h.c[1] + 2 * i, 1);
+      await mouse('mouseReleased', h.c[0] + 24, h.c[1] + 16, 0);
       await expect.poll(async () => (await savedTile())?.b[0], { timeout: 10_000 }).not.toBe(tile0.b[0]);
       const tile = (await savedTile())!;
-      const want = pb.img([h.c[0] + 24, h.c[1] - 16]);
+      const want = pb.img([h.c[0] + 24, h.c[1] + 16]);
       expect(Math.abs(tile.b[0] - want[0]), 'pen x, no offset').toBeLessThanOrEqual(1 / pb.k + 0.5);
       expect(Math.abs(tile.b[1] - want[1]), 'pen y, no offset').toBeLessThanOrEqual(1 / pb.k + 0.5);
     });
 
-    test('5b. T-054 r2: a point on the photo corner keeps its whole cross and target in the box and can be grabbed; labels stay off the crosses', async () => {
+    test('5b. T-054 r3: the photo keeps its full size; a point on its corner shows its whole cross and target (past the photo box) and can be grabbed; labels stay off the crosses', async () => {
       const pen = async (type: string, x: number, y: number, buttons: number) => cdp.send('Input.dispatchMouseEvent',
         { type, x, y, button: 'left', buttons, clickCount: 1, pointerType: 'pen' } as never);
       /** Pen-drag point 2 past the photo's bottom-right corner: it stops on the corner (1800, 1200). */
@@ -255,10 +252,30 @@ for (const lang of LANGS) {
         await toCorner();
         await settle();
         const svgBox = (await page.locator('svg.scale-svg').boundingBox())!;
+        // the photo is not made smaller for the markers: it fills its box in the limiting direction
+        const imgBox = (await page.locator('svg.scale-svg > image').boundingBox())!;
+        console.log(`T-054 r3 ${lang} ${where}: photo ${imgBox.width.toFixed(1)} × ${imgBox.height.toFixed(1)} px in a ${svgBox.width.toFixed(1)} × ${svgBox.height.toFixed(1)} px box`);
+        expect(Math.max(imgBox.width / svgBox.width, imgBox.height / svgBox.height), `${where}: the photo fills its box`).toBeGreaterThan(0.995);
         const crossBox = (await page.locator('svg.scale-svg [data-tile-cross="1"]').boundingBox())!;
         const h = await handle(1);
-        expect(inside(crossBox, svgBox), `${where}: the corner point's whole cross is inside the photo box`).toBe(true);
-        expect(inside(h.r, svgBox), `${where}: its whole 44 px target is inside the photo box`).toBe(true);
+        // the corner's cross and target reach past the photo box (that is the case under test) ...
+        expect(inside(crossBox, svgBox) && inside(h.r, svgBox), `${where}: the corner marker reaches past the photo box`).toBe(false);
+        // ... and nothing clips them: every overflow-clipping ancestor and the screen hold them whole
+        const clip = await page.evaluate(() => {
+          const el = document.querySelector('[data-tile-handle="1"]')!;
+          let c = { x: 0, y: 0, width: innerWidth, height: innerHeight };
+          for (let a = el.parentElement; a; a = a.parentElement) {
+            const st = getComputedStyle(a);
+            if (st.overflowX !== 'visible' || st.overflowY !== 'visible') {
+              const r = a.getBoundingClientRect();
+              const x0 = Math.max(c.x, r.left), y0 = Math.max(c.y, r.top), x1 = Math.min(c.x + c.width, r.right), y1 = Math.min(c.y + c.height, r.bottom);
+              c = { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+            }
+          }
+          return c;
+        });
+        expect(inside(crossBox, clip), `${where}: the corner point's whole cross is shown (not clipped)`).toBe(true);
+        expect(inside(h.r, clip), `${where}: its whole 44 px target is on screen and not clipped`).toBe(true);
         expect(h.r.y + h.r.height, `${where}: the target is above the action bar`).toBeLessThanOrEqual(
           (await page.locator('.actionbar').boundingBox())!.y + 0.5);
         // the round target is what the finger hits at its outer edge too, toward the photo's corner (20 of its 22 px

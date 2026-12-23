@@ -106,7 +106,10 @@
 /* T-055: the photo lets the page scroll up / down (it took every touch: touch-action none over most of a phone screen,
    so the page "froze" when a swipe started on it); only a tile point's own target holds the finger, for its drag */
 .shell .scale-wrap { position: relative; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
-.shell .scale-svg { display: block; width: 100%; height: min(62dvh, 640px); touch-action: pan-y; user-select: none; }
+/* T-054 r3: the photo keeps its full size; a point on its edge draws its cross and keeps its 44 px target OUTSIDE the
+   photo box (overflow visible). Nothing between here and the clipping scroller (.content on a tablet, .shell on a phone)
+   clips, and that scroller's padding (16 px) + the frame's (8 px) = 24 px ≥ the 22 px target radius. */
+.shell .scale-svg { display: block; width: 100%; height: min(62dvh, 640px); touch-action: pan-y; user-select: none; overflow: visible; }
 .shell .scale-wrap .tile-handle { position: absolute; border-radius: 50%; touch-action: none; cursor: grab; }
 .shell .scale-svg .fr { fill: rgba(86, 180, 233, .18); stroke: #56B4E9; stroke-width: 2; cursor: pointer; }
 .shell .scale-svg .fr.on { fill: rgba(245, 184, 0, .35); stroke: var(--c-select); stroke-width: 4; }

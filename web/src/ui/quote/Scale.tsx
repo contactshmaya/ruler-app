@@ -7,7 +7,7 @@ import { AlertTriangle, ArrowLeft, Coins, Grid2x2, Lock, Ruler as RulerIcon } fr
 import { go } from '../../adapters/nav';
 import { quads, centroid } from '../../core/geom';
 import { fitView, toImage, toScreen } from '../../core/view';
-import { CROSS_ARM, CROSS_GAP, crossArms, dragTo, grabOffset, HANDLE_R, isTap, labelClear, loupe, PHOTO_INSET, pickPoint, trimLine, viewBoxOf } from '../../core/scalePoints';
+import { CROSS_ARM, CROSS_GAP, crossArms, dragTo, grabOffset, HANDLE_R, isTap, labelClear, loupe, pickPoint, trimLine } from '../../core/scalePoints';
 import type { Pt } from '../../core/schema';
 import {
   frontLabels, jobFronts, mmPerPx, quotedArea, quoteUnits, scaleMeasured, tileCheck, tileWidth, type JobQuote, type PhotoMap, type PhotoScale, type QuoteSettings,
@@ -69,18 +69,18 @@ export default function Scale({ job, s, q, maps, photoNo, update, measurer = fal
   const pts = drag ? shown.map((p, i) => (i === drag.i ? drag.p : p)) : shown;
   // T-054: a pen hovering over the photo while the tile is marked shows where it would land (no offset from the tip)
   const [hover, setHover] = useState<Pt | null>(null);
-  const view = pm && box ? fitView(pm.w, pm.h, box.w, box.h, PHOTO_INSET) : null;
+  const view = pm && box ? fitView(pm.w, pm.h, box.w, box.h, 0) : null;
 
   /** The touch in the photo box (screen px) and the photo's view there. */
   function where(e: PointerEvent<HTMLDivElement>) {
     const r = svg.current!.getBoundingClientRect();
-    return { at: [e.clientX - r.left, e.clientY - r.top] as Pt, v: fitView(pm!.w, pm!.h, r.width, r.height, PHOTO_INSET) };
+    return { at: [e.clientX - r.left, e.clientY - r.top] as Pt, v: fitView(pm!.w, pm!.h, r.width, r.height, 0) };
   }
 
   function tap(at: Pt, front: string | null) {
     if (!pm || !svg.current) return;
     const r = svg.current.getBoundingClientRect();
-    const p = toImage(fitView(pm.w, pm.h, r.width, r.height, PHOTO_INSET), at);
+    const p = toImage(fitView(pm.w, pm.h, r.width, r.height, 0), at);
     if (marking && !measured) { setMarking(null); return; }   // the width was cleared while marking: step 2 is shut again
     if (marking) {
       const next = [...marking, p];
@@ -166,7 +166,7 @@ export default function Scale({ job, s, q, maps, photoNo, update, measurer = fal
           <div className="qgrid">
             <section className="cv" aria-label={t('quote.scale.photoAria', { n: maps.indexOf(pm) + 1 })}>
               <div className="scale-wrap" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel} onPointerLeave={() => setHover(null)}>
-              <svg ref={svg} className="scale-svg" viewBox={view && box ? viewBoxOf(view, box.w, box.h).join(' ') : `0 0 ${pm.w} ${pm.h}`} preserveAspectRatio="xMidYMid meet">
+              <svg ref={svg} className="scale-svg" viewBox={`0 0 ${pm.w} ${pm.h}`} preserveAspectRatio="xMidYMid meet">
                 {img.url && <image href={img.url} x={0} y={0} width={pm.w} height={pm.h} />}
                 {[...qs].map(([id, qd]) => {
                   const l = labels.get(id);
