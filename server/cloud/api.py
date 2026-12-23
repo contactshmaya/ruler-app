@@ -73,13 +73,20 @@ class ServiceState(BaseModel):
     paused_until: str | None = None
 
 
+class RenderState(ServiceState):
+    detail: str | None = Field(None, description="T-046, render only: why the renderer is off, as a code (ASSETS_<...> "
+                                                 "of the asset download, SELF_TEST_PENDING, SELF_TEST_<failure>); "
+                                                 "null when available or not known. For operators; the app shows "
+                                                 "`reason`'s text.")
+
+
 class Health(BaseModel):
     ok: bool
     api: str
     env: str | None = Field(None, description="The engine's RULER_ENV outside production; null in production (T-033: "
                                               "no environment detail on the open route)")
     auto_map: ServiceState
-    render: ServiceState
+    render: RenderState
     straighten: ServiceState | None = Field(None, description="T-023: the \"align fronts\" preview step (D-176); "
                                             "off unless STRAIGHTEN_PREVIEW is set and, for the engine, the pack has it on")
 
@@ -394,7 +401,9 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
     @asynccontextmanager
     async def lifespan(_app):
         maintenance.start()          # T-033: MAINTENANCE_INTERVAL_S > 0 (off for RULER_ENV=test unless set)
-        if render_assets is not None:
+        if callable(getattr(render_engine, "start", None)):
+            render_engine.start()    # T-036 + T-046: assets download + check, then the render self-test (background)
+        elif render_assets is not None:
             render_assets.start()    # T-036: background download + check; renderer RENDER_OFF until ready
         try:
             yield
@@ -592,11 +601,13 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             am = ServiceState(available=False, reason=st["paused"], paused_until=st["paused_until"])
         else:
             am = ServiceState(available=True)
-        rd = ServiceState(available=render_engine.ready, reason=None if render_engine.ready else "RENDER_OFF")
+        r_ok = render_engine.ready
+        r_why = None if r_ok else getattr(render_engine, "not_ready_code", None)   # T-046: a code, never a path
+        rd = RenderState(available=r_ok, reason=None if r_ok else "RENDER_OFF", detail=r_why)
         if not straightener.ready:
             sr = ServiceState(available=False, reason="STRAIGHTEN_OFF")
         else:
-            sr = ServiceState(available=render_engine.ready, reason=None if render_engine.ready else "RENDER_OFF")
+            sr = ServiceState(available=r_ok, reason=None if r_ok else "RENDER_OFF")
         return Health(ok=guard_ok, api=API_VERSION, env=None if prod else s.env, auto_map=am, render=rd, straighten=sr)
 
     @app.get("/api/v1/me", response_model=Me, responses=ERRORS, tags=["account"],

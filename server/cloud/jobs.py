@@ -18,6 +18,7 @@ import numpy as np
 
 from engine.qa import BleedError, assert_no_bleed
 
+from .diag import describe
 from .errors import ApiError
 from .mapdoc import MapInvalid, validate_map
 from .providers import (BlurFailed, ConsentMissing, MapProvider, NotConfigured, ProviderError, RenderEngine,
@@ -152,7 +153,8 @@ class JobRunner:
         except JobFailed as e:
             job.status, job.error = "failed", _err(e.err)
         except Exception as e:                                       # noqa: BLE001 – never crash the worker
-            log.error("job %s kind=%s unexpected %s", job.id, job.kind, type(e).__name__)
+            # T-046: type + code location; for a RuntimeError of our own code also its message, paths scrubbed
+            log.error("job %s kind=%s unexpected %s", job.id, job.kind, describe(e))
             job.status, job.error = "failed", _err(ApiError("SERVER_ERROR"))
         job.finished_at = self.clock()
         self.repo.update_job(job)
