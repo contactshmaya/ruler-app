@@ -31,7 +31,7 @@ export function Jobs({ onSignOut }: { onSignOut: () => void }) {
         <button type="button" className="btn btn-primary" onClick={() => go({ name: 'newJob' })}><Plus size={20} />{t('shell.jobs.new')}</button>
         {/* measurer mode (device lock, D-131 / D-146): no pricing settings; only the carpenter's code ends it */}
         {measuring ? <EndMeasuring />
-          : <button type="button" className="btn btn-outline" onClick={() => go({ name: 'quoteSettings' })}><Coins size={20} /><span className="hide-phone">{t('quote.settings.open')}</span></button>}
+          : <button type="button" aria-label={t('quote.settings.open')} className="btn btn-outline" onClick={() => go({ name: 'quoteSettings' })}><Coins size={20} /><span className="hide-phone">{t('quote.settings.open')}</span></button>}
         {/* measurer mode: no logout (it would wipe the carpenter's saved quotes); back after the code only */}
         {!measuring && <button type="button" className="btn btn-outline" onClick={() => void signOutAndForget().then((out) => out && onSignOut())} aria-label={t('shell.signOut')}>
           <LogOut size={20} className="rtl-flip" /><span className="hide-phone">{t('shell.signOut')}</span></button>}

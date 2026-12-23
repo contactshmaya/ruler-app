@@ -51,7 +51,7 @@ export default function EditorRoute({ job, photo }: { job: string; photo: string
   return (
     <EditorScreen api={ed.api} store={ed.store} edition="carpenter" onBack={back}
       title={n > 0 ? t('shell.photo', { n }) : t('shell.steps.map')}
-      extra={<button type="button" className="flex min-h-11 items-center gap-1.5 rounded-lg bg-blue-700 px-3 text-sm font-medium text-white"
-        onClick={() => go({ name: 'preview', job, photo })}><Eye size={18} />{t('shell.steps.preview')}</button>} />
+      extra={<button type="button" className="flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-3 text-sm font-medium text-white"
+        onClick={() => go({ name: 'preview', job, photo })}><Eye size={18} /><span>{t('shell.steps.preview')}</span></button>} />
   );
 }

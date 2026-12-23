@@ -120,7 +120,7 @@ export default function Simple({ job, s, q, fronts, maps, previewPhoto, update }
         </div>
       </div>
       <ActionBar>
-        <button type="button" className="btn btn-outline btn-lg" disabled={!previewPhoto}
+        <button type="button" aria-label={t('quote.simple.back')} className="btn btn-outline btn-lg" disabled={!previewPhoto}
           onClick={() => previewPhoto && go({ name: 'preview', job, photo: previewPhoto })}>
           <ArrowLeft size={20} className="rtl-flip" /><span className="hide-phone">{t('quote.simple.back')}</span></button>
         <button type="button" className="btn btn-outline btn-lg" aria-label={t('quote.simple.more')} onClick={() => setGate(true)}>

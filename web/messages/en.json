@@ -284,7 +284,9 @@
   },
   "rail": {
     "title": "Tools",
-    "select": "Select"
+    "select": "Select",
+    "details": "Details",
+    "more": "More"
   },
   "adv": {
     "button": "Advanced",

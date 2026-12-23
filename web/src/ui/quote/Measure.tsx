@@ -129,7 +129,7 @@ export default function Measure({ job, s, q, fronts, maps, photoNo, update, meas
       {toast && <div className="toast hstack" role="status">{toast.text}<span className="spacer" />
         <button type="button" className="btn" onClick={() => { const b = toast.before; void update((x) => ({ ...x, measures: b })); setToast(null); }}>{t('quote.measure.undo')}</button></div>}
       <ActionBar>
-        {!measurer && <button type="button" className="btn btn-outline btn-lg" onClick={() => go({ name: 'quote', job, step: 'estimate' })}>
+        {!measurer && <button type="button" aria-label={t(quoteWord('quote.measure.backEst', qk))} className="btn btn-outline btn-lg" onClick={() => go({ name: 'quote', job, step: 'estimate' })}>
           <ArrowLeft size={20} className="rtl-flip" /><span className="hide-phone">{t(quoteWord('quote.measure.backEst', qk))}</span></button>}
         <OpeningsWarn toCheck={oc.toCheck} noHandle={oc.noHandle} />
         <span className="spacer" />

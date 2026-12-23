@@ -142,7 +142,7 @@ export default function Elevation({ job, maps, photoNo, kind = 'calculated', mea
       </div>
       <ActionBar>
         {/* measurer mode: no way to the customer's estimate (money, D-146) */}
-        {!measurer && <button type="button" className="btn btn-outline btn-lg" onClick={() => go({ name: 'quote', job, step: 'estimate' })}>
+        {!measurer && <button type="button" aria-label={t(quoteWord('quote.elevation.back', kind))} className="btn btn-outline btn-lg" onClick={() => go({ name: 'quote', job, step: 'estimate' })}>
           <ArrowLeft size={20} className="rtl-flip" /><span className="hide-phone">{t(quoteWord('quote.elevation.back', kind))}</span></button>}
         <span className="spacer" />
         <button type="button" className="btn btn-primary btn-lg" disabled={!el || 'reason' in el || pdfBusy} aria-busy={pdfBusy || undefined} onClick={() => void pdf()}><FileText size={20} />{t('quote.elevation.pdf')}</button>

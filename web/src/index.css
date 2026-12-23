@@ -1,5 +1,12 @@
 @import "tailwindcss";
 
+/* T-048: phone layouts of the map editor. phone = narrower than a tablet (< 768 px) or a short screen (≤ 520 px high,
+ * a phone held sideways); big = the tablet layout (never a phone). pport / pland = the phone held upright / sideways. */
+@custom-variant phone { @media (max-width: 767.98px), (max-height: 520px) { @slot; } }
+@custom-variant big { @media (min-width: 768px) and (min-height: 521px) { @slot; } }
+@custom-variant pport { @media (max-width: 767.98px) and (orientation: portrait) { @slot; } }
+@custom-variant pland { @media (max-height: 520px) and (orientation: landscape) { @slot; } }
+
 /* app-CLAUDE §6a: no page zoom / pull-to-refresh; 100dvh; safe areas; no text selection on the editor and buttons */
 html, body, #root { height: 100dvh; width: 100vw; margin: 0; overflow: hidden; overscroll-behavior: none; }
 /* D-80: two-finger pinch zooms the photo only, never the page (panels may still scroll up / down) */

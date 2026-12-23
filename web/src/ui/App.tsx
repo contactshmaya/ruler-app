@@ -8,8 +8,8 @@ import { useTranslation } from 'react-i18next';
 import { useStore } from 'zustand';
 import {
   FolderOpen, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CircleCheck, CircleHelp, Columns2, Combine, Copy, Crosshair, Droplet, Equal, Eye, EyeOff, Flag,
-  Languages, Layers, Magnet, Maximize, MessageSquare, MousePointer2, RectangleHorizontal, Redo2, RotateCcw, Rows2, Rows3,
-  PaintBucket, Ruler, Scaling, SlidersHorizontal, Split, SquarePlus, Trash2, Undo2, X, ZoomIn,
+  EllipsisVertical, Languages, Layers, Magnet, Maximize, MessageSquare, MousePointer2, RectangleHorizontal, Redo2, RotateCcw, Rows2, Rows3,
+  PanelBottom, PaintBucket, Ruler, Scaling, SlidersHorizontal, Split, SquarePlus, Trash2, Undo2, X, ZoomIn,
 } from 'lucide-react';
 import { MAP_SOURCES, type Api, type MapSource } from '../core/api';
 import { finishedNow, type EditorStore, type Tool } from '../core/store';
@@ -54,7 +54,7 @@ function RailBtn(p: { on?: boolean; disabled?: boolean; onClick: () => void; lab
   return (
     <button type="button" aria-pressed={p.on} disabled={p.disabled} onClick={p.onClick} title={p.label}
       className={`flex min-h-14 w-full flex-col items-center justify-center gap-0.5 rounded-lg px-1 text-[11px] leading-tight font-medium
-        ${p.on ? 'bg-amber-400 text-slate-900' : 'bg-slate-700 text-slate-100'} disabled:opacity-40`}>
+        phone:shrink-0 phone:whitespace-nowrap pport:w-auto pport:min-w-16 phone:px-2 ${p.on ? 'bg-amber-400 text-slate-900' : 'bg-slate-700 text-slate-100'} disabled:opacity-40`}>
       {p.children}
       <span className="text-center">{p.label}</span>
     </button>
@@ -82,6 +82,17 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
   const [help, setHelp] = useState(false);
   const [advanced, setAdvanced] = useState(false);
   const [folders, setFolders] = useState(false);
+  // T-048 phone (index.css variants: phone = < 768 px wide or ≤ 520 px high; pport / pland = its portrait / landscape): the "more" menu (language, help, feedback) and the details sheet under the photo
+  const [menu, setMenu] = useState(false);
+  const [sheet, setSheet] = useState(false);
+  useEffect(() => { if (s.selectedFront || s.selectedLine) setSheet(true); }, [s.selectedFront, s.selectedLine]);
+  useEffect(() => {
+    if (!menu) return;
+    // @NATIVE_MIGRATION keyboard: window keydown (Escape closes the phone menu); native: back gesture closes the sheet
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setMenu(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [menu]);
 
   useEffect(() => { void store.getState().loadKitchens(); }, []);
   useEffect(() => blockPageZoom(), []);
@@ -178,9 +189,11 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
   return (
     <div className="flex h-full flex-col overflow-hidden bg-slate-900 text-slate-100">
       {/* ---- top bar: kitchen, map, status, undo / redo, the forward steps ---- */}
-      <header className="no-select flex flex-wrap items-center gap-2 border-b border-slate-700 px-3 py-2">
+      {/* T-048 phone: one row – back, title, undo / redo, finish, "more", the next step; labels become accessible names */}
+      <header className="no-select relative flex flex-wrap items-center gap-2 border-b border-slate-700 px-3 py-2
+        phone:flex-nowrap phone:gap-1 phone:px-2 phone:py-1.5 phone:[&>button>span]:sr-only phone:[&>div>button>span]:sr-only">
         {onBack && <Btn onClick={onBack} label={t('shell.back')}><ArrowLeft size={18} className="rtl-flip" /></Btn>}
-        <span className="me-1 font-semibold">{title ?? t('app.title')}</span>
+        <span className="me-1 font-semibold phone:min-w-0 phone:flex-1 phone:truncate max-[380px]:hidden">{title ?? t('app.title')}</span>
         {edition === 'internal' && <span className="rounded bg-indigo-900 px-1.5 py-0.5 text-xs">{t('edition.internal')}</span>}
         {feat.folders && <button type="button" className="flex min-h-11 max-w-56 items-center gap-1 rounded-lg bg-slate-700 px-2"
           disabled={s.busy} onClick={() => setFolders(true)} aria-label={t('set.button')} title={s.setInfo?.path}>
@@ -203,10 +216,10 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
               onClick={() => s.kitchen && void s.open(s.kitchen, m)} label={t(`map.${m}`)} />
           ))}
         </div>}
-        <span className="text-xs text-slate-300">
+        <span className="text-xs text-slate-300 phone:hidden">
           {s.kitchen ? `${s.fromEdit || s.edits ? t('top.editedCopy') : t('top.original')} · ${t('top.edits', { n: s.edits })} · ${t(`save.${s.saveState}`)}` : ''}
         </span>
-        <div className="ms-auto flex flex-wrap items-center gap-1.5">
+        <div className="ms-auto flex flex-wrap items-center gap-1.5 phone:flex-nowrap phone:gap-1">
           <Btn disabled={!s.past.length} onClick={s.undo} label={t('tool.undo')}><Undo2 size={18} /></Btn>
           <Btn disabled={!s.future.length} onClick={s.redo} label={t('tool.redo')}><Redo2 size={18} /></Btn>
           {s.map && (
@@ -216,16 +229,30 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
                 label={t(s.map.owner_checked ? 'ownerCheck.on' : 'ownerCheck.off')}><CircleCheck size={18} /></Btn>}
             </>
           )}
+          <button type="button" className="flex min-h-11 min-w-11 items-center justify-center rounded-lg bg-slate-700 big:hidden"
+            aria-expanded={menu} aria-label={t('rail.more')} title={t('rail.more')} onClick={() => setMenu((x) => !x)}><EllipsisVertical size={18} /></button>
+          {/* tablet: in the row as before (big:contents); phone: the "more" menu under the top bar */}
+          <div className={`big:contents phone:absolute phone:end-2 phone:top-full phone:z-30 phone:mt-1 phone:flex phone:flex-col
+            phone:items-stretch phone:gap-1.5 phone:rounded-xl phone:bg-slate-800 phone:p-2 phone:shadow-xl ${menu ? '' : 'phone:hidden'}`}
+            onClick={() => setMenu(false)}>
+          {s.kitchen && <span className="px-1 text-xs text-slate-300 big:hidden">{t(`save.${s.saveState}`)} · {t('top.edits', { n: s.edits })}</span>}
           <Btn onClick={() => setLang(lang === 'he' ? 'en' : 'he')} label={t('lang.other')}><Languages size={18} /></Btn>
           <Btn onClick={() => setHelp(true)} label={t('help.button')}><CircleHelp size={18} /></Btn>
           <Btn onClick={() => setFeedback('')} label={t('feedback.button')}><MessageSquare size={18} /></Btn>
+          </div>
           {extra}
         </div>
       </header>
+      {menu && <div className="fixed inset-0 z-20 big:hidden" onClick={() => setMenu(false)} />}
 
-      <div className="flex min-h-0 flex-1">
+      <div className="flex min-h-0 flex-1 pport:flex-col">
         {/* ---- tool rail (start side): the quick tools ---- */}
-        <nav className="no-select flex w-20 shrink-0 flex-col gap-1.5 border-e border-slate-700 p-1.5" aria-label={t('rail.title')}>
+        {/* T-048 phone portrait: a bottom strip that scrolls sideways, under the photo and the details sheet; landscape: the side column scrolls */}
+        <nav className="no-select flex w-20 shrink-0 flex-col gap-1.5 border-e border-slate-700 p-1.5
+          pport:order-2 pport:w-full pport:flex-row pport:overflow-x-auto pport:border-e-0 pport:border-t pland:w-auto pland:min-w-20 pland:overflow-y-auto" aria-label={t('rail.title')}>
+          <div className="contents big:hidden">
+            <RailBtn on={sheet} onClick={() => setSheet((x) => !x)} label={t('rail.details')}><PanelBottom size={20} /></RailBtn>
+          </div>
           <RailBtn on={s.tool === 'select'} disabled={!s.map} onClick={() => s.setTool('select')} label={t('rail.select')}><MousePointer2 size={20} /></RailBtn>
           <RailBtn on={s.tool === 'add'} disabled={!s.map} onClick={() => tool('add')} label={t('tool.add')}><SquarePlus size={20} /></RailBtn>
           <RailBtn on={s.tool === 'join'} disabled={!front} onClick={() => tool('join')} label={t('tool.join')}><Combine size={20} /></RailBtn>
@@ -235,19 +262,19 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
           <RailBtn on={s.tool === 'fill'} onClick={() => tool('fill')} label={t('tool.fill')}><PaintBucket size={20} /></RailBtn>
           <RailBtn disabled={!front} onClick={s.remove} label={t('front.delete')}><Trash2 size={20} /></RailBtn>
           <div className="mt-auto" />
-          <RailBtn on={advanced} onClick={() => setAdvanced((x) => !x)} label={t('adv.button')}><SlidersHorizontal size={20} /></RailBtn>
+          <RailBtn on={advanced} onClick={() => { if (!advanced) setSheet(true); setAdvanced((x) => !x); }} label={t('adv.button')}><SlidersHorizontal size={20} /></RailBtn>
         </nav>
 
         {/* ---- photo + view bar ---- */}
-        <main className="relative flex min-w-0 flex-1 flex-col">
+        <main className="relative flex min-w-0 flex-1 flex-col pport:min-h-0">
           <div className="relative min-h-0 flex-1">
             <EditorCanvas store={store} photoUrl={photoUrl} fitSignal={fit} idOf={idOf} />
             {!s.kitchen && <p className="absolute inset-0 flex items-center justify-center text-slate-400">{t('hint.pick')}</p>}
-            <div className="pointer-events-none absolute start-2 top-2 rounded bg-black/60 px-2 py-1 text-xs">
+            <div data-ed-overlay="badge" className="pointer-events-none absolute start-2 top-2 rounded bg-black/60 px-2 py-1 text-xs phone:max-w-[calc(50%-0.75rem)]">
               {t('label.preview')}{s.inspect !== null ? ` · ${t('view.inspecting', { id: s.selectedFront ? idOf(s.selectedFront) : '' })}` : ''}
             </div>
             {s.tool !== 'select' && (
-              <div className="pointer-events-none absolute end-2 top-2 rounded bg-black/70 px-2 py-1 text-xs text-amber-300">{t(`hint.${s.tool}`)}</div>
+              <div data-ed-overlay="hint" className="pointer-events-none absolute end-2 top-2 rounded bg-black/70 px-2 py-1 text-xs text-amber-300 phone:max-w-[calc(50%-0.75rem)]">{t(`hint.${s.tool}`)}</div>
             )}
             {s.message && (
               <div role="status"
@@ -256,7 +283,8 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
               </div>
             )}
           </div>
-          <footer className="no-select flex flex-wrap items-center gap-1.5 border-t border-slate-700 px-2 py-1.5">
+          <footer className="no-select flex flex-wrap items-center gap-1.5 border-t border-slate-700 px-2 py-1.5
+            phone:flex-nowrap phone:overflow-x-auto phone:[&>*]:shrink-0 phone:[&_span]:whitespace-nowrap">
             <Btn small disabled={!s.map} onClick={() => { s.set({ inspect: null }); setFit((x) => x + 1); }} label={t('tool.fit')}><Maximize size={16} /></Btn>
             <span className="flex items-center gap-1" role="group" aria-label={t('view.inspect')}>
               <ZoomIn size={16} className="text-slate-400" />
@@ -280,7 +308,9 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
         </main>
 
         {/* ---- inspector (end side): Advanced drawer, then what fits the selection ---- */}
-        <aside className="no-select flex w-72 shrink-0 flex-col gap-3 overflow-y-auto border-s border-slate-700 p-3">
+        {/* T-048 phone: the details (rail "Details"), never over the photo – portrait: a sheet between the photo and the tool strip; landscape: the side panel */}
+        <aside className={`no-select flex w-72 shrink-0 flex-col gap-3 overflow-y-auto border-s border-slate-700 p-3
+          pport:order-1 pport:max-h-[34dvh] pport:w-full pport:border-s-0 pport:border-t pport:p-2 ${sheet ? '' : 'phone:hidden'}`}>
           {advanced && (
             <section className="flex flex-col gap-1.5 rounded-lg border border-slate-600 p-2">
               <div className="flex items-center justify-between font-medium">
@@ -406,7 +436,7 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
                 </div>
               )}
               {/* compact: the inspector must fit the tablet screen without scrolling (D-80; owner 12-12) */}
-              <div className="grid grid-cols-4 gap-1">
+              <div className="grid grid-cols-4 gap-1 pport:grid-cols-3 pland:grid-cols-2">
                 {/* T-024 flag on (owner-eye r3 #2): no Glass in the kind row; a glass front keeps its kind lit */}
                 {SETTABLE_KINDS.filter((k) => !(glassUi && k === 'glass')).map((k) => (
                   <Btn small key={k} on={(glassUi ? shownKind(front) : frontKind(front)) === k} onClick={() => s.setKind(k)}

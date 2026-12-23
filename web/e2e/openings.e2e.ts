@@ -346,5 +346,29 @@ for (const lang of LANGS) {
       await expect(page.locator('section.op-draw')).toBeVisible();
       await expect(page.locator('svg.op-svg polygon.op-front').first()).toBeVisible();
     });
+
+    test('8. T-048: the Openings step at phone size (upright and sideways) never scrolls the page sideways', async () => {
+      for (const size of [{ width: 390, height: 844 }, { width: 844, height: 390 }]) {
+        await page.setViewportSize(size);
+        await expect(page.locator('section.op-draw')).toBeVisible();
+        await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(null)))));
+        const over = await page.evaluate(() => {
+          const vw = innerWidth;
+          const out: string[] = [];
+          for (const el of document.body.querySelectorAll('*')) {
+            const r = el.getBoundingClientRect();
+            if (!r.width || !r.height || (r.right <= vw + 1 && r.left >= -1)) continue;
+            let strip = false;
+            for (let a = el.parentElement; a; a = a.parentElement) { const o = getComputedStyle(a).overflowX; if (o === 'auto' || o === 'scroll') { strip = true; break; } }
+            if (!strip && !(getComputedStyle(el).position === 'absolute' && r.width <= 1)) out.push(`${el.tagName.toLowerCase()}.${String((el as HTMLElement).className).slice(0, 40)}`);
+          }
+          return { doc: document.documentElement.scrollWidth, vw, out };
+        });
+        expect(over.doc, `${size.width}×${size.height}`).toBeLessThanOrEqual(over.vw);
+        expect(over.out, `${size.width}×${size.height}`).toEqual([]);
+        if (SHOTS) await page.screenshot({ path: join(SHOTS, `openings_phone_${size.width}x${size.height}_${lang}.png`) });
+      }
+      await page.setViewportSize({ width: 1366, height: 1024 });
+    });
   });
 }
