@@ -1625,6 +1625,18 @@
       },
       "QuotePinOut": {
         "properties": {
+          "code_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "T-056 r2: the stored code's short name (null: none)",
+            "title": "Code Id"
+          },
           "ok": {
             "anyOf": [
               {
@@ -1657,6 +1669,19 @@
       },
       "QuotePinSet": {
         "properties": {
+          "base": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{16}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "with device: the code_id the offline change was made from",
+            "title": "Base"
+          },
           "current": {
             "anyOf": [
               {
@@ -1679,7 +1704,7 @@
                 "type": "null"
               }
             ],
-            "description": "a device code from before T-056 (only when none is set)"
+            "description": "a device code: from before T-056, or set / changed offline"
           },
           "pin": {
             "anyOf": [

@@ -6,7 +6,12 @@ home-screen app or a cleared storage asked for a new one. Now:
   PUT    /api/v1/me/quote-pin          set the code: {pin} when the account has none; to change it, {pin, current}
                                        (the old code, checked and counted like a try). Or {device: {salt, hash}}: a
                                        code that was set on a device before T-056 moves here once (its salted SHA-256,
-                                       never the code), only when the account has none.
+                                       never the code), only when the account has none. T-056 r2: a code set or
+                                       changed on a device while offline arrives the same way at the next online look:
+                                       {device} alone = a first code (only when the account has none); {device, base}
+                                       = a change made offline from the code `base` names (a `code_id` this engine gave
+                                       the device): it replaces the account's code only if that code is still `base`.
+                                       Otherwise the engine's code stands ("the account's code wins", see the card).
   POST   /api/v1/me/quote-pin/verify   {pin} → {ok, wait_ms}: a right code clears the wrong-try count; a wrong one counts
   DELETE /api/v1/me/quote-pin          "forgot": the code goes; the app ends the login and, after the email login, the
                                        carpenter sets a new one
@@ -51,6 +56,12 @@ def new_hash(user_id: str, pin: str) -> QuotePin:
     return QuotePin(user_id, PBKDF2, salt, h, ITERATIONS)
 
 
+def code_id(p: QuotePin | None) -> str | None:
+    """T-056 r2: a short name of the stored code (16 hex of sha256 of its salt): tells a device which code its offline
+    copy follows, so an offline change can be applied only to that code. Says nothing about the code itself."""
+    return hashlib.sha256(p.salt.encode()).hexdigest()[:16] if p is not None else None
+
+
 def matches(p: QuotePin, pin: str) -> bool:
     if p.algo == PBKDF2:
         got = hashlib.pbkdf2_hmac("sha256", pin.encode(), bytes.fromhex(p.salt), p.iterations or ITERATIONS).hex()
@@ -70,7 +81,9 @@ class DeviceCode(BaseModel):
 class QuotePinSet(BaseModel):
     pin: str | None = Field(None, pattern=PIN_RE, description=f"the new code ({PIN_LENGTH} digits)")
     current: str | None = Field(None, pattern=PIN_RE, description="the old code, needed when the account has one")
-    device: DeviceCode | None = Field(None, description="a device code from before T-056 (only when none is set)")
+    device: DeviceCode | None = Field(None, description="a device code: from before T-056, or set / changed offline")
+    base: str | None = Field(None, pattern=r"^[0-9a-f]{16}$",
+                             description="with device: the code_id the offline change was made from")
 
 
 class QuotePinTry(BaseModel):
@@ -81,6 +94,7 @@ class QuotePinOut(BaseModel):
     set: bool = Field(..., description="the account has a code")
     ok: bool | None = Field(None, description="verify / change: the code was right (None: nothing was checked)")
     wait_ms: int = Field(0, description="ms until the next code is checked (wrong tries); 0 = now")
+    code_id: str | None = Field(None, description="T-056 r2: the stored code's short name (null: none)")
 
 
 def add_routes(app, *, repo, current_user, errors: dict, clock) -> None:
@@ -119,38 +133,51 @@ def add_routes(app, *, repo, current_user, errors: dict, clock) -> None:
              summary="T-056: whether my account has a price-screen code, and the wait before the next try")
     def get_pin(p: Profile = Depends(current_user)):
         cur = repo.get_quote_pin(p.user_id)
-        return QuotePinOut(set=cur is not None, wait_ms=left_ms(cur, clock()))
+        return QuotePinOut(set=cur is not None, wait_ms=left_ms(cur, clock()), code_id=code_id(cur))
 
     @app.put("/api/v1/me/quote-pin", response_model=QuotePinOut, responses=errors, tags=["account"],
              summary="T-056: set my price-screen code (a change needs the old code; a device code moves in once)")
     def put_pin(body: QuotePinSet, p: Profile = Depends(current_user)):
-        if (body.pin is None) == (body.device is None):
+        if (body.pin is None) == (body.device is None) or (body.base is not None and body.device is None):
             raise ApiError("REQUEST_INVALID", detail="send pin or device")
         if body.device is not None:
             row = QuotePin(p.user_id, DEVICE, body.device.salt, body.device.hash)
             made = repo.create_quote_pin(row)
-            log.info("quote pin %s user=%s", "moved from device" if made else "device move skipped (one exists)", p.user_id)
+            if not made and body.base is not None:            # an offline change: only onto the code it was made from
+                for _ in range(CAS_TRIES):
+                    cur = repo.get_quote_pin(p.user_id)
+                    if cur is None:
+                        made = repo.create_quote_pin(row)
+                    elif code_id(cur) == body.base:
+                        made = repo.replace_quote_pin(cur, row)
+                    else:
+                        break                                 # changed elsewhere meanwhile: the engine's code stands
+                    if made:
+                        break
+            log.info("quote pin from device %s user=%s", "stored" if made else "not stored (another code stands)", p.user_id)
             cur = repo.get_quote_pin(p.user_id)
-            return QuotePinOut(set=cur is not None, ok=made, wait_ms=left_ms(cur, clock()))
-        if repo.create_quote_pin(new_hash(p.user_id, body.pin)):
+            return QuotePinOut(set=cur is not None, ok=made, wait_ms=left_ms(cur, clock()), code_id=code_id(cur))
+        fresh = new_hash(p.user_id, body.pin)
+        if repo.create_quote_pin(fresh):
             log.info("quote pin set user=%s", p.user_id)
-            return QuotePinOut(set=True, ok=True)
+            return QuotePinOut(set=True, ok=True, code_id=code_id(fresh))
         # the account has a code: a change needs the old one (one counted try)
         if body.current is None:
             cur = repo.get_quote_pin(p.user_id)
-            return QuotePinOut(set=True, ok=False, wait_ms=left_ms(cur, clock()))
+            return QuotePinOut(set=True, ok=False, wait_ms=left_ms(cur, clock()), code_id=code_id(cur))
         ok, wait, cur = check(p.user_id, body.current)
         if not ok:
             log.info("quote pin change refused (old code) user=%s", p.user_id)
-            return QuotePinOut(set=cur is not None, ok=False, wait_ms=wait)
+            return QuotePinOut(set=cur is not None, ok=False, wait_ms=wait, code_id=code_id(cur))
         for _ in range(CAS_TRIES):
-            if repo.replace_quote_pin(cur, new_hash(p.user_id, body.pin)):
+            nxt = new_hash(p.user_id, body.pin)
+            if repo.replace_quote_pin(cur, nxt):
                 log.info("quote pin changed user=%s", p.user_id)
-                return QuotePinOut(set=True, ok=True)
+                return QuotePinOut(set=True, ok=True, code_id=code_id(nxt))
             cur = repo.get_quote_pin(p.user_id)
             if cur is None:                                   # "forgot" ran meanwhile: set it fresh
-                if repo.create_quote_pin(new_hash(p.user_id, body.pin)):
-                    return QuotePinOut(set=True, ok=True)
+                if repo.create_quote_pin(nxt):
+                    return QuotePinOut(set=True, ok=True, code_id=code_id(nxt))
                 cur = repo.get_quote_pin(p.user_id)
         raise ApiError("SERVER_ERROR")
 
@@ -160,7 +187,7 @@ def add_routes(app, *, repo, current_user, errors: dict, clock) -> None:
         ok, wait, cur = check(p.user_id, body.pin)
         if not ok:
             log.info("quote pin wrong user=%s wait_ms=%d", p.user_id, wait)
-        return QuotePinOut(set=cur is not None, ok=ok, wait_ms=wait)
+        return QuotePinOut(set=cur is not None, ok=ok, wait_ms=wait, code_id=code_id(cur))
 
     @app.delete("/api/v1/me/quote-pin", status_code=204, responses=errors, tags=["account"],
                 summary="T-056: forget my price-screen code (\"forgot\"; a new one is set after the email login)")

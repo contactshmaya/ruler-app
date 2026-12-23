@@ -11,7 +11,11 @@
 // account delete removes this login's job quotes (forgetJobs) and then every key of the login. Wrong codes are counted under the same prefix, so a reload does not reset the wait.
 import { afterPinTry, NO_TRIES, pinBlockedMs, type JobQuote, type PinTries, type QuoteSettings } from '../core/quoteFlow';
 import type { KitchenDraft, QuoteBackend } from '../core/quoteStore';
-import { createPinStore, type DevicePin, type PinEngine } from '../core/quotePin';
+import { createPinStore, type DevicePin, type DevicePinMark, type PinEngine } from '../core/quotePin';
+
+/** T-056 r2: the stored marks of a device copy (v 2 = written since the engine keeps the code). */
+const markOf = (m: DevicePinMark) => ({ v: 2, ...(m.pending ? { pending: 1, ...(m.base ? { base: m.base } : {}) } : {}),
+  ...(m.codeId ? { id: m.codeId } : {}) });
 import { orphanQuoteKey } from '../core/account';
 import { deviceKv, deviceKvSave, lastLogin, noteLogin } from './storage';
 
@@ -39,10 +43,11 @@ export function createDeviceQuoteBackend(user: () => Promise<string | null>, eng
   };
   const devicePin = {
     hasPin: async () => !!deviceKv.get(await key('pin')),
-    async setPin(pin: string, cache = false) {
+    async setPin(pin: string, cache?: DevicePinMark) {
       const salt = crypto.randomUUID();
-      // T-056: a copy written since the engine keeps the code is marked (v 2): only unmarked ones ever move there
-      deviceKv.set(await key('pin'), JSON.stringify({ salt, hash: await sha256(`${salt}:${pin}`), ...(cache ? { v: 2 } : {}) }));
+      // T-056: a copy written since the engine keeps the code is marked (v 2) with the engine code it follows (`id`), or
+      // as `pending` (set / changed offline, `base` = the code it changes): only legacy and pending copies move there
+      deviceKv.set(await key('pin'), JSON.stringify({ salt, hash: await sha256(`${salt}:${pin}`), ...(cache ? markOf(cache) : {}) }));
       deviceKv.set(await key('pinTries'), JSON.stringify(NO_TRIES));
     },
     async checkPin(pin: string) {
@@ -61,10 +66,17 @@ export function createDeviceQuoteBackend(user: () => Promise<string | null>, eng
   };
   const device: DevicePin = {
     async read() {
-      const p = read<{ salt?: unknown; hash?: unknown; v?: unknown }>(await key('pin'));
-      return p && typeof p.salt === 'string' && typeof p.hash === 'string' ? { salt: p.salt, hash: p.hash, legacy: p.v !== 2 } : null;
+      const p = read<{ salt?: unknown; hash?: unknown; v?: unknown; pending?: unknown; base?: unknown; id?: unknown }>(await key('pin'));
+      if (!p || typeof p.salt !== 'string' || typeof p.hash !== 'string') return null;
+      return { salt: p.salt, hash: p.hash, legacy: p.v !== 2, pending: p.pending === 1,
+        base: typeof p.base === 'string' ? p.base : null, codeId: typeof p.id === 'string' ? p.id : null };
     },
-    write: (pin) => devicePin.setPin(pin, true),
+    write: (pin, mark) => devicePin.setPin(pin, mark),
+    async mark(codeId) {                              // T-056 r2: the pending copy reached the engine
+      const k = await key('pin');
+      const p = read<Record<string, unknown>>(k);
+      if (p && typeof p.salt === 'string') deviceKv.set(k, JSON.stringify({ salt: p.salt, hash: p.hash, ...markOf({ codeId }) }));
+    },
     check: (pin) => devicePin.checkPin(pin),
     wait: () => devicePin.pinWait(),
     clear: () => devicePin.clearPin(),

@@ -67,12 +67,13 @@ const users = {                           // the engine: invite only, fresh ids 
   // hint: T-058 (the straight-on line on the photos screen: 0, 1+, full and closed jobs)
   // scale: T-055 / T-054 (the scale screen on a touch phone: page scroll over the photo, the tile points' cross, drag, pen)
   // session: T-056 (an expired login shows no job; back on the same step after the email login, no second code setup;
-  // a new device knows the account's code)
-  he: { carpenter: randomUUID(), noUpload: randomUUID(), second: randomUUID(), multi: randomUUID(), kitchen: randomUUID(), openings: randomUUID(), phone: randomUUID(), feedback: randomUUID(), hint: randomUUID(), scale: randomUUID(), session: randomUUID() },
-  en: { carpenter: randomUUID(), noUpload: randomUUID(), second: randomUUID(), multi: randomUUID(), kitchen: randomUUID(), openings: randomUUID(), phone: randomUUID(), feedback: randomUUID(), hint: randomUUID(), scale: randomUUID(), session: randomUUID() },
+  // a new device knows the account's code); offline: T-056 r2 (a code set while the engine can't be reached is kept
+  // and reaches the engine at the next online look)
+  he: { carpenter: randomUUID(), noUpload: randomUUID(), second: randomUUID(), multi: randomUUID(), kitchen: randomUUID(), openings: randomUUID(), phone: randomUUID(), feedback: randomUUID(), hint: randomUUID(), scale: randomUUID(), session: randomUUID(), offline: randomUUID() },
+  en: { carpenter: randomUUID(), noUpload: randomUUID(), second: randomUUID(), multi: randomUUID(), kitchen: randomUUID(), openings: randomUUID(), phone: randomUUID(), feedback: randomUUID(), hint: randomUUID(), scale: randomUUID(), session: randomUUID(), offline: randomUUID() },
 };
-const invited = [users.he.carpenter, users.he.noUpload, users.he.second, users.he.multi, users.he.kitchen, users.he.openings, users.he.phone, users.he.feedback, users.he.hint, users.he.scale, users.he.session,
-  users.en.carpenter, users.en.noUpload, users.en.second, users.en.multi, users.en.kitchen, users.en.openings, users.en.phone, users.en.feedback, users.en.hint, users.en.scale, users.en.session];
+const invited = [users.he.carpenter, users.he.noUpload, users.he.second, users.he.multi, users.he.kitchen, users.he.openings, users.he.phone, users.he.feedback, users.he.hint, users.he.scale, users.he.session, users.he.offline,
+  users.en.carpenter, users.en.noUpload, users.en.second, users.en.multi, users.en.kitchen, users.en.openings, users.en.phone, users.en.feedback, users.en.hint, users.en.scale, users.en.session, users.en.offline];
 const appUrl = `http://127.0.0.1:${appPort}`;
 const envs = {
   python: (from) => childEnv({}, from),

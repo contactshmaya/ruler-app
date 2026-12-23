@@ -19,9 +19,12 @@ export interface DevicePin {
   /** The device copy: salt + sha256("<salt>:<code>"), or null. `legacy`: set on this device before T-056 (the only
    * kind that ever moves to the engine; a copy written since is a cache of the engine's code and never does, so a
    * code "forgotten" on another device does not come back from this one). */
-  read(): Promise<{ salt: string; hash: string; legacy: boolean } | null>;
-  /** Keep this code as the device copy (new salt) and clear the device's wrong-try count. */
-  write(pin: string): Promise<void>;
+  read(): Promise<DeviceCopy | null>;
+  /** Keep this code as the device copy (new salt) and clear the device's wrong-try count. `mark`: which engine code it
+   * follows, or that it is pending (set / changed offline, waiting for the engine). */
+  write(pin: string, mark: DevicePinMark): Promise<void>;
+  /** T-056 r2: the pending copy reached the engine: now a cache of the engine code `codeId`. */
+  mark(codeId: string | null): Promise<void>;
   /** Offline check against the device copy, counted on the device (core/quoteFlow afterPinTry). */
   check(pin: string): Promise<PinCheck>;
   wait(): Promise<number>;
@@ -30,6 +33,11 @@ export interface DevicePin {
   forgetPending(): Promise<boolean>;
   setForgetPending(on: boolean): Promise<void>;
 }
+
+/** T-056 r2: `pending` = set or changed while offline and not on the engine yet (sent at the next online look, never
+ * wiped before); `base` = the engine code (`code_id`) an offline CHANGE was made from (none: a first code). */
+export interface DevicePinMark { codeId?: string | null; pending?: boolean; base?: string | null }
+export interface DeviceCopy { salt: string; hash: string; legacy: boolean; pending: boolean; base: string | null; codeId: string | null }
 
 export type PinEngine = Pick<CloudClient, 'quotePin' | 'setQuotePin' | 'verifyQuotePin' | 'deleteQuotePin'>;
 
@@ -64,14 +72,27 @@ export function createPinStore(d: { engine: PinEngine; device: DevicePin; now?: 
     await d.device.setForgetPending(false);
   }
 
-  /** The engine's state, after moving a device code in when the engine has none. */
+  /** The engine's state, after sending a code set or changed offline (pending) and moving a pre-T-056 device code in.
+   * T-056 r2 rule – the account's code on the engine wins: a pending FIRST code goes in only if the account still has
+   * none; a pending CHANGE replaces only the code it was made from (`base`). If the code changed on the engine meanwhile
+   * (another device, with the old code proven to the engine), the engine's code stands and this device's offline copy
+   * goes: an offline device can't overrule a change the engine checked. A "forgot" elsewhere (no code left) takes the
+   * offline code. */
   async function engineState() {
     await flushForget();
+    const dev = await d.device.read();
+    if (dev?.pending) {
+      const r = await d.engine.setQuotePin({ device: { salt: dev.salt, hash: dev.hash }, ...(dev.base ? { base: dev.base } : {}) });
+      if (r.ok) await d.device.mark(r.code_id ?? null);
+      else await d.device.clear();                   // another code stands: this copy is not the account's
+      return r;
+    }
     let st = await d.engine.quotePin();
     if (!st.set) {
-      const dev = await d.device.read();
-      if (dev?.legacy) st = await d.engine.setQuotePin({ device: { salt: dev.salt, hash: dev.hash } });
-      else if (dev) await d.device.clear();          // a cache of a code the account no longer has
+      if (dev?.legacy) {
+        st = await d.engine.setQuotePin({ device: { salt: dev.salt, hash: dev.hash } });
+        if (st.ok) await d.device.mark(st.code_id ?? null);
+      } else if (dev) await d.device.clear();        // a cache of a code the account no longer has
     }
     return st;
   }
@@ -82,21 +103,30 @@ export function createPinStore(d: { engine: PinEngine; device: DevicePin; now?: 
         return (await engineState()).set;
       } catch (e) {
         if (!pinOffline(e)) throw e;
-        return !!(await d.device.read()) && !(await d.device.forgetPending());
+        const dev = await d.device.read();
+        return !!dev && (dev.pending || !(await d.device.forgetPending()));
       }
     },
     async setPin(pin) {
       const fresh = lastOk && now() - lastOk.at < LAST_OK_MS ? lastOk.pin : undefined;
       try {
         await flushForget();
+        const dev = await d.device.read();
+        if (dev?.pending) await engineState();       // an older offline code first, so this one is the last
         const st = await d.engine.setQuotePin(fresh ? { pin, current: fresh } : { pin });
         if (!st.ok) throw new PinNotSet();
+        lastOk = null;
+        await d.device.write(pin, { codeId: st.code_id });
+        return;
       } catch (e) {
         if (e instanceof PinNotSet || !pinOffline(e)) throw e;
-        // offline: the device copy only; it moves to the engine at the next look if the account has none there
       }
+      // T-056 r2 (Vera QA 1): offline – kept as PENDING and sent at the next online look (engineState), never wiped
+      // before. A change remembers the engine code it changes (`base`); a copy still pending keeps its own base.
+      const dev = await d.device.read();
+      const base = dev?.pending ? dev.base : dev?.codeId ?? null;
       lastOk = null;
-      await d.device.write(pin);
+      await d.device.write(pin, { pending: true, base });
     },
     async checkPin(pin) {
       let st;
@@ -111,7 +141,7 @@ export function createPinStore(d: { engine: PinEngine; device: DevicePin; now?: 
       }
       if (st.ok) {
         lastOk = { pin, at: now() };
-        await d.device.write(pin);                    // the offline copy follows the engine's code
+        await d.device.write(pin, { codeId: st.code_id });   // the offline copy follows the engine's code
         return { ok: true };
       }
       return { ok: false, waitMs: Math.max(0, st.wait_ms) };
