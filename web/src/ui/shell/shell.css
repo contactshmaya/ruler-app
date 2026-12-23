@@ -210,6 +210,10 @@
 .shell .k-pair { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; min-block-size: var(--t-min);
   padding-block: var(--s-1); border-block-start: 1px solid var(--c-border); }
 .shell .photo-howto { margin: 0; padding-inline-start: var(--s-6); display: flex; flex-direction: column; gap: 4px; }
+/* T-058 (D-43): one quiet line above the photo grid, from the 2nd photo on; the icon is the text's grey (owner's eye:
+ * not the primary blue, so it doesn't look tappable). Not a banner, no close button. */
+.shell .shot-hint { display: flex; align-items: center; gap: var(--s-2); margin: 0; font-size: var(--fs-label); line-height: 1.4; color: var(--c-text-2); }
+.shell .shot-hint svg { flex: none; color: var(--c-text-2); }
 /* T-048 r2: on a phone (upright ≤ 599 px, or held sideways ≤ 520 px high and ≤ 950 px wide; the same rules as the editor, index.css) the screen scrolls as one page, so the top bar,
  * the step bar and the quote's tabs scroll away and the photo / preview / price gets the height; the quote's action bar
  * stays at the bottom. Tablets keep their fixed bars and the inner scroll (none of this applies there). */

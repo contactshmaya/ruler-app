@@ -534,7 +534,8 @@
       "add": "Add a photo",
       "useAnyway": "Use it anyway",
       "uploadsClosed": "Not sent: photo uploads are not open for this account yet (see above).",
-      "skip": "Skip this photo"
+      "skip": "Skip this photo",
+      "straightHint": "Stand facing the same wall, phone straight, not from the side."
     },
     "mapConsent": {
       "title": "Automatic mapping",

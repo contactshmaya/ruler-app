@@ -122,6 +122,12 @@ export default function Photos({ job }: { job: string }) {
               </div>
             </ReasonBanner>
           ))}
+          {/* T-058 (D-43): from the 2nd photo on, a quiet line on how to take close-ups (they link best facing the same
+              wall); hidden at 0 photos (the first is the whole wall), when the job is full and on a closed job. Never blocks:
+              a photo from the side is still accepted. */}
+          {photos.length >= 1 && !c.full && !p?.closed_at && (
+            <p className="shot-hint" role="note" data-shot-hint=""><Camera size={20} aria-hidden="true" />{t('shell.photos.straightHint')}</p>
+          )}
           <div className="photos" data-busy={working > 0 || s.busy ? 'yes' : 'no'}>
             {photos.map((ph, i) => (
               <div key={ph.photo_id} className="ph">
