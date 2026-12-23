@@ -82,7 +82,7 @@ export function Stepper({ job, on, photos, openPhoto, quoteStep: wanted = 'price
     <nav className="stepper no-select" aria-label={t('shell.steps.title')}>
       {steps.map((s, i) => (
         <button key={s.id} type="button" className={s.id === on ? 'on' : ''} disabled={!s.ok} aria-current={s.id === on ? 'step' : undefined} onClick={s.go}>
-          <span className="n num">{i + 1}</span>{t(`shell.steps.${s.id}`)}
+          <span className="n num">{i + 1}</span><span className="lbl">{t(`shell.steps.${s.id}`)}</span>
         </button>
       ))}
     </nav>

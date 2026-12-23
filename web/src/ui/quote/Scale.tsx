@@ -172,7 +172,7 @@ export default function Scale({ job, s, q, maps, photoNo, update, measurer = fal
         )}
       </div>
       <ActionBar>
-        <button type="button" className="btn btn-outline btn-lg" disabled={!pm} onClick={() => pm && go({ name: 'editor', job, photo: pm.photo })}>
+        <button type="button" aria-label={t('quote.scale.backMap')} className="btn btn-outline btn-lg" disabled={!pm} onClick={() => pm && go({ name: 'editor', job, photo: pm.photo })}>
           <ArrowLeft size={20} className="rtl-flip" /><span className="hide-phone">{t('quote.scale.backMap')}</span></button>
         <span className="spacer" />
         {measurer

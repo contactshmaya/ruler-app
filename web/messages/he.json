@@ -284,7 +284,9 @@
   },
   "rail": {
     "title": "כלים",
-    "select": "בחירה"
+    "select": "בחירה",
+    "details": "פרטים",
+    "more": "עוד"
   },
   "adv": {
     "button": "מתקדם",

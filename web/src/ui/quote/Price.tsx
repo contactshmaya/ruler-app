@@ -237,7 +237,7 @@ export default function Price({ job, s, q, fronts, maps, update }:
         </div>
       </div>
       <ActionBar>
-        <button type="button" className="btn btn-outline btn-lg" onClick={() => go({ name: 'quote', job, step: 'scale' })}>
+        <button type="button" aria-label={t('quote.flow.scale')} className="btn btn-outline btn-lg" onClick={() => go({ name: 'quote', job, step: 'scale' })}>
           <Ruler size={20} /><span className="hide-phone">{t('quote.flow.scale')}</span></button>
         <span className="spacer" />
         <button type="button" className="btn btn-primary btn-lg" disabled={!r.ok}
