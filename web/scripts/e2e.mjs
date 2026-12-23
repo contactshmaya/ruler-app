@@ -60,11 +60,12 @@ const smallPhoto = join(tmp, 'syn1-small.jpg');   // 1000 px: under the 1600 px 
 const users = {                           // the engine: invite only, fresh ids every run
   // second: D-201 (another login, same device); multi: T-041 (a job with 3 photos, only photo 2 mapped);
   // kitchen: T-042 P1 (a job with 3 mapped photos: one numbering, a link, "Confirm all")
-  he: { carpenter: randomUUID(), noUpload: randomUUID(), second: randomUUID(), multi: randomUUID(), kitchen: randomUUID() },
-  en: { carpenter: randomUUID(), noUpload: randomUUID(), second: randomUUID(), multi: randomUUID(), kitchen: randomUUID() },
+  // openings: T-045 (a job with 2 mapped photos, quoted and signed in the app, then measured: the Openings step)
+  he: { carpenter: randomUUID(), noUpload: randomUUID(), second: randomUUID(), multi: randomUUID(), kitchen: randomUUID(), openings: randomUUID() },
+  en: { carpenter: randomUUID(), noUpload: randomUUID(), second: randomUUID(), multi: randomUUID(), kitchen: randomUUID(), openings: randomUUID() },
 };
-const invited = [users.he.carpenter, users.he.noUpload, users.he.second, users.he.multi, users.he.kitchen,
-  users.en.carpenter, users.en.noUpload, users.en.second, users.en.multi, users.en.kitchen];
+const invited = [users.he.carpenter, users.he.noUpload, users.he.second, users.he.multi, users.he.kitchen, users.he.openings,
+  users.en.carpenter, users.en.noUpload, users.en.second, users.en.multi, users.en.kitchen, users.en.openings];
 const appUrl = `http://127.0.0.1:${appPort}`;
 const envs = {
   python: (from) => childEnv({}, from),
@@ -74,7 +75,7 @@ const envs = {
     RULER_ENV: 'development', AUTH_MODE: 'fake', DATA_MODE: 'memory', SPEND_MODE: 'memory', STORAGE_MODE: 'local',
     LOCAL_STORAGE_DIR: join(tmp, 'storage'), AUTO_MAP_PROVIDER: 'fake', RENDER_ENGINE: 'fake',
     MAX_PHOTOS_PER_PROJECT: '8', CAP_USER_DAILY_MAPS: cap, PYTHONIOENCODING: 'utf-8',
-    INVITES: 'list', INVITE_ALLOWLIST: invited.join(','), RAW_UPLOAD_ALLOWLIST: `${users.he.carpenter},${users.en.carpenter},${users.he.multi},${users.en.multi},${users.he.kitchen},${users.en.kitchen}`,
+    INVITES: 'list', INVITE_ALLOWLIST: invited.join(','), RAW_UPLOAD_ALLOWLIST: `${users.he.carpenter},${users.en.carpenter},${users.he.multi},${users.en.multi},${users.he.kitchen},${users.en.kitchen},${users.he.openings},${users.en.openings}`,
   }, from),
   preview: (from) => childEnv({ RULER_ENV_DIR: envDir, RULER_CLOUD_PORT: String(enginePort) }, from),
   playwright: (from) => childEnv({ RULER_E2E_URL: appUrl, RULER_E2E_PHOTO: photo, RULER_E2E_SMALL: smallPhoto, RULER_E2E_CAP: cap,

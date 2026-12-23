@@ -129,6 +129,7 @@ M = 28                 # page margin (pt)
 FOOT_Y = 20            # footer baseline: at least 18 pt above the paper edge, clear of the printer's edge (L3)
 LEGEND_W = 150         # one legend column (pt); a second column is added when one is too tall (L4)
 GAP = 6                # between zones (pt)
+WARN_MIN_W = 120       # T-045: the narrowest warnings column beside the counts table (pt); less → under the table
 CODES = "WTBPG"        # row codes, in legend and list order: wall row, tall, base (owner's eye F20), then P, G
 # O3 (interim, CTO 2026-12-18): Hebrew keeps the Latin codes; the message "codes_note" (empty in English) adds one
 # legend line saying so. The one swap if the owner chooses Hebrew letters: the letters here + that message.
@@ -332,6 +333,8 @@ class _Doc:
 
     def wrap(self, s: str, font: str, size: float, width: float) -> list[str]:
         """Logical lines of `s` no wider than `width` (measured in the real font). A word wider than a line is cut."""
+        if width <= 0:                                  # T-045: a caller with no room must say so, not loop on ""
+            raise ValueError(f"wrap: no room for text (width {width:.1f} pt)")
         fits = lambda t: pdfmetrics.stringWidth(t, font, size) <= width  # noqa: E731
         lines, cur = [], ""
         for word in s.split():
@@ -824,15 +827,21 @@ def table_rows(d: _Doc, A):
 
 
 def qty_table(d: _Doc, A, pw, y0, warnings):
-    """Zone "table": the counts table at the start side, warnings at the end side, bottom at y0. → the zone's top."""
+    """Zone "table": the counts table at the start side, warnings at the end side, bottom at y0. → the zone's top.
+    T-045: when the room beside the table is narrower than WARN_MIN_W (a small page with the openings columns: on a
+    420 pt wide page it was below zero and `wrap` failed), the warnings go under the table across the page instead."""
     c, lang = d.c, d.lang
     hdr, cw, rows = table_rows(d, A)
     rh, fs = 11, 7.5
     tw = sum(cw)
     wfs, wlh = 7.5, 9.5
     ww = pw - 2 * M - tw - 24                                   # warnings: what is left beside the table
+    below = ww < WARN_MIN_W
+    if below:
+        ww = pw - 2 * M
     wlines = [ln for t in warnings for ln in d.wrap(t, d.R, wfs, ww)]
-    h = max(rh * (len(rows) + 1) + 6, wlh * len(wlines) + 6)
+    th = rh * (len(rows) + 1) + 6                               # the table's own height
+    h = th + wlh * len(wlines) if below else max(th, wlh * len(wlines) + 6)
     d.set_zone("table", M, y0, pw - M, y0 + h)
     yh = y0 + h - 8                                             # header baseline
     if lang == "he":
@@ -855,7 +864,10 @@ def qty_table(d: _Doc, A, pw, y0, warnings):
     if wlines:
         c.setFillColorRGB(0.6, 0.1, 0.1)
         for i, ln in enumerate(wlines):
-            d.put("end", pw - M, yh - i * wlh, ln, d.R, wfs)
+            if below:                                           # under the last row, from the start side
+                d.put("start", M, yh - rh * (len(rows) + 1) - i * wlh, ln, d.R, wfs)
+            else:
+                d.put("end", pw - M, yh - i * wlh, ln, d.R, wfs)
         c.setFillGray(0)
     return y0 + h
 
