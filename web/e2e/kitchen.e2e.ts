@@ -39,8 +39,10 @@ for (const lang of LANGS) {
       if (!SHOTS) return;
       if (focus) await focus.evaluate((e) => e.scrollIntoView({ block: 'center' }));
       await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r(null))));
-      // T-042 P1b shots are named p1b_<state>_<lang>.png (the card's list), the P1 ones kitchen_<state>_<lang>.png
-      await page.screenshot({ path: join(SHOTS, `${state.startsWith('p1b_') ? '' : 'kitchen_'}${state}_${lang}.png`) });
+      // T-042 P1b shots are named p1b_<state>_<lang>.png (the card's list), the P1 ones kitchen_<state>_<lang>.png,
+      // T-044's after what they show (chips_scale, canvas_number, ...)
+      const name = state.startsWith('p1b_') ? state : state.startsWith('t044_') ? state.slice(5) : `kitchen_${state}`;
+      await page.screenshot({ path: join(SHOTS, `${name}_${lang}.png`) });
     };
 
     test.beforeAll(async ({ browser }) => {
@@ -235,10 +237,42 @@ for (const lang of LANGS) {
       };
       const front = [203, 217, 224];   // the front's blue (18 % #56B4E9) over the synthetic photo, as on screen
       expect((lum(front) + 0.05) / (lum([79, 76, 70]) + 0.05)).toBeGreaterThanOrEqual(4.5);
+      // T-044 (owner's eye P1b round 3): the big number is solid dark (--c-text) on a thin white halo, not a hollow white
+      // glyph in a black outline; the halo is ≥ 1 px on screen outside the glyph (half the stroke) and thinner than a stroke
+      // of 1/5 of the glyph, so the counters stay open
+      const num = await page.locator('.scale-svg text.fr-label').evaluateAll((ts) => ts.map((t) => {
+        const cs = getComputedStyle(t);
+        const k = (t as SVGGraphicsElement).ownerSVGElement!.getScreenCTM()!.a;
+        return { fill: cs.fill, stroke: cs.stroke, order: cs.paintOrder, halo: (parseFloat(cs.strokeWidth) * k) / 2, size: parseFloat(cs.fontSize) * k };
+      }));
+      for (const x of num) {
+        expect(x).toMatchObject({ fill: 'rgb(27, 26, 24)', stroke: 'rgb(255, 255, 255)' });
+        expect(x.order).toMatch(/^stroke/);
+        expect(x.halo).toBeGreaterThanOrEqual(1);
+        expect(x.halo * 2).toBeLessThan(x.size / 5);
+      }
+      expect((lum([255, 255, 255]) + 0.05) / (lum([27, 26, 24]) + 0.05)).toBeGreaterThanOrEqual(7);   // number on its halo
       await shot('p1b_quote');
+      // T-044: every tappable chip (the photo tabs here) is a full touch target on each quote screen that has them
+      const tabs = async (where: string) => {
+        const ts = page.getByRole('tablist').getByRole('tab');
+        await expect(ts).toHaveCount(3);
+        for (const tab of await ts.all()) expect((await tab.boundingBox())!.height, where).toBeGreaterThanOrEqual(44);
+        // and their numbers are the job's photo list's (all three mapped here: 1, 2, 3)
+        expect(await ts.allInnerTexts()).toEqual([1, 2, 3].map((n) => expect.stringContaining(t('shell.photo', { n }))));
+      };
+      await tabs('scale');
+      await shot('t044_chips_scale');
+      await page.locator('.scale-svg').evaluate((e) => e.scrollIntoView({ block: 'center' }));
+      await shot('t044_canvas_number');
+      // (the Openings step has the same tabs, same classes; it opens only for a signed quote in measuring mode, which
+      // this kitchen job never reaches – kitchenScreens.test.ts checks its markup uses the shared chip)
       // the drawing (elevation) and its PDF
       await quoteStep('elevation');
       await numbered(page.locator('svg.elev text.lbl'));
+      await tabs('elevation');
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await shot('t044_chips_drawing');
       await page.locator('svg.elev').first().evaluate((e) => e.scrollIntoView({ block: 'center' }));
       await shot('p1b_drawing');
       const dl = page.waitForEvent('download');

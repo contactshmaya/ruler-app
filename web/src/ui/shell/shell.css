@@ -50,6 +50,12 @@
 
 .shell .chip { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 2px 10px; border-radius: var(--r-full);
   font-size: var(--fs-label); font-weight: 500; background: var(--c-surface-2); color: var(--c-text-2); white-space: nowrap; }
+/* T-044: a tappable chip (photo tabs, material chips, "Mark a tile") is a full touch target (>= 44 px, app CLAUDE 6a).
+   It lives here, right after .chip, so the base chip's 28 px can no longer win on load order (quote.css loaded first).
+   The look is unchanged: the base chip's grey fill, a thin border, the same text. */
+.shell .chip-tap { min-height: var(--t-min); padding-inline: var(--s-3); border: 1.5px solid var(--c-border); cursor: pointer;
+  font: inherit; font-size: var(--fs-label); font-weight: 500; }
+.shell .chip-tap.on { border-color: var(--c-primary); background: var(--c-primary-soft); color: var(--c-on-primary-soft); }
 .shell .chip-ok { background: var(--c-success-soft); color: var(--c-success); }
 .shell .chip-warn { background: var(--c-warning-soft); color: var(--c-warning); }
 .shell .chip-err { background: var(--c-danger-soft); color: var(--c-danger); }

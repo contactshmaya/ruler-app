@@ -18,6 +18,7 @@ import { rateBoxText, rateToSave, shownArea, shownRate, type AreaUnit, type TaxM
 import { quoteStore } from './deps';
 import { quotePlan, unchecked, withKitchenNumbers } from '../../core/kitchen';
 import { shellStore } from '../shell/deps';
+import { photoNumbers } from '../../core/photoPick';
 import { formatDateTime, formatDay, localeOf } from '../../core/dates';
 import { countryOfLang, type Country } from '../../core/locale';
 import {
@@ -63,13 +64,15 @@ export function useJobQuote(job: string) {
   const kitchen = mine ? st.kitchen : null;
   // T-042 P1b (D-211): once the job has a kitchen every quote screen names a front by its kitchen number ("7 · B2")
   const maps = useMemo(() => withKitchenNumbers(st.maps, kitchen, st.kitchenVersion), [st.maps, kitchen, st.kitchenVersion]);
+  // T-044: "Photo N" is the photo's number in the job's photo list (every photo counts, mapped or not), as the engine's PDF
+  const photoNo = useMemo(() => photoNumbers(mine ? st.photos.map((x) => x.photo_id) : []), [mine, st.photos]);
   const fronts = useMemo(() => {
     if (!q) return null;
     const plan = quotePlan(kitchen, maps, q.scales);
     return jobFronts(maps, q.scales, quoteUnits(q), plan.skip, plan.typedW);
   }, [q, maps, kitchen]);
   return {
-    s: settings, q, title: mine ? st.title : '', maps: mine ? maps : [], photos: mine ? st.photos : [], fronts,
+    s: settings, q, title: mine ? st.title : '', maps: mine ? maps : [], photos: mine ? st.photos : [], photoNo, fronts,
     loading: st.loading || !q || !settings, error: st.error, codesError: mine ? st.codesError : null,
     kind: (settings && q ? kindOf(settings, q) : 'calculated') as QuoteKind,
     // T-019 r7: a failed save is shown by JobSaveBanner (store jobSave, with its reason), so it is not thrown on here

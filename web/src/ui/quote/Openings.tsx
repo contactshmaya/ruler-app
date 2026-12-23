@@ -21,8 +21,8 @@ import { ActionBar, CodesKey, labelText, OpeningsWarn, quoteWord, RowGuessBar, u
 import { quoteEditors, quoteStore } from './deps';
 import OpeningsPanel, { type ShownSize } from './OpeningsPanel';
 
-export default function Openings({ job, q, maps, kind, measurer, update }:
-  { job: string; q: JobQuote; maps: PhotoMap[]; kind: QuoteKind; measurer: boolean; update: (f: (q: JobQuote) => JobQuote) => Promise<void> }) {
+export default function Openings({ job, q, maps, photoNo, kind, measurer, update }:
+  { job: string; q: JobQuote; maps: PhotoMap[]; photoNo: ReadonlyMap<string, number>; kind: QuoteKind; measurer: boolean; update: (f: (q: JobQuote) => JobQuote) => Promise<void> }) {
   const { t } = useTranslation();
   const [photo, setPhoto] = useState<string | null>(maps[0]?.photo ?? null);
   const pm = maps.find((m) => m.photo === photo) ?? maps[0] ?? null;
@@ -44,9 +44,9 @@ export default function Openings({ job, q, maps, kind, measurer, update }:
       <div className="content">
         {maps.length > 1 && (
           <div className="hstack tabs" role="tablist">
-            {maps.map((m, i) => (
+            {maps.map((m) => (
               <button key={m.photo} type="button" role="tab" aria-selected={m.photo === pm?.photo}
-                className={`chip chip-tap${m.photo === pm?.photo ? ' on' : ''}`} onClick={() => setPhoto(m.photo)}>{t('shell.photo', { n: i + 1 })}</button>
+                className={`chip chip-tap${m.photo === pm?.photo ? ' on' : ''}`} onClick={() => setPhoto(m.photo)}>{t('shell.photo', { n: photoNo.get(m.photo) ?? 0 })}</button>
             ))}
           </div>
         )}

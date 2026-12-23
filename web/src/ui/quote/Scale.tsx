@@ -16,8 +16,8 @@ import { useEngineImage } from '../shell/parts';
 import { MM_PER_IN } from '../../core/numbers';
 import { ActionBar, InchField, labelText, NumField, SvgFrontName, useFmt, useSizes, withHead } from './common';
 
-export default function Scale({ job, s, q, maps, update, measurer = false }:
-  { job: string; s: QuoteSettings; q: JobQuote; maps: PhotoMap[]; update: (f: (q: JobQuote) => JobQuote) => Promise<void>;
+export default function Scale({ job, s, q, maps, photoNo, update, measurer = false }:
+  { job: string; s: QuoteSettings; q: JobQuote; maps: PhotoMap[]; photoNo: ReadonlyMap<string, number>; update: (f: (q: JobQuote) => JobQuote) => Promise<void>;
     measurer?: boolean }) {
   const { t } = useTranslation();
   const f = useFmt();
@@ -71,10 +71,10 @@ export default function Scale({ job, s, q, maps, update, measurer = false }:
       <div className="content">
         {maps.length > 1 && (
           <div className="hstack tabs" role="tablist">
-            {maps.map((m, i) => (
+            {maps.map((m) => (
               <button key={m.photo} type="button" role="tab" aria-selected={m.photo === pm?.photo} className={`chip chip-tap${m.photo === pm?.photo ? ' on' : ''}`}
                 onClick={() => { setPhoto(m.photo); setMarking(null); }}>
-                {t('shell.photo', { n: i + 1 })}{q.scales[m.photo] ? ' ✓' : ''}</button>
+                {t('shell.photo', { n: photoNo.get(m.photo) ?? 0 })}{q.scales[m.photo] ? ' ✓' : ''}</button>
             ))}
           </div>
         )}
@@ -136,7 +136,7 @@ export default function Scale({ job, s, q, maps, update, measurer = false }:
                         : <NumField label={tileLabel} unit={t('quote.mm')} step="int" width={72}
                           value={sc?.tile?.mm || tileMm} onChange={(v) => { setTileMm(v); if (sc?.tile) setScale({ tile: { ...sc.tile, mm: v ?? 0 } }); }} />}</label>
                     <div className="hstack">
-                      <button type="button" className={`chip chip-tap tile-mark${marking || sc?.tile ? ' on' : ''}`} disabled={!measured}
+                      <button type="button" className={`chip chip-tap${marking || sc?.tile ? ' on' : ''}`} disabled={!measured}
                         aria-pressed={!!marking} onClick={() => setMarking(marking ? null : [])}>
                         <Grid2x2 size={18} />{marking ? t('quote.scale.tilePoints', { n: marking.length }) : sc?.tile ? t('quote.scale.tileMarked') : t('quote.scale.markTile')}</button>
                       <button type="button" className="btn btn-outline" disabled={!sc?.tile} onClick={() => { setMarking(null); setScale({ tile: null }); }}>{t('quote.scale.noTiles')}</button>

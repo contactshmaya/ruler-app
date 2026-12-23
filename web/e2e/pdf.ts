@@ -111,3 +111,31 @@ export function readPdf(bytes: Buffer): Pdf {
   if (!pages.length) throw new Error('no pages');
   return { bytes, pages, text: pages.map((p) => p.text).join('\n') };
 }
+
+/** T-044: the literal strings an engine PDF (reportlab: ASCII85 + Flate page streams, built-in Helvetica) shows with
+ * `(…) Tj` – enough to find an English label such as "Photo 2". Throws when no stream decodes. */
+export function engineStrings(bytes: Buffer): string[] {
+  const s = bytes.toString('latin1');
+  const out: string[] = [];
+  let decoded = 0;
+  for (const m of s.matchAll(/\/ASCII85Decode \/FlateDecode \][^>]*>>\s*stream\r?\n([\s\S]*?)endstream/g)) {
+    let a = m[1]!.replace(/\s/g, '');
+    if (a.startsWith('<~')) a = a.slice(2);
+    if (a.endsWith('~>')) a = a.slice(0, -2);
+    const raw: number[] = [];
+    for (let i = 0; i < a.length;) {
+      if (a[i] === 'z') { raw.push(0, 0, 0, 0); i++; continue; }
+      const g = a.slice(i, i + 5); i += 5;
+      const pad = 5 - g.length;
+      let v = 0;
+      for (const ch of g.padEnd(5, 'u')) v = v * 85 + (ch.charCodeAt(0) - 33);
+      raw.push(...[(v >>> 24) & 255, (v >>> 16) & 255, (v >>> 8) & 255, v & 255].slice(0, 4 - pad));
+    }
+    const ops = inflateSync(Buffer.from(raw)).toString('latin1');
+    decoded++;
+    for (const t of ops.matchAll(/\(((?:\\.|[^\\)])*)\)\s*Tj/g)) out.push(t[1]!.replace(/\\(.)/g, '$1'));
+  }
+  if (!decoded) throw new Error('no engine page stream');
+  return out;
+}
+

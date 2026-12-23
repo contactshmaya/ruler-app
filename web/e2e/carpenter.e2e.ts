@@ -6,7 +6,7 @@
 //  estimate → print (window.print) → PDF of the print view   6b-6e (D-201) the customer signs; logout, expiry and
 //  NOT_INVITED keep the quote whole; another login on the device sees none of it; the same account sees it again   7 delete account → login screen says it was deleted
 import { join } from 'node:path';
-import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import { readPdf } from './pdf';
 import {
   BASE, CAP, corners, COUNTRY, cspGuard, DEVICE_TZ, emailLogin, engine, exact, firstLoginSetup, fitScale, fitToScreen, knownUser, LANGS,
@@ -31,12 +31,24 @@ for (const lang of LANGS) {
     const t = (key: string, params?: Record<string, string | number>) => msg(lang, key, params);
     const btn = (key: string, params?: Record<string, string | number>) => page.getByRole('button', { name: exact(t(key, params)) });
     // T-043 owner's-eye shots of the scale panel (D-143): only when RULER_E2E_SHOTS names a folder; synthetic kitchen only (A9)
-    const shot = async (state: string) => {
+    // (T-044: `name` = the whole file name, after what the shot shows)
+    const shot = async (state: string, name = `scale_${state}`) => {
       if (!SHOTS) return;
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());   // no open number picker in the shot
       await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r(null))));
-      await page.screenshot({ path: join(SHOTS, `scale_${state}_${lang}.png`) });
+      await page.screenshot({ path: join(SHOTS, `${name}_${lang}.png`) });
     };
+    /** Left edge of «≈» minus the left edge of the first digit inside `el` (> 0: ≈ right of the number, as Hebrew reads). */
+    const approxSide = (el: Locator) => el.evaluate((root) => {
+      const nodes: Text[] = [];
+      const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let n = w.nextNode(); n; n = w.nextNode()) nodes.push(n as Text);
+      const x = (re: RegExp) => {
+        for (const n of nodes) { const i = n.data.search(re); if (i >= 0) { const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1); return r.getBoundingClientRect().left; } }
+        throw new Error('not found');
+      };
+      return x(/≈/) - x(/\d/);
+    });
 
     test.beforeAll(async ({ browser }) => {
       ctx = await browser.newContext({ baseURL: BASE, locale: LOCALE[lang], timezoneId: DEVICE_TZ[lang], viewport: { width: 1366, height: 1024 } });
@@ -218,16 +230,7 @@ for (const lang of LANGS) {
         await expect(tileBox.locator(':scope > span').first()).toHaveText(t('quote.withUnit', { label: t('quote.scale.tileSize'), unit: t('quote.inch') }));
       }
       // T-043 FIX 3: «≈» sits on the reading-start side of the area number (right of it in Hebrew, left in English)
-      const side = await page.locator('[data-scale-area]').evaluate((el) => {
-        const nodes: Text[] = [];
-        const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-        for (let n = w.nextNode(); n; n = w.nextNode()) nodes.push(n as Text);
-        const x = (re: RegExp) => {                          // left edge of the first character matching re
-          for (const n of nodes) { const i = n.data.search(re); if (i >= 0) { const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1); return r.getBoundingClientRect().left; } }
-          throw new Error('not found');
-        };
-        return x(/≈/) - x(/\d/);
-      });
+      const side = await approxSide(page.locator('[data-scale-area]'));
       if (lang === 'he') expect(side).toBeGreaterThan(0); else expect(side).toBeLessThan(0);
       await shot('set');
       await btn('quote.scale.next').click();
@@ -239,6 +242,25 @@ for (const lang of LANGS) {
       await expect(btn('quote.price.showCustomer')).toHaveCount(0);
       await typePin(page, PIN);
       await expect(btn('quote.price.showCustomer')).toBeEnabled();
+      // T-044: the material chips are full touch targets (≥ 44 px), and «≈ area unit» reads ≈ first in Hebrew too: ≈ right
+      // of the number and the unit left of it (Hebrew), ≈ left of the number (English)
+      const mats = page.getByRole('radiogroup', { name: exact(t('quote.price.material')) }).getByRole('radio');
+      await expect(mats).toHaveCount(1);
+      for (const m of await mats.all()) expect((await m.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      const area = page.locator('[data-price-area]');
+      await expect(area).toContainText(t(`quote.unit.${lang === 'he' ? 'm2' : 'ft2'}`));
+      const pSide = await approxSide(area);
+      if (lang === 'he') expect(pSide).toBeGreaterThan(0); else expect(pSide).toBeLessThan(0);
+      const unitSide = await area.evaluate((root) => {
+        const r = document.createRange(); r.selectNodeContents(root);
+        const t = root.textContent ?? ''; const d = t.search(/\d/), u = t.search(/[^\s≈\d.,]/);
+        const at = (i: number) => { const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); let k = i;
+          for (let n = w.nextNode() as Text | null; n; n = w.nextNode() as Text | null) { if (k < n.data.length) { r.setStart(n, k); r.setEnd(n, k + 1); return r.getBoundingClientRect().left; } k -= n.data.length; }
+          throw new Error('not found'); };
+        return at(u) - at(d);
+      });
+      if (lang === 'he') expect(unitSide).toBeLessThan(0); else expect(unitSide).toBeGreaterThan(0);
+      await shot('price', 'price');
       await btn('quote.price.showCustomer').click();
 
       // the customer's estimate: labelled estimate, one total, final price after measuring

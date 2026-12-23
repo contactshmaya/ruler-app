@@ -142,3 +142,42 @@ describe('the kitchen\'s device copies go when the login ends (app-CLAUDE §6a, 
     expect([...mem.keys()].sort()).toEqual(['ruler.lastLogin', 'ruler.quote.u5.job.j1']);
   });
 });
+
+describe('T-044 one photo number on every screen (Vera, P1b: the PDF said "Photo 2", the Drawing "Photo 1")', () => {
+  const read = (f: string) => (readFileSync(new URL(f, import.meta.url), 'utf8') as string).replace(/\r\n/g, '\n');
+  it('the quote\'s photo tabs, the drawing heading and the measuring groups number a photo by the job\'s photo list', () => {
+    for (const f of ['Scale', 'Openings', 'Elevation', 'Measure']) {
+      const code = read(`./ui/quote/${f}.tsx`);
+      expect(code, f).toMatch(/t\('shell\.photo', \{ n: photoNo\.get\((m|pm)\.photo\) \?\? 0 \}\)/);
+      expect(code, f).not.toMatch(/'shell\.photo', \{ n: p?i \+ 1 \}/);           // never the place among the mapped photos
+    }
+    expect(read('./ui/quote/Elevation.tsx')).toMatch(/const n = pm \? photoNo\.get\(pm\.photo\) \?\? 0 : 0;/);
+    expect(read('./ui/quote/Elevation.tsx')).not.toMatch(/maps\.indexOf\(pm\)/);
+    // the numbers come from the job's photo list (every photo, in its order), the same list the Kitchen screen numbers
+    expect(read('./ui/quote/common.tsx')).toMatch(/photoNumbers\(mine \? st\.photos\.map\(\(x\) => x\.photo_id\) : \[\]\)/);
+    expect(read('./ui/shell/Kitchen.tsx')).toMatch(/photoNumbers\(photos\.map\(\(p\) => p\.photo_id\)\)/);
+  });
+});
+
+describe('T-044 tappable chips are full touch targets (app CLAUDE 6a: >= 44 px)', () => {
+  const read = (f: string) => (readFileSync(new URL(f, import.meta.url), 'utf8') as string).replace(/\r\n/g, '\n');
+  it('the tap size sits in the shared chip style, after the base chip (load order can no longer shrink it to 28 px)', () => {
+    const shell = read('./ui/shell/shell.css');
+    const base = shell.indexOf('.shell .chip {'), tap = shell.indexOf('.shell .chip-tap {');
+    expect(base).toBeGreaterThan(-1);
+    expect(tap).toBeGreaterThan(base);
+    expect(shell.slice(tap, shell.indexOf('}', tap))).toMatch(/min-height: var\(--t-min\)/);
+    expect(shell).toMatch(/--t-min: 44px/);
+    // no second chip-tap size anywhere (the T-043 one-off for "Mark a tile" is gone)
+    expect(read('./ui/quote/quote.css')).not.toMatch(/\.chip-tap/);
+  });
+  it('every photo tab and material chip on the quote screens is a chip-tap', () => {
+    for (const f of ['Scale', 'Openings', 'Elevation', 'Price']) {
+      const code = read(`./ui/quote/${f}.tsx`);
+      const chips = [...code.matchAll(/role="(tab|radio)"[^>]*className=\{`chip([^$`]*)/g)];
+      expect(chips.length, f).toBeGreaterThan(0);
+      for (const c of chips) expect(c[2], f).toMatch(/^ chip-tap/);
+    }
+  });
+});
+
