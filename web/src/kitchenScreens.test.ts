@@ -171,6 +171,12 @@ describe('T-044 tappable chips are full touch targets (app CLAUDE 6a: >= 44 px)'
     // no second chip-tap size anywhere (the T-043 one-off for "Mark a tile" is gone)
     expect(read('./ui/quote/quote.css')).not.toMatch(/\.chip-tap/);
   });
+  it('FIX a: the shell\'s segmented style is scoped to the preview toggle, so it never overrides the quote\'s .seg / .seg-dark', () => {
+    const shell = read('./ui/shell/shell.css');
+    expect(shell).not.toMatch(/^\.shell \.seg(?!\.seg-tag|-tag)[ {]/m);                 // no rule for every .seg
+    expect(shell).toMatch(/\.shell \.seg\.seg-tag \{/);
+    expect(read('./ui/shell/Preview.tsx')).toMatch(/className="seg seg-tag"/);
+  });
   it('every photo tab and material chip on the quote screens is a chip-tap', () => {
     for (const f of ['Scale', 'Openings', 'Elevation', 'Price']) {
       const code = read(`./ui/quote/${f}.tsx`);

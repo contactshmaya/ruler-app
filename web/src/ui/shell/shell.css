@@ -165,10 +165,13 @@
    toggle on the image (logical sides, targets >= 44 pt, nothing on hover) */
 .shell .straighten-step { display: flex; flex-direction: column; align-items: flex-end; gap: var(--s-1); }
 .shell .straighten-why { max-inline-size: 26ch; text-align: end; }
-.shell .seg { display: inline-flex; background: var(--c-surface); border: 1.5px solid var(--c-border-strong); border-radius: var(--r-sm); overflow: hidden; }
-.shell .seg .btn { border-radius: 0; min-height: var(--t-min); background: var(--c-surface); border: 0; }
-.shell .seg .btn + .btn { border-inline-start: 1.5px solid var(--c-border-strong); }
-.shell .seg .btn[aria-pressed="true"] { background: var(--c-select); color: var(--c-on-select); }
+/* T-044 FIX a: scoped to the preview toggle (.seg-tag). Unscoped, this later .shell .seg beat quote.css's own segmented
+   control (.seg / .seg-dark, same specificity, earlier file): the price-form control in the dark band went white and
+   its white labels vanished, and every quote .seg got this white box (since T-023). */
+.shell .seg.seg-tag { display: inline-flex; background: var(--c-surface); border: 1.5px solid var(--c-border-strong); border-radius: var(--r-sm); overflow: hidden; }
+.shell .seg.seg-tag .btn { border-radius: 0; min-height: var(--t-min); background: var(--c-surface); border: 0; }
+.shell .seg.seg-tag .btn + .btn { border-inline-start: 1.5px solid var(--c-border-strong); }
+.shell .seg.seg-tag .btn[aria-pressed="true"] { background: var(--c-select); color: var(--c-on-select); }
 /* T-041 (D-210): the render step's photo chips, mapped photos first; touch targets ≥ 44 px */
 .shell .photo-chips { display: flex; flex-wrap: wrap; gap: var(--s-2); }
 .shell .photo-chips .btn { min-height: var(--t-min); }

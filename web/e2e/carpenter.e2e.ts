@@ -174,12 +174,14 @@ for (const lang of LANGS) {
       await expect(page.getByRole('heading', { level: 1, name: exact(t('quote.settings.title')) })).toHaveCount(0);
       await typePin(page, PIN);
       await expect(page.getByRole('heading', { level: 1, name: exact(t('quote.settings.title')) })).toBeVisible();
-      await page.getByRole('textbox', { name: exact(t('quote.settings.business')) }).fill(BUSINESS);
-      await page.getByRole('textbox', { name: exact(t('quote.settings.materialName', { n: 1 })) }).fill(MATERIAL);
+      await page.getByRole('textbox', { name: exact(t('quote.settings.business')) }).fill(BUSINESS[lang]);
+      await page.getByRole('textbox', { name: exact(t('quote.settings.materialName', { n: 1 })) }).fill(MATERIAL[lang]);
       const unit = t(`quote.settings.perUnit.${lang === 'he' ? 'm2' : 'ft2'}`);
       await page.getByRole('textbox', { name: exact(t('quote.settings.rate', { unit, n: 1 })) }).fill(RATE[lang]);
       await expect(page.locator('[data-save="saved"]')).toBeVisible();
       await expect(page.locator('[data-save="invalid"], [data-save="failed"]')).toHaveCount(0);
+      await page.evaluate(() => window.scrollTo(0, 0));
+      await shot('settings', 'settings_segments');   // T-044 FIX a: the quote's segmented controls get their own look back
     });
 
     test('6. quote: scale → price behind the code → customer estimate → print → the PDF of the print view, labelled estimate', async () => {
@@ -244,6 +246,24 @@ for (const lang of LANGS) {
       await expect(btn('quote.price.showCustomer')).toBeEnabled();
       // T-044: the material chips are full touch targets (≥ 44 px), and «≈ area unit» reads ≈ first in Hebrew too: ≈ right
       // of the number and the unit left of it (Hebrew), ≈ left of the number (English)
+      // T-044 FIX a: the price-form control in the dark band shows every option: each label stands out from what is behind
+      // it (its own fill, else the control's) by ≥ 4.5:1 (on 6c86eec the control was white, its white labels invisible)
+      const form = page.getByRole('radiogroup', { name: exact(t('quote.price.form')) });
+      await expect(form.getByRole('radio')).toHaveCount(3);
+      const looks = await form.getByRole('radio').evaluateAll((bs) => bs.map((b) => {
+        const rgb = (c: string) => (c.match(/[\d.]+/g) ?? []).map(Number);
+        const own = getComputedStyle(b), box = getComputedStyle(b.parentElement!);
+        const bg = rgb(own.backgroundColor)[3] === 0 ? box.backgroundColor : own.backgroundColor;
+        return { text: rgb(own.color).slice(0, 3), bg: rgb(bg).slice(0, 3), label: b.textContent ?? '' };
+      }));
+      const lum = (c: number[]) => {
+        const [r, g, b] = c.map((v) => { const x = v / 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; });
+        return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+      };
+      for (const l of looks) {
+        const [a, b] = [lum(l.text), lum(l.bg)];
+        expect((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05), `«${l.label}» on its fill`).toBeGreaterThanOrEqual(4.5);
+      }
       const mats = page.getByRole('radiogroup', { name: exact(t('quote.price.material')) }).getByRole('radio');
       await expect(mats).toHaveCount(1);
       for (const m of await mats.all()) expect((await m.boundingBox())!.height).toBeGreaterThanOrEqual(44);
@@ -294,7 +314,7 @@ for (const lang of LANGS) {
       // the quote's text and figures, labelled estimate (Chromium writes Hebrew runs in visual order: checked either way)
       const has = (s: string) => pdf.text.includes(s) || pdf.text.includes([...s].reverse().join(''));
       for (const s of [t('quote.estimate.titleCalc'), t('quote.est'), t('quote.estimate.total'), t('quote.estimate.finalAfter'),
-        total, BUSINESS, MATERIAL, jobName]) expect(has(s), `PDF text has «${s}»`).toBe(true);
+        total, BUSINESS[lang], MATERIAL[lang], jobName]) expect(has(s), `PDF text has «${s}»`).toBe(true);
       // only the page: no app bars, buttons or anything of the login
       for (const s of [t('feedback.button'), t('lang.other'), t('shell.steps.quote'), t('quote.estimate.back'), email, user]) {
         expect(has(s), `PDF text has no «${s}»`).toBe(false);
@@ -432,8 +452,9 @@ for (const lang of LANGS) {
   });
 }
 
-const BUSINESS = 'Synthetic Carpentry';
+const BUSINESS: Record<'he' | 'en', string> = { he: 'נגרייה סינתטית', en: 'Synthetic Carpentry' };   // T-044 B2, as MATERIAL
 const CUSTOMER = 'Synthetic Customer';
-const MATERIAL = 'Synthetic board';
+// T-044 FIX b (owner's eye B2): a Hebrew run has a Hebrew material name, no English line on its screens
+const MATERIAL: Record<'he' | 'en', string> = { he: 'לוח סינתטי', en: 'Synthetic board' };
 const RATE: Record<'he' | 'en', string> = { he: '500', en: '50' };          // per m² (IL) / per sq ft (US)
 const WIDTH: Record<'he' | 'en', string> = { he: '600', en: '24' };         // mm (IL) / inches (US)

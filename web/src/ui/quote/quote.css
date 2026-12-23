@@ -29,7 +29,8 @@
 .shell .private-band b { font-size: var(--fs-body); }
 
 /* segmented control */
-.shell .seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: var(--r-sm); background: var(--c-surface-2); flex-wrap: wrap; }
+.shell .seg { display: inline-flex; gap: 2px; padding: 3px; border-radius: var(--r-sm); background: var(--c-surface-2); flex-wrap: wrap;
+  inline-size: fit-content; max-inline-size: 100%; }   /* T-044: as wide as its options (a stretched grey track showed once the shell rule stopped hiding it) */
 .shell .seg button { min-height: 42px; min-width: 44px; padding-inline: var(--s-3); border-radius: 8px; border: 0; background: transparent;
   font: inherit; font-size: var(--fs-label); font-weight: 500; color: var(--c-text-2); cursor: pointer; }
 .shell .seg button.on { background: var(--c-surface); color: var(--c-text); box-shadow: var(--e-1); }

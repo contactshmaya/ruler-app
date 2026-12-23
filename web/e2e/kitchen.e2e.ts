@@ -311,5 +311,84 @@ for (const lang of LANGS) {
       expect((await kitchen()).version).toBe(before + 1);
       await expect.poll(copies).toBe(0);
     });
+
+    test('7. T-044 FIX c (owner\'s eye): the solid front number on DARK fronts (walnut, navy), unselected and selected – contrast measured on screen', async () => {
+      // a second job: the synthetic kitchen with its fronts painted walnut (wall row) and navy (base row), drawn in the
+      // browser from the synthetic photo (no outside image), with the first job's map and a 2-photo kitchen (numbers shown)
+      const r = page.request;
+      const m0 = ((await (await r.get(`${API}/photos/${photos[0]}/map`, { headers: auth })).json()) as { map: MapLike }).map;
+      const boxes = m0.fronts.map((f) => {
+        const [tl, rl, bl, ll] = f.sides.map((n) => m0.lines[n]!);
+        return { y0: tl![0][1], x1: rl![0][0], y1: bl![0][1], x0: ll![0][0] };
+      });
+      const dark = await page.evaluate(async ({ bytes, boxes }) => {
+        const img = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type: 'image/jpeg' }));
+        const c = new OffscreenCanvas(img.width, img.height);
+        const g = c.getContext('2d')!;
+        g.drawImage(img, 0, 0);
+        const mid = img.height / 2;
+        for (const b of boxes) {
+          g.fillStyle = b.y0 < mid ? 'rgb(110, 75, 50)' : 'rgb(30, 45, 80)';   // walnut / navy
+          g.fillRect(b.x0 + 3, b.y0 + 3, b.x1 - b.x0 - 6, b.y1 - b.y0 - 6);
+        }
+        return [...new Uint8Array(await (await c.convertToBlob({ type: 'image/jpeg', quality: 0.92 })).arrayBuffer())];
+      }, { bytes: [...readFileSync(PHOTO)], boxes });
+      const p = await r.post(`${API}/projects`, { headers: auth, data: { title: lang === 'he' ? 'מטבח כהה' : 'Dark kitchen', training_consent: false } });
+      const job2 = ((await p.json()) as { project_id: string }).project_id;
+      const ids: string[] = [];
+      for (let i = 0; i < 2; i++) {
+        const u = await r.post(`${API}/projects/${job2}/photos?request_id=${randomUUID()}&allow_small=false`,
+          { headers: { ...auth, 'Content-Type': 'image/jpeg' }, data: Buffer.from(dark) });
+        expect(u.status()).toBeLessThan(300);
+        ids.push(((await u.json()) as { photo_id: string }).photo_id);
+        expect((await r.put(`${API}/photos/${ids[i]}/map`, { headers: auth, data: { map: m0 } })).status()).toBe(200);
+      }
+      const fronts = ids.flatMap((ph, pi) => m0.fronts.map((f, fi) => ({ gid: pi * m0.fronts.length + fi + 1, sightings: [{ photo: ph, front: f.id }] })));
+      expect((await r.put(`${API}/projects/${job2}/kitchen`, { headers: auth, data: { base_version: 0, doc: { v: 1, order: ids, fronts, pairs: [] } } })).status()).toBe(200);
+
+      await page.evaluate((j) => { location.hash = `#/jobs/${j}/quote/scale`; }, job2);
+      const labels = page.locator('.scale-svg text.fr-label');
+      await expect(labels.first()).toBeVisible({ timeout: 15_000 });
+      await expect(labels.first()).toHaveText(/^\d+ · [WTBPG]\d+$/);       // kitchen numbers, the code small beside
+      const polys = page.locator('svg.scale-svg polygon[data-front]');
+      await polys.first().click({ force: true });                              // one dark front selected (amber)
+      await expect(page.locator('svg.scale-svg polygon.fr.on')).toHaveCount(1);
+      await page.locator('.scale-svg').evaluate((e) => e.scrollIntoView({ block: 'center' }));
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      await page.mouse.move(2, 2);
+      await page.evaluate(() => new Promise((res) => requestAnimationFrame(() => res(null))));
+      // the fronts' colours as drawn on screen, read back from a screenshot (inside each front, away from its label)
+      const spots = await polys.evaluateAll((ps) => ps.map((q) => {
+        const b = q.getBoundingClientRect();
+        return { x: Math.round(b.left + b.width * 0.15), y: Math.round(b.top + b.height * 0.2), on: q.classList.contains('on'), top: b.top };
+      }));
+      const png = await page.screenshot();
+      const px = await page.evaluate(async ({ bytes, spots }) => {
+        const img = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type: 'image/png' }));
+        const g = new OffscreenCanvas(img.width, img.height).getContext('2d')!;
+        g.drawImage(img, 0, 0);
+        return spots.map((s) => [...g.getImageData(s.x, s.y, 1, 1).data].slice(0, 3));
+      }, { bytes: [...png], spots });
+      const lum = (c: number[]) => {
+        const [R, G, B] = c.map((v) => { const x = v / 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; });
+        return 0.2126 * R! + 0.7152 * G! + 0.0722 * B!;
+      };
+      const cr = (a: number[], b: number[]) => { const [x, y] = [lum(a), lum(b)]; return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+      const ink = [27, 26, 24], halo = [255, 255, 255];
+      expect(cr(ink, halo)).toBeGreaterThanOrEqual(7);                        // the number on its halo, everywhere
+      const mid = (spots[0]!.top + spots[spots.length - 1]!.top) / 2;
+      const rows = spots.map((s, i) => ({ kind: `${s.top < mid ? 'walnut' : 'navy'}${s.on ? ' selected' : ''}`, rgb: px[i]!,
+        number: cr(ink, px[i]!), halo: cr(halo, px[i]!) }));
+      for (const x of rows) {
+        // really a dark front on screen (the selected one is under the 35 % amber of the selection, so it is lighter)
+        if (!x.kind.endsWith('selected')) expect(lum(x.rgb), x.kind).toBeLessThan(0.12);
+        expect(x.halo, `${x.kind}: the white halo against the front`).toBeGreaterThanOrEqual(3);
+      }
+      console.log(`T-044 dark fronts (${lang}): ${JSON.stringify([...new Map(rows.map((x) => [x.kind, {
+        rgb: x.rgb, numberOnFront: +x.number.toFixed(2), haloOnFront: +x.halo.toFixed(2), numberOnHalo: +cr(ink, halo).toFixed(2) }])).entries()])}`);
+      await shot('t044_canvas_number_dark');
+    });
   });
 }
+
+type MapLike = { lines: Record<string, [number, number][]>; fronts: { id: string; sides: string[] }[] };
