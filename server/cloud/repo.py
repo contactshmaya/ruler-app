@@ -68,6 +68,24 @@ class KitchenVersion:
     saved_at: datetime
 
 
+@dataclass
+class Feedback:
+    """T-047 (D-101): one feedback note (table feedback). `client_id` = the note's id from the device (a re-send is the
+    same note); `created_at` = the note's own time (clamped by the engine), `received_at` = when the server took it.
+    Never a photo or a map: ids only besides the screen id and the text."""
+    id: str
+    user_id: str
+    client_id: str
+    screen: str
+    text: str
+    project_id: str | None = None
+    photo_id: str | None = None
+    job_id: str | None = None
+    app_version: str | None = None
+    created_at: datetime | None = None
+    received_at: datetime | None = None
+
+
 class KitchenConflict(Exception):
     def __init__(self, current: int):
         super().__init__(current)
@@ -185,6 +203,9 @@ class Repo(Protocol):
     # T-042 P1: the job's kitchen (latest version or None; a save is version base + 1, another base → KitchenConflict)
     def latest_kitchen(self, user_id: str, project_id: str) -> KitchenVersion | None: ...
     def save_kitchen(self, user_id: str, project_id: str, doc: dict, base_version: int) -> KitchenVersion: ...
+    # T-047: feedback notes. Same user + client_id → the stored note and False (a re-send is stored once).
+    def add_feedback(self, fb: Feedback) -> tuple[Feedback, bool]: ...
+    def list_feedback(self, user_id: str) -> list[Feedback]: ...
     # T-025: delete a photo / a job (rows only; the API deletes the files first). False = not this user's / not found.
     def delete_photo(self, user_id: str, photo_id: str) -> bool: ...
     def delete_project(self, user_id: str, project_id: str) -> bool: ...
@@ -228,6 +249,7 @@ class InMemoryRepo:
         self._jobs: dict[str, Job] = {}
         self._business: dict[str, BusinessProfile] = {}     # T-040: user id -> business details
         self._kitchens: dict[str, list[KitchenVersion]] = {}  # T-042: project id -> kitchen versions
+        self._feedback: dict[tuple[str, str], Feedback] = {}    # T-047: (user id, client id) -> note
         self._jobs_created: dict[str, int] = {}     # per-account job counter (only goes up; like profiles.jobs_created)
 
     @staticmethod
@@ -472,9 +494,26 @@ class InMemoryRepo:
             vs.append(v)
             return copy.deepcopy(v)
 
+    def add_feedback(self, fb):
+        with self._lock:                                 # unique (user_id, client_id), like the table
+            key = (fb.user_id, fb.client_id)
+            if key in self._feedback:
+                return copy.deepcopy(self._feedback[key]), False
+            fb = copy.deepcopy(fb)
+            fb.received_at = fb.received_at or now_utc()
+            self._feedback[key] = fb
+            return copy.deepcopy(fb), True
+
+    def list_feedback(self, user_id):
+        with self._lock:
+            return sorted((copy.deepcopy(f) for (u, _), f in self._feedback.items() if u == user_id),
+                          key=lambda f: f.received_at)
+
     def delete_user(self, user_id):
         with self._lock:
             self._profiles.pop(user_id, None)
+            for k in [k for k in self._feedback if k[0] == user_id]:
+                del self._feedback[k]                   # T-047: auth.users on delete cascade
             for pid in [k for k, vs in self._kitchens.items() if vs and vs[0].user_id == user_id]:
                 del self._kitchens[pid]                 # T-042: with the account's jobs
             self._business.pop(user_id, None)           # T-040: goes with the profile (on delete cascade)

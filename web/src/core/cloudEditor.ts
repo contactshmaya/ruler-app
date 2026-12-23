@@ -1,7 +1,7 @@
 // The map editor's Api (core/api.ts) on top of the cloud engine API: one photo = one "kitchen" in the editor.
 // The editor store stays the same for the local editor and the cloud app; what the engine has no route for yet is
 // stubbed here (edit log, history, snap, straighten, folders) and listed in the T-013 hand-off.
-import { ApiError, type Api, type FeedbackNote, type SnapResult } from './api';
+import { ApiError, type Api, type FeedbackNote, type FeedbackOutcome, type SnapResult } from './api';
 import { EngineError, type CloudClient } from './cloud';
 import type { MapSpec } from './schema';
 
@@ -10,7 +10,7 @@ export interface CloudEditorOptions {
   /** Object URL of the photo's work image (fetched with the login header by the image adapter). */
   photoUrl: (photoId: string) => string;
   /** D-101: feedback from any screen; stored by the feedback adapter. */
-  feedback: (note: FeedbackNote) => Promise<void>;
+  feedback: (note: FeedbackNote) => Promise<void | FeedbackOutcome>;
   /** D-159: true while the editor's openings gate is open (the customer signed); sent with each save so the engine
    * applies the same gate. Absent: never signed (the map editor). */
   openingsSigned?: () => boolean;

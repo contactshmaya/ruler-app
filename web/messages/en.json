@@ -119,6 +119,9 @@
     "finishedOpen": "Kitchen finished with {{n}} parts not confirmed (logged).",
     "reopened": "Kitchen open again – keep editing; press \"Finish kitchen\" when done.",
     "feedbackSent": "Note sent. Thank you.",
+    "feedbackQueuedOffline": "Feedback saved on this device: the app can't reach its server right now (no connection, or the server isn't answering). It is sent by itself when the connection is back; the app keeps working.",
+    "feedbackQueuedBusy": "Feedback saved on this device: too many notes were sent in a short time. It is sent by itself in a few minutes; the app keeps working.",
+    "feedbackQueuedOther": "Feedback saved on this device: the server did not take it this time. It is sent again by itself the next time you open the app; the app keeps working.",
     "uncheckedByEdit": "The map changed, so the \"checked\" mark was removed. Mark it again when it is right.",
     "copyMove": "Copy added. Drag it from inside to move it as a whole, or drag a line to fix a side.",
     "straightened": "{{n}} line(s) turned to the perspective; {{kept}} kept because the photo shows otherwise. Undo if wrong.",
@@ -408,6 +411,7 @@
     "RATE_RENDER": "Too many color previews in a short time. You can start previews again in {{minutes}} min; finished previews, the map and the quote still work.",
     "RATE_STRAIGHTEN": "Too many align-fronts previews in a short time. You can start them again in {{minutes}} min; the as-is preview, the map and the quote still work.",
     "RATE_PDF": "Too many PDFs made in a short time. You can make PDFs again in {{minutes}} min; the on-screen elevation, the map and the quote still work.",
+    "RATE_FEEDBACK": "Too many feedback notes in a short time. The note is kept on this device and sent by itself in {{minutes}} min; everything else still works.",
     "JOBS_BUSY": "You already have {{max}} maps or previews in progress. Wait until one of them has finished, then try again; marking by hand and the quote still work.",
     "QUEUE_FULL": "The server is busy with other carpenters' maps and previews right now, so this one wasn't started (nothing was charged). Try again in a few minutes; marking by hand, the map and the quote still work.",
     "LOGO_TYPE": "This file isn't an image the app can read, so the logo wasn't saved. Choose another image file.",
@@ -428,6 +432,7 @@
     "RATE_RENDER_short": "Too many color previews in a short time. You can start previews again in a few minutes; finished previews, the map and the quote still work.",
     "RATE_STRAIGHTEN_short": "Too many align-fronts previews in a short time. You can start them again in a few minutes; the as-is preview, the map and the quote still work.",
     "RATE_PDF_short": "Too many PDFs made in a short time. You can make PDFs again in a few minutes; the on-screen elevation, the map and the quote still work.",
+    "RATE_FEEDBACK_short": "Too many feedback notes in a short time. The note is kept on this device and sent by itself in a few minutes; everything else still works.",
     "JOBS_BUSY_short": "You already have several maps or previews in progress. Wait until one of them has finished, then try again; marking by hand and the quote still work."
   },
   "shell": {
@@ -566,7 +571,10 @@
       "needMap": "This photo is not mapped yet. Mark its fronts first (Map), then the preview can be made."
     },
     "feedback": {
-      "saved": "Feedback saved on this device. It will be sent once the app can send feedback."
+      "sent": "Feedback sent. Thank you.",
+      "queuedOffline": "Feedback saved on this device: the app can't reach its server right now (no connection, or the server isn't answering). It is sent by itself when the connection is back; the app keeps working.",
+      "queuedBusy": "Feedback saved on this device: too many notes were sent in a short time. It is sent by itself in a few minutes; the app keeps working.",
+      "queuedOther": "Feedback saved on this device: the server did not take it this time. It is sent again by itself the next time you open the app; the app keeps working."
     },
     "limitWarn": {
       "text": "Photos left for automatic maps today: {{n}}. After that you can still mark fronts by hand. The count starts again at {{time}}.",

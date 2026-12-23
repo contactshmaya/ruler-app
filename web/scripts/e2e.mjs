@@ -62,12 +62,13 @@ const users = {                           // the engine: invite only, fresh ids 
   // second: D-201 (another login, same device); multi: T-041 (a job with 3 photos, only photo 2 mapped);
   // kitchen: T-042 P1 (a job with 3 mapped photos: one numbering, a link, "Confirm all")
   // openings: T-045 (a job with 2 mapped photos, quoted and signed in the app, then measured: the Openings step)
+  // feedback: T-047 (an old outbox note goes at login, a new note is sent, an offline note waits and goes later)
   // phone: T-048 (the screens and the map editor at phone width, 390 × 844 and 360 × 780)
-  he: { carpenter: randomUUID(), noUpload: randomUUID(), second: randomUUID(), multi: randomUUID(), kitchen: randomUUID(), openings: randomUUID(), phone: randomUUID() },
-  en: { carpenter: randomUUID(), noUpload: randomUUID(), second: randomUUID(), multi: randomUUID(), kitchen: randomUUID(), openings: randomUUID(), phone: randomUUID() },
+  he: { carpenter: randomUUID(), noUpload: randomUUID(), second: randomUUID(), multi: randomUUID(), kitchen: randomUUID(), openings: randomUUID(), phone: randomUUID(), feedback: randomUUID() },
+  en: { carpenter: randomUUID(), noUpload: randomUUID(), second: randomUUID(), multi: randomUUID(), kitchen: randomUUID(), openings: randomUUID(), phone: randomUUID(), feedback: randomUUID() },
 };
-const invited = [users.he.carpenter, users.he.noUpload, users.he.second, users.he.multi, users.he.kitchen, users.he.openings, users.he.phone,
-  users.en.carpenter, users.en.noUpload, users.en.second, users.en.multi, users.en.kitchen, users.en.openings, users.en.phone];
+const invited = [users.he.carpenter, users.he.noUpload, users.he.second, users.he.multi, users.he.kitchen, users.he.openings, users.he.phone, users.he.feedback,
+  users.en.carpenter, users.en.noUpload, users.en.second, users.en.multi, users.en.kitchen, users.en.openings, users.en.phone, users.en.feedback];
 const appUrl = `http://127.0.0.1:${appPort}`;
 const envs = {
   python: (from) => childEnv({}, from),

@@ -12,6 +12,9 @@ What it does (T-006, rewritten after the qa-auditor FAIL of 2026-12-14, findings
   3. Both directions (A against B, B against A) and anon (not logged in):
      - reads of the other user's rows come back empty;
      - inserts with complete, valid rows (own and the other's), updates and deletes → 401/403 only;
+     - T-047 (migration 20261223000002): `feedback` is one of the tables above too, with its one browser write: a
+       user inserts its OWN note (positive control: the insert policy exists); a note with the other user's id (or
+       from anon) is refused, and every update / delete is refused, own row or the other's;
      - T-042 (migration 20261223000001): `kitchens` is one of the tables above too (own rows read only; every browser
        insert / update / delete refused, own row or the other's);
      - T-040 (migration 20261222000002): `business_profiles` is one of the tables above (own row read only; every
@@ -63,7 +66,11 @@ import httpx
 
 PRODUCTION_REF = "tndwcjvgmrhxysfatpii"          # Ruler-Kitchens = production (D-107): never touched by this script
 TABLES = ("profiles", "projects", "photos", "map_versions", "jobs", "business_profiles",   # T-040: business_profiles
-          "kitchens")                                                                     # T-042: kitchens
+          "kitchens",                                                                     # T-042: kitchens
+          "feedback")                                                                     # T-047: feedback
+# T-047: tables where a logged-in user may INSERT its OWN rows (and nothing else): the own insert must work (positive
+# control), the other user's row must be refused
+OWN_INSERT = ("feedback",)
 BUCKETS = ("photos", "renders", "training")
 BROWSER_BUCKETS = ("photos", "renders")         # the owner may read these with a login token; `training`: nobody
 # Private buckets that exist only in some projects (T-027 audit fix 3): checked like `training` (nobody from the browser)
@@ -78,7 +85,7 @@ DENIED = (401, 403)                              # PostgREST: 42501 permission d
 OBJ_BYTES = b"rls-check synthetic bytes, not an image"
 UPDATES = {"profiles": {"lang": "en"}, "projects": {"title": "rls-check"}, "photos": {"small_override": True},
            "map_versions": {"source": "edit"}, "jobs": {"attempts": 0}, "business_profiles": {"name": "rls-check"},
-           "kitchens": {"doc": {"rls_check": True}}}
+           "kitchens": {"doc": {"rls_check": True}}, "feedback": {"text": "rls-check changed"}}
 
 
 # ---------------------------------------------------------------- privilege matrix (T-030)
@@ -339,6 +346,9 @@ class RlsCheck:
             # T-042 (migration 20261223000001): versioned per job, like map_versions
             "kitchens": {"project_id": owner.project, "user_id": owner.id, "version": 99 if new else 1,
                          "doc": {"rls_check": True}},
+            # T-047 (migration 20261223000002): a note; each new one has its own client id (unique per user)
+            "feedback": {"user_id": owner.id, "client_id": f"rls-check-{uuid.uuid4()}", "screen": "rls-check",
+                         "text": "rls-check synthetic note", "project_id": owner.project},
         }[table]
 
     def _seed(self, u: User):
@@ -394,7 +404,12 @@ class RlsCheck:
                             f"{who} read {other.name}'s {t} (HTTP {r.status_code}, {len(rows or [])} rows)")
             for owner in ([me] if me else []) + [other]:
                 r = c.post(f"/rest/v1/{t}", json=self._row(t, owner, new=True), headers={"Prefer": "return=minimal"})
-                self._denied(r, f"{who} insert into {t} (row of {owner.name})")
+                if t in OWN_INSERT and owner is me:          # T-047: the one allowed write (positive control)
+                    self.expect(r.status_code in (200, 201),
+                                f"{who} can't insert its own row into {t} (HTTP {r.status_code}) – insert policy or "
+                                f"grant missing (migration 20261223000002 applied?)")
+                else:
+                    self._denied(r, f"{who} insert into {t} (row of {owner.name})")
                 r = c.patch(f"/rest/v1/{t}", params={"user_id": f"eq.{owner.id}"}, json=UPDATES[t],
                             headers={"Prefer": "return=representation"})
                 self._denied(r, f"{who} update {t} (rows of {owner.name})")

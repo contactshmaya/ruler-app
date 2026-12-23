@@ -20,7 +20,15 @@ export interface FolderEntry { name: string; path: string; photos: number; maps:
 /** One folder in the Browse dialog ('' = the list of drives). */
 export interface FolderList { path: string; parent: string | null; dirs: FolderEntry[]; photos?: number; maps?: number }
 
-export interface FeedbackNote { screen: string; text: string; t: string; kitchen?: string; base?: MapSource }
+/** A feedback note (D-101). `kitchen` / `base`: the local editor's open kitchen (the cloud editor: the photo id).
+ * T-047: `client_id` (the note's own id, so a re-send is stored once), and in the cloud app the job (`project_id`) /
+ * photo it was written on. Never a photo or a map. */
+export interface FeedbackNote {
+  screen: string; text: string; t: string; kitchen?: string; base?: MapSource;
+  client_id?: string; project_id?: string; photo_id?: string; job_id?: string;
+}
+/** T-047: what the cloud app's feedback store answers: sent now, or kept on the device with the reason (D-13). */
+export type FeedbackOutcome = { state: 'sent' } | { state: 'queued'; reason: 'offline' | 'busy' | 'other'; minutes?: number };
 
 export class ApiError extends Error {
   constructor(public code: string, public status: number) { super(code); }
@@ -33,7 +41,7 @@ export interface Api {
   saveMap(k: string, base: MapSource, map: MapSpec): Promise<void>;
   log(k: string, base: MapSource, events: object[]): Promise<void>;
   /** D-101: a feedback note from any screen; the open kitchen (and its map) is attached when there is one. */
-  feedback(note: FeedbackNote): Promise<void>;
+  feedback(note: FeedbackNote): Promise<void | FeedbackOutcome>;
   /** Earlier saved versions of the edited map, oldest first (undo after a reload). */
   history(k: string, base: MapSource): Promise<unknown[]>;
   snap(k: string, map: MapSpec, names: string[], searchPx: number): Promise<SnapResult>;

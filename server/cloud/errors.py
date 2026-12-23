@@ -37,6 +37,8 @@ STATUS = {
     "LOGO_TYPE": 415, "LOGO_TOO_LARGE": 413,
     # T-042 P1: the job's kitchen (cloud/kitchen.py)
     "KITCHEN_INVALID": 422, "KITCHEN_CONFLICT": 409, "KITCHEN_TOO_LARGE": 422,
+    # T-047: feedback notes (cloud/feedback.py)
+    "RATE_FEEDBACK": 429,
 }
 REASONS = tuple(STATUS)
 # T-034: the daily limits' texts name the real reset time ({time} {zone}, on the account's clock: Israel time for every

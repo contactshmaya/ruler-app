@@ -15,7 +15,7 @@ from urllib.parse import quote
 import httpx
 
 from .errors import ApiError
-from .repo import BusinessProfile, business_detail_cols, Job, KitchenConflict, KitchenVersion, MapConflict, MapVersion, Photo, Profile, Project, latest_by_photo
+from .repo import BusinessProfile, business_detail_cols, Feedback, Job, KitchenConflict, KitchenVersion, MapConflict, MapVersion, Photo, Profile, Project, latest_by_photo
 from .spend import Limits, Reservation
 from .storage import BUCKETS, _check
 
@@ -413,7 +413,35 @@ class SupabaseRepo:
             raise
         return self._kitchen(rows[0]) if rows else self.latest_kitchen(user_id, project_id)
 
+    # T-047 (migration 20261223000002_feedback.sql): unique (user_id, client_id) makes a re-sent note one row
+    @staticmethod
+    def _feedback(r):
+        return Feedback(id=r["id"], user_id=r["user_id"], client_id=r["client_id"], screen=r["screen"], text=r["text"],
+                        project_id=r.get("project_id"), photo_id=r.get("photo_id"), job_id=r.get("job_id"),
+                        app_version=r.get("app_version"), created_at=_ts(r.get("created_at")),
+                        received_at=_ts(r.get("received_at")))
+
+    def _feedback_by_client(self, user_id, client_id):
+        return self._one("feedback", {"user_id": eq(user_id), "client_id": eq(client_id)}, self._feedback)
+
+    def add_feedback(self, fb):
+        row = {"id": fb.id, "user_id": fb.user_id, "client_id": fb.client_id, "screen": fb.screen, "text": fb.text,
+               "project_id": fb.project_id, "photo_id": fb.photo_id, "job_id": fb.job_id,
+               "app_version": fb.app_version, "created_at": _iso(fb.created_at)}
+        rows = self.c.insert("feedback", row, on_conflict="user_id,client_id", resolution="ignore-duplicates")
+        if rows:
+            return self._feedback(rows[0]), True
+        got = self._feedback_by_client(fb.user_id, fb.client_id)
+        if got is None:                                  # ignored as a duplicate but not found: never a silent "ok"
+            raise SupabaseUnavailable("feedback row neither stored nor found")
+        return got, False
+
+    def list_feedback(self, user_id):
+        return [self._feedback(r) for r in self.c.select(
+            "feedback", {"user_id": eq(user_id), "order": "received_at.asc"})]
+
     def delete_user(self, user_id):
+        self.c.delete("feedback", {"user_id": eq(user_id)})          # T-047 (also on delete cascade from auth.users)
         self.c.delete("projects", {"user_id": eq(user_id)})          # cascades to photos, map versions, jobs
         self.c.delete("profiles", {"user_id": eq(user_id)})
 

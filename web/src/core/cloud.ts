@@ -5,6 +5,7 @@ import type { ElevationWallIn, OrderSheetAsk } from './quoteFlow';
 import type { Country } from './locale';
 import type { KitchenDoc, KitchenVersion } from './kitchen';
 import { glassOn } from './glass';
+import type { FeedbackSend } from './feedback';
 
 export interface CloudHttpInit { method?: string; headers?: Record<string, string>; body?: string | Uint8Array }
 export type CloudHttp = (url: string, init?: CloudHttpInit) => Promise<HttpResponse>;
@@ -123,7 +124,12 @@ export interface CloudClient {
   kitchen(projectId: string): Promise<KitchenVersion>;
   /** Save a new version; `baseVersion` = the version the edit started from (another one now → KITCHEN_CONFLICT). */
   putKitchen(projectId: string, doc: KitchenDoc, baseVersion: number): Promise<KitchenVersion>;
+  /** T-047 (D-101): one feedback note; the same client_id again is the same note (stored once, duplicate true). */
+  sendFeedback(note: FeedbackSend): Promise<FeedbackReceipt>;
 }
+
+/** T-047: the engine's answer to a feedback note (server/openapi/v1.json FeedbackOut). */
+export interface FeedbackReceipt { id: string; client_id: string; received_at: string; duplicate: boolean }
 
 export interface CloudClientOptions {
   http: CloudHttp;
@@ -214,5 +220,6 @@ export function createCloudClient(o: CloudClientOptions): CloudClient {
     logoPath: () => `${o.root}/me/business/logo`,
     kitchen: (projectId) => call(`/projects/${enc(projectId)}/kitchen`),
     putKitchen: (projectId, doc, baseVersion) => call(`/projects/${enc(projectId)}/kitchen`, json('PUT', { base_version: baseVersion, doc })),
+    sendFeedback: (note) => call('/feedback', json('POST', note)),
   };
 }

@@ -20,7 +20,8 @@ from cloud.spend import Limits
 UNIQUE = {"profiles": [("user_id",)], "projects": [("id",)], "photos": [("id",), ("user_id", "request_id")],
           "map_versions": [("photo_id", "version")], "jobs": [("id",), ("user_id", "kind", "request_id")],
           "business_profiles": [("user_id",)],                       # T-040
-          "kitchens": [("project_id", "version")]}                    # T-042
+          "kitchens": [("project_id", "version")],                    # T-042
+          "feedback": [("id",), ("user_id", "client_id")]}             # T-047
 CASCADE = {"profiles": [("business_profiles", "user_id", "user_id")],          # T-040: on delete cascade
            "projects": [("photos", "project_id", "id"), ("kitchens", "project_id", "id")],   # T-042: kitchens
            "photos": [("map_versions", "photo_id", "id"), ("jobs", "photo_id", "id")]}
@@ -125,7 +126,7 @@ class FakeSupabase:
             uid = m.group(1)
             if self.auth_users.pop(uid, None) is None:
                 return self._json(404, {"code": "user_not_found", "msg": "User not found"})
-            for t in ("projects", "profiles"):                # on delete cascade from auth.users (engine_core)
+            for t in ("projects", "profiles", "feedback"):    # on delete cascade from auth.users (engine_core, T-047)
                 gone = [r for r in self.tables[t] if r["user_id"] == uid]
                 self.tables[t] = [r for r in self.tables[t] if r["user_id"] != uid]
                 self._cascade(t, gone)
@@ -160,6 +161,8 @@ class FakeSupabase:
                     if "resolution=ignore-duplicates" in prefer:
                         continue
                     return self._json(409, {"code": "23505", "message": "duplicate key"})
+                if table == "feedback":                      # T-047: column default received_at = now()
+                    r = {**r, "received_at": r.get("received_at") or self.clock().isoformat()}
                 rows.append(copy.deepcopy(r)); made.append(r)
             return self._json(201, copy.deepcopy(made))
         if m == "PATCH":

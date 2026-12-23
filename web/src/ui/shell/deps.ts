@@ -2,6 +2,7 @@
 import i18next from 'i18next';
 import { createAuth } from '../../adapters/auth';
 import { cloudHttp } from '../../adapters/cloudHttp';
+import { connectFeedback } from '../../adapters/feedback';
 import { appConfig } from '../../adapters/config';
 import { deviceKv, newId, sleep } from '../../adapters/storage';
 import { createCloudClient } from '../../core/cloud';
@@ -15,6 +16,8 @@ export const client = createCloudClient({
   token: () => auth.token(),
   lang: () => (i18next.language === 'en' ? 'en' : 'he'),
 });
+// T-047: feedback notes go to the engine through this client (device outbox until it answers OK)
+connectFeedback(client);
 export const shellStore = createShellStore({ client, kv: deviceKv, uuid: newId, sleep });
 /** T-023: the "align fronts" step's own store (used only with the `straighten` flag on). */
 export const straightenStore = createStraightenStore({ client, kv: deviceKv, uuid: newId, sleep });

@@ -12,6 +12,8 @@ closed. The secret key acts as the engine (bypasses all of it) and may use the a
 "delete:own" (T-025: the owner may delete its own objects), "retention" (T-025: anyone may set closed_at /
 photos_purged_at), "public:<bucket>" (T-027: that bucket's public flag set), "bench_open" (T-027: the browser may
 read the DEV-only `bench` bucket)}. `bench=True` makes the DEV-only `bench` bucket exist (T-027 audit fix 3). T-036: `render_assets=True` makes `render-assets` exist; "render-assets_open" lets the browser read it.
+T-047: a logged-in user may INSERT its own `feedback` rows (policy feedback_insert_own); "feedback:other" lets it insert
+another user's, "feedback:no_insert" takes the own insert away.
 """
 import json
 import re
@@ -21,7 +23,8 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 
 import httpx
 
-TABLES = ("profiles", "projects", "photos", "map_versions", "jobs", "business_profiles", "kitchens")   # T-040, T-042
+TABLES = ("profiles", "projects", "photos", "map_versions", "jobs", "business_profiles", "kitchens",   # T-040, T-042
+          "feedback")                                                                                  # T-047
 SIGNATURES = {"engine_reserve": {"p_user", "p_job", "p_request", "p_service", "p_kind", "p_est", "p_user_tz"},
               "engine_settle": {"p_ledger", "p_actual", "p_ok"},
               "engine_spend_status": {"p_user", "p_user_tz"},
@@ -41,7 +44,8 @@ REQUIRED = {"profiles": {"user_id"}, "projects": {"id", "user_id"},
             "map_versions": {"photo_id", "user_id", "version", "source", "map"},
             "jobs": {"id", "user_id", "kind", "request_id", "fingerprint", "photo_id"},
             "business_profiles": {"user_id"},
-            "kitchens": {"project_id", "user_id", "version", "doc"}}
+            "kitchens": {"project_id", "user_id", "version", "doc"},
+            "feedback": {"user_id", "client_id", "screen", "text"}}
 
 
 class FakeSupabaseRls:
@@ -188,6 +192,12 @@ class FakeSupabaseRls:
                 return self._j(201, [])
             if m in ("PATCH", "DELETE") and "write" in self.leaks:
                 return self._j(200, [])
+            if m == "POST" and table == "feedback" and role == "authenticated" and "feedback:no_insert" not in self.leaks:
+                # T-047 policy feedback_insert_own: own rows only (RLS: 42501 "new row violates row-level security")
+                if (body or {}).get("user_id") == uid or "feedback:other" in self.leaks:
+                    rows.append(dict(body))
+                    return httpx.Response(201)
+                return self._j(403, {"code": "42501", "message": "new row violates row-level security policy"})
             return self._denied(role)
         if m == "POST":
             missing = REQUIRED[table] - set(body)

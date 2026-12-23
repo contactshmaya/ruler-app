@@ -8,8 +8,8 @@ import serverHe from '../../server/cloud/messages/he.json';
 import { REASONS, reasonText, stopsUploads } from './core/shell';
 
 const CODES = ['REQUEST_TOO_LARGE', 'PHOTO_PIXELS', 'UPLOADS_BUSY', 'RATE_UPLOAD', 'RATE_RENDER', 'RATE_STRAIGHTEN',
-  'RATE_PDF', 'JOBS_BUSY', 'QUEUE_FULL'];
-const RATES = ['RATE_UPLOAD', 'RATE_RENDER', 'RATE_STRAIGHTEN', 'RATE_PDF'];
+  'RATE_PDF', 'JOBS_BUSY', 'QUEUE_FULL', 'RATE_FEEDBACK'];   // T-047: RATE_FEEDBACK
+const RATES = ['RATE_UPLOAD', 'RATE_RENDER', 'RATE_STRAIGHTEN', 'RATE_PDF', 'RATE_FEEDBACK'];
 const reasons = (m: object) => (m as { reason: Record<string, string> }).reason;
 
 describe('request limits (T-030 items 5 + 6)', () => {

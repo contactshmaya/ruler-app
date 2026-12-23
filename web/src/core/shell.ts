@@ -81,6 +81,8 @@ export const REASONS = [
   'LOGO_TYPE', 'LOGO_TOO_LARGE',
   // T-042 P1: the job's kitchen (server/cloud/kitchen.py)
   'KITCHEN_INVALID', 'KITCHEN_CONFLICT', 'KITCHEN_TOO_LARGE',
+  // T-047: feedback notes (server/cloud/feedback.py)
+  'RATE_FEEDBACK',
 ] as const;
 export type Reason = (typeof REASONS)[number];
 
@@ -99,6 +101,7 @@ export const REASON_PARAMS: Partial<Record<Reason, readonly string[]>> = {
   RATE_RENDER: ['minutes'],
   RATE_STRAIGHTEN: ['minutes'],
   RATE_PDF: ['minutes'],
+  RATE_FEEDBACK: ['minutes'],
   JOBS_BUSY: ['max'],
 };
 
