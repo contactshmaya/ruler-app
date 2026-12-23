@@ -129,11 +129,35 @@ for (const lang of LANGS) {
       await settle();
       await page.screenshot({ path: join(SHOTS, `${name}_${sizeName(size)}_${lang}.png`) });
     };
-    const noSideways = async (where: string) => {
+    const noSidewaysOn = async (where: string) => {
       const l = await page.evaluate(measure);
       expect.soft(Math.max(l.scroll.doc, l.scroll.body, l.scroll.root), `${where}: the page is wider than the screen`).toBeLessThanOrEqual(l.vw);
       expect.soft(l.sideways, `${where}: past the screen's side`).toEqual([]);
       return l;
+    };
+    /** T-048 r2 (coordinator): on the shell screens the content (photo / preview / price …) gets ≥ 65 % of the height:
+     * the visible part of the screen's scrolling body (`.content`), not the top bar, the step bar or the quote's tabs. */
+    const contentShareOn = async (where: string) => {
+      // on a phone the bars scroll away with the page: scroll the content to the top first (as the carpenter does)
+      const share = await page.evaluate(async () => {
+        const vh = innerHeight;
+        const c = document.querySelector('.shell .content');
+        if (!c) return { atLoad: 0, scrolled: 0 };
+        const seen = () => {
+          const r = c.getBoundingClientRect();
+          const bar = document.querySelector('.shell .actionbar');
+          const bottom = Math.min(r.bottom, vh, bar ? bar.getBoundingClientRect().top : vh);
+          return Math.max(0, bottom - Math.max(r.top, 0)) / vh;
+        };
+        const atLoad = seen();
+        c.scrollIntoView({ block: 'start' });
+        await new Promise((r) => requestAnimationFrame(() => r(null)));
+        const scrolled = seen();
+        document.querySelector('.shell')!.scrollTop = 0;
+        return { atLoad, scrolled };
+      });
+      expect.soft(share.scrolled, `${where}: content height share (at load ${share.atLoad.toFixed(2)})`).toBeGreaterThanOrEqual(0.65);
+      console.log(`content share ${where}: at load ${share.atLoad.toFixed(2)}, bars scrolled away ${share.scrolled.toFixed(2)}`);
     };
     const openEditor = async () => {
       await page.evaluate(([j, p]) => { location.hash = `#/jobs/${j}/photo/${p}/map`; }, [job, photo] as const);
@@ -143,7 +167,7 @@ for (const lang of LANGS) {
     };
     /** The editor's phone checks (T-048 goal), each one soft so every failing check is listed. */
     const editorChecks = async (where: string, minCanvas: number, minWidth: number) => {
-      const l = await noSideways(where);
+      const l = await noSidewaysOn(where);
       expect(l.canvas, `${where}: no canvas`).not.toBeNull();
       const c = l.canvas!;
       expect.soft(c.height / l.vh, `${where}: canvas height share (${Math.round(c.height)} of ${l.vh})`).toBeGreaterThanOrEqual(minCanvas);
@@ -198,7 +222,7 @@ for (const lang of LANGS) {
       await knownUser(page, email, user);
       await emailLogin(page, lang, email);
       await firstLoginSetup(page, lang, user);
-      await noSideways('jobs');
+      await noSidewaysOn('jobs');
       await shot('jobs', PHONE);
       // the pricing settings at tablet size (their "saved" chip is hidden on a phone, by design)
       await page.setViewportSize(TABLETS[0]!);
@@ -226,29 +250,33 @@ for (const lang of LANGS) {
         { timeout: 30_000 }).toBe('done');
     });
 
-    test('2. the other screens at phone width: photos, processing, kitchen, preview, scale, price, estimate', async () => {
+    test('2. the other screens at phone width (upright and sideways): photos, processing, kitchen, preview, scale, price, estimate', async () => {
       const go = async (hash: string) => { await page.evaluate((h) => { location.hash = h; }, hash); };
-      for (const size of SCREENS[lang]) {
+      // the tablet sizes only for the before / after shots (T-048 r2: tablet unchanged)
+      for (const size of [...SCREENS[lang], ...TABLETS]) {
         await page.setViewportSize(size);
         const n = sizeName(size);
+        const phone = !TABLETS.includes(size);
+        const noSideways = async (w: string) => { if (phone) await noSidewaysOn(w); };
+        const contentShare = async (w: string) => { if (phone) await contentShareOn(w); };
         await go(`#/jobs/${job}/photos`);
         await expect(page.locator('[data-photo-howto]')).toBeVisible();
-        await noSideways(`photos ${n}`); await shot('photos', size);
+        await noSideways(`photos ${n}`); await contentShare(`photos ${n}`); await shot('photos', size);
         await go(`#/jobs/${job}/processing`);
         await expect(page.getByRole('navigation', { name: t('shell.steps.title') })).toBeVisible();
-        await settle(); await noSideways(`processing ${n}`); await shot('processing', size);
+        await settle(); await noSideways(`processing ${n}`); await contentShare(`processing ${n}`); await shot('processing', size);
         await go(`#/jobs/${job}/kitchen`);
         await expect(page.getByRole('heading', { level: 2, name: exact(t('shell.kitchen.heading')) })).toBeVisible();
-        await settle(); await noSideways(`kitchen ${n}`); await shot('kitchen', size);
+        await settle(); await noSideways(`kitchen ${n}`); await contentShare(`kitchen ${n}`); await shot('kitchen', size);
         await go(`#/jobs/${job}/photo/${photo}/preview`);
         const make = btn('shell.preview.make');
         await expect(make).toBeVisible();
         if (size === SCREENS[lang][0]) await make.click();
         await expect(page.locator('[data-label="preview"]')).toBeVisible({ timeout: 30_000 });
-        await settle(); await noSideways(`preview ${n}`); await shot('preview', size);
+        await settle(); await noSideways(`preview ${n}`); await contentShare(`preview ${n}`); await shot('preview', size);
         await go(`#/jobs/${job}/quote/scale`);
         await expect(page.getByRole('heading', { name: exact(t('quote.scale.step1')) })).toBeVisible();
-        await settle(); await noSideways(`scale ${n}`); await shot('scale', size);
+        await settle(); await noSideways(`scale ${n}`); await contentShare(`scale ${n}`); await shot('scale', size);
         if (size === SCREENS[lang][0]) {
           await page.locator('svg.scale-svg polygon[data-front]').first().click({ force: true });
           const width = page.locator('aside [data-scale-step="1"] .field input').first();
@@ -264,10 +292,10 @@ for (const lang of LANGS) {
           if (await pad.isVisible()) await typePin(page, PIN);
         }
         await expect(btn('quote.price.showCustomer')).toBeVisible();
-        await settle(); await noSideways(`price ${n}`); await shot('price', size);
+        await settle(); await noSideways(`price ${n}`); await contentShare(`price ${n}`); await shot('price', size);
         await btn('quote.price.showCustomer').click();
         await expect(page).toHaveURL(new RegExp(`#/jobs/${job}/quote/estimate$`));
-        await settle(); await noSideways(`estimate ${n}`); await shot('estimate', size);
+        await settle(); await noSideways(`estimate ${n}`); await contentShare(`estimate ${n}`); await shot('estimate', size);
       }
     });
 
@@ -305,6 +333,13 @@ for (const lang of LANGS) {
         await shot('editor_more', size);
         await page.keyboard.press('Escape');
         await expect(btn('help.button')).toBeHidden();
+        // the feedback box (from the menu) fits the screen with a margin, also at 360 px (it was 384 px wide, squeezed edge to edge)
+        await more.click();
+        await btn('feedback.button').click();
+        const fb = (await page.locator('textarea').locator('..').boundingBox())!;
+        expect.soft(fb.x >= 4 && fb.x + fb.width <= size.width - 4, `${where}: the feedback box fits with a margin (${Math.round(fb.x)}…${Math.round(fb.x + fb.width)})`).toBe(true);
+        await shot('editor_feedback', size);
+        await btn('feedback.cancel').click();
         // a tap on a front: its details open under the photo; the photo stays seen whole
         const m = ((await (await page.request.get(`${API}/photos/${photo}/map`, { headers: auth })).json()) as { map: MapJson }).map;
         const f = m.fronts[0]!;

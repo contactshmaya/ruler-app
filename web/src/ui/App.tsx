@@ -564,7 +564,7 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
 
       {feedback !== null && (
         <div className="absolute inset-0 flex items-center justify-center bg-black/60">
-          <div className="flex w-96 flex-col gap-2 rounded-xl bg-slate-800 p-4">
+          <div className="flex w-96 max-w-[95vw] flex-col gap-2 rounded-xl bg-slate-800 p-4">
             <div className="font-medium">{t('feedback.title')}</div>
             <textarea autoFocus className="min-h-28 rounded bg-slate-900 p-2" value={feedback} onChange={(e) => setFeedback(e.target.value)} />
             <span className="text-xs text-slate-300">
