@@ -253,7 +253,7 @@ function SettingsBody() {
 function NewPin({ onDone }: { onDone: () => void }) {
   const [stage, setStage] = useState<'old' | 'new' | null>(null);
   // no code: nothing to change here (a first code is only set after the email login, CodeSetup)
-  useEffect(() => { void quoteBackend.hasPin().then((h) => (h ? setStage('old') : onDone())); }, []);
+  useEffect(() => { void quoteBackend.hasPin().then((h) => (h ? setStage('old') : onDone()), onDone); }, []);
   if (!stage) return null;
   // the old code stays until the new one is set twice: cancelling half-way keeps the old code
   if (stage === 'old') return <Gate mode="pin" onCancel={onDone} onOpen={() => setStage('new')} />;

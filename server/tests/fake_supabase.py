@@ -21,8 +21,10 @@ UNIQUE = {"profiles": [("user_id",)], "projects": [("id",)], "photos": [("id",),
           "map_versions": [("photo_id", "version")], "jobs": [("id",), ("user_id", "kind", "request_id")],
           "business_profiles": [("user_id",)],                       # T-040
           "kitchens": [("project_id", "version")],                    # T-042
-          "feedback": [("id",), ("user_id", "client_id")]}             # T-047
-CASCADE = {"profiles": [("business_profiles", "user_id", "user_id")],          # T-040: on delete cascade
+          "feedback": [("id",), ("user_id", "client_id")],             # T-047
+          "quote_pins": [("user_id",)]}                                # T-056
+CASCADE = {"profiles": [("business_profiles", "user_id", "user_id"),          # T-040: on delete cascade
+                        ("quote_pins", "user_id", "user_id")],                 # T-056
            "projects": [("photos", "project_id", "id"), ("kitchens", "project_id", "id")],   # T-042: kitchens
            "photos": [("map_versions", "photo_id", "id"), ("jobs", "photo_id", "id")]}
 

@@ -126,7 +126,19 @@ export interface CloudClient {
   putKitchen(projectId: string, doc: KitchenDoc, baseVersion: number): Promise<KitchenVersion>;
   /** T-047 (D-101): one feedback note; the same client_id again is the same note (stored once, duplicate true). */
   sendFeedback(note: FeedbackSend): Promise<FeedbackReceipt>;
+  /** T-056: the price-screen code per account (hashed on the engine; wrong tries counted there). */
+  quotePin(): Promise<QuotePinState>;
+  setQuotePin(body: QuotePinSet): Promise<QuotePinState>;
+  verifyQuotePin(pin: string): Promise<QuotePinState>;
+  deleteQuotePin(): Promise<void>;
 }
+
+/** T-056: the price-screen code on the engine (server/openapi/v1.json QuotePinOut): whether the account has one, whether
+ * the code sent was right (null: nothing checked) and the ms until the next code is checked (wrong tries). */
+export interface QuotePinState { set: boolean; ok: boolean | null; wait_ms: number }
+/** T-056: set the code (`current` = the old one, when the account has one), or move a device code in once (its salt
+ * and sha256("<salt>:<code>"), never the code). */
+export type QuotePinSet = { pin: string; current?: string } | { device: { salt: string; hash: string } };
 
 /** T-047: the engine's answer to a feedback note (server/openapi/v1.json FeedbackOut). */
 export interface FeedbackReceipt { id: string; client_id: string; received_at: string; duplicate: boolean }
@@ -221,5 +233,9 @@ export function createCloudClient(o: CloudClientOptions): CloudClient {
     kitchen: (projectId) => call(`/projects/${enc(projectId)}/kitchen`),
     putKitchen: (projectId, doc, baseVersion) => call(`/projects/${enc(projectId)}/kitchen`, json('PUT', { base_version: baseVersion, doc })),
     sendFeedback: (note) => call('/feedback', json('POST', note)),
+    quotePin: () => call('/me/quote-pin'),
+    setQuotePin: (body) => call('/me/quote-pin', json('PUT', body)),
+    verifyQuotePin: (pin) => call('/me/quote-pin/verify', json('POST', { pin })),
+    deleteQuotePin: () => call('/me/quote-pin', { method: 'DELETE' }),
   };
 }

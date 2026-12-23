@@ -1,3 +1,4 @@
+// @NATIVE_MIGRATION navigation: document "visibilitychange" re-checks the login when the app comes to the front (T-056); native: AppState "active".
 // The cloud app (/app): login, then the job screens by route. Light UI; the editor keeps its dark canvas.
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -47,6 +48,20 @@ export default function Shell() {
   // no pricing settings in measurer mode: back to the job list
   useEffect(() => { if (measuring && route.name === 'quoteSettings') go({ name: 'jobs' }); }, [measuring, route]);
   useEffect(() => { auth.session().then(setSession, () => setSession(null)); }, []);
+  // T-056: no job, photo or price screen without a valid login. The login is checked again on every screen change and
+  // when the app comes back to the front; gone (expired and not renewed, signed out in another tab) → the login screen
+  // at once, the screen's data leaves memory, and after the email login the app is back on the same screen (the route
+  // is kept) with the account's price code (on the engine, no second setup).
+  useEffect(() => {
+    if (!session) return;
+    const recheck = () => {
+      void auth.session().then((s) => { if (!s || s.userId !== session.userId) setSession(s ?? null); }, () => setSession(null));
+    };
+    recheck();
+    const onFront = () => { if (document.visibilityState === 'visible') recheck(); };
+    document.addEventListener('visibilitychange', onFront);
+    return () => document.removeEventListener('visibilitychange', onFront);
+  }, [session, route]);
   // the engine refused the login (expired, invalid): back to the login screen; the work is on the server.
   // T-030: a login that is not invited (pilot invite only) ends the same way, and the login screen says why.
   useEffect(() => {
@@ -61,7 +76,9 @@ export default function Shell() {
   // D-149: the daily quota is read ($0) at login and on every screen change; the notice shows once when few are left
   useEffect(() => {
     if (session) void shellStore.getState().loadLimits();
-    else shellStore.setState({ limits: null, userId: null, limitWarn: null, country: null, account: 'idle', tz: null, uploadsClosed: false });   // logged out: nothing of that login stays
+    else shellStore.setState({ limits: null, userId: null, limitWarn: null, country: null, account: 'idle', tz: null, uploadsClosed: false,
+      // T-056: the job list, the open job, its photos' maps, map jobs and previews leave memory too
+      projects: null, photoCounts: {}, project: null, maps: {}, jobs: {}, previews: {}, busy: false });   // logged out: nothing of that login stays
   }, [session, route]);
   // D-201: no login (logged out, expired, ended, or opened without one): the open quote leaves memory; the device's
   // quotes stay whole under each login's own key prefix (shown again only to the same account)

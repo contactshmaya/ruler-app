@@ -3,13 +3,15 @@
 //   GET/PUT  /me/quote-settings          – the carpenter's pricing defaults (no client policy on other users' rows)
 //   GET/PUT  /projects/{id}/quote        – the job's quote (scales, lines, discount, measures)
 //   POST     /projects/{id}/quote/sign   – the signed snapshot (time-stamped on the server; e-signature not yet legal-checked)
-//   POST     /me/quote-pin, /me/quote-pin/verify – the price-screen code, kept hashed on the server
+//   (T-056: the price-screen code now lives on the engine, /me/quote-pin – core/quotePin.ts; the device keeps its
+//   offline copy here)
 // Until then everything stays on this device for this login only (key prefix = the login's user id).
 // D-201: logout, expiry and an engine refusal keep everything (job quotes whole, customer name and signature included,
 // settings, the code's salted hash) for the next login of the same user; another login reads only its own prefix. The
 // account delete removes this login's job quotes (forgetJobs) and then every key of the login. Wrong codes are counted under the same prefix, so a reload does not reset the wait.
 import { afterPinTry, NO_TRIES, pinBlockedMs, type JobQuote, type PinTries, type QuoteSettings } from '../core/quoteFlow';
 import type { KitchenDraft, QuoteBackend } from '../core/quoteStore';
+import { createPinStore, type DevicePin, type PinEngine } from '../core/quotePin';
 import { orphanQuoteKey } from '../core/account';
 import { deviceKv, deviceKvSave, lastLogin, noteLogin } from './storage';
 
@@ -22,7 +24,9 @@ const read = <T,>(k: string): T | null => {
   try { const v = deviceKv.get(k); return v ? (JSON.parse(v) as T) : null; } catch { return null; }
 };
 
-export function createDeviceQuoteBackend(user: () => Promise<string | null>): QuoteBackend {
+/** T-056: `engine` given → the price-screen code lives on the engine per account (core/quotePin.ts) and the device
+ * keeps only its offline copy; without it (tests, the old stub) everything stays on the device as before. */
+export function createDeviceQuoteBackend(user: () => Promise<string | null>, engine?: PinEngine): QuoteBackend {
   // T-035 item 1: with no login active a save is tied to the device's last login (`ruler.quote.none.<id>.`) and moves
   // into that account's prefix at its next login (noteLogin, also called by the shell at every login). The first use
   // after a login moves them here too, so no read under a login comes before its orphans are in.
@@ -33,30 +37,51 @@ export function createDeviceQuoteBackend(user: () => Promise<string | null>): Qu
     if (adoptedFor !== u) { noteLogin(u); adoptedFor = u; }
     return `ruler.quote.${u}.${k}`;
   };
+  const devicePin = {
+    hasPin: async () => !!deviceKv.get(await key('pin')),
+    async setPin(pin: string, cache = false) {
+      const salt = crypto.randomUUID();
+      // T-056: a copy written since the engine keeps the code is marked (v 2): only unmarked ones ever move there
+      deviceKv.set(await key('pin'), JSON.stringify({ salt, hash: await sha256(`${salt}:${pin}`), ...(cache ? { v: 2 } : {}) }));
+      deviceKv.set(await key('pinTries'), JSON.stringify(NO_TRIES));
+    },
+    async checkPin(pin: string) {
+      const tk = await key('pinTries');
+      const tries = read<PinTries>(tk) ?? NO_TRIES;
+      const wait = pinBlockedMs(tries, Date.now());
+      if (wait) return { ok: false as const, waitMs: wait };
+      const p = read<{ salt: string; hash: string }>(await key('pin'));
+      const ok = !!p && (await sha256(`${p.salt}:${pin}`)) === p.hash;
+      const next = afterPinTry(tries, ok, Date.now());
+      deviceKv.set(tk, JSON.stringify(next));
+      return ok ? { ok: true as const } : { ok: false as const, waitMs: pinBlockedMs(next, Date.now()) };
+    },
+    pinWait: async () => pinBlockedMs(read<PinTries>(await key('pinTries')) ?? NO_TRIES, Date.now()),
+    clearPin: async () => deviceKv.set(await key('pin'), ''),
+  };
+  const device: DevicePin = {
+    async read() {
+      const p = read<{ salt?: unknown; hash?: unknown; v?: unknown }>(await key('pin'));
+      return p && typeof p.salt === 'string' && typeof p.hash === 'string' ? { salt: p.salt, hash: p.hash, legacy: p.v !== 2 } : null;
+    },
+    write: (pin) => devicePin.setPin(pin, true),
+    check: (pin) => devicePin.checkPin(pin),
+    wait: () => devicePin.pinWait(),
+    clear: () => devicePin.clearPin(),
+    forgetPending: async () => deviceKv.get(await key('pinForget')) === '1',
+    setForgetPending: async (on) => { const k = await key('pinForget'); if (on) deviceKv.set(k, '1'); else deviceKv.del(k); },
+  };
+  const pins = engine ? createPinStore({ engine, device }) : devicePin;
   return {
     loadSettings: async () => read<QuoteSettings>(await key('settings')),
     saveSettings: async (s) => deviceKvSave(await key('settings'), JSON.stringify(s)),   // T-019 r7: a failure is shown
     loadJob: async (job) => read<JobQuote>(await key(`job.${job}`)),
     saveJob: async (job, q) => deviceKvSave(await key(`job.${job}`), JSON.stringify(q)),
-    hasPin: async () => !!deviceKv.get(await key('pin')),
-    async setPin(pin) {
-      const salt = crypto.randomUUID();
-      deviceKv.set(await key('pin'), JSON.stringify({ salt, hash: await sha256(`${salt}:${pin}`) }));
-      deviceKv.set(await key('pinTries'), JSON.stringify(NO_TRIES));
-    },
-    async checkPin(pin) {
-      const tk = await key('pinTries');
-      const tries = read<PinTries>(tk) ?? NO_TRIES;
-      const wait = pinBlockedMs(tries, Date.now());
-      if (wait) return { ok: false, waitMs: wait };
-      const p = read<{ salt: string; hash: string }>(await key('pin'));
-      const ok = !!p && (await sha256(`${p.salt}:${pin}`)) === p.hash;
-      const next = afterPinTry(tries, ok, Date.now());
-      deviceKv.set(tk, JSON.stringify(next));
-      return ok ? { ok: true } : { ok: false, waitMs: pinBlockedMs(next, Date.now()) };
-    },
-    pinWait: async () => pinBlockedMs(read<PinTries>(await key('pinTries')) ?? NO_TRIES, Date.now()),
-    clearPin: async () => deviceKv.set(await key('pin'), ''),
+    hasPin: () => pins.hasPin(),
+    setPin: (pin) => pins.setPin(pin),
+    checkPin: (pin) => pins.checkPin(pin),
+    pinWait: () => pins.pinWait(),
+    clearPin: () => pins.clearPin(),
     forgetJob: async (job) => { deviceKv.del(await key(`job.${job}`)); deviceKv.del(await key(`kitchen.${job}`)); },   // T-025 (+ T-042 kitchen copy)
     // T-042 (Q6): the kitchen's device copy until the engine has it (same login prefix: the account delete removes it;
     // T-042 P1b, §6a: the login's end removes it too – ui/quote/deps.ts forgetKitchenCopiesHere)

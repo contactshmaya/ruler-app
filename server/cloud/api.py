@@ -44,6 +44,7 @@ from .storage import LocalDiskStorage
 from .training import delete_copy as delete_training_copy, withdraw as withdraw_training
 from . import retention
 from . import business                                      # T-040
+from . import quote_pin                                     # T-056
 from . import kitchen                                       # T-042 P1
 from . import feedback                                      # T-047
 from .supabase import SupabaseClient, SupabaseError, SupabaseRepo, SupabaseSpendGuard, SupabaseStorage, SupabaseUnavailable
@@ -664,6 +665,8 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
     kitchen.add_routes(app, repo=repo, current_user=current_user, errors=ERRORS, own_id=_id)
     # T-047 (D-101): feedback notes from any screen (cloud/feedback.py)
     feedback.add_routes(app, repo=repo, current_user=current_user, errors=ERRORS, rate=rate, clock=clock)
+    # T-056: the price-screen code per account, hashed (cloud/quote_pin.py)
+    quote_pin.add_routes(app, repo=repo, current_user=current_user, errors=ERRORS, clock=clock)
 
     def _project_out(pr: Project, photos=()) -> ProjectOut:
         latest = _latest_renders(pr.user_id, photos, pr.photos_purged_at)

@@ -37,3 +37,4 @@
 | `ui/quote/OpeningsPanel.tsx` | layout: IntersectionObserver + window.innerHeight pin Confirm · next only once the inspector fills the phone screen (F21); native: ScrollView onScroll + onLayout of the header. |
 | `ui/quote/Scale.tsx` | photo: SVG <image> + getBoundingClientRect / ResizeObserver to turn a touch into photo pixels, pointer capture for a point drag (maths in core/view.ts, core/scalePoints.ts); native: react-native-svg + onLayout + a PanResponder. |
 | `ui/shell/Photos.tsx` | photo: <input type="file"> picks camera or library photos (the OS offers both); native: expo-image-picker / camera. |
+| `ui/shell/Shell.tsx` | navigation: document "visibilitychange" re-checks the login when the app comes to the front (T-056); native: AppState "active". |

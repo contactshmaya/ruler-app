@@ -14,7 +14,8 @@ import { auth, client, shellStore } from '../shell/deps';
 import { lockPrice } from './lock';
 import { clearMeasurerAtLogin, isMeasuring } from './measurer';
 
-export const quoteBackend = createDeviceQuoteBackend(async () => (await auth.session())?.userId ?? null);
+// T-056: the price-screen code per account on the engine (the device keeps its offline copy)
+export const quoteBackend = createDeviceQuoteBackend(async () => (await auth.session())?.userId ?? null, client);
 // T-018: new settings and new quotes follow the account's country (the app language's home country if it can't be read)
 export const quoteStore = createQuoteStore({ client, backend: quoteBackend,
   country: () => shellStore.getState().country ?? countryOfLang(i18next.language) });

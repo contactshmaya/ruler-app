@@ -88,6 +88,17 @@ class TestCatchesEachHole(RlsCheckCase):
         self.assertIn("read B's feedback", self.text)
         self.assertIn("sees rows of another user in feedback", self.text)
 
+    def test_quote_pins_read_by_another_user(self):                    # T-056: the engine-only table
+        self.hole("read:quote_pins", "read A's quote_pins")
+        self.assertIn("read B's quote_pins", self.text)
+
+    def test_quote_pins_own_read(self):                                # T-056: not even the own row
+        self.hole("quote_pins:own", "B read B's quote_pins")
+        self.assertIn("A read A's quote_pins", self.text)
+
+    def test_quote_pins_write(self):                                   # T-056: any browser write is a hole
+        self.hole("insert", "insert into quote_pins (row of A)")
+
     def test_feedback_insert_for_another_user(self):                   # T-047: a note in the other user's name
         self.hole("feedback:other", "B insert into feedback (row of A)")
         self.assertIn("A insert into feedback (row of B)", self.text)

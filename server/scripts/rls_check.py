@@ -15,6 +15,8 @@ What it does (T-006, rewritten after the qa-auditor FAIL of 2026-12-14, findings
      - T-047 (migration 20261223000002): `feedback` is one of the tables above too, with its one browser write: a
        user inserts its OWN note (positive control: the insert policy exists); a note with the other user's id (or
        from anon) is refused, and every update / delete is refused, own row or the other's;
+     - T-056 (migration 20261223000003): `quote_pins` (the price-screen code, hashed) is engine only: no read of the own
+       row or the other's, no insert / update / delete, by a user or anon;
      - T-042 (migration 20261223000001): `kitchens` is one of the tables above too (own rows read only; every browser
        insert / update / delete refused, own row or the other's);
      - T-040 (migration 20261222000002): `business_profiles` is one of the tables above (own row read only; every
@@ -71,6 +73,9 @@ TABLES = ("profiles", "projects", "photos", "map_versions", "jobs", "business_pr
 # T-047: tables where a logged-in user may INSERT its OWN rows (and nothing else): the own insert must work (positive
 # control), the other user's row must be refused
 OWN_INSERT = ("feedback",)
+# T-056 (migration 20261223000003): engine-only tables – no browser grant and no policy. Seeded with the secret key; every
+# browser read (own row or the other's) comes back refused or empty and every insert / update / delete is refused.
+ENGINE_ONLY = ("quote_pins",)
 BUCKETS = ("photos", "renders", "training")
 BROWSER_BUCKETS = ("photos", "renders")         # the owner may read these with a login token; `training`: nobody
 # Private buckets that exist only in some projects (T-027 audit fix 3): checked like `training` (nobody from the browser)
@@ -351,11 +356,24 @@ class RlsCheck:
                          "text": "rls-check synthetic note", "project_id": owner.project},
         }[table]
 
+    def _engine_row(self, table, owner: User) -> dict:
+        """T-056: a valid row of an engine-only table (synthetic: a hash of nothing, never a real code)."""
+        return {"quote_pins": {"user_id": owner.id, "algo": "pbkdf2-sha256", "salt": secrets.token_hex(16),
+                               "hash": secrets.token_hex(32), "iterations": 1}}[table]
+
     def _seed(self, u: User):
         for t in TABLES:
             r = self.admin.post(f"/rest/v1/{t}", json=self._row(t, u), headers={"Prefer": "return=minimal"})
             if r.status_code not in (200, 201):
                 raise Refused(f"could not seed {t} for user {u.name} (HTTP {r.status_code}) – migrations applied?")
+        for t in ENGINE_ONLY:                                   # T-056: positive control = the secret key reads it back
+            r = self.admin.post(f"/rest/v1/{t}", json=self._engine_row(t, u), headers={"Prefer": "return=minimal"})
+            if r.status_code not in (200, 201):
+                raise Refused(f"could not seed {t} for user {u.name} (HTTP {r.status_code}) – migration "
+                              f"20261223000003 applied?")
+            r = self.admin.get(f"/rest/v1/{t}", params={"select": "user_id", "user_id": f"eq.{u.id}"})
+            if r.status_code != 200 or len(self._rows(r) or []) != 1:
+                raise Refused(f"the secret key can't read back {t} of user {u.name} (HTTP {r.status_code}) – INCONCLUSIVE")
         for b in self.buckets:
             for key in (u.key(b), u.own_delete_key(b)):
                 r = self.admin.post(f"/storage/v1/object/{b}/{quote(key)}", content=OBJ_BYTES,
@@ -416,10 +434,32 @@ class RlsCheck:
                 r = c.delete(f"/rest/v1/{t}", params={"user_id": f"eq.{owner.id}"},
                              headers={"Prefer": "return=representation"})
                 self._denied(r, f"{who} delete from {t} (rows of {owner.name})")
+        self.check_engine_only(who, c, me, other)
         for t in ("ledger", "limits", "alerts"):
             r = c.get(f"/rest/v1/{t}", params={"select": "*"}, headers={"Accept-Profile": "billing"})
             self.expect(r.status_code >= 400, f"{who} reached billing.{t} (HTTP {r.status_code})")
         self.check_invites(who, c)
+
+    def check_engine_only(self, who: str, c: httpx.Client, me: User | None, other: User):
+        """T-056: engine-only tables – nothing from the browser, not even the own row."""
+        for t in ENGINE_ONLY:
+            for owner in ([me] if me else []) + [other]:
+                r = c.get(f"/rest/v1/{t}", params={"select": "*", "user_id": f"eq.{owner.id}"})
+                rows = self._rows(r)
+                self.expect(r.status_code in DENIED or (r.status_code == 200 and rows == []),
+                            f"{who} read {owner.name}'s {t} (HTTP {r.status_code}, {len(rows or [])} rows)")
+                r = c.post(f"/rest/v1/{t}", json=self._engine_row(t, owner), headers={"Prefer": "return=minimal"})
+                self._denied(r, f"{who} insert into {t} (row of {owner.name})")
+                r = c.patch(f"/rest/v1/{t}", params={"user_id": f"eq.{owner.id}"}, json={"fails": 0},
+                            headers={"Prefer": "return=representation"})
+                self._denied(r, f"{who} update {t} (rows of {owner.name})")
+                r = c.delete(f"/rest/v1/{t}", params={"user_id": f"eq.{owner.id}"},
+                             headers={"Prefer": "return=representation"})
+                self._denied(r, f"{who} delete from {t} (rows of {owner.name})")
+            r = c.get(f"/rest/v1/{t}", params={"select": "*"})
+            rows = self._rows(r)
+            self.expect(r.status_code in DENIED or (r.status_code == 200 and rows == []),
+                        f"{who} listed {t} (HTTP {r.status_code}, {len(rows or [])} rows)")
 
     def check_invites(self, who: str, c: httpx.Client):
         """T-030: the invite list (emails) is the engine's: no read, no insert (a self-invite), no delete."""

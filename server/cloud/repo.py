@@ -46,6 +46,22 @@ class BusinessProfile:
     updated_at: datetime | None = None
 
 
+@dataclass
+class QuotePin:
+    """T-056: the carpenter's price-screen code, one per account (table quote_pins, engine only, no browser grant).
+    Never the code itself: `algo` pbkdf2-sha256 (salt, iterations, hash) or device-sha256 (a code that was set on a
+    device before T-056 and moved here as its salted hash: sha256("<salt>:<code>"); turned into pbkdf2 at its first
+    right check). `fails` / `blocked_until`: the wrong tries (cloud/quote_pin.py, same rule as web core/quoteFlow)."""
+    user_id: str
+    algo: str
+    salt: str
+    hash: str
+    iterations: int = 0
+    fails: int = 0
+    blocked_until: datetime | None = None
+    updated_at: datetime | None = None
+
+
 BUSINESS_DETAILS = ("name", "phone", "email", "address", "tax_id")
 
 
@@ -203,6 +219,13 @@ class Repo(Protocol):
     # T-042 P1: the job's kitchen (latest version or None; a save is version base + 1, another base → KitchenConflict)
     def latest_kitchen(self, user_id: str, project_id: str) -> KitchenVersion | None: ...
     def save_kitchen(self, user_id: str, project_id: str, doc: dict, base_version: int) -> KitchenVersion: ...
+    # T-056: the price-screen code. create = only when the account has none (False: one exists); replace = only if
+    # the row is still `expected` (same hash and wrong-try count: a compare-and-set, so two checks at once can't lose a
+    # wrong try or bring back a replaced code); False = it changed meanwhile.
+    def get_quote_pin(self, user_id: str) -> QuotePin | None: ...
+    def create_quote_pin(self, pin: QuotePin) -> bool: ...
+    def replace_quote_pin(self, expected: QuotePin, new: QuotePin) -> bool: ...
+    def delete_quote_pin(self, user_id: str) -> None: ...
     # T-047: feedback notes. Same user + client_id → the stored note and False (a re-send is stored once).
     def add_feedback(self, fb: Feedback) -> tuple[Feedback, bool]: ...
     def list_feedback(self, user_id: str) -> list[Feedback]: ...
@@ -250,6 +273,7 @@ class InMemoryRepo:
         self._business: dict[str, BusinessProfile] = {}     # T-040: user id -> business details
         self._kitchens: dict[str, list[KitchenVersion]] = {}  # T-042: project id -> kitchen versions
         self._feedback: dict[tuple[str, str], Feedback] = {}    # T-047: (user id, client id) -> note
+        self._pins: dict[str, QuotePin] = {}                    # T-056: user id -> price-screen code (hashed)
         self._jobs_created: dict[str, int] = {}     # per-account job counter (only goes up; like profiles.jobs_created)
 
     @staticmethod
@@ -494,6 +518,33 @@ class InMemoryRepo:
             vs.append(v)
             return copy.deepcopy(v)
 
+    def get_quote_pin(self, user_id):
+        with self._lock:
+            return copy.deepcopy(self._pins.get(user_id))
+
+    def create_quote_pin(self, pin):
+        with self._lock:                                 # primary key user_id: one code per account
+            if pin.user_id in self._pins:
+                return False
+            pin = copy.deepcopy(pin)
+            pin.updated_at = now_utc()
+            self._pins[pin.user_id] = pin
+            return True
+
+    def replace_quote_pin(self, expected, new):
+        with self._lock:                                 # the compare and the write under one lock
+            cur = self._pins.get(expected.user_id)
+            if cur is None or (cur.hash, cur.fails) != (expected.hash, expected.fails) or new.user_id != expected.user_id:
+                return False
+            new = copy.deepcopy(new)
+            new.updated_at = now_utc()
+            self._pins[new.user_id] = new
+            return True
+
+    def delete_quote_pin(self, user_id):
+        with self._lock:
+            self._pins.pop(user_id, None)
+
     def add_feedback(self, fb):
         with self._lock:                                 # unique (user_id, client_id), like the table
             key = (fb.user_id, fb.client_id)
@@ -517,6 +568,7 @@ class InMemoryRepo:
             for pid in [k for k, vs in self._kitchens.items() if vs and vs[0].user_id == user_id]:
                 del self._kitchens[pid]                 # T-042: with the account's jobs
             self._business.pop(user_id, None)           # T-040: goes with the profile (on delete cascade)
+            self._pins.pop(user_id, None)               # T-056: the price-screen code too (on delete cascade)
             self._jobs_created.pop(user_id, None)       # the account is gone (its profile and counter too)
             for d in (self._projects, self._photos, self._jobs):
                 for k in [k for k, v in d.items() if v.user_id == user_id]:

@@ -14,6 +14,8 @@ photos_purged_at), "public:<bucket>" (T-027: that bucket's public flag set), "be
 read the DEV-only `bench` bucket)}. `bench=True` makes the DEV-only `bench` bucket exist (T-027 audit fix 3). T-036: `render_assets=True` makes `render-assets` exist; "render-assets_open" lets the browser read it.
 T-047: a logged-in user may INSERT its own `feedback` rows (policy feedback_insert_own); "feedback:other" lets it insert
 another user's, "feedback:no_insert" takes the own insert away.
+T-056: `quote_pins` is engine only (no grant): every browser read is refused; "read:quote_pins" opens every row to a
+logged-in user, "quote_pins:own" only its own row (both must fail the check).
 """
 import json
 import re
@@ -24,7 +26,9 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 import httpx
 
 TABLES = ("profiles", "projects", "photos", "map_versions", "jobs", "business_profiles", "kitchens",   # T-040, T-042
-          "feedback")                                                                                  # T-047
+          "feedback",                                                                                  # T-047
+          "quote_pins")                                                                                # T-056
+ENGINE_ONLY = ("quote_pins",)
 SIGNATURES = {"engine_reserve": {"p_user", "p_job", "p_request", "p_service", "p_kind", "p_est", "p_user_tz"},
               "engine_settle": {"p_ledger", "p_actual", "p_ok"},
               "engine_spend_status": {"p_user", "p_user_tz"},
@@ -45,7 +49,8 @@ REQUIRED = {"profiles": {"user_id"}, "projects": {"id", "user_id"},
             "jobs": {"id", "user_id", "kind", "request_id", "fingerprint", "photo_id"},
             "business_profiles": {"user_id"},
             "kitchens": {"project_id", "user_id", "version", "doc"},
-            "feedback": {"user_id", "client_id", "screen", "text"}}
+            "feedback": {"user_id", "client_id", "screen", "text"},
+            "quote_pins": {"user_id", "algo", "salt", "hash"}}
 
 
 class FakeSupabaseRls:
@@ -169,6 +174,10 @@ class FakeSupabaseRls:
             if role == "anon":
                 return self._denied(role)
             out = [r for r in rows if self._match(r, q)]
+            if table in ENGINE_ONLY and role != "service" and f"read:{table}" not in self.leaks:   # T-056: no grant
+                if f"{table}:own" not in self.leaks:
+                    return self._denied(role)
+                return self._j(200, [r for r in out if r["user_id"] == uid])
             if role == "authenticated" and f"read:{table}" not in self.leaks:
                 out = [r for r in out if r["user_id"] == uid]
             return self._j(200, out)

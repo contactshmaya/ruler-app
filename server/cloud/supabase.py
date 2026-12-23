@@ -15,7 +15,7 @@ from urllib.parse import quote
 import httpx
 
 from .errors import ApiError
-from .repo import BusinessProfile, business_detail_cols, Feedback, Job, KitchenConflict, KitchenVersion, MapConflict, MapVersion, Photo, Profile, Project, latest_by_photo
+from .repo import BusinessProfile, business_detail_cols, Feedback, QuotePin, Job, KitchenConflict, KitchenVersion, MapConflict, MapVersion, Photo, Profile, Project, latest_by_photo
 from .spend import Limits, Reservation
 from .storage import BUCKETS, _check
 
@@ -384,6 +384,37 @@ class SupabaseRepo:
                              {"user_id": eq(user_id), "logo_path": "is.null" if expected is None else eq(expected)},
                              {"logo_path": logo_path, "updated_at": datetime.now(timezone.utc).isoformat()})
         return self._business(rows[0]) if rows else None
+
+    # T-056 (migration 20261223000003_quote_pins.sql): one row per account, engine only (no browser grant)
+    @staticmethod
+    def _pin(r):
+        return QuotePin(r["user_id"], r["algo"], r["salt"], r["hash"], int(r.get("iterations") or 0),
+                        int(r.get("fails") or 0), _ts(r.get("blocked_until")), _ts(r.get("updated_at")))
+
+    @staticmethod
+    def _pin_row(p: QuotePin) -> dict:
+        return {"user_id": p.user_id, "algo": p.algo, "salt": p.salt, "hash": p.hash, "iterations": int(p.iterations),
+                "fails": int(p.fails), "blocked_until": _iso(p.blocked_until) if p.blocked_until else None,
+                "updated_at": datetime.now(timezone.utc).isoformat()}
+
+    def get_quote_pin(self, user_id):
+        return self._one("quote_pins", {"user_id": eq(user_id)}, self._pin)
+
+    def create_quote_pin(self, pin):
+        """INSERT … ON CONFLICT (user_id) DO NOTHING: an existing code is never overwritten here (empty answer)."""
+        return bool(self.c.insert("quote_pins", self._pin_row(pin), on_conflict="user_id", resolution="ignore-duplicates"))
+
+    def replace_quote_pin(self, expected, new):
+        """One conditional PATCH (WHERE user_id AND hash AND fails = what was read): Postgres compares and writes
+        together, so of two writers that read the same row only one wins."""
+        row = self._pin_row(new)
+        row.pop("user_id")
+        rows = self.c.update("quote_pins", {"user_id": eq(expected.user_id), "hash": eq(expected.hash),
+                                            "fails": eq(str(int(expected.fails)))}, row)
+        return bool(rows)
+
+    def delete_quote_pin(self, user_id):
+        self.c.delete("quote_pins", {"user_id": eq(user_id)})
 
     # T-042 P1 (migration 20261223000001_kitchens.sql): versioned like map_versions; the primary key
     # (project_id, version) turns a race between two saves of the same base into a conflict

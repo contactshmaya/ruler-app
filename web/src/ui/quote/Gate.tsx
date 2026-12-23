@@ -23,9 +23,11 @@ export default function Gate({ mode, onOpen, onCancel, fresh }: {
   const [pin, setPin] = useState('');
   const [first, setFirst] = useState<string | null>(null);   // new code: the first entry, waiting for the repeat
   const [wrong, setWrong] = useState(false);
+  // T-056: the code lives on the engine per account; a refused login (expired …) goes to the email login, and the app
+  // comes back to this screen after it (the shell keeps the route), with the account's code – no new one
   useEffect(() => {
-    void quoteBackend.hasPin().then(setHasPin);
-    if (!fresh) void quoteBackend.pinWait().then(setWait);
+    void quoteBackend.hasPin().then(setHasPin, toLogin);
+    if (!fresh) void quoteBackend.pinWait().then(setWait, () => undefined);
   }, [fresh]);
   const view = hasPin === null ? null : gateView({ mode, hasPin, setting: !!fresh });
   useEffect(() => {   // count the wait down once a second
@@ -37,14 +39,18 @@ export default function Gate({ mode, onOpen, onCancel, fresh }: {
   async function full(p: string) {
     if (!pinOk(p)) return;
     if (view === 'enter') {
-      const r = await quoteBackend.checkPin(p);
+      let r;
+      try { r = await quoteBackend.checkPin(p); } catch { toLogin(); return; }
       if (r.ok) onOpen('pin');
       else { setWrong(true); setPin(''); setWait(r.waitMs); }
       return;
     }
     if (view !== 'set') return;   // a code is never set from a locked gate
     if (first === null) { setFirst(p); setPin(''); return; }
-    if (first === p) { await quoteBackend.setPin(p); onOpen('pin'); return; }
+    if (first === p) {
+      try { await quoteBackend.setPin(p); } catch { setWrong(true); setFirst(null); setPin(''); return; }   // not kept: set again
+      onOpen('pin'); return;
+    }
     setWrong(true); setFirst(null); setPin('');
   }
 
@@ -62,7 +68,7 @@ export default function Gate({ mode, onOpen, onCancel, fresh }: {
     toLogin();
   }
 
-  /** Back to the email login; after it the carpenter sets the code (CodeSetup). */
+  /** Back to the email login; after it the carpenter sets the code (CodeSetup) if the account has none. */
   function toLogin() {
     shellStore.setState({ refusal: { at: 'project', reason: 'AUTH_REQUIRED' } });   // the shell goes back to the login
   }
