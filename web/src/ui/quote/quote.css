@@ -103,7 +103,11 @@
 /* scale */
 .shell .cv { position: relative; background: #262626; border-radius: var(--r-md); padding: var(--s-2); }
 .shell .cv .tag { position: absolute; inset-block-start: var(--s-3); inset-inline-start: var(--s-3); }
-.shell .scale-svg { display: block; width: 100%; height: min(62dvh, 640px); touch-action: none; user-select: none; }
+/* T-055: the photo lets the page scroll up / down (it took every touch: touch-action none over most of a phone screen,
+   so the page "froze" when a swipe started on it); only a tile point's own target holds the finger, for its drag */
+.shell .scale-wrap { position: relative; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+.shell .scale-svg { display: block; width: 100%; height: min(62dvh, 640px); touch-action: pan-y; user-select: none; }
+.shell .scale-wrap .tile-handle { position: absolute; border-radius: 50%; touch-action: none; cursor: grab; }
 .shell .scale-svg .fr { fill: rgba(86, 180, 233, .18); stroke: #56B4E9; stroke-width: 2; cursor: pointer; }
 .shell .scale-svg .fr.on { fill: rgba(245, 184, 0, .35); stroke: var(--c-select); stroke-width: 4; }
 /* T-044 (owner's eye, P1b round 3): the big front number is solid dark (--c-text) on a thin white halo, like the small

@@ -1,12 +1,13 @@
-// @NATIVE_MIGRATION photo: SVG <image> + getBoundingClientRect to turn a tap into photo pixels (maths in core/view.ts); native: react-native-svg + onLayout.
+// @NATIVE_MIGRATION photo: SVG <image> + getBoundingClientRect / ResizeObserver to turn a touch into photo pixels, pointer capture for a point drag (maths in core/view.ts, core/scalePoints.ts); native: react-native-svg + onLayout + a PanResponder.
 // Scale step (D-111): the carpenter taps one front and types its real width; optionally marks a floor tile (two taps
 // across one whole tile) and its size, and the app cross-checks the two. One scale per photo. No how-to text (D-131).
-import { useMemo, useState, type PointerEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, ArrowLeft, Coins, Grid2x2, Lock, Ruler as RulerIcon } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import { quads, centroid } from '../../core/geom';
-import { fitView, toImage } from '../../core/view';
+import { fitView, toImage, toScreen } from '../../core/view';
+import { dragTo, grabOffset, HANDLE_R, isTap, pickPoint } from '../../core/scalePoints';
 import type { Pt } from '../../core/schema';
 import {
   frontLabels, jobFronts, mmPerPx, quotedArea, quoteUnits, scaleMeasured, tileCheck, tileWidth, type JobQuote, type PhotoMap, type PhotoScale, type QuoteSettings,
@@ -50,21 +51,79 @@ export default function Scale({ job, s, q, maps, photoNo, update, measurer = fal
     return { ...x, scales };
   });
 
-  function tap(e: PointerEvent<SVGSVGElement>) {
-    if (!pm) return;
-    const r = e.currentTarget.getBoundingClientRect();
-    const v = fitView(pm.w, pm.h, r.width, r.height, 0);
-    const p = toImage(v, [e.clientX - r.left, e.clientY - r.top]);
+  // T-055: the photo no longer takes every touch. It lets the page scroll (touch-action: pan-y); a front is picked and a
+  // tile point placed on a TAP (finger up without moving, not taken over by a scroll), never on the finger's first
+  // contact. Only a touch that starts on a tile point (its 44 px target, touch-action: none) is held: it drags the point.
+  const svg = useRef<SVGSVGElement>(null);
+  const [box, setBox] = useState<{ w: number; h: number } | null>(null);
+  useEffect(() => {
+    const el = svg.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => { const r = el.getBoundingClientRect(); setBox({ w: r.width, h: r.height }); });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [pm]);
+  const shown: Pt[] = marking ?? (sc?.tile ? [sc.tile.a, sc.tile.b] : []);
+  const [drag, setDrag] = useState<{ i: number; p: Pt } | null>(null);
+  const press = useRef<{ id: number; at: Pt; front: string | null; grab: { i: number; off: Pt } | null } | null>(null);
+  const pts = drag ? shown.map((p, i) => (i === drag.i ? drag.p : p)) : shown;
+  const view = pm && box ? fitView(pm.w, pm.h, box.w, box.h, 0) : null;
+
+  /** The touch in the photo box (screen px) and the photo's view there. */
+  function where(e: PointerEvent<HTMLDivElement>) {
+    const r = svg.current!.getBoundingClientRect();
+    return { at: [e.clientX - r.left, e.clientY - r.top] as Pt, v: fitView(pm!.w, pm!.h, r.width, r.height, 0) };
+  }
+
+  function tap(at: Pt, front: string | null) {
+    if (!pm || !svg.current) return;
+    const r = svg.current.getBoundingClientRect();
+    const p = toImage(fitView(pm.w, pm.h, r.width, r.height, 0), at);
     if (marking && !measured) { setMarking(null); return; }   // the width was cleared while marking: step 2 is shut again
     if (marking) {
-      const pts = [...marking, p];
-      if (pts.length === 2) { setScale({ tile: { a: pts[0]!, b: pts[1]!, mm: sc?.tile?.mm || tileMm || 0 } }); setMarking(null); }
-      else setMarking(pts);
+      const next = [...marking, p];
+      if (next.length === 2) { setScale({ tile: { a: next[0]!, b: next[1]!, mm: sc?.tile?.mm || tileMm || 0 } }); setMarking(null); }
+      else setMarking(next);
       return;
     }
-    const id = (e.target as Element).getAttribute('data-front');
-    if (id) setScale({ frontId: id });
+    if (front) setScale({ frontId: front });
   }
+
+  function down(e: PointerEvent<HTMLDivElement>) {
+    if (!pm || !svg.current || !e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    const { at, v } = where(e);
+    const i = pickPoint(v, shown, at);
+    const front = (e.target as Element).getAttribute('data-front');
+    if (i !== null) {
+      // a point is pressed: this pointer is ours until it is lifted (the page does not scroll: the target has touch-action none)
+      e.currentTarget.setPointerCapture(e.pointerId);
+      press.current = { id: e.pointerId, at, front, grab: { i, off: grabOffset(v, shown[i]!, at) } };
+      setDrag({ i, p: shown[i]! });
+      return;
+    }
+    press.current = { id: e.pointerId, at, front, grab: null };
+  }
+  function move(e: PointerEvent<HTMLDivElement>) {
+    const pr = press.current;
+    if (!pr || pr.id !== e.pointerId || !pm) return;
+    const { at, v } = where(e);
+    if (pr.grab) setDrag({ i: pr.grab.i, p: dragTo(v, at, pr.grab.off, pm.w, pm.h) });
+    else if (!isTap(pr.at, at)) press.current = null;            // a scroll or a swipe: no tap
+  }
+  function up(e: PointerEvent<HTMLDivElement>) {
+    const pr = press.current;
+    press.current = null;
+    if (!pr || pr.id !== e.pointerId || !pm) return;
+    const { at, v } = where(e);
+    if (!pr.grab) { if (isTap(pr.at, at)) tap(at, pr.front); return; }
+    setDrag(null);
+    // a tap on a placed point while marking the tile places the next point there (the two may lie close together)
+    if (marking && marking.length < 2 && isTap(pr.at, at)) { tap(at, null); return; }
+    const p = dragTo(v, at, pr.grab.off, pm.w, pm.h);
+    if (marking) setMarking(marking.map((q, i) => (i === pr.grab!.i ? p : q)));
+    else if (sc?.tile) setScale({ tile: { ...sc.tile, [pr.grab.i ? 'b' : 'a']: p } });
+  }
+  function cancel() { press.current = null; setDrag(null); }
 
   return (
     <>
@@ -81,7 +140,8 @@ export default function Scale({ job, s, q, maps, photoNo, update, measurer = fal
         {!pm ? <div className="banner banner-info"><div className="banner-text">{t('quote.scale.noMap')}</div></div> : (
           <div className="qgrid">
             <section className="cv" aria-label={t('quote.scale.photoAria', { n: maps.indexOf(pm) + 1 })}>
-              <svg className="scale-svg" viewBox={`0 0 ${pm.w} ${pm.h}`} preserveAspectRatio="xMidYMid meet" onPointerDown={tap}>
+              <div className="scale-wrap" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel}>
+              <svg ref={svg} className="scale-svg" viewBox={`0 0 ${pm.w} ${pm.h}`} preserveAspectRatio="xMidYMid meet">
                 {img.url && <image href={img.url} x={0} y={0} width={pm.w} height={pm.h} />}
                 {[...qs].map(([id, qd]) => {
                   const l = labels.get(id);
@@ -98,11 +158,18 @@ export default function Scale({ job, s, q, maps, photoNo, update, measurer = fal
                   return <text key={`t${id}`} x={c[0]} y={c[1] + fs / 3} fontSize={fs} className="fr-label"
                     direction={l.gid !== undefined ? 'ltr' : undefined}><SvgFrontName l={l} small={0.8} /></text>;
                 })}
-                {(marking ?? (sc?.tile ? [sc.tile.a, sc.tile.b] : [])).map((p, i) => (
+                {pts.map((p, i) => (
                   <circle key={i} cx={p[0]} cy={p[1]} r={Math.max(pm.w, pm.h) / 160} className="tile-pt" />
                 ))}
-                {!marking && sc?.tile && <line x1={sc.tile.a[0]} y1={sc.tile.a[1]} x2={sc.tile.b[0]} y2={sc.tile.b[1]} className="tile-ln" vectorEffect="non-scaling-stroke" />}
+                {!marking && pts.length === 2 && <line x1={pts[0]![0]} y1={pts[0]![1]} x2={pts[1]![0]} y2={pts[1]![1]} className="tile-ln" vectorEffect="non-scaling-stroke" />}
               </svg>
+              {/* T-055: each tile point's touch target (44 px, invisible): a touch that starts here drags the point */}
+              {view && pts.map((p, i) => {
+                const q = toScreen(view, p);
+                return <div key={i} className="tile-handle" aria-hidden="true" data-tile-handle={i} data-at={`${p[0].toFixed(2)},${p[1].toFixed(2)}`}
+                  style={{ left: q[0] - HANDLE_R, top: q[1] - HANDLE_R, width: 2 * HANDLE_R, height: 2 * HANDLE_R }} />;
+              })}
+              </div>
               <span className="chip chip-est tag">{t('label.preview')}</span>
             </section>
 

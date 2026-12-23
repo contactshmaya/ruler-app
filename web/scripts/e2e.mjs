@@ -65,11 +65,12 @@ const users = {                           // the engine: invite only, fresh ids 
   // feedback: T-047 (an old outbox note goes at login, a new note is sent, an offline note waits and goes later)
   // phone: T-048 (the screens and the map editor at phone width, 390 × 844 and 360 × 780)
   // hint: T-058 (the straight-on line on the photos screen: 0, 1+, full and closed jobs)
-  he: { carpenter: randomUUID(), noUpload: randomUUID(), second: randomUUID(), multi: randomUUID(), kitchen: randomUUID(), openings: randomUUID(), phone: randomUUID(), feedback: randomUUID(), hint: randomUUID() },
-  en: { carpenter: randomUUID(), noUpload: randomUUID(), second: randomUUID(), multi: randomUUID(), kitchen: randomUUID(), openings: randomUUID(), phone: randomUUID(), feedback: randomUUID(), hint: randomUUID() },
+  // scale: T-055 / T-054 (the scale screen on a touch phone: page scroll over the photo, the tile points' cross, drag, pen)
+  he: { carpenter: randomUUID(), noUpload: randomUUID(), second: randomUUID(), multi: randomUUID(), kitchen: randomUUID(), openings: randomUUID(), phone: randomUUID(), feedback: randomUUID(), hint: randomUUID(), scale: randomUUID() },
+  en: { carpenter: randomUUID(), noUpload: randomUUID(), second: randomUUID(), multi: randomUUID(), kitchen: randomUUID(), openings: randomUUID(), phone: randomUUID(), feedback: randomUUID(), hint: randomUUID(), scale: randomUUID() },
 };
-const invited = [users.he.carpenter, users.he.noUpload, users.he.second, users.he.multi, users.he.kitchen, users.he.openings, users.he.phone, users.he.feedback, users.he.hint,
-  users.en.carpenter, users.en.noUpload, users.en.second, users.en.multi, users.en.kitchen, users.en.openings, users.en.phone, users.en.feedback, users.en.hint];
+const invited = [users.he.carpenter, users.he.noUpload, users.he.second, users.he.multi, users.he.kitchen, users.he.openings, users.he.phone, users.he.feedback, users.he.hint, users.he.scale,
+  users.en.carpenter, users.en.noUpload, users.en.second, users.en.multi, users.en.kitchen, users.en.openings, users.en.phone, users.en.feedback, users.en.hint, users.en.scale];
 const appUrl = `http://127.0.0.1:${appPort}`;
 const envs = {
   python: (from) => childEnv({}, from),
@@ -79,7 +80,7 @@ const envs = {
     RULER_ENV: 'development', AUTH_MODE: 'fake', DATA_MODE: 'memory', SPEND_MODE: 'memory', STORAGE_MODE: 'local',
     LOCAL_STORAGE_DIR: join(tmp, 'storage'), AUTO_MAP_PROVIDER: 'fake', RENDER_ENGINE: 'fake',
     MAX_PHOTOS_PER_PROJECT: '8', CAP_USER_DAILY_MAPS: cap, PYTHONIOENCODING: 'utf-8',
-    INVITES: 'list', INVITE_ALLOWLIST: invited.join(','), RAW_UPLOAD_ALLOWLIST: `${users.he.carpenter},${users.en.carpenter},${users.he.multi},${users.en.multi},${users.he.kitchen},${users.en.kitchen},${users.he.openings},${users.en.openings},${users.he.phone},${users.en.phone},${users.he.hint},${users.en.hint}`,
+    INVITES: 'list', INVITE_ALLOWLIST: invited.join(','), RAW_UPLOAD_ALLOWLIST: `${users.he.carpenter},${users.en.carpenter},${users.he.multi},${users.en.multi},${users.he.kitchen},${users.en.kitchen},${users.he.openings},${users.en.openings},${users.he.phone},${users.en.phone},${users.he.hint},${users.en.hint},${users.he.scale},${users.en.scale}`,
   }, from),
   preview: (from) => childEnv({ RULER_ENV_DIR: envDir, RULER_CLOUD_PORT: String(enginePort) }, from),
   playwright: (from) => childEnv({ RULER_E2E_URL: appUrl, RULER_E2E_PHOTO: photo, RULER_E2E_SMALL: smallPhoto, RULER_E2E_CAP: cap,

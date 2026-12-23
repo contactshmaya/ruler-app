@@ -35,5 +35,5 @@
 | `ui/quote/measurer.ts` | storage: the measurer lock lives in localStorage through the storage adapter (deviceKv) and follows other tabs by the window 'storage' event; native: AsyncStorage / MMKV through the same adapter, re-read on AppState 'active'. |
 | `ui/quote/Openings.tsx` | layout: ResizeObserver + getBoundingClientRect give the drawing's on-screen scale (the size labels' 11 px floor, T-045); native: onLayout of the drawing view. |
 | `ui/quote/OpeningsPanel.tsx` | layout: IntersectionObserver + window.innerHeight pin Confirm · next only once the inspector fills the phone screen (F21); native: ScrollView onScroll + onLayout of the header. |
-| `ui/quote/Scale.tsx` | photo: SVG <image> + getBoundingClientRect to turn a tap into photo pixels (maths in core/view.ts); native: react-native-svg + onLayout. |
+| `ui/quote/Scale.tsx` | photo: SVG <image> + getBoundingClientRect / ResizeObserver to turn a touch into photo pixels, pointer capture for a point drag (maths in core/view.ts, core/scalePoints.ts); native: react-native-svg + onLayout + a PanResponder. |
 | `ui/shell/Photos.tsx` | photo: <input type="file"> picks camera or library photos (the OS offers both); native: expo-image-picker / camera. |

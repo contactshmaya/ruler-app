@@ -19,7 +19,7 @@ export const DEVICE_TZ: Record<'he' | 'en', string> = { he: 'Asia/Jerusalem', en
 export const PHOTO_W = 1800;                  // the synthetic kitchen (scripts/e2e.mjs checks its size)
 export const PHOTO_H = 1200;
 export const CAP = Number(process.env.RULER_E2E_CAP ?? '5');
-export const USERS = JSON.parse(process.env.RULER_E2E_USERS ?? '{}') as Record<Lang, { carpenter: string; noUpload: string; second: string; multi: string; kitchen: string; openings: string; phone: string; feedback: string; hint: string }>;
+export const USERS = JSON.parse(process.env.RULER_E2E_USERS ?? '{}') as Record<Lang, { carpenter: string; noUpload: string; second: string; multi: string; kitchen: string; openings: string; phone: string; feedback: string; hint: string; scale: string }>;
 export const BASE = process.env.RULER_E2E_URL!;
 export const API = `${BASE}/cloud/api/v1`;
 
