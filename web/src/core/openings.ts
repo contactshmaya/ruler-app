@@ -633,7 +633,8 @@ export function sizeLabelFit(text: string, room: { w: number; h: number }, maxSi
   const fitW = (s: string) => room.w / (Math.max(1, [...s].length) * SIZE_CHAR_W);
   const one = Math.min(maxSize, fitW(t), room.h / SIZE_LINE_H);
   if (one >= minSize) return { lines: [t], size: one };
-  const cut = t.indexOf(' × ') >= 0 ? t.indexOf(' × ') : t.indexOf(' × ');
+  // the × between width and height: plain spaces (mm) or no-break spaces (inches, core/numbers sizeText)
+  const cut = t.search(/[ \u00a0]×[ \u00a0]/);
   const two = cut > 0 ? [t.slice(0, cut).trim(), t.slice(cut).trim()] : [t];
   if (two.length === 2) {
     const s = Math.min(maxSize, ...two.map(fitW), room.h / (2 * SIZE_LINE_H));

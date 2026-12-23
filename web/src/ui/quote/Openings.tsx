@@ -1,9 +1,9 @@
-// @NATIVE_MIGRATION layout: ResizeObserver + getBoundingClientRect give the drawing's on-screen scale (the size labels' 11 px floor, T-045); matchMedia + the scroll box's place give the sideways phone's room above the bottom bar (T-050 F3b); native: onLayout of the drawing view + useWindowDimensions.
+// @NATIVE_MIGRATION layout: matchMedia + the scroll box's place give the sideways phone's room above the bottom bar (T-050 F3b); the drawing's on-screen scale is in drawingScale.ts; native: onLayout of the drawing view + useWindowDimensions.
 // D-159: the Quote's Openings tab (addendum 2026-12-18): after the customer signed, the carpenter – or the measurer,
 // sizes only, never money (D-146) – sets each front's opening, hinges and handle on a schematic drawing of the fronts
 // (no photo). The map is edited through the editor store (one undo step per tap, saved to the engine at once); the
 // guess runs the first time the tab opens. An unset handle draws nothing; ordering only warns (Q13).
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from 'zustand';
 import { Check, PenLine } from 'lucide-react';
@@ -21,6 +21,7 @@ import { ReasonBanner } from '../shell/parts';
 import { ActionBar, CodesKey, labelText, OpeningsWarn, quoteWord, RowGuessBar, useSizes } from './common';
 import { quoteEditors, quoteStore } from './deps';
 import OpeningsPanel, { type ShownSize } from './OpeningsPanel';
+import { useDrawingScale } from './drawingScale';
 
 export default function Openings({ job, q, maps, photoNo, kind, measurer, update }:
   { job: string; q: JobQuote; maps: PhotoMap[]; photoNo: ReadonlyMap<string, number>; kind: QuoteKind; measurer: boolean; update: (f: (q: JobQuote) => JobQuote) => Promise<void> }) {
@@ -197,24 +198,10 @@ function FrontsDrawing({ map, selected, label, sizeOf, onPick, fixedWord, pushWo
   const lang = useTranslation().i18n.language;
   const { sizeText } = useSizes(units);   // T-020: whole mm, or inches to 1/16
   // T-045: screen px per drawing unit, for the size labels' floor (11 px on screen)
-  const svg = useRef<SVGSVGElement>(null);
-  const [pxPerUnit, setPxPerUnit] = useState(0);
-  useEffect(() => {
-    const el = svg.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    // T-050: the drawing keeps its proportions inside the box (preserveAspectRatio meet), so a box capped in height (a
-    // sideways phone) draws smaller than its width says: the scale is the smaller of the two ratios
-    const read = () => {
-      const vb = el.viewBox.baseVal;
-      if (!vb || !vb.width || !vb.height) return;
-      const r = el.getBoundingClientRect();
-      setPxPerUnit(Math.min(r.width / vb.width, r.height / vb.height));
-    };
-    read();
-    const ro = new ResizeObserver(read);
-    ro.observe(el);
-    return () => ro.disconnect();
-  });
+  // (T-045 follow-up: one ResizeObserver per mounted drawing, in drawingScale.ts; the T-050 cap below reads the same svg)
+  const [scaleRef, pxPerUnit] = useDrawingScale();
+  const svg = useRef<SVGSVGElement | null>(null);
+  const svgRef = useCallback((e: SVGSVGElement | null) => { svg.current = e; scaleRef(e); }, [scaleRef]);
   // T-050 F3b (owner's eye): on a phone held sideways the drawing is as wide as the card only while its top row (codes and
   // sizes inside the fronts) still ends above the bottom bar on the first view; else it is capped to the width where it does
   const [cap, setCap] = useState<number | null>(null);
@@ -299,7 +286,7 @@ function FrontsDrawing({ map, selected, label, sizeOf, onPick, fixedWord, pushWo
     if (sizes.length) for (const id of row) rowSize.set(id, Math.min(...sizes));
   }
   return (
-    <svg ref={svg} viewBox={`${x0 - pad} ${y0 - padTop} ${vw} ${vh - pad + padTop}`} className="op-svg"
+    <svg ref={svgRef} viewBox={`${x0 - pad} ${y0 - padTop} ${vw} ${vh - pad + padTop}`} className="op-svg"
       style={cap !== null ? { maxWidth: cap, marginInline: 'auto' } : undefined} data-cap={cap ?? undefined}>
       {shown.map((f) => {
         const q = qs.get(f.id)!;

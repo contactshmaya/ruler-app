@@ -380,6 +380,11 @@ describe('T-045: size labels on the Openings drawing', () => {
     expect(sel.lines).toEqual(['≈ 600', '× 760']);
     expect(sel.size).toBe(6);
   });
+  it('an inch size from sizeText (no-break spaces around ×) also goes on two lines (Vera nit a)', () => {
+    const nb = '≈ 23 3/4″ × 30 3/8″';
+    const two = sizeLabelFit(nb, { w: 60, h: 100 }, 12, 6, false)!;
+    expect(two.lines).toEqual(['≈ 23 3/4″', '× 30 3/8″']);
+  });
 });
 
 describe('labelRows (T-050, one size per row on the Openings drawing)', () => {
