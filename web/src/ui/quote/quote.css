@@ -114,8 +114,17 @@
    code – no longer a white glyph in a black outline that read as hollow. The halo follows the number's size (0.14 em,
    half of it outside the glyph: about 1 px on screen at the smallest size), so it stays thin and never fills the counters. */
 .shell .scale-svg .fr-label { fill: var(--c-text); stroke: #fff; stroke-width: 0.14em; stroke-linejoin: round; paint-order: stroke; font-weight: 700; text-anchor: middle; pointer-events: none; }
-.shell .scale-svg .tile-pt { fill: #56B4E9; stroke: #fff; stroke-width: 3; pointer-events: none; }
-.shell .scale-svg .tile-ln { stroke: #56B4E9; stroke-width: 4; pointer-events: none; }
+/* T-054: the tile points are a thin cross with a gap at the point: a 3 px dark edge (55 %) under a 1 px white core, so
+   it reads on light and dark floors and the tile seam under it stays visible; the line between them is thin and stops
+   short of each cross */
+.shell .tile-x { pointer-events: none; }
+.shell .tile-x .tile-x-edge { stroke: rgba(0, 0, 0, .55); stroke-width: 3; stroke-linecap: butt; }
+.shell .tile-x .tile-x-core { stroke: #fff; stroke-width: 1; stroke-linecap: butt; }
+.shell .tile-x[data-tile-hover] { opacity: .6; }
+.shell .scale-svg .tile-ln { stroke: #56B4E9; stroke-width: 1.5; stroke-dasharray: 6 4; pointer-events: none; }
+.shell .scale-wrap .loupe { position: absolute; border-radius: 50%; overflow: hidden; pointer-events: none; z-index: 3;
+  border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, .55), 0 4px 12px rgba(0, 0, 0, .35); background: #262626; }
+.shell .scale-wrap .loupe svg { display: block; }
 .shell .step-n { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--c-primary); color: #fff; font-weight: 700; font-size: 14px; flex: none; }
 .shell .step-n.opt { background: var(--c-surface-3); color: var(--c-text); }
 /* T-040: scale steps – a plain heading per step; step 2 (the tile) shut until a front is measured */

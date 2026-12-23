@@ -7,7 +7,7 @@ import { AlertTriangle, ArrowLeft, Coins, Grid2x2, Lock, Ruler as RulerIcon } fr
 import { go } from '../../adapters/nav';
 import { quads, centroid } from '../../core/geom';
 import { fitView, toImage, toScreen } from '../../core/view';
-import { dragTo, grabOffset, HANDLE_R, isTap, pickPoint } from '../../core/scalePoints';
+import { CROSS_ARM, CROSS_GAP, crossArms, dragTo, grabOffset, HANDLE_R, isTap, loupe, pickPoint, trimLine } from '../../core/scalePoints';
 import type { Pt } from '../../core/schema';
 import {
   frontLabels, jobFronts, mmPerPx, quotedArea, quoteUnits, scaleMeasured, tileCheck, tileWidth, type JobQuote, type PhotoMap, type PhotoScale, type QuoteSettings,
@@ -67,6 +67,8 @@ export default function Scale({ job, s, q, maps, photoNo, update, measurer = fal
   const [drag, setDrag] = useState<{ i: number; p: Pt } | null>(null);
   const press = useRef<{ id: number; at: Pt; front: string | null; grab: { i: number; off: Pt } | null } | null>(null);
   const pts = drag ? shown.map((p, i) => (i === drag.i ? drag.p : p)) : shown;
+  // T-054: a pen hovering over the photo while the tile is marked shows where it would land (no offset from the tip)
+  const [hover, setHover] = useState<Pt | null>(null);
   const view = pm && box ? fitView(pm.w, pm.h, box.w, box.h, 0) : null;
 
   /** The touch in the photo box (screen px) and the photo's view there. */
@@ -90,6 +92,7 @@ export default function Scale({ job, s, q, maps, photoNo, update, measurer = fal
   }
 
   function down(e: PointerEvent<HTMLDivElement>) {
+    setHover(null);
     if (!pm || !svg.current || !e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0)) return;
     const { at, v } = where(e);
     const i = pickPoint(v, shown, at);
@@ -105,7 +108,13 @@ export default function Scale({ job, s, q, maps, photoNo, update, measurer = fal
   }
   function move(e: PointerEvent<HTMLDivElement>) {
     const pr = press.current;
-    if (!pr || pr.id !== e.pointerId || !pm) return;
+    if (!pm || !svg.current) return;
+    if (!pr && e.pointerType === 'pen' && e.buttons === 0) {
+      const { at, v } = where(e);
+      setHover(marking ? toImage(v, at) : null);
+      return;
+    }
+    if (!pr || pr.id !== e.pointerId) return;
     const { at, v } = where(e);
     if (pr.grab) setDrag({ i: pr.grab.i, p: dragTo(v, at, pr.grab.off, pm.w, pm.h) });
     else if (!isTap(pr.at, at)) press.current = null;            // a scroll or a swipe: no tap
@@ -125,6 +134,20 @@ export default function Scale({ job, s, q, maps, photoNo, update, measurer = fal
   }
   function cancel() { press.current = null; setDrag(null); }
 
+  /** T-054: the tile point marker – a thin cross with a gap at the exact point (no dot hiding the tile seam): a dark
+   * edge under a light core, so it reads on light and dark floors and the photo shows through. Sizes in screen px. */
+  const cross = (p: Pt, k: number, key: string | number, extra?: Record<string, string>) => {
+    const arms = crossArms(p, k);
+    return (
+      <g key={key} className="tile-x" {...extra}>
+        {arms.map(([a, b], j) => <line key={`e${j}`} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} className="tile-x-edge" vectorEffect="non-scaling-stroke" />)}
+        {arms.map(([a, b], j) => <line key={`c${j}`} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} className="tile-x-core" vectorEffect="non-scaling-stroke" />)}
+      </g>
+    );
+  };
+  const tl = view && !marking && pts.length === 2 ? trimLine(pts[0]!, pts[1]!, (CROSS_GAP + CROSS_ARM) / view.scale) : null;
+  const lp = view && box && drag ? loupe(view, drag.p, box.w, box.h) : null;
+
   return (
     <>
       <div className="content">
@@ -140,7 +163,7 @@ export default function Scale({ job, s, q, maps, photoNo, update, measurer = fal
         {!pm ? <div className="banner banner-info"><div className="banner-text">{t('quote.scale.noMap')}</div></div> : (
           <div className="qgrid">
             <section className="cv" aria-label={t('quote.scale.photoAria', { n: maps.indexOf(pm) + 1 })}>
-              <div className="scale-wrap" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel}>
+              <div className="scale-wrap" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel} onPointerLeave={() => setHover(null)}>
               <svg ref={svg} className="scale-svg" viewBox={`0 0 ${pm.w} ${pm.h}`} preserveAspectRatio="xMidYMid meet">
                 {img.url && <image href={img.url} x={0} y={0} width={pm.w} height={pm.h} />}
                 {[...qs].map(([id, qd]) => {
@@ -158,10 +181,9 @@ export default function Scale({ job, s, q, maps, photoNo, update, measurer = fal
                   return <text key={`t${id}`} x={c[0]} y={c[1] + fs / 3} fontSize={fs} className="fr-label"
                     direction={l.gid !== undefined ? 'ltr' : undefined}><SvgFrontName l={l} small={0.8} /></text>;
                 })}
-                {pts.map((p, i) => (
-                  <circle key={i} cx={p[0]} cy={p[1]} r={Math.max(pm.w, pm.h) / 160} className="tile-pt" />
-                ))}
-                {!marking && pts.length === 2 && <line x1={pts[0]![0]} y1={pts[0]![1]} x2={pts[1]![0]} y2={pts[1]![1]} className="tile-ln" vectorEffect="non-scaling-stroke" />}
+                {tl && <line x1={tl[0][0]} y1={tl[0][1]} x2={tl[1][0]} y2={tl[1][1]} className="tile-ln" vectorEffect="non-scaling-stroke" />}
+                {view && pts.map((p, i) => cross(p, view.scale, i, { 'data-tile-cross': String(i) }))}
+                {view && hover && !drag && cross(hover, view.scale, 'hover', { 'data-tile-hover': '' })}
               </svg>
               {/* T-055: each tile point's touch target (44 px, invisible): a touch that starts here drags the point */}
               {view && pts.map((p, i) => {
@@ -169,6 +191,14 @@ export default function Scale({ job, s, q, maps, photoNo, update, measurer = fal
                 return <div key={i} className="tile-handle" aria-hidden="true" data-tile-handle={i} data-at={`${p[0].toFixed(2)},${p[1].toFixed(2)}`}
                   style={{ left: q[0] - HANDLE_R, top: q[1] - HANDLE_R, width: 2 * HANDLE_R, height: 2 * HANDLE_R }} />;
               })}
+              {/* T-054: the magnifier while a point is dragged (3 × the photo as drawn, clear of the finger) */}
+              {lp && img.url && drag && (
+                <div className="loupe" data-loupe="" aria-hidden="true" style={{ left: lp.left, top: lp.top, width: lp.size, height: lp.size }}>
+                  <svg viewBox={lp.view.join(' ')} width={lp.size} height={lp.size}>
+                    <image href={img.url} x={0} y={0} width={pm.w} height={pm.h} />
+                    {cross(drag.p, lp.size / lp.view[2], 'l')}
+                  </svg>
+                </div>)}
               </div>
               <span className="chip chip-est tag">{t('label.preview')}</span>
             </section>

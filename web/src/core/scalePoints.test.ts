@@ -1,6 +1,6 @@
 // T-054 / T-055: the scale screen's tile points (cross, touch target, tap vs scroll, drag, magnifier).
 import { describe, expect, it } from 'vitest';
-import { clampToImage, CROSS_ARM, CROSS_GAP, crossArms, dragTo, grabOffset, HANDLE_R, isTap, loupe, LOUPE_SIZE, LOUPE_ZOOM, pickPoint } from './scalePoints';
+import { clampToImage, CROSS_ARM, CROSS_GAP, crossArms, dragTo, grabOffset, HANDLE_R, isTap, loupe, LOUPE_SIZE, LOUPE_ZOOM, pickPoint, trimLine } from './scalePoints';
 import { fitView, toScreen } from './view';
 
 const v = fitView(1800, 1200, 390, 260, 0);   // a 390 px wide phone photo box: 0.2167 screen px per image px
@@ -50,5 +50,9 @@ describe('T-054 the tile points', () => {
     expect(high.left).toBe(0);
     const right = loupe(v, [1795, 600], 390, 260);
     expect(right.left + right.size).toBeLessThanOrEqual(390);
+  });
+  it('the tile line stops short of each point (the gap stays clear); none when the points nearly meet', () => {
+    expect(trimLine([0, 0], [100, 0], 10)).toEqual([[10, 0], [90, 0]]);
+    expect(trimLine([0, 0], [15, 0], 10)).toBe(null);
   });
 });

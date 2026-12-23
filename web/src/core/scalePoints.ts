@@ -71,3 +71,11 @@ export function loupe(v: View, p: Pt, cw: number, ch: number, size = LOUPE_SIZE,
   const left = Math.min(Math.max(0, s[0] - size / 2), Math.max(0, cw - size));
   return { left, top, size, view: [p[0] - span / 2, p[1] - span / 2, span, span] };
 }
+
+/** The tile line between the two points, stopped `d` short of each (image px), so the cross's centre gap stays clear. */
+export function trimLine(a: Pt, b: Pt, d: number): [Pt, Pt] | null {
+  const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  if (len <= 2 * d) return null;
+  const ux = (b[0] - a[0]) / len, uy = (b[1] - a[1]) / len;
+  return [[a[0] + ux * d, a[1] + uy * d], [b[0] - ux * d, b[1] - uy * d]];
+}

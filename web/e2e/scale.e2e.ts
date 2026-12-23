@@ -1,7 +1,9 @@
-// T-055: the scale screen on a TOUCH phone (Android Chrome emulation: hasTouch, isMobile), Hebrew and English,
-// on the local engine (fake login, fake map provider, $0, synthetic kitchen only). A finger swipe that starts on the
-// photo scrolls the page (no front picked, no point placed); a finger that starts on a tile point drags the point and
-// the page does not scroll.
+// T-055 / T-054: the scale screen on a TOUCH phone (Android Chrome emulation: hasTouch, isMobile), Hebrew and English,
+// on the local engine (fake login, fake map provider, $0, synthetic kitchen only).
+//   T-055: a finger swipe that starts on the photo scrolls the page (no front picked, no point placed); a finger that
+//          starts on a tile point drags the point and the page does not scroll.
+//   T-054: the tile points are a thin cross with a gap in the middle (no dot), each with a ≥ 44 px touch target; a tap
+//          places a point where the finger / pen is, with no offset; a drag shows the magnifier and moves the point.
 // Touches go through Chromium's own input pipeline (CDP Input.dispatchTouchEvent), so touch-action is under test.
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
@@ -131,7 +133,7 @@ for (const lang of LANGS) {
       expect.soft(long.filter((d) => d > 200), 'no main-thread task over 200 ms during a swipe').toEqual([]);
     });
 
-    test('3. a tap (no swipe) still picks the front; the tile points go where the finger taps, each with a ≥ 44 px target', async () => {
+    test('3. T-054: a tap picks the front; the tile points go where the finger taps (no offset), as a cross with a ≥ 44 px target', async () => {
       await toTop();
       await settle();
       let pb = await photoBox();
@@ -164,7 +166,17 @@ for (const lang of LANGS) {
         expect(Math.abs(got[0] - want[0]), 'x where the finger tapped').toBeLessThanOrEqual(1 / pb.k + 0.5);
         expect(Math.abs(got[1] - want[1]), 'y where the finger tapped').toBeLessThanOrEqual(1 / pb.k + 0.5);
       }
-      // each point's touch target ≥ 44 px, centred on the point
+      // the marker: a cross of thin strokes with a gap in the middle, no filled dot; the touch target ≥ 44 px
+      await expect(page.locator('svg.scale-svg circle.tile-pt')).toHaveCount(0);
+      const cross = page.locator('svg.scale-svg [data-tile-cross]');
+      await expect(cross).toHaveCount(2);
+      const arms = await cross.first().evaluate((g) => [...g.querySelectorAll('line')].map((l) => ({
+        w: parseFloat(getComputedStyle(l).strokeWidth), x1: +l.getAttribute('x1')!, y1: +l.getAttribute('y1')!, x2: +l.getAttribute('x2')!, y2: +l.getAttribute('y2')!,
+      })));
+      expect(arms.length, 'four arms, each with a dark edge and a light core').toBe(8);
+      expect(Math.max(...arms.map((a) => a.w)), 'thin strokes (screen px)').toBeLessThanOrEqual(3);
+      const gap = Math.min(...arms.map((a) => Math.min(Math.hypot(a.x1 - A[0], a.y1 - A[1]), Math.hypot(a.x2 - A[0], a.y2 - A[1]))));
+      expect(gap * pb.k, 'a gap at the centre (screen px)').toBeGreaterThanOrEqual(3);
       for (const i of [0, 1]) {
         const h = await handle(i);
         expect(Math.min(h.r.width, h.r.height), 'touch target ≥ 44 px').toBeGreaterThanOrEqual(44);
@@ -173,14 +185,23 @@ for (const lang of LANGS) {
       }
     });
 
-    test('4. T-055: a finger on a point drags it, the page does not scroll', async () => {
+    test('4. T-055 + T-054: a finger on a point drags it (magnifier shown), the page does not scroll', async () => {
       const pb = await photoBox();
       const h = await handle(0);
       const before = await scrollTop();
       const tile0 = (await savedTile())!;
+      let loupe = false;
       // grab 6 px off the point's centre (inside the target): the point moves with the finger, it does not jump
       const from: [number, number] = [h.c[0] + 6, h.c[1] - 6];
-      await swipe(from, [from[0] - 40, from[1] - 60]);
+      await swipe(from, [from[0] - 40, from[1] - 60], 12, async () => {
+        loupe = await page.locator('[data-loupe]').isVisible();
+        if (SHOTS) {
+          mkdirSync(SHOTS, { recursive: true });
+          await page.screenshot({ path: join(SHOTS, `scale_drag_loupe_${sizeName(PHONE)}_${lang}.png`), scale: 'css' });
+        }
+      });
+      expect(loupe, 'the magnifier shows while dragging').toBe(true);
+      await expect(page.locator('[data-loupe]')).toHaveCount(0);
       expect(Math.abs((await scrollTop()) - before), 'the page did not scroll during the drag').toBeLessThanOrEqual(1);
       await expect.poll(async () => (await savedTile())?.a[0], { timeout: 10_000 }).not.toBe(tile0.a[0]);
       const tile = (await savedTile())!;
@@ -189,5 +210,43 @@ for (const lang of LANGS) {
       expect(tile.b, 'the other point stays').toEqual(tile0.b);
     });
 
+    test('5. T-054: a pen drags a point with no offset (pointerType pen)', async () => {
+      const pb = await photoBox();
+      const h = await handle(1);
+      const tile0 = (await savedTile())!;
+      const mouse = async (type: string, x: number, y: number, buttons: number) => cdp.send('Input.dispatchMouseEvent',
+        { type, x, y, button: 'left', buttons, clickCount: 1, pointerType: 'pen' } as never);
+      await mouse('mousePressed', h.c[0], h.c[1], 1);
+      for (let i = 1; i <= 8; i++) await mouse('mouseMoved', h.c[0] + 3 * i, h.c[1] + 2 * i, 1);
+      await mouse('mouseReleased', h.c[0] + 24, h.c[1] + 16, 0);
+      await expect.poll(async () => (await savedTile())?.b[0], { timeout: 10_000 }).not.toBe(tile0.b[0]);
+      const tile = (await savedTile())!;
+      const want = pb.img([h.c[0] + 24, h.c[1] + 16]);
+      expect(Math.abs(tile.b[0] - want[0]), 'pen x, no offset').toBeLessThanOrEqual(1 / pb.k + 0.5);
+      expect(Math.abs(tile.b[1] - want[1]), 'pen y, no offset').toBeLessThanOrEqual(1 / pb.k + 0.5);
+    });
+
+    test('6. owner\'s eye shots (A10 sizes): the scale screen with both points, and zoomed crops of the cross', async () => {
+      test.skip(!SHOTS, 'RULER_E2E_SHOTS not set');
+      mkdirSync(SHOTS, { recursive: true });
+      for (const size of SIZES) {
+        await page.setViewportSize(size);
+        await toTop();
+        await settle();
+        await page.waitForFunction(() => [...document.querySelectorAll('svg.scale-svg image')].length > 0);
+        await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+        await settle();
+        await page.screenshot({ path: join(SHOTS, `scale_${sizeName(size)}_${lang}.png`), scale: 'css' });
+        await page.locator('svg.scale-svg').evaluate((e) => e.scrollIntoView({ block: 'center' }));
+        await settle();
+        await page.screenshot({ path: join(SHOTS, `scale_photo_${sizeName(size)}_${lang}.png`), scale: 'css' });
+        for (const i of [0, 1]) {
+          const h = await handle(i);
+          await page.screenshot({ path: join(SHOTS, `scale_cross${i + 1}_zoom_${sizeName(size)}_${lang}.png`), scale: 'device',
+            clip: { x: h.c[0] - 40, y: h.c[1] - 40, width: 80, height: 80 } });
+        }
+      }
+      await page.setViewportSize(PHONE);
+    });
   });
 }
