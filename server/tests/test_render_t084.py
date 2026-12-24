@@ -5,6 +5,9 @@
    (`render.RULER_KEEP_YIELDS`).
 2. D-185 + D-242: the app's default handle mode removes the old handles and paints the front whole, with no routed pull
    drawn (`export_web.WEB_DEFAULT_HANDLES` = "none"; Yuval's was "integrated").
+3. F2: a recoloured plinth is shaded with its own old reflectance, not the neighbouring fronts' - a dark wood
+   plinth under light fronts, turned black by Yuval's `auto` rule for a dark paint, renders as that black under the
+   fronts' light, not crushed to ~0 (`render.RULER_PLINTH_OWN_SHADE`).
 Each class renders once or twice (the engine is slow, ~15–60 s a render).
 """
 import os
@@ -174,6 +177,52 @@ class TestIntegratedDrawsAPull(unittest.TestCase):
         self.assertEqual(self.info["handles"], "integrated")
         drops = [edge_band_drop(self.out, self.q[fid], self.img.shape) for fid in ("B1", "U1", "U2", "U3")]
         self.assertGreaterEqual(max(drops), 6.0, drops)
+
+
+# ---- 3. F2: the plinth's own shading -----------------------------------------------------------------------------
+PLINTH = (100, 532, 700, 575)                                   # under B1-B3 (base run bottom y 530)
+PAINT = "#2B5C8A"                                               # L* 38 < 45: Yuval's auto rule -> black #202020
+
+
+def _Y(bgr):
+    """mean linear luminance of sRGB BGR pixels"""
+    c = np.asarray(bgr, float) / 255.0
+    lin = np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+    return float((lin @ np.array([0.0722, 0.7152, 0.2126])).mean())
+
+
+def plinth_case():
+    img = synthetic_kitchen(W, H)
+    x0, y0, x1, y1 = PLINTH
+    img[y0:y1, x0:x1] = (40, 70, 100)                           # dark wood (C* > 12): replaced by the auto rule
+    m = synthetic_map()
+    m["lines"].update({"KT": [[0, y0], [W, y0]], "KB": [[0, y1], [W, y1]],
+                       "KL": [[x0, 0], [x0, H]], "KR": [[x1, 0], [x1, H]]})
+    m["fronts"].append({"id": "K1", "type": "plinth", "kind": "plinth", "sides": ["KT", "KR", "KB", "KL"]})
+    return img, m
+
+
+class TestPlinthOwnShade(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.img, cls.map = plinth_case()
+        cls.out, cls.mask, cls.info = YuvalRenderEngine().render(cls.img, cls.map, PAINT)
+        cls.q = quads(cls.map)
+
+    def test_zero_bleed(self):
+        assert_no_bleed(self.img, self.out, self.mask)
+
+    def test_black_plinth_lit_like_the_fronts(self):
+        """The plinth's new black under the fronts' light: (rendered / target) of the plinth within 0.6-1.6 x the
+        same ratio of the painted fronts above it (Yuval's: ~0.07 x - the crush)."""
+        x0, y0, x1, y1 = PLINTH
+        pl = self.out[y0 + 6:y1 - 6, x0 + 10:x1 - 10].reshape(-1, 3)
+        self.assertTrue(np.any(pl != self.img[y0 + 6:y1 - 6, x0 + 10:x1 - 10].reshape(-1, 3), axis=1).mean() > 0.9)
+        fr = np.concatenate([self.out[inner(self.q[f], self.img.shape)] for f in ("B1", "B2", "B3")])
+        ratio_front = _Y(fr) / _Y([[0x8A, 0x5C, 0x2B]])
+        ratio_plinth = _Y(pl) / _Y([[0x20, 0x20, 0x20]])
+        self.assertGreater(ratio_plinth / ratio_front, 0.6, (ratio_plinth, ratio_front))
+        self.assertLess(ratio_plinth / ratio_front, 1.6, (ratio_plinth, ratio_front))
 
 
 if __name__ == "__main__":

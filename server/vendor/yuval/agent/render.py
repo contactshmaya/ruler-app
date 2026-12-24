@@ -1187,6 +1187,25 @@ def _luma_E(Y, core, a, sm, rho):
     return (Ys / np.maximum(rho, 1e-3)).astype(np.float32), med
 
 
+# RULER-APP (T-084 F2, own_hob_low / own_075418): a recoloured plinth (any plinth rule but "keep") is shaded with its
+# OWN old reflectance, not the neighbouring fronts'. Yuval's: the fronts' reflectance (`_near_rho`), so a dark wood
+# plinth under light drawers got light = its luma / the drawers' reflectance, a fraction of the room's light, and its
+# new black (#202020, L* 12.5) came out at L* ~1. False = Yuval's behaviour.
+RULER_PLINTH_OWN_SHADE = True
+
+
+def _plinth_own_rho(recs, g, med):
+    """the plinth's own old reflectance: its photographed luminance (median, linear) over the light level of the
+    painted fronts of its group (their median `Elevel`, i.e. the light they receive); its shading inside stays its
+    own (`_luma_E` divides its own luminance by this one number). None when no front of the group has a level."""
+    lv = [float(r["Elevel"]) for r in recs if r.get("g") == g and not r.get("side") and r.get("Elevel")]
+    if not lv:
+        lv = [float(r["Elevel"]) for r in recs if not r.get("side") and r.get("Elevel")]
+    if not lv or med <= 0:
+        return None
+    return float(np.clip(med / max(float(np.median(lv)), 1e-4), 0.01, 0.95))
+
+
 def _near_rho(recs, RHO, win, shape, g0, pad=60):
     """per pixel: the reflectance of the old finish of the nearest painted fronts (inverse-square distance weights
     over the groups, in log), and the group that dominates the window"""
@@ -1256,6 +1275,11 @@ def _prepare_extras(img, spec, extras, recs, cfg, Y, lin, occ, RHO, light, info,
             rho_px, g = _near_rho(recs, RHO, (x0, y0, x1, y1), img.shape, g0)
             rho = float(np.exp(np.median(np.log(rho_px[core]))))
         E, med = _luma_E(Y[y0:y1, x0:x1], core, a, sm, rho_px)
+        if RULER_PLINTH_OWN_SHADE and mode is not None and "reflectance" not in e:   # RULER-APP (T-084 F2)
+            rho_own = _plinth_own_rho(recs, g, med)
+            if rho_own is not None:
+                rho_px = rho = rho_own
+                E, med = _luma_E(Y[y0:y1, x0:x1], core, a, sm, rho_own)
         rec = dict(id=e.get("id", "x%d" % i), type=e["type"], kind=e.get("kind"), win=(x0, y0, x1, y1), a=a, E=E,
                    rho=rho, g=g, Elevel=float(med / max(rho, 1e-3)), mode=mode)
         if mode is not None:
