@@ -42,6 +42,13 @@ V3 = dict(
 _CACHE = {}              # one photo at a time (the renders of a photo share the decomposition)
 _CACHE_CH = {}
 
+# RULER-APP (T-086, h09 D1, D-242 "no detail of the old door may show through"). Yuval's original: P["mid_keep"]
+# (0.5). The "soft shade" kept inside a front is the 61 px median of the photo's detail layer; an old door's own
+# detail bigger than half that window (a cup handle, a lighter louvre / shaker panel and its slats) survives the
+# median and printed a soft blob / banded rectangle on the new front. The photo's real light and shade stay with the
+# light field (base + the front's level) and the real joints near the edges; None = Yuval's value.
+RULER_MID_KEEP = 0.0
+
 
 # ------------------------------------------------------------------ small helpers
 def _boxes(lbl):
@@ -306,7 +313,8 @@ def _photo(before, eng, spec, work_w, force_eng, skip, mode, P, R):
                 sk = cv2.GaussianBlur(cv2.dilate(sk.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(np.float32),
                                       (0, 0), 0.7 * kp)
                 a_ = a_ * (1.0 - np.clip(sk, 0.0, 1.0))
-    dd = d0 * (1 - a_) + P["mid_keep"] * mid * a_
+    mid_keep = P["mid_keep"] if RULER_MID_KEEP is None else RULER_MID_KEEP     # RULER-APP (T-086)
+    dd = d0 * (1 - a_) + mid_keep * mid * a_
     cm = np.zeros((H, W, 3), np.float32)                       # the photo's own fine changes of hue (where it stays)
     for i, v in D["cmed"].items():
         y0, y1, x0, x1 = D["bx"][i]
