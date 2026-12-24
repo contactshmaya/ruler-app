@@ -119,6 +119,10 @@
    letterbox is thin, 1366×1024); on a sideways phone the photo is height-bound and the buttons sit beside it */
 .shell .cv.cv-zoom { padding-block-start: 44px; }
 @media (orientation: portrait), (min-height: 700px) { .shell .cv.cv-zoom { padding-block-end: 60px; } }
+/* T-053 r3: on a sideways phone the content between the bars is ~285 px and the photo box 62dvh (241.8 px at 390 px)
+   left 21.5 px each side, under a corner point's 22 px target radius (T-054 r3 5b missed by 0.3 px once the frame grew
+   its label band); 61dvh leaves room with the photo box centred */
+@media (orientation: landscape) and (max-height: 500px) { .shell .scale-svg { height: min(61dvh, 640px); } }
 .shell .scale-svg .fr { fill: rgba(86, 180, 233, .18); stroke: #56B4E9; stroke-width: 2; cursor: pointer; }
 .shell .scale-svg .fr.on { fill: rgba(245, 184, 0, .35); stroke: var(--c-select); stroke-width: 4; }
 /* T-044 (owner's eye, P1b round 3): the big front number is solid dark (--c-text) on a thin white halo, like the small
