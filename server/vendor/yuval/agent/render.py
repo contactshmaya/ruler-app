@@ -1194,6 +1194,31 @@ def _luma_E(Y, core, a, sm, rho):
 RULER_PLINTH_OWN_SHADE = True
 
 
+# RULER-APP (T-091): the grain (the photo's own noise drawn on a new face) is seeded per element from the photo and
+# that element's own id and geometry, so adding, moving or removing one part never re-rolls the grain on the others
+# (web010: two plinths added re-rolled every front, p95 4 levels; the editor would flicker on every edit). Yuval's:
+# one seed from the photo + the whole map, then + the element's index. False = Yuval's behaviour.
+RULER_GRAIN_PER_ELEMENT = True
+
+
+def _photo_key(img):
+    h = hashlib.blake2b(digest_size=8)
+    h.update(repr(img.shape).encode())
+    h.update(np.ascontiguousarray(img).data)
+    return h.hexdigest()
+
+
+def _grain_seed(photo_key, eid, geom, fallback):
+    """the grain seed of one element: photo + its id + its geometry (rounded to 0.01 px); `fallback` (Yuval's
+    seed + index) when the switch is off"""
+    if not RULER_GRAIN_PER_ELEMENT or photo_key is None:
+        return fallback
+    g = np.round(np.asarray(geom, float), 2).tolist() if geom is not None else None
+    h = hashlib.blake2b(digest_size=8)
+    h.update(json.dumps([photo_key, str(eid), g], default=str).encode())
+    return int(h.hexdigest()[:8], 16)
+
+
 def _plinth_own_rho(recs, g, med):
     """the plinth's own old reflectance: its photographed luminance (median, linear) over the light level of the
     painted fronts of its group (their median `Elevel`, i.e. the light they receive); its shading inside stays its
@@ -1234,7 +1259,7 @@ def _near_rho(recs, RHO, win, shape, g0, pad=60):
     return np.exp(num / np.maximum(den, 1e-12)).astype(np.float32), best
 
 
-def _prepare_extras(img, spec, extras, recs, cfg, Y, lin, occ, RHO, light, info, seed):
+def _prepare_extras(img, spec, extras, recs, cfg, Y, lin, occ, RHO, light, info, seed, photo_key=None):
     X = dict(X_DEFAULTS)
     X.update({k: v for k, v in cfg.items() if k in X_DEFAULTS})
     H, W = img.shape[:2]
@@ -1295,7 +1320,7 @@ def _prepare_extras(img, spec, extras, recs, cfg, Y, lin, occ, RHO, light, info,
             (_, _), (rw, rh), ang = cv2.minAreaRect(q.astype(np.float32))
             th = np.deg2rad(ang if rw >= rh else ang + 90)
             u = np.array([np.cos(th), np.sin(th)])
-            rng = np.random.default_rng(seed + 7919 + i)
+            rng = np.random.default_rng(_grain_seed(photo_key, "brush:" + str(e.get("id", i)), e["poly"], seed + 7919 + i))
             n_ = rng.standard_normal((y1 - y0, x1 - x0)).astype(np.float32)
             kl = 31
             ker = np.zeros((kl, kl), np.float32)
@@ -1307,7 +1332,7 @@ def _prepare_extras(img, spec, extras, recs, cfg, Y, lin, occ, RHO, light, info,
             br = br / max(float(br.std()), 1e-6)
             rec["brush"] = (1 + X["plinth_brush"] * np.clip(br, -2.5, 2.5)).astype(np.float32)
             rep[rec["id"]] = dict(rec["old"], mode=mode)
-        rng = np.random.default_rng(seed + 5003 + i)
+        rng = np.random.default_rng(_grain_seed(photo_key, "x:" + str(e.get("id", i)), e["poly"], seed + 5003 + i))
         rec["noise"] = cv2.GaussianBlur(rng.standard_normal((y1 - y0, x1 - x0)).astype(np.float32), (0, 0), 0.55)
         done[y0:y1, x0:x1] |= core
         out.append(rec)
@@ -1340,7 +1365,7 @@ def _prepare_extras(img, spec, extras, recs, cfg, Y, lin, occ, RHO, light, info,
             gg = g if g in light else g0
             rho = float(RHO.get(gg, cfg.get("reflectance", 0.04)))
             E, med = _luma_E(Y[y0:y1, x0:x1], core, a, 0.8, rho)
-            rng = np.random.default_rng(seed + 6007 + len(out))
+            rng = np.random.default_rng(_grain_seed(photo_key, "seams_" + g, (x0, y0, x1, y1), seed + 6007 + len(out)))
             out.append(dict(id="seams_" + g, type="seam", kind="seam", win=(x0, y0, x1, y1), a=a, E=E, rho=rho, g=gg,
                             Elevel=float(med / max(rho, 1e-3)), mode=None,
                             noise=cv2.GaussianBlur(rng.standard_normal((y1 - y0, x1 - x0)).astype(np.float32), (0, 0), 0.55)))
@@ -2492,6 +2517,7 @@ def _prepare_base(img, spec, key, hmode=None):
     cap = {g: 1.3 * np.median([stats[k] for k in ks]) if ks else 1.0 for g, ks in groups.items()}
     e5 = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
     seed = int(key[:8], 16)
+    pkey = _photo_key(img) if RULER_GRAIN_PER_ELEMENT else None   # RULER-APP (T-091)
     # v8: the photo's light inside a run - one continuous field over all its fronts.  Every old front is first
     # divided by its own level (so no front differs from its neighbour), then blurred across the run (joints
     # included) and kept gentle.
@@ -2555,7 +2581,7 @@ def _prepare_base(img, spec, key, hmode=None):
             rho = f.get("reflectance", RHO[g])
             E = (D / rho) * grad * edge
             a_out = outer * (1 - occ[y0:y1, x0:x1])
-            rng = np.random.default_rng(seed + ri)
+            rng = np.random.default_rng(_grain_seed(pkey, f.get("id", ri), q, seed + ri))
             nz = cv2.GaussianBlur(rng.standard_normal((H_, W_)).astype(np.float32), (0, 0), 0.55)
             r.update(E=E.astype(np.float32), a=a_out.astype(np.float32), rho=float(rho), alpha_h=np.zeros((H_, W_), np.float32),
                      Dloc=None, s_raw=None, s_eff=None, hmask=hm.copy(), shade=shade, sheen=sheen, noise=nz,
@@ -2789,7 +2815,7 @@ def _prepare_base(img, spec, key, hmode=None):
         E = (D / rho) * grad * shade * edge
         a_out = outer * (1 - occ[y0:y1, x0:x1])
         # grain: the photo's own noise (deterministic per photo and front: the same in every shade)
-        rng = np.random.default_rng(seed + ri)
+        rng = np.random.default_rng(_grain_seed(pkey, f.get("id", ri), q, seed + ri))
         nz = cv2.GaussianBlur(rng.standard_normal((H_, W_)).astype(np.float32), (0, 0), 0.55)
         r.update(E=E.astype(np.float32), a=a_out.astype(np.float32), rho=float(rho), alpha_h=alpha_h, Dloc=Dloc,
                  s_raw=s_raw, s_eff=s_eff, hmask=hm.copy() if not hmode else np.zeros_like(hm), shade=shade.astype(np.float32),
@@ -2860,7 +2886,7 @@ def _prepare_base(img, spec, key, hmode=None):
         touched[y0:y1, x0:x1] |= r["a"] > 1e-4
     xrecs = []
     if extras or cfg.get("seams"):
-        xrecs = _prepare_extras(img, spec, extras, recs, cfg, Y, lin, occ, RHO, light, info, seed)
+        xrecs = _prepare_extras(img, spec, extras, recs, cfg, Y, lin, occ, RHO, light, info, seed, pkey)
         for x in xrecs:
             x0, y0, x1, y1 = x["win"]
             touched[y0:y1, x0:x1] |= x["a"] > 1e-4
