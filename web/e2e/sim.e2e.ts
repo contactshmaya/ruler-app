@@ -1,0 +1,141 @@
+// T-073: the maker-site simulator (/s/demo) in a real browser: access code, landing, photo upload (synthetic kitchen),
+// automatic map, colour switch with before / after, save with watermark, the lead form, the fallback gallery.
+// Hebrew and English, phone 390 × 844 and 844 × 390, tablet 1366 × 1024. The access code is this run's fake value
+// (scripts/e2e.mjs). Owner's-eye screenshots go to RULER_E2E_SHOTS when set (synthetic kitchen only).
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, test, type Page } from '@playwright/test';
+import { API, exact, LANGS, msg, PHOTO, pinClock, type Lang } from './helpers';
+
+const CODE = process.env.RULER_E2E_SIM_CODE!;
+const SHOTS = process.env.RULER_E2E_SHOTS;
+const SIZES = [{ w: 390, h: 844 }, { w: 844, h: 390 }, { w: 1366, h: 1024 }] as const;
+
+async function shot(page: Page, lang: Lang, w: number, h: number, name: string) {
+  if (!SHOTS) return;
+  const dir = join(SHOTS, 'T-073');
+  mkdirSync(dir, { recursive: true });
+  await page.screenshot({ path: join(dir, `sim-${lang}-${w}x${h}-${name}.png`), fullPage: false });
+}
+
+async function makerName(page: Page, lang: Lang): Promise<string> {
+  const r = await page.request.get(`${API}/sim/demo`, { headers: { 'X-Sim-Code': CODE } });
+  expect(r.status()).toBe(200);
+  expect(r.headers()['x-robots-tag']).toBe('noindex, nofollow');
+  return ((await r.json()) as { name: Record<Lang, string> }).name[lang];
+}
+
+/** Nothing wider than the screen: no sideways page scroll (owner's eye A10). */
+async function noSideScroll(page: Page) {
+  const over = await page.getByTestId('sim-root').evaluate((el) => el.scrollWidth - el.clientWidth);
+  expect(over).toBeLessThanOrEqual(1);
+}
+
+/** `tryWrong`: one wrong code first (once per run: wrong codes from one address lock it out after 10). */
+async function enter(page: Page, lang: Lang, tryWrong = false) {
+  await page.goto('/s/demo');
+  await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', 'noindex, nofollow');
+  await expect(page.getByRole('heading', { name: exact(msg('he', 'sim.code.title')) })).toBeVisible();
+  if (tryWrong) {
+    await page.getByTestId('sim-code').fill('wrong-code-e2e');
+    await page.getByTestId('sim-code-go').click();
+    await expect(page.getByTestId('sim-code-error')).toHaveText(msg('he', 'reason.SIM_CODE'));
+  }
+  await page.getByTestId('sim-code').fill(CODE);
+  await page.getByTestId('sim-code-go').click();
+  await expect(page.getByTestId('sim-headline')).toBeVisible();
+  if (lang === 'en') await page.getByTestId('sim-lang').click();
+  await expect(page.locator('html')).toHaveAttribute('dir', lang === 'he' ? 'rtl' : 'ltr');
+}
+
+for (const lang of LANGS) {
+  for (const { w, h } of SIZES) {
+    test(`simulator flow ${lang} ${w}x${h}`, async ({ browser }) => {
+      const context = await browser.newContext({ viewport: { width: w, height: h }, hasTouch: w < 1000, acceptDownloads: true });
+      const page = await context.newPage();
+      await pinClock(page);
+      const csp: string[] = [];
+      page.on('console', (m) => { if (/Content Security Policy/i.test(m.text())) csp.push(m.text()); });
+      const name = await makerName(page, lang);
+      await enter(page, lang, lang === 'he' && w === 390);
+      await expect(page.getByTestId('sim-headline')).toHaveText(msg(lang, 'sim.landing.headline', { maker: name }));
+      await noSideScroll(page);
+      await shot(page, lang, w, h, '1-landing');
+
+      await page.getByTestId('sim-start').click();
+      await expect(page.getByRole('heading', { name: exact(msg(lang, 'sim.upload.title')) })).toBeVisible();
+      await expect(page.getByTestId('sim-notice')).toHaveText(msg(lang, 'sim.upload.notice'));
+      await expect(page.getByTestId('sim-agree')).toBeDisabled();
+      await page.getByTestId('sim-file').setInputFiles(PHOTO);
+      await expect(page.getByRole('button', { name: msg(lang, 'sim.upload.remove', { n: 1 }) })).toBeVisible();
+      await noSideScroll(page);
+      await shot(page, lang, w, h, '2-upload');
+      await page.getByTestId('sim-agree').click();
+
+      // the result: before / after, the strips; no numbers, no prices
+      await expect(page.getByTestId('sim-after')).toBeVisible({ timeout: 60_000 });
+      await expect(page.getByTestId('sim-models').getByRole('button')).toHaveCount(4);
+      await expect(page.getByTestId('sim-colours').getByRole('button')).toHaveCount(6);
+      const text = await page.getByTestId('sim-root').innerText();
+      expect(text).not.toMatch(/\u20aa|\$|price|מחיר/i);
+      await noSideScroll(page);
+      await shot(page, lang, w, h, '3-result');
+
+      // a colour switch paints again; a model switch only changes the codes
+      const firstAfter = await page.getByTestId('sim-after').getAttribute('src');
+      await page.getByTestId('sim-colours').getByRole('button').nth(4).click();
+      await expect(page.getByTestId('sim-after')).not.toHaveAttribute('src', firstAfter ?? '', { timeout: 30_000 });
+      await page.getByTestId('sim-models').getByRole('button').nth(1).click();
+      await expect(page.getByTestId('sim-models').getByRole('button').nth(1)).toHaveAttribute('aria-pressed', 'true');
+      await page.getByTestId('sim-slider').fill('20');
+      await shot(page, lang, w, h, '4-switched');
+
+      // save: no share sheet in the test browser → a download with the codes in its name
+      const dl = page.waitForEvent('download');
+      await page.getByTestId('sim-save').click();
+      expect((await dl).suggestedFilename()).toBe('demo-Q205-P402.jpg');
+
+      // the lead form: nothing sent until every field is right; marketing stays unticked
+      await page.getByTestId('sim-send').click();
+      await expect(page.getByRole('heading', { name: exact(msg(lang, 'sim.lead.title')) })).toBeVisible();
+      await expect(page.getByTestId('sim-marketing')).not.toBeChecked();
+      await expect(page.getByTestId('sim-privacy')).not.toBeChecked();
+      await page.getByTestId('sim-lead-send').click();
+      for (const f of ['firstName', 'contact', 'region', 'privacy']) await expect(page.getByText(msg(lang, `sim.lead.fix.${f}`))).toBeVisible();
+      await noSideScroll(page);
+      await shot(page, lang, w, h, '5-lead');
+      await page.getByTestId('sim-first-name').fill('Synth');
+      await page.getByTestId('sim-contact').fill('synthetic@example.test');
+      await page.getByTestId('sim-region-north').click();
+      await page.getByTestId('sim-privacy').check();
+      await page.getByTestId('sim-lead-send').click();
+      await expect(page.getByTestId('sim-sent')).toBeVisible();
+      await shot(page, lang, w, h, '6-sent');
+      expect(csp).toEqual([]);
+      await context.close();
+    });
+  }
+
+  test(`simulator gallery ${lang}`, async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true });
+    const page = await context.newPage();
+    await pinClock(page);
+    await enter(page, lang);
+    await page.getByTestId('sim-examples').click();
+    await expect(page.getByTestId('sim-gallery')).toBeVisible();
+    await expect(page.getByTestId('sim-after')).toBeVisible();
+    await expect(page.getByTestId('sim-gallery-colours').getByRole('button')).toHaveCount(2);
+    await page.getByTestId('sim-gallery-colours').getByRole('button').nth(1).click();
+    await expect(page.getByTestId('sim-gallery-colours').getByRole('button').nth(1)).toHaveAttribute('aria-pressed', 'true');
+    await noSideScroll(page);
+    await shot(page, lang, 390, 844, '7-gallery');
+    await context.close();
+  });
+}
+
+test('simulator engine routes refuse without the code, with noindex', async ({ request }) => {
+  const r = await request.get(`${API}/sim/demo`, { failOnStatusCode: false });
+  expect(r.status()).toBe(403);
+  expect(r.headers()['x-robots-tag']).toBe('noindex, nofollow');
+  expect(((await r.json()) as { reason: string }).reason).toBe('SIM_CODE');
+});

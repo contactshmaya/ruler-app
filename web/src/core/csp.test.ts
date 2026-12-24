@@ -35,7 +35,8 @@ describe('the hosted headers (web/vercel.json)', () => {
   });
 
   it('the app page /app is served by index.html', () => {
-    expect(vercel.rewrites).toEqual([{ source: '/app', destination: '/index.html' }]);
+    expect(vercel.rewrites).toEqual([{ source: '/app', destination: '/index.html' },
+      { source: '/s/:maker', destination: '/index.html' }]);           // T-073: the simulator page, same index.html
   });
 });
 
