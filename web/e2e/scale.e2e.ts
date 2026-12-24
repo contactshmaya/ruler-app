@@ -371,6 +371,16 @@ for (const lang of LANGS) {
           const box = page.locator('aside [data-scale-tile] input');
           await box.evaluate((e) => e.scrollIntoView({ block: 'center' }));
           await settle();
+          // Chromium's touch pipeline eats the first tap after a fast swipe: that tap only stops the fling the swipe left,
+          // even a fling that moves nothing (5b ends with a finger drag on a point, touch-action none). Then the box tap
+          // gave no click and no focus (QA: 4 of 7 runs). So first a finger lift on the step's heading (no control
+          // there, nothing happens if no fling is left), then the box tap is a plain tap. Probe without the app: after a
+          // swipe the next tap missed in 9–24 of 30 tries, with this lift first in 0 of 120.
+          const head = page.locator('aside [data-scale-step="2"] h3.step-h');
+          await expect(head, `${where}: the step heading is on screen`).toBeInViewport();
+          const hb = (await head.boundingBox())!;
+          await page.touchscreen.tap(hb.x + Math.min(20, hb.width / 2), hb.y + hb.height / 2);
+          await settle();
           const bb = (await box.boundingBox())!;
           await page.touchscreen.tap(bb.x + bb.width / 2, bb.y + bb.height / 2);
           await expect.poll(() => box.evaluate((e) => e === document.activeElement), { message: `${where}: the tile box has the focus` }).toBe(true);
