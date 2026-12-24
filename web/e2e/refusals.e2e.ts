@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import {
   BASE, cspGuard, DEVICE_TZ, emailLogin, engine, exact, firstLoginSetup, knownUser, LANGS, LOCALE, msg, openLogin, PHOTO, SMALL_PHOTO,
-  USERS, watchCsp,
+  USERS, watchCsp, pinClock,
 } from './helpers';
 
 for (const lang of LANGS) {
@@ -15,7 +15,7 @@ for (const lang of LANGS) {
     test.use({ baseURL: BASE, locale: LOCALE[lang], timezoneId: DEVICE_TZ[lang], viewport: { width: 1366, height: 1024 } });
     // T-030 item 9: the app runs under the production CSP, no violation allowed
     let csp: string[] = [];
-    test.beforeEach(async ({ page }) => { await watchCsp(page); csp = cspGuard(page); });
+    test.beforeEach(async ({ page }) => { await watchCsp(page); await pinClock(page); csp = cspGuard(page); });
     test.afterEach(() => { expect(csp, 'CSP violations').toEqual([]); });
 
     test('NOT_INVITED: a login that is not on the invite list ends at the login screen, which says why', async ({ page }) => {

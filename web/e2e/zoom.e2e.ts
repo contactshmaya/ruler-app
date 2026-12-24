@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import { expect, test, type BrowserContext, type CDPSession, type Page } from '@playwright/test';
 import {
   API, BASE, cspGuard, DEVICE_TZ, emailLogin, exact, firstLoginSetup, knownUser, LANGS, LOCALE, msg, openLogin,
-  PHOTO, USERS, watchCsp,
+  PHOTO, USERS, watchCsp, pinClock,
 } from './helpers';
 
 const SHOTS = process.env.RULER_E2E_SHOTS ?? '';
@@ -90,6 +90,7 @@ for (const lang of LANGS) {
     test.beforeAll(async ({ browser }) => {
       ctx = await browser.newContext({ baseURL: BASE, locale: LOCALE[lang], timezoneId: DEVICE_TZ[lang], viewport: PHONE, hasTouch: true, isMobile: true, deviceScaleFactor: 3 });
       await watchCsp(ctx);
+      await pinClock(ctx);                    // T-062: the run's pinned clock
       page = await ctx.newPage();
       csp = cspGuard(page);
       cdp = await ctx.newCDPSession(page);

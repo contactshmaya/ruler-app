@@ -6,14 +6,14 @@
 //  4 the email login again: back on the same price step, the code is asked (no second setup) and opens it.
 //  5 a new device (every app key gone): login, no code setup, the account's code opens the price step.
 import { expect, test } from '@playwright/test';
-import { API, BASE, cspGuard, DEVICE_TZ, emailLogin, exact, firstLoginSetup, knownUser, LANGS, LOCALE, msg, openLogin, PIN, typePin, USERS, watchCsp, WRONG_PIN } from './helpers';
+import { API, BASE, cspGuard, DEVICE_TZ, emailLogin, exact, firstLoginSetup, knownUser, LANGS, LOCALE, msg, openLogin, PIN, typePin, USERS, watchCsp, pinClock, WRONG_PIN } from './helpers';
 
 for (const lang of LANGS) {
   test.describe(`login and the account's price code (${lang})`, () => {
     const t = (key: string, params?: Record<string, string | number>) => msg(lang, key, params);
     test.use({ baseURL: BASE, locale: LOCALE[lang], timezoneId: DEVICE_TZ[lang], viewport: { width: 1366, height: 1024 } });
     let csp: string[] = [];
-    test.beforeEach(async ({ page }) => { await watchCsp(page); csp = cspGuard(page); });
+    test.beforeEach(async ({ page }) => { await watchCsp(page); await pinClock(page); csp = cspGuard(page); });
     test.afterEach(() => { expect(csp, 'CSP violations').toEqual([]); });
 
     test('expired login: no job shown; back on the same price step after the login, the code asked, never set again', async ({ page }) => {

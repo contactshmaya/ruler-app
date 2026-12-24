@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
 import {
-  API, BASE, cspGuard, DEVICE_TZ, emailLogin, exact, firstLoginSetup, knownUser, LANGS, LOCALE, msg, openLogin, PHOTO, PIN, typePin, USERS, watchCsp,
+  API, BASE, cspGuard, DEVICE_TZ, emailLogin, exact, firstLoginSetup, knownUser, LANGS, LOCALE, msg, openLogin, PHOTO, PIN, typePin, USERS, watchCsp, pinClock,
 } from './helpers';
 
 /** Owner's-eye shots (D-143): only when RULER_E2E_SHOTS names a folder; the synthetic kitchen only (rule A9). */
@@ -103,6 +103,7 @@ for (const lang of LANGS) {
     test.beforeAll(async ({ browser }) => {
       ctx = await browser.newContext({ baseURL: BASE, locale: LOCALE[lang], timezoneId: DEVICE_TZ[lang], viewport: { width: 1366, height: 1024 } });
       await watchCsp(ctx);
+      await pinClock(ctx);                    // T-062: the run's pinned clock
       page = await ctx.newPage();
       csp = cspGuard(page);
     });

@@ -10,7 +10,7 @@ import { expect, test, type BrowserContext, type Locator, type Page } from '@pla
 import { readPdf } from './pdf';
 import {
   BASE, CAP, corners, COUNTRY, cspGuard, DEVICE_TZ, emailLogin, engine, exact, firstLoginSetup, fitScale, fitToScreen, knownUser, LANGS,
-  LOCALE, msg, openLogin, PHOTO, PIN, typePin, USERS, watchCsp, WRONG_PIN, type MapJson,
+  LOCALE, msg, openLogin, PHOTO, PIN, typePin, USERS, watchCsp, pinClock, WRONG_PIN, type MapJson,
 } from './helpers';
 
 const SHOTS = process.env.RULER_E2E_SHOTS ?? '';
@@ -53,6 +53,7 @@ for (const lang of LANGS) {
     test.beforeAll(async ({ browser }) => {
       ctx = await browser.newContext({ baseURL: BASE, locale: LOCALE[lang], timezoneId: DEVICE_TZ[lang], viewport: { width: 1366, height: 1024 } });
       await watchCsp(ctx);                    // T-030 item 9: the app runs under the production CSP, no violation allowed
+      await pinClock(ctx);                    // T-062: the run's pinned clock
       // the print sheet can't be driven in a test: window.print is counted instead (the PDF comes from page.pdf below)
       await ctx.addInitScript(() => { (window as unknown as { __prints: number }).__prints = 0; window.print = () => { (window as unknown as { __prints: number }).__prints++; }; });
       page = await ctx.newPage();

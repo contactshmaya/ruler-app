@@ -5,7 +5,7 @@
 // the engine answers and the toast follows; every POST body carries the app's version (package version + git sha).
 // The local invite-only engine of scripts/e2e.mjs (in-memory data), $0, synthetic notes only.
 import { expect, test, type Page } from '@playwright/test';
-import { BASE, cspGuard, DEVICE_TZ, emailLogin, exact, firstLoginSetup, knownUser, LANGS, LOCALE, msg, openLogin, USERS, watchCsp } from './helpers';
+import { BASE, cspGuard, DEVICE_TZ, emailLogin, exact, firstLoginSetup, knownUser, LANGS, LOCALE, msg, openLogin, USERS, watchCsp, pinClock } from './helpers';
 
 const OUTBOX = 'ruler.feedback.outbox';
 const outbox = (page: Page) => page.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? '[]') as { client_id?: string; text: string }[], OUTBOX);
@@ -15,7 +15,7 @@ for (const lang of LANGS) {
     const t = (key: string, params?: Record<string, string | number>) => msg(lang, key, params);
     test.use({ baseURL: BASE, locale: LOCALE[lang], timezoneId: DEVICE_TZ[lang], viewport: { width: 1366, height: 1024 } });
     let csp: string[] = [];
-    test.beforeEach(async ({ page }) => { await watchCsp(page); csp = cspGuard(page); });
+    test.beforeEach(async ({ page }) => { await watchCsp(page); await pinClock(page); csp = cspGuard(page); });
     test.afterEach(() => { expect(csp, 'CSP violations').toEqual([]); });
 
     test('old outbox note at login, a sent note, an offline note that waits and goes when the connection is back', async ({ page }) => {

@@ -21,6 +21,18 @@ export const PHOTO_H = 1200;
 export const CAP = Number(process.env.RULER_E2E_CAP ?? '5');
 export const USERS = JSON.parse(process.env.RULER_E2E_USERS ?? '{}') as Record<Lang, { carpenter: string; noUpload: string; second: string; multi: string; kitchen: string; openings: string; phone: string; feedback: string; hint: string; scale: string; session: string; offline: string; zoom: string }>;
 export const BASE = process.env.RULER_E2E_URL!;
+/** T-062: the run's pinned clock (scripts/e2e.mjs): it started at CLOCK_PIN (12:00 Israel time) at the real moment
+ * CLOCK_REAL and runs on from there, for the engine (scripts/e2e_engine.py) and every browser (pinClock), so a run never
+ * crosses midnight in Israel (the daily map limit's day). */
+const CLOCK_PIN = Date.parse(process.env.RULER_E2E_CLOCK_PIN ?? '');
+const CLOCK_REAL = Number(process.env.RULER_E2E_CLOCK_REAL ?? '');
+if (!Number.isFinite(CLOCK_PIN) || !Number.isFinite(CLOCK_REAL)) throw new Error('e2e: no pinned clock (run through npm run e2e)');
+/** The run's time now, on the pinned clock. */
+export const runNow = () => CLOCK_PIN + (Date.now() - CLOCK_REAL);
+/** The Israel date (YYYY-MM-DD) of a time. */
+export const israelDay = (ms: number) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(ms);
+/** Before a context's first page: its browser clock = the run's pinned clock (Playwright's clock, running on from there). */
+export async function pinClock(target: Page | BrowserContext) { await target.clock.install({ time: runNow() }); }
 export const API = `${BASE}/cloud/api/v1`;
 
 const msgDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'messages');
@@ -103,6 +115,11 @@ export async function firstLoginSetup(page: Page, lang: Lang, user: string) {
   const { tz, limits } = me.body as unknown as { tz: string; limits: { maps_reset_at: string } };
   expect(tz).toBe('Asia/Jerusalem');
   expect(new Date(limits.maps_reset_at).toLocaleTimeString('en-GB', { timeZone: tz })).toBe('00:00:00');
+  // T-062: engine and browser run on the pinned clock: the limit resets at the midnight after the pinned Israel day,
+  // and the browser is on that day
+  const pinDay = israelDay(CLOCK_PIN);
+  expect(israelDay(Date.parse(limits.maps_reset_at) - 1)).toBe(pinDay);
+  expect(israelDay(await page.evaluate(() => Date.now()))).toBe(pinDay);
   const offset = new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'short' }).formatToParts(new Date(limits.maps_reset_at))
     .find((p) => p.type === 'timeZoneName')!.value;                    // GMT+2 (winter) / GMT+3 (summer)
   // Hebrew on an Israeli device: 00:00; English on a New York device: midnight Israel time, the zone named

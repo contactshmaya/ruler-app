@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { engineStrings } from './pdf';
 import {
-  API, BASE, cspGuard, DEVICE_TZ, emailLogin, exact, firstLoginSetup, knownUser, LANGS, LOCALE, msg, openLogin, PHOTO, USERS, watchCsp,
+  API, BASE, cspGuard, DEVICE_TZ, emailLogin, exact, firstLoginSetup, knownUser, LANGS, LOCALE, msg, openLogin, PHOTO, USERS, watchCsp, pinClock,
 } from './helpers';
 
 for (const lang of LANGS) {
@@ -28,6 +28,7 @@ for (const lang of LANGS) {
     test.beforeAll(async ({ browser }) => {
       ctx = await browser.newContext({ baseURL: BASE, locale: LOCALE[lang], timezoneId: DEVICE_TZ[lang], viewport: { width: 1366, height: 1024 } });
       await watchCsp(ctx);
+      await pinClock(ctx);                    // T-062: the run's pinned clock
       page = await ctx.newPage();
       csp = cspGuard(page);
     });

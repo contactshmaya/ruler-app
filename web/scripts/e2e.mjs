@@ -47,6 +47,27 @@ if (taken.length) {
 const py = [process.env.RULER_PYTHON, venvPy(server), mainServer() && venvPy(mainServer())].find((p) => p && existsSync(p));
 if (!py) { console.error('e2e: no Python found (set RULER_PYTHON to the server venv python)'); process.exit(2); }
 
+// T-062: one pinned clock for the run (engine + browser). A run that crossed midnight in Israel reset the daily map
+// limit halfway and its notice came back over later screens. The run's clock starts at 12:00 Israel time on the Israel
+// date of "now" (the real time, or RULER_E2E_NOW, an ISO time, to try a given moment) and runs on from there, so no run
+// crosses the engine's midnight. The engine runs on it through scripts/e2e_engine.py, the browser through
+// e2e/helpers.ts pinClock; firstLoginSetup checks that both are on it.
+const wallNow = process.env.RULER_E2E_NOW ? Date.parse(process.env.RULER_E2E_NOW) : Date.now();
+if (!Number.isFinite(wallNow)) { console.error('e2e: RULER_E2E_NOW is not a readable ISO time'); process.exit(2); }
+function israelNoon(ms) {
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(ms);          // YYYY-MM-DD
+  const [y, m, d] = day.split('-').map(Number);
+  const noonUtc = Date.UTC(y, m - 1, d, 12);
+  const off = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Jerusalem', timeZoneName: 'longOffset' })
+    .formatToParts(noonUtc).find((p) => p.type === 'timeZoneName').value;                            // GMT+02:00 / GMT+03:00
+  const [, sign, hh, mm] = /GMT([+-])(\d\d):(\d\d)/.exec(off);
+  return { day, ms: noonUtc - (sign === '-' ? -1 : 1) * (Number(hh) * 60 + Number(mm)) * 60000 };
+}
+const pin = israelNoon(wallNow);
+const clockPin = new Date(pin.ms).toISOString();
+const clockReal = String(Date.now());          // the real moment the pin stands for; both clocks run on from it
+console.log(`e2e: the run's clock starts at ${clockPin} (12:00 Israel time, ${pin.day})`);
+
 const tmp = mkdtempSync(join(tmpdir(), 'ruler-e2e-'));
 const children = [];
 const stop = () => { for (const c of children) { try { c.kill(); } catch { /* already gone */ } } };
@@ -88,7 +109,7 @@ const envs = {
   }, from),
   preview: (from) => childEnv({ RULER_ENV_DIR: envDir, RULER_CLOUD_PORT: String(enginePort) }, from),
   playwright: (from) => childEnv({ RULER_E2E_URL: appUrl, RULER_E2E_PHOTO: photo, RULER_E2E_SMALL: smallPhoto, RULER_E2E_CAP: cap,
-    RULER_E2E_USERS: JSON.stringify(users),
+    RULER_E2E_USERS: JSON.stringify(users), RULER_E2E_CLOCK_PIN: clockPin, RULER_E2E_CLOCK_REAL: clockReal,
     // T-042: optional folder for the owner's-eye screenshots of the Kitchen step (synthetic kitchen only); off when unset
     ...(process.env.RULER_E2E_SHOTS ? { RULER_E2E_SHOTS: process.env.RULER_E2E_SHOTS } : {}) }, from),
 };
@@ -98,7 +119,8 @@ const ENGINE_NAMES = ['RULER_ENV', 'AUTH_MODE', 'DATA_MODE', 'SPEND_MODE', 'STOR
   'RENDER_ENGINE', 'MAX_PHOTOS_PER_PROJECT', 'CAP_USER_DAILY_MAPS', 'PYTHONIOENCODING', 'INVITES', 'INVITE_ALLOWLIST', 'RAW_UPLOAD_ALLOWLIST'];
 requireCleanChildren('e2e', envs, {
   python: [], build: ['RULER_ENV_DIR'], privacy: [], engine: ENGINE_NAMES, preview: ['RULER_ENV_DIR', 'RULER_CLOUD_PORT'],
-  playwright: ['RULER_E2E_URL', 'RULER_E2E_PHOTO', 'RULER_E2E_SMALL', 'RULER_E2E_CAP', 'RULER_E2E_USERS', 'RULER_E2E_SHOTS'],
+  playwright: ['RULER_E2E_URL', 'RULER_E2E_PHOTO', 'RULER_E2E_SMALL', 'RULER_E2E_CAP', 'RULER_E2E_USERS', 'RULER_E2E_CLOCK_PIN',
+    'RULER_E2E_CLOCK_REAL', 'RULER_E2E_SHOTS'],
 });
 
 // 2. the synthetic kitchen
@@ -124,8 +146,9 @@ const pc = spawnSync(process.execPath, [resolve(web, '..', 'scripts', 'privacy-c
   { cwd: web, env: envs.privacy(process.env), stdio: 'inherit' });
 if (pc.status !== 0) { console.error('e2e: the bundle privacy check failed'); process.exit(1); }
 
-// 4. the engine: invite only (one carpenter per language with the photo-upload flag, one login without it)
-children.push(spawn(py, ['-m', 'uvicorn', 'cloud_app:app', '--host', '127.0.0.1', '--port', String(enginePort), '--log-level', 'warning'],
+// 4. the engine: invite only (one carpenter per language with the photo-upload flag, one login without it); cloud_app's
+// start-up on the run's pinned clock (T-062, scripts/e2e_engine.py)
+children.push(spawn(py, [join(web, 'scripts', 'e2e_engine.py'), server, clockPin, clockReal, String(enginePort)],
   { cwd: server, env: envs.engine(process.env), stdio: ['ignore', 'inherit', 'inherit'] }));
 
 // 5. the built app, its /cloud proxy to the engine; the production headers + CSP (web/vercel.json via vite.config.ts)

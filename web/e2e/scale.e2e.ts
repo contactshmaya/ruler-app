@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { expect, test, type BrowserContext, type CDPSession, type Page } from '@playwright/test';
 import {
   API, BASE, cspGuard, DEVICE_TZ, emailLogin, exact, firstLoginSetup, knownUser, LANGS, LOCALE, msg, openLogin,
-  PHOTO, PHOTO_H, PHOTO_W, USERS, watchCsp,
+  PHOTO, PHOTO_H, PHOTO_W, USERS, watchCsp, pinClock,
 } from './helpers';
 
 /** Owner's-eye shots (D-143): only when RULER_E2E_SHOTS names a folder; the synthetic kitchen only (rule A9). */
@@ -76,6 +76,7 @@ for (const lang of LANGS) {
     test.beforeAll(async ({ browser }) => {
       ctx = await browser.newContext({ baseURL: BASE, locale: LOCALE[lang], timezoneId: DEVICE_TZ[lang], viewport: PHONE, hasTouch: true, isMobile: true, deviceScaleFactor: 3 });
       await watchCsp(ctx);
+      await pinClock(ctx);                    // T-062: the run's pinned clock
       page = await ctx.newPage();
       csp = cspGuard(page);
       cdp = await ctx.newCDPSession(page);
