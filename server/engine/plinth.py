@@ -1,4 +1,4 @@
-__version__ = "T9e"
+__version__ = "T9k"
 """Plinth rule (D-173 rule 4, owner 2026-12-19 "Yes, start plinths"): add the plinth (toe-kick) strips to a map.
 
 A deterministic post-step on a finished map (agent or hand), $0, pure numpy / OpenCV, no network. It never moves,
@@ -39,6 +39,7 @@ Switched by packs/<vertical>/rules.json -> "plinth_rule" (enabled false until th
 import copy
 
 import cv2
+
 import numpy as np
 
 from engine import vp_correct as V
@@ -83,8 +84,84 @@ DEFAULTS = {
     "end_step_px": 2.0, "end_min_contrast": 8.0, "end_de": 15.0,  # ends: plinth vs floor colour (Lab dE)
     "end_reach": 0.15, "end_gap_steps": 2, "end_trim": 0.25,      # x column height out / in
     "corner_reach": 0.5, "corner_in_share": 0.5,                  # corner meeting point within reach of both ends
-    "corner_max_lean_deg": 35.0,       # the corner seam (top crossing -> floor crossing) stands roughly upright and is
-                                       # 0.4-2.5 x the plinth height long; otherwise the two plinths are not one corner
+    "corner_max_lean_deg": 35.0,       # T9e only: the corner seam (top crossing -> floor crossing) stands roughly
+                                       # upright and is 0.4-2.5 x the plinth height long
+    # T9f (owner review of the T9e sheets, OWNER_REVIEW_20261220.md rules 1-4): ends and corner joints are vertical
+    "vertical_ends": True,             # False = T9e ends (perpendicular to the plinth, corner seam top -> floor crossing)
+    "vert_max_lean_deg": 12.0,         # a cabinet / tower side line counts as "the vertical" up to this lean
+    "vert_reach": 0.5,                 # x column height: the nearest such line within this gives the end's direction
+    "snap_kept": 1.0,                  # x plinth height: a map end / corner moves onto a cabinet line this close
+    "snap_photo": 0.3,                 # x plinth height: an end found in the photo (walk, object in front) - less
+    "snap_corner": 0.0,                # x plinth height: a corner joint stays on the plinths' own floor crossing
+                                       # (T9g rule 6: the plinth is set back, its corner is not under the cabinet's)
+    "front_min_steps": 3,              # object in front (fridge): >= this many steps of neither plinth nor door colour
+    "front_max_share": 0.5,            # trim at most this share of the plinth for an object in front
+    "corner_min_h": 0.4, "corner_max_h": 2.5,   # corner joint height (top line to floor crossing) x plinth height
+    # T9g (owner review of the T9f sheets, OUTPUT T9f_plinth_vertical_20261220/OWNER_REVIEW_20261220.md rules 1-6)
+    "walk_bridges_appliance": False,   # True = T9e: the photo walk jumps a whole built-in appliance unchecked
+    "void_open_dl": 30.0, "void_open_share": 0.4, "void_open_min": 0.3,   # T9h: only a dark void splits
+    "appliance_breaks_run": True, "bridge_max_share": 1.5,  # ... joined again only where the plinth colour runs
+                                       # on under the appliance (<= 1.5 x column height)      # rule 1: a plinth never crosses an appliance opening (dishwasher); False = T9e
+                                       # bridging (one plinth under a built-in appliance)
+    "void_dl": 0.0, "void_share": 0.2,  # rule 2 (OFF: on the 44 maps it cut 20+ good ends by 28-80 px; 12.0 = on):
+                                       # the band is a void / shadow when its L is below the plinth's by
+                                       # >= max(void_dl, void_share x plinth L) and dE >= end_de
+    "void_min_steps": 2,
+    "open_de": 20.0, "open_len": 2.0, "open_gap": 1.0, "open_dark_dl": 30.0, "open_dark_share": 0.5, "open_p75_dl": 100.0,  # rule 1 (T9g): an open cabinet (no door) above the end -
+                                       # door strip dE > open_de over >= open_len x plinth height from the end
+                                       # (gaps <= open_gap x height) -> the plinth stops at its door
+    "shared_joint": True,              # rule 3: both plinths' top lines pass through one joint top point
+    "joint_max_tilt": 0.35,            # x plinth height: largest move of a top line's end to reach the shared point
+    "line_guard": 10.0,                # rule: a run whose map bottom line shows no edge (top response < this) AND
+                                       # whose floor line is weak (< this) is a wrong agent line ...
+    "realign": True, "realign_share": 0.25, "realign_keep": 0.6,   # T9h ... re-aligned, never dropped
+    "parallel_tol": 1.3,               # rule 4: end heights of the plinth keep the run's perspective (ratio of the
+                                       # column heights at its ends) within this factor; None = off (T9e)
+    # T9i end rules (owner review INTEG 2026-12-21): a free end is found from the end front above (guide), not from
+    # brightness; then corner / flush (appliance, wall, object down to the floor) / set back (open space)
+    "end_rules": False,                # engine default off (T9e-T9h behaviour); the kitchens pack switches it on
+    "end_guide_reach": 0.08,           # x column height: photo search for the cabinet side around the guide end
+    "end_strip": [0.02, 0.10],         # x column height above the plinth top: the door strip sampled for that side
+    "corner_in_len": 0.0,              # T9i (owner T9h crops 3, 4, 6): share of a plinth's length its corner may lie
+                                       # inside its end - plinths that cross are trimmed to the crossing
+    "corner_past_open": False,         # T9i (owner T9h crop 2): a corner is still made next to an open cabinet end
+    "occlusion_trim": False,           # T9i (owner T9h crop 9): a corner joint's top point stays below the fronts in
+                                       # front (a horizontal trim by map quads cut bs06's good left end: not used)
+    "end_side_de": 30.0,               # Lab dE: a sharp step from the doors' colour (either way) = the cabinet side
+    "end_side_min": 0.025,             # x column height: a photo side closer than this to the map's side is not used
+    "end_out_min": 0.03,               # x column height: beyond the side, the non-door stretch must be this long
+    "setback_max": 0.6,                # x plinth height: open end, where the visible plinth end is searched
+    "setback_de": 12.0,                # Lab dE: a visible plinth end needs this contrast (either direction)
+    "setback_default": 0.15,           # x plinth height (~ 18 mm under a ~ 120 mm plinth) when no end is visible
+    "setback_out": 0.15,               # x plinth height (>= 6 px): beyond a visible end the band stays off the plinth
+                                       # colour this long - a thin joint between two boards is never an end
+    "end_band_cap": 0.06,              # x column height: deepest band sample for the end rules (ref plinths 0.024-0.06)
+    "end_one_object_de": 20.0,         # Lab dE: strip and band beyond the end within this = one object (appliance)
+    "wall_gap": 0.07,                  # x plinth height (~ 8 mm, the skirting tile) short of the wall line
+    # T9j (owner review of the T9i sheet, output/T9i_plinth_ends_20261221/review/QUESTIONS.md)
+    "seam_gap_keep": False,            # a floor line that is no thin dark gap moves up, parallel, onto the dark plinth-
+    "seam_gap_up": 0.3,                # floor gap within this x plinth height above (own_075348: the shadow's edge)
+    "ajar_door_ends": False,           # a door ajar in front ends the plinth at its edge (_ajar_end)
+    "door_min_steps": 4,               # px: the band keeps the open door's colour this long beyond its edge
+    "reach_object": False,             # an open end runs on past the cabinet side to an object on the floor (corner)
+    "reach_win": 5,                    # px: median window along the band for _reach_object
+    "tall_by_neighbour": False,        # a base-row column > tall_factor x its corner / side neighbour's is a tall unit
+    # T9k (owner review of the T9j sheet, output/T9j_plinth_fixes_20261221/review/QUESTIONS.md)
+    "wall_line": False,                # #10 sh08: a run whose map bottom line is off takes its same-wall neighbour's
+    "wall_line_deg": 15.0,             # top line (angle <= this, ends within wall_line_reach x column height) when
+    "wall_line_reach": 0.5,            # the photo's door-bottom edge follows that line better on this run's own
+    "wall_line_gain": 1.5,             # stretch (>= gain x its own line's response and >= line_guard)
+    "corner_top": False,               # #4 / #8 bs07: a corner joint's top point moves down (never up) onto the photo's
+    "corner_top_max": 0.2,             # plinth top on the joint line - a sharp colour step (>= corner_top_de within
+    "corner_top_de": 30.0,
+    "corner_bay": False,               # owner eye on T9k crops 1, 2 (sh08 old): a plinth reaches a corner out of
+    "corner_bay_reach": 1.0,           # corner_reach when the photo shows plinth the whole way there (an open bay, no
+    "corner_bay_share": 0.9,           # map part on the band) - up to this x column height, on this share of samples;
+    "corner_bay_search": 0.06,         # the corner then sits on the photo's floor seam under the bay, searched within
+                                       # this x column height of the extended floor line
+    "corner_bay_search_fit": 0.08,     # T9k r3: the bay part's own top / floor fit, within this x column height;
+    "corner_bay_split_px": 2.0,        # split off as its own plinth when > this px off the extended lines at the corner
+    "corner_bay_min_len": 0.2,         # (bay part >= this x column height)             # 1.5 px) up to this x the plinth height below it
 }
 
 
@@ -183,20 +260,61 @@ def floor_row(spec, Q, H, c):
             r["tall_by_height"] = True
         if r["cut"] and med:
             r["h"] = max(r["h"], med)
+    if c.get("tall_by_neighbour"):
+        _tall_by_neighbour(rows, c)
     return rows
 
 
+def _tall_by_neighbour(rows, c):
+    """T9j (owner T9i crop 10, bs07 old): a tall unit labelled base row that the photo-wide median misses (the near
+    tall unit and the corner towers lift the median). Two floor-row fronts that touch (a bottom corner of one within
+    join_gap_frac x column height of the other's) stand at the same depth, so their column heights compare directly: a column > tall_factor
+    x its touching neighbour's is a tall unit; a front touching a tall unit with a column of about its height
+    (within tall_factor) is one too. Base-height equivalent as for the median test."""
+    raw = [r["h"] / (c["tall_base_share"] if r.get("tall_by_height") or r["f"].get("group") == "T" else 1.0)
+           for r in rows]
+    tall = [bool(r.get("tall_by_height") or r["f"].get("group") == "T") for r in rows]
+
+    def touch(a, b):
+        tol = max(c["join_tol_min_px"], c["join_gap_frac"] * min(raw[a], raw[b]))
+        qa, qb = rows[a]["q"], rows[b]["q"]
+        return min(np.linalg.norm(qa[2] - qb[3]), np.linalg.norm(qa[3] - qb[2])) <= tol
+
+    fr = [i for i, r in enumerate(rows) if r["f"].get("type", "front") == "front" and not r["cut"]]
+    changed = True
+    while changed:
+        changed = False
+        for i in fr:
+            if tall[i]:
+                continue
+            for j in fr:
+                if j == i or not touch(i, j):
+                    continue
+                if (not tall[j] and raw[i] > c["tall_factor"] * raw[j]) or \
+                        (tall[j] and raw[i] * c["tall_factor"] >= raw[j]):
+                    tall[i], changed = True, True
+                    rows[i]["h"] = raw[i] * c["tall_base_share"]
+                    rows[i]["tall_by_neighbour"] = rows[j]["f"]["id"]
+                    break
+
+
 def build_runs(rows, c):
-    """Chain floor-row parts into straight, touching runs (left to right)."""
+    """Chain floor-row parts into straight, touching runs (left to right). T9g rule 1: an appliance (dishwasher)
+    ends the run and stands on its own (appliance_breaks_run)."""
     mem = [r for r in rows if r["f"].get("kind") != "panel"]
     mem.sort(key=lambda r: float(r["q"][3][0] + r["q"][2][0]) / 2)
     # floor-standing parts: bottom clearly lower than both neighbours' line -> not members (break the run)
     runs, cur = [], []
+    brk = c.get("appliance_breaks_run") and c.get("geometry") == "T9e"
     for r in mem:
         if not cur:
             cur = [r]
             continue
         last = cur[-1]
+        if brk and (r["f"].get("type") in c["standalone_types"]) != (last["f"].get("type") in c["standalone_types"]):
+            runs.append(cur)
+            cur = [r]
+            continue
         a, b = last["q"][3], last["q"][2]
         u = (b - a) / max(np.hypot(*(b - a)), 1e-6)
         v2 = r["q"][2] - r["q"][3]
@@ -244,7 +362,39 @@ def _run_vp(run, W, H):
     return V.fit_vp(ul), cen, sc
 
 
-def search_floor(run, Lw, occ, W, H, c, lab=None):
+def realign_top(run, Lw, occ, c):
+    """T9h (owner: never drop a skewed plinth - re-align it): the run's map bottom line shows no edge, so the real
+    plinth top (door bottom) is searched in the photo: straight lines whose ends move up to realign_share x column
+    height from the map line, scored by the seam response; among lines within realign_keep of the best, the
+    one nearest the map line. Returns (p, q) or None."""
+    pts = np.vstack([np.vstack([r["q"][3], r["q"][2]]) for r in run]).astype(float)
+    p0, q0 = run[0]["q"][3].astype(float), run[-1]["q"][2].astype(float)
+    m = pts.mean(0)
+    _, _, Vt = np.linalg.svd(pts - m)
+    u = Vt[0] if Vt[0][0] >= 0 else -Vt[0]
+    p = m + ((p0 - m) @ u) * u
+    q = m + ((q0 - m) @ u) * u
+    hm = (run[0]["h"] + run[-1]["h"]) / 2
+    w = c["realign_share"] * hm
+    R, offs, ts = seam_response(Lw, p, q, w + 2, occ)
+    g = np.arange(-w, w + 1e-9, 1.0)
+    g0, g1 = np.meshgrid(g, g, indexing="ij")
+    e0, e1 = g0.ravel(), g1.ravel()
+    sc = _path_scores(R, offs, e0, e1, ts)
+    if not np.isfinite(sc).any():
+        return None
+    best = float(np.nanmax(sc))
+    if best < c["line_guard"]:
+        return None
+    ok = np.where(sc >= c["realign_keep"] * best)[0]
+    k = ok[np.argmin(np.abs(e0[ok] + e1[ok]) / 2)]   # the strong edge nearest the map line
+    near = np.where((np.abs(e0 - e0[k]) <= 4) & (np.abs(e1 - e1[k]) <= 4) & np.isfinite(sc))[0]
+    k = near[np.argmax(sc[near])]                    # the best line of that edge
+    nrm = np.array([-u[1], u[0]])
+    return p + e0[k] * nrm, q + e1[k] * nrm
+
+
+def search_floor(run, Lw, occ, W, H, c, lab=None, top=None):
     """Find the floor line under one run. Returns a dict (accepted or not, with evidence).
     T9e (c["geometry"] == "T9e" and lab given): the top follows the real door bottom (trace_top, never up into the
     door), heights from ratio_min_t9e, the floor seam by a two-region split of the colour (_select_t9e)."""
@@ -256,6 +406,9 @@ def search_floor(run, Lw, occ, W, H, c, lab=None):
     u = Vt[0] if Vt[0][0] >= 0 else -Vt[0]
     p = m + ((p0 - m) @ u) * u
     q = m + ((q0 - m) @ u) * u
+    if top is not None:                              # T9h: a re-aligned top line (realign_top)
+        p, q = np.asarray(top[0], float), np.asarray(top[1], float)
+        u = (q - p) / max(np.hypot(*(q - p)), 1e-9)
     L = float(np.hypot(*(q - p)))
     rep = {"parts": [r["f"]["id"] for r in run], "top": [p.round(1).tolist(), q.round(1).tolist()],
            "length_px": round(L, 1), "accepted": False}
@@ -393,10 +546,15 @@ def _lab(img):
     return cv2.cvtColor(img, cv2.COLOR_BGR2LAB).astype(np.float32)
 
 
+_CH = {"lab": None, "ch": None}   # T9i: the Lab channels split once per image (the same values, much faster)
+
+
 def _sample_lab(lab, pts):
     x = np.clip(pts[..., 0], 0, lab.shape[1] - 1).astype(np.float32)
     y = np.clip(pts[..., 1], 0, lab.shape[0] - 1).astype(np.float32)
-    return np.stack([cv2.remap(np.ascontiguousarray(lab[..., i]), x, y, cv2.INTER_LINEAR) for i in range(3)], -1)
+    if _CH["lab"] is not lab:
+        _CH["lab"], _CH["ch"] = lab, [np.ascontiguousarray(lab[..., i]) for i in range(3)]
+    return np.stack([cv2.remap(ch, x, y, cv2.INTER_LINEAR) for ch in _CH["ch"]], -1)
 
 
 def _inside(pts, W, H, bd):
@@ -467,7 +625,18 @@ def _region(lab, p, q, nrm, ts, e0, e1, o_from, o_to, W, H, c, occ):
     return np.median(np.vstack(vals), 0)
 
 
-def _trace_fit(R, offs, ts, f0, f1, base, c):
+def _parallel(n0, n1, r_exp, c):
+    """Owner rule 4 (T9f): top and bottom stay parallel as far as perspective allows - the plinth's height at its end
+    over its height at its start stays within parallel_tol of the run's own perspective ratio (column heights)."""
+    tol = c.get("parallel_tol")
+    if not tol or r_exp is None:
+        return np.ones(np.shape(n0), bool)
+    n0, n1 = np.maximum(n0, 1e-6), np.maximum(n1, 1e-6)
+    r = (n1 / n0) / r_exp
+    return (r <= tol) & (r >= 1.0 / tol)
+
+
+def _trace_fit(R, offs, ts, f0, f1, base, c, r_exp=None):
     """Owner point 8 (follow the floor line's angle): along the run, the strongest edge within +-trace_share x the plinth
     height of the chosen line, per column; a straight line through those points (least squares, points > 2 px off
     dropped, twice). Kept only if >= trace_min_cols of the columns found the edge and the new line is still a clear line
@@ -481,7 +650,8 @@ def _trace_fit(R, offs, ts, f0, f1, base, c):
     d0, d1 = d0.ravel(), d1.ravel()
     ok = (np.abs((d0 + d1) / 2) <= c["mid_share"] * h)
     c0, c1 = f0 + d0[ok], f1 + d1[ok]
-    ok2 = (np.minimum(c0, c1) >= max(c["min_plinth_px"], offs[0])) & (np.maximum(c0, c1) <= offs[-1])
+    ok2 = (np.minimum(c0, c1) >= max(c["min_plinth_px"], offs[0])) & (np.maximum(c0, c1) <= offs[-1]) \
+        & _parallel(c0, c1, r_exp, c)
     tilt = None
     if ok2.any():
         sc2 = _path_scores(R, offs, c0[ok2], c1[ok2], ts)
@@ -521,6 +691,7 @@ def _trace_fit(R, offs, ts, f0, f1, base, c):
     s_old = _path_scores(R, offs, np.array([f0]), np.array([f1]), ts)[0]
     s_new = _path_scores(R, offs, np.array([n0]), np.array([n1]), ts)[0]
     if not np.isfinite(s_new) or s_new < 0.8 * s_old or min(n0, n1) < c["min_plinth_px"] \
+            or (not _parallel(n0, n1, r_exp, c) and _parallel(f0, f1, r_exp, c)) \
             or (_judge(R, offs, ts, n0, n1, base, c)[0] and not _judge(R, offs, ts, f0, f1, base, c)[0]):
         out["used"] = False
         return f0, f1, out
@@ -588,6 +759,16 @@ def _select_t9e(rep, run, p, q, u, nrm, hm, e0, e1, oi, sc_, base, best, R, offs
                     and np.linalg.norm(A[1:] - B[1:]) <= c["shade_chroma"]
                     and np.linalg.norm(B - Cc) >= c["shade_de"])
 
+    def dark_gap(a0, a1):
+        """A thin dark line at the edge: its darkest row (within +-1 px) below both sides (3-6 px away) by shade_dl."""
+        a0, a1 = np.float64(a0), np.float64(a1)
+        mid = [_region(lab, p, q, nrm, ts, a0, a1, o, o, W, H, c, occ) for o in (-1, 0, 1)]
+        na = _region(lab, p, q, nrm, ts, a0, a1, -6, -3, W, H, c, occ)
+        nb = _region(lab, p, q, nrm, ts, a0, a1, 3, 6, W, H, c, occ)
+        if na is None or nb is None or any(m is None for m in mid):
+            return False
+        return bool(min(m[0] for m in mid) <= min(na[0], nb[0]) - c["shade_dl"])
+
     rep["edges_px"] = [round(float((e0[x] + e1[x]) / 2), 1) for x in peaks]
     if peaks:
         k = peaks[0]
@@ -612,7 +793,19 @@ def _select_t9e(rep, run, p, q, u, nrm, hm, e0, e1, oi, sc_, base, best, R, offs
         k = int(np.nanargmax(sc_))
     f0, f1 = float(e0[k]), float(e1[k])
     if peaks:
-        f0, f1, rep["angle_fit"] = _trace_fit(R, offs, ts, f0, f1, base, c)
+        r_exp = float(run[-1]["h"]) / max(float(run[0]["h"]), 1e-6)
+        f0, f1, rep["angle_fit"] = _trace_fit(R, offs, ts, f0, f1, base, c, r_exp)
+        if c.get("seam_gap_keep") and not dark_gap(f0, f1):
+            # T9j (owner T9i crop 7): the plinth's lower edge is the thin dark plinth-floor gap; an edge found a few
+            # px under it is the end of the shadow on the floor - move up, parallel, to the nearest gap above
+            em_ = (f0 + f1) / 2
+            for dd in np.arange(-2.0, -max(4.0, c["seam_gap_up"] * em_) - 1e-9, -1.0):
+                if min(f0, f1) + dd < c["min_plinth_px"]:
+                    break
+                if dark_gap(f0 + dd, f1 + dd) and not _judge(R, offs, ts, f0 + dd, f1 + dd, base, c)[0]:
+                    rep["seam_gap_up_px"] = float(dd)
+                    f0, f1 = f0 + dd, f1 + dd
+                    break
     why, ch, sup, vis = _judge(R, offs, ts, f0, f1, base, c)
     em = (f0 + f1) / 2
     mu_p = _region(lab, p, q, nrm, ts, np.float64(0), np.float64(0), c["cp_skip_px"],
@@ -629,6 +822,15 @@ def _select_t9e(rep, run, p, q, u, nrm, hm, e0, e1, oi, sc_, base, best, R, offs
     if why:
         rep["reason"] = ", ".join(why)
         return rep
+    if c.get("line_guard"):
+        g = np.arange(-3.0, 3.0 + 1e-9, 1.0)
+        g0, g1 = np.meshgrid(g, g, indexing="ij")
+        top_r = _path_scores(R, offs, g0.ravel(), g1.ravel(), ts)
+        top_r = float(np.nanmax(top_r)) if np.isfinite(top_r).any() else 0.0
+        rep["top_resp"] = round(top_r, 2)
+        if top_r < c["line_guard"] and ch < c["line_guard"]:
+            rep["reason"] = "wrong map line: the run's bottom line shows no edge and the floor line is weak"
+            return rep
     rep["accepted"] = True
     return rep
 
@@ -652,6 +854,7 @@ class _Pl:
         self.L = float(np.hypot(*(self.T1 - self.T0)))
         self.u = (self.T1 - self.T0) / max(self.L, 1e-9)
         self.s = [0.0, self.L]
+        self.s_map = [0.0, self.L]                       # the run's own ends (before the photo walk)
         self.hm = hm
         self.mu_p = np.array(r.get("lab_plinth") or [np.nan] * 3, float)
         self.mu_f = np.array(r.get("lab_floor") or [np.nan] * 3, float)
@@ -660,6 +863,16 @@ class _Pl:
 
     def top(self, s):
         return self.T0 + s * self.u
+
+    def retop(self, A, B):
+        """New top line through A (the start end) and B (the end end); the floor keeps its two end points."""
+        f0, f1 = self.floor(self.s[0]), self.floor(self.s[1])
+        self.T0, self.T1 = np.array(A, float), np.array(B, float)
+        self.L = float(np.hypot(*(self.T1 - self.T0)))
+        self.u = (self.T1 - self.T0) / max(self.L, 1e-9)
+        self.F0, self.F1 = f0, f1
+        self.s_map = [0.0, self.L]
+        self.s = [0.0, self.L]
 
     def floor(self, s):
         return self.F0 + (s / max(self.L, 1e-9)) * (self.F1 - self.F0)
@@ -673,7 +886,41 @@ def _band_colour(lab, pl, s, W, H, c):
     return np.median(_sample_lab(lab, pts[None])[0], 0)
 
 
-def _stopper(parts, pl, s):
+def _plinth_under_appliance(lab, parts, a, gap, W, H, c):
+    """T9h (owner answers on the T9g crops): two runs split by an appliance are ONE plinth unless the band under the
+    appliance is a real void or opening - dark (L below both the plinth's and the floor's by >= void_open_dl, or
+    void_open_share x the plinth's L) on >= void_open_min of the samples. A colour change (a kick panel of another
+    shade, tiles) does not split."""
+    if not c.get("appliance_breaks_run") or not np.isfinite(a.mu_p).all() or gap > c["bridge_max_share"] * a.hm:
+        return False
+    ss = a.s[1] + np.arange(c["end_step_px"], gap, c["end_step_px"])
+    if len(ss) < 3:
+        return False
+    sm = float(ss[len(ss) // 2])
+    st = _stopper(parts, a, sm)
+    if st is not None and not st[1]:
+        return False                     # a floor-standing appliance (cooker, fridge) still ends the plinth
+    above = False                        # a built-in appliance in the map spans the gap, just above the plinth
+    for fid, typ, kind, q in parts:
+        if typ != "appliance":
+            continue
+        bm = (q[2] + q[3]) / 2
+        if a.s[1] < (bm - a.T0) @ a.u < a.s[1] + gap and abs(float(np.linalg.norm(bm - a.top(sm)))) <= 0.5 * a.hm:
+            above = True
+    if not above:
+        return False
+    ref_l = float(min(a.mu_p[0], a.mu_f[0])) if np.isfinite(a.mu_f).all() else float(a.mu_p[0])
+    dl = max(c["void_open_dl"], c["void_open_share"] * float(a.mu_p[0]))
+    dark = []
+    for x in ss:
+        col = _band_colour(lab, a, float(x), W, H, c)
+        if col is None:
+            return False
+        dark.append(float(col[0]) <= ref_l - dl)
+    return float(np.mean(dark)) < c["void_open_min"]
+
+
+def _stopper(parts, pl, s, bridge=True):
     """A map part over the plinth band at s: (id, passable) or None. Panels never stop a plinth (it runs under /
     behind them, owner point 4). A part whose bottom stays above the floor line - a built-in dishwasher whose door
     reaches into the band - is passed: the plinth runs on behind it (owner points 6, 7). A part down to the floor
@@ -689,6 +936,8 @@ def _stopper(parts, pl, s):
         if typ == "plinth":
             return fid, False
         bot = _y_at(q[3], q[2], float(f[0]))
+        if not bridge and typ in ("appliance",):
+            return fid, False
         return fid, bool(bot < f[1] - 0.3 * max(f[1] - t[1], 1.0))
     return None
 
@@ -732,7 +981,7 @@ def _walk(lab, parts, pl, side, W, H, c):
     last, miss, bridged, s, free_from = s_end, 0, [], s_end, s_end
     while abs(s - free_from) < reach:
         s += sgn * step
-        st = _stopper(parts, pl, s)
+        st = _stopper(parts, pl, s, c.get("walk_bridges_appliance") or not c.get("appliance_breaks_run"))
         if st is not None:
             if st[1]:
                 if st[0] not in bridged:
@@ -765,6 +1014,953 @@ def _walk(lab, parts, pl, side, W, H, c):
     return s_end, {"action": "kept"}
 
 
+def _ph(pl, s):
+    return float(np.linalg.norm(pl.floor(s) - pl.top(s)))
+
+
+def _verticals(spec, Q, c):
+    """Cabinet / tower side lines of the map (T9f rule 1): (top point, bottom point, unit direction downward) of every
+    left and right edge of a non-plinth part that stands within vert_max_lean_deg of the image vertical."""
+    out = []
+    for f in spec["fronts"]:
+        if f.get("type") == "plinth" or f["id"] not in Q:
+            continue
+        q = np.asarray(Q[f["id"]], float)
+        for a, b in ((q[0], q[3]), (q[1], q[2])):
+            d = b - a
+            if d[1] < 0:
+                a, b, d = b, a, -d
+            n = float(np.hypot(*d))
+            if n < 8 or np.degrees(np.arctan2(abs(d[0]), d[1])) > c["vert_max_lean_deg"]:
+                continue
+            out.append((a, b, d / n))
+    return out
+
+
+def _vertical_line(verts, anchor, pl, s, snap, c):
+    """The end / joint line through anchor (T9f rule 1): the direction of the nearest cabinet side line that ends at
+    the plinth (within vert_reach x column height; else the image vertical); the line moves onto that cabinet line
+    when it lies within snap px at the anchor's height. Returns (point, unit direction, snapped id or None)."""
+    y = float(anchor[1])
+    reach = c["vert_reach"] * pl.hm
+    top_y = float(pl.top(s)[1])
+    best = None
+    for a, b, d in verts:
+        if not (b[1] >= top_y - 0.3 * pl.hm and a[1] <= top_y):    # the line comes down to the plinth's top
+            continue
+        x = float(b[0] + (y - b[1]) * d[0] / d[1])
+        dx = abs(x - float(anchor[0]))
+        if dx <= reach and (best is None or dx < best[0]):
+            best = (dx, x, d)
+    if best is None:
+        return np.array(anchor, float), np.array([0.0, 1.0]), False
+    if best[0] <= snap:
+        return np.array([best[1], y]), best[2], True
+    return np.array(anchor, float), best[2], False
+
+
+def _s_on_top(pl, p, d):
+    """Parameter s where the plinth's top line meets the line p + t d."""
+    x = _seg_x(pl.T0, pl.T1, p, p + d)
+    return None if x is None else float((x - pl.T0) @ pl.u)
+
+
+def _void_trim(lab, pl, side, W, H, c):
+    """Owner rule 2 (T9g): the plinth ends where its colour stops - from the end inward, while the band is a dark void
+    or shadow (a carcass gap, the dark behind a panel or a fridge housing: L far below the plinth's, dE >= end_de),
+    the end moves in, up to end_trim x column height, and only if the plinth's colour comes back."""
+    if not np.isfinite(pl.mu_p).all():
+        return None
+    sgn = -1.0 if side == 0 else 1.0
+    step = c["end_step_px"]
+    dl = max(c["void_dl"], c["void_share"] * float(pl.mu_p[0]))
+    s0 = pl.s[side]
+    s, n = s0, 0
+    while abs(s - s0) < min(c["end_trim"] * pl.hm, 0.5 * (pl.s[1] - pl.s[0])):
+        col = _band_colour(lab, pl, s, W, H, c)
+        if col is None:
+            return None
+        if not (float(pl.mu_p[0] - col[0]) >= dl and np.linalg.norm(col - pl.mu_p) >= c["end_de"]):
+            break
+        n += 1
+        s -= sgn * step
+    else:
+        return None
+    if n < c["void_min_steps"]:
+        return None
+    return s, {"action": "void", "px": round(abs(s - s0), 1)}
+
+
+def _open_trim(lab, pl, side, W, H, c):
+    """Owner rule 1 (T9g): an open cabinet / void above the end (the door strip just above the plinth is not the
+    doors' colour - dark interior, shelves, bottles - while the band itself may still look like plinth). From the end
+    inward: the zone of non-door strip that starts within open_gap x plinth height of the end, with gaps up to that
+    size, at least open_len x plinth height long, within front_max_share of the plinth -> the plinth ends after it."""
+    sgn = -1.0 if side == 0 else 1.0
+    step = c["end_step_px"]
+    L = pl.s[1] - pl.s[0]
+    if L < 4 * step or not c.get("open_de"):
+        return None
+
+    def door(s):
+        t, f = pl.top(s), pl.floor(s)
+        h = np.linalg.norm(f - t)
+        d = (f - t) / max(h, 1e-9)
+        pts = np.array([t - k * h * d for k in (1.0, 1.5, 2.0)])
+        if not _inside(pts, W, H, c["border_px"]).all():
+            return None
+        return np.median(_sample_lab(lab, pts[None])[0], 0)
+
+    ds = [door(x) for x in np.linspace(pl.s[0] + 0.25 * L, pl.s[1] - 0.25 * L, 9)]
+    ds = [x for x in ds if x is not None]
+    if len(ds) < 3:
+        return None
+    mu_d = np.median(np.array(ds), 0)
+    s0 = pl.s[side]
+    ph = _ph(pl, s0)
+    gap, first, last = c["open_gap"] * ph, None, None
+    dark = []
+    s = s0
+    while abs(s - s0) < c["front_max_share"] * L:
+        dc = door(s)
+        if dc is None:
+            return None
+        k = abs(s - s0)
+        dark.append((k, float(mu_d[0] - dc[0])))
+        if np.linalg.norm(dc - mu_d) > c["open_de"]:
+            if first is None:
+                if k > gap:
+                    return None
+                first = k
+            last = k
+        elif (k - (last if last is not None else 0.0)) > gap:
+            break
+        s -= sgn * step
+    else:
+        return None
+    if first is None or last - first < c["open_len"] * ph:
+        return None
+    zone = [dl for k, dl in dark if first <= k <= last]
+    dark_share = float(np.mean([dl >= c["open_dark_dl"] for dl in zone]))
+    if dark_share < c["open_dark_share"] or float(np.percentile(zone, 75)) < c["open_p75_dl"]:
+        return None                       # the inside of an open cabinet is DARK; a different door colour is not
+    s_new = s0 - sgn * (last + step)
+    return s_new, {"action": "open_cabinet", "px": round(last + step, 1)}
+
+
+def _front_trim(lab, pl, side, W, H, c):
+    """Object in front (owner rule 3, a refrigerator): from the end inward, the band shows neither the plinth's colour
+    AND the door strip just above the plinth shows neither the doors' colour, AND both show the same colour (one
+    object, not shading) -> something stands in front of both;
+    the plinth stops where the plinth's colour comes back. Needs >= front_min_steps of it at the end and the plinth's
+    colour back within front_max_share of the plinth; otherwise the end stays."""
+    sgn = -1.0 if side == 0 else 1.0
+    step = c["end_step_px"]
+    L = pl.s[1] - pl.s[0]
+    if L < 4 * step or not np.isfinite(pl.mu_p).all():
+        return None
+
+    def door(s):
+        t, f = pl.top(s), pl.floor(s)
+        d = (f - t) / max(np.linalg.norm(f - t), 1e-9)
+        h = np.linalg.norm(f - t)
+        pts = np.array([t - k * h * d for k in (1.0, 1.5, 2.0)])
+        if not _inside(pts, W, H, c["border_px"]).all():
+            return None
+        return np.median(_sample_lab(lab, pts[None])[0], 0)
+
+    ss = np.linspace(pl.s[0] + 0.25 * L, pl.s[1] - 0.25 * L, 9)
+    ds = [door(x) for x in ss]
+    ds = [x for x in ds if x is not None]
+    if len(ds) < 3:
+        return None
+    mu_d = np.median(np.array(ds), 0)
+    lim = c["end_de"]
+    s, n = pl.s[side], 0
+    while abs(s - pl.s[side]) < c["front_max_share"] * L:
+        col, dc = _band_colour(lab, pl, s, W, H, c), door(s)
+        if col is None or dc is None:
+            return None
+        if np.linalg.norm(col - pl.mu_p) <= lim or np.linalg.norm(dc - mu_d) <= lim \
+                or np.linalg.norm(col - dc) > lim:              # one object covers both: the same colour in both
+            break
+        n += 1
+        s -= sgn * step
+    else:
+        return None
+    if n < c["front_min_steps"]:
+        return None
+    return s, {"action": "object_in_front", "px": round(abs(s - pl.s[side]), 1)}
+
+
+def _quad_of(pl):
+    return np.array([pl.top(pl.s[0]), pl.top(pl.s[1]), pl.floor(pl.s[1]), pl.floor(pl.s[0])], np.float32)
+
+
+def _crossing_trim(pls, c):
+    """Owner rule 3: a plinth never runs past where a crossing plinth begins - an end whose band lies inside another
+    plinth (not its corner partner) is pulled back to that plinth's edge. Shorter plinths first."""
+    step = c["end_step_px"]
+    for a in sorted(pls, key=lambda p: p.s[1] - p.s[0]):
+        for side in (0, 1):
+            if a.corner[side] is not None:
+                continue
+            sgn = -1.0 if side == 0 else 1.0
+            for b in pls:
+                if b is a:
+                    continue
+                qb = _quad_of(b)
+
+                def inside(s):
+                    m = a.top(s) + 0.5 * (a.floor(s) - a.top(s))
+                    return cv2.pointPolygonTest(qb, (float(m[0]), float(m[1])), False) >= 0
+
+                s0 = a.s[side]
+                s = s0
+                while inside(s) and abs(s - s0) < 0.5 * (a.s[1] - a.s[0]):
+                    s -= sgn * step
+                if abs(s - s0) > step and not inside(s):
+                    a.s[side] = s
+                    a.ends[side] = dict(a.ends[side], action="crossing", px=round(abs(s - s0), 1), by=b.r["parts"][0])
+
+
+def _hidden_between(parts, pl, s_from, s_to, step):
+    """Rule 3 clarified: is the band between s_from and s_to hidden behind a map part hanging over it (a cabinet or
+    appliance in front, not a side panel)?"""
+    if abs(s_to - s_from) < step:
+        return False
+    ss = np.arange(s_from, s_to, step if s_to > s_from else -step)
+    hid = 0
+    for s in ss:
+        st = _stopper(parts, pl, float(s), bridge=False)
+        if st is not None and st[0] not in pl.r.get("parts", []):
+            hid += 1
+    return hid >= 2 and hid >= 0.5 * len(ss)          # most of the way, not a touch at the joint
+
+
+def _near_end(pl, sx):
+    d = [min(abs(sx - pl.s[i]), abs(sx - pl.s_map[i])) for i in (0, 1)]
+    return 0 if d[0] < d[1] else 1
+
+
+def _why(c, a, b, *msg):
+    """Debug trace of the corner search (only when the caller passes c["_trace"] = [])."""
+    if isinstance(c.get("_trace"), list):
+        c["_trace"].append((a.r["parts"], b.r["parts"]) + tuple(np.round(m, 1).tolist() if hasattr(m, "__len__") and not
+                                                                isinstance(m, str) else m for m in msg))
+
+
+def _below_fronts(pt, d, parts):
+    """Move a joint's top point down along d (the joint line) out of any map part it lies inside (a drawer or panel
+    in front covers the plinth there)."""
+    pt = np.array(pt, float)
+    for _ in range(3):
+        moved = False
+        for fid, typ, kind, q in parts:
+            if typ == "plinth":
+                continue
+            qq = q.astype(np.float32)
+            if cv2.pointPolygonTest(qq, (float(pt[0]), float(pt[1])), True) >= 0.5:
+                bx = _seg_x(q[3], q[2], pt, pt + d)
+                if bx is not None and (bx - pt) @ d > 0:
+                    pt, moved = np.array(bx, float), True
+        if not moved:
+            break
+    return pt
+
+
+def _bay_to_corner(pl, ix, sx, parts, lab, W, H, c, other=None):
+    """T9k: the band from end ix out to the corner crossing sx shows a plinth (an open bay: no map part in front but
+    the other plinth's own fronts at the corner; the band nearer the plinth's colour than the floor's - shade under the
+    bay darkens it, and the extended straight floor line drifts too far off the photo's seam for a seam test) on >=
+    corner_bay_share of the samples, within corner_bay_reach."""
+    sg = 1 if ix == 1 else -1
+    far = (sx - pl.s[ix]) * sg
+    if lab is None or not 0 < far <= c["corner_bay_reach"] * pl.hm or not np.isfinite(pl.mu_p).all():
+        return False
+    ss = pl.s[ix] + sg * np.arange(c["end_step_px"], far, c["end_step_px"])
+    if len(ss) < 3:
+        return False
+    mine = set(other.r["parts"]) if other is not None else set()
+    own = [x for x in parts if x[0] not in mine] if parts is not None else None
+    good = 0
+    for x in ss:
+        if own is not None and _stopper(own, pl, float(x)) is not None:
+            return False
+        col = _band_colour(lab, pl, float(x), W, H, c)
+        if col is None or not np.isfinite(pl.mu_f).all():
+            return False
+        good += np.linalg.norm(col - pl.mu_p) < np.linalg.norm(col - pl.mu_f)
+    return good >= c["corner_bay_share"] * len(ss)
+
+
+def _bay_floor(lab, pl, ix, sx, W, H, c):
+    """T9k: the photo's floor seam under the bay, between the bay plinth's end and the corner crossing sx - a line
+    fitted to the strongest plinth-to-floor step within +-corner_bay_search x column height of the plinth's own (far
+    fitted, extended) floor line. Returns two points of that line, or None when the seam is not found on most
+    samples."""
+    sg = 1 if ix == 1 else -1
+    far = (sx - pl.s[ix]) * sg
+    ss = pl.s[ix] + sg * np.arange(0.0, far, c["end_step_px"])
+    nrm = np.array([-pl.u[1], pl.u[0]])
+    sgn = 1.0 if float(pl.mu_f[0]) >= float(pl.mu_p[0]) else -1.0     # floor lighter than the plinth: L rises
+    span = max(3, int(round(c["corner_bay_search"] * pl.hm)))
+    offs = np.arange(-span, span + 1, 1.0)
+    keep = []
+    for x in ss:
+        f = pl.floor(float(x))
+        best = None
+        for o in offs:
+            q = f + o * nrm
+            pts = np.array([[q - k * nrm for k in (2, 3, 4)] + [q + k * nrm for k in (2, 3, 4)]])
+            if not _inside(pts[0], W, H, c["border_px"]).all():
+                continue
+            v = _sample_lab(lab, pts)[0][:, 0]
+            r = sgn * float(np.median(v[3:]) - np.median(v[:3]))
+            if r >= c["min_resp"] and (best is None or r > best[0]):
+                best = (r, o)
+        if best is not None:
+            keep.append((float(x), best[1]))
+    if len(keep) < max(3, 0.6 * len(ss)):
+        return None
+    k = np.array(keep)
+    m, b0 = np.polyfit(k[:, 0], k[:, 1], 1)
+    res = np.abs(k[:, 1] - (m * k[:, 0] + b0))
+    k = k[res <= max(2.0, float(np.median(res)) * 2)]                 # one refit without the outliers
+    if len(k) < 3:
+        return None
+    m, b0 = np.polyfit(k[:, 0], k[:, 1], 1)
+    s0, s1 = float(k[0, 0]), float(k[-1, 0])
+    return pl.floor(s0) + (m * s0 + b0) * nrm, pl.floor(s1) + (m * s1 + b0) * nrm
+
+
+def _seam_line(lab, pl, ss, line, sgn, span, W, H, c):
+    """T9k r3: a straight line on the photo's strongest step (sgn: +1 L rises across the line in the normal
+    direction, -1 falls, 0 either) within +-span px of pl's line ("top" / "floor") at the samples ss, fitted with
+    one outlier pass. Returns (offset at s = a + b s) as (a, b), or None when found on < 60 % of the samples."""
+    nrm = np.array([-pl.u[1], pl.u[0]])
+    offs = np.arange(-span, span + 0.5, 0.5)
+    keep = []
+    for x in ss:
+        f = (pl.top if line == "top" else pl.floor)(float(x))
+        best = None
+        for o in offs:
+            q = f + o * nrm
+            pts = np.array([[q - k * nrm for k in (1.5, 2.5, 3.5)] + [q + k * nrm for k in (1.5, 2.5, 3.5)]])
+            if not _inside(pts[0], W, H, c["border_px"]).all():
+                continue
+            v = _sample_lab(lab, pts)[0][:, 0]
+            d = float(np.median(v[3:]) - np.median(v[:3]))
+            r = abs(d) if sgn == 0 else sgn * d
+            if r >= c["min_resp"] and (best is None or r > best[0]):
+                best = (r, o)
+        if best is not None:
+            keep.append((float(x), best[1]))
+    if len(keep) < max(3, 0.6 * len(ss)):
+        return None
+    k = np.array(keep)
+    m, b0 = np.polyfit(k[:, 0], k[:, 1], 1)
+    res = np.abs(k[:, 1] - (m * k[:, 0] + b0))
+    k = k[res <= max(2.0, float(np.median(res)) * 2)]
+    if len(k) < 3:
+        return None
+    m, b0 = np.polyfit(k[:, 0], k[:, 1], 1)
+    return float(b0), float(m)
+
+
+def _bay_split(pls, verts, lab, W, H, c):
+    """T9k r3 (owner's eye on the T9k r2 crop 2, sh08 old PL3): a plinth that reached its corner across an open bay
+    keeps its far-fitted lines only where it was fitted. Over the bay (corner -> its own map end) its top and floor
+    are fitted to the photo's band edges; when they lie > corner_bay_split_px off the extended lines at the corner,
+    the bay part becomes its own plinth, joined to the rest on the vertical line at the map end. The corner joint
+    stays."""
+    for pl in list(pls):
+        ix = getattr(pl, "bay_side", None)
+        if ix is None or pl.end_line[ix] is None:
+            continue
+        sg = 1 if ix == 1 else -1
+        s_c, s_m = pl.s[ix], float((pl.bay_end - pl.T0) @ pl.u)
+        if (s_c - s_m) * sg < c["corner_bay_min_len"] * pl.hm:
+            continue
+        step = c["end_step_px"]
+        ss = np.arange(min(s_c, s_m) + 2 * step, max(s_c, s_m) - step, step)   # off the joint's other plinth
+        span = max(3.0, c["corner_bay_search_fit"] * pl.hm)
+        sgn_f = 1.0 if float(pl.mu_f[0]) >= float(pl.mu_p[0]) else -1.0
+        if (np.array([-pl.u[1], pl.u[0]]) @ (pl.floor(s_c) - pl.top(s_c))) < 0:
+            sgn_f = -sgn_f                                # the normal points up, away from the floor
+        lt = _seam_line(lab, pl, ss, "top", 0, span, W, H, c)
+        lf = _seam_line(lab, pl, ss, "floor", sgn_f, span, W, H, c)
+        if lt is None or lf is None:
+            pl.ends[ix] = dict(pl.ends[ix], bay_fit="no edge")
+            continue
+        off_c = max(abs(lt[0] + lt[1] * s_c), abs(lf[0] + lf[1] * s_c))
+        pl.ends[ix] = dict(pl.ends[ix], bay_fit_off_px=round(off_c, 1))
+        if off_c <= c["corner_bay_split_px"]:
+            continue
+        nrm = np.array([-pl.u[1], pl.u[0]])
+        t_at = lambda x: pl.top(x) + (lt[0] + lt[1] * x) * nrm          # noqa: E731
+        f_at = lambda x: pl.floor(x) + (lf[0] + lf[1] * x) * nrm        # noqa: E731
+        p, d, snapped = _vertical_line(verts, pl.floor(s_m), pl, s_m, c["snap_kept"] * _ph(pl, s_m), c)
+        r = dict(pl.r)
+        a_, b_ = (s_c, s_m) if ix == 0 else (s_m, s_c)
+        r["top"], r["floor"] = [t_at(a_).tolist(), t_at(b_).tolist()], [f_at(a_).tolist(), f_at(b_).tolist()]
+        bp = _Pl(r, pl.hm)
+        bp.mu_p, bp.mu_f = pl.mu_p, pl.mu_f
+        sb = _s_on_top(bp, p, d)
+        sr = _s_on_top(pl, p, d)
+        sc = _s_on_top(bp, *pl.end_line[ix])
+        if sb is None or sr is None or sc is None:
+            continue
+        key = p.copy()
+        joint = (p, d, key)
+        bp.s = [sc, sb] if ix == 0 else [sb, sc]
+        bp.s_map = list(bp.s)
+        bp.corner = [pl.corner[ix], joint] if ix == 0 else [joint, pl.corner[ix]]
+        bp.end_line = [pl.end_line[ix], (p, d)] if ix == 0 else [(p, d), pl.end_line[ix]]
+        split = {"action": "bay_split", "snapped": snapped, "bay_fit_off_px": round(off_c, 1)}
+        bp.ends = [pl.ends[ix], split] if ix == 0 else [split, pl.ends[ix]]
+        bp.corner_top = None
+        pl.s[ix] = sr
+        pl.corner[ix], pl.end_line[ix], pl.ends[ix] = joint, (p, d), dict(split)
+        pl.bay_side = None
+        pls.append(bp)
+
+
+def _corners_t9f(pls, verts, c, parts=None, lab=None, W=0, H=0):
+    """Owner rule 2: two plinths at an angle (any angle - kitchens are not always square) meet in ONE vertical joint at
+    the point where the floor line turns from one into the other (the crossing of their floor lines, moved onto the
+    cabinet line there when one is within snap_corner x plinth height). Each keeps its own top and floor line."""
+    for i, a in enumerate(pls):
+        for b in pls[i + 1:]:
+            ang = np.degrees(np.arccos(np.clip(abs(a.u @ b.u), -1, 1)))
+            if ang <= c["join_deg"]:
+                continue
+            xb = _seg_x(a.F0, a.F1, b.F0, b.F1)
+            if xb is None:
+                _why(c, a, b, 'parallel floor lines')
+                continue
+            sa, sb_ = float((xb - a.T0) @ a.u), float((xb - b.T0) @ b.u)
+            # the end nearest the crossing, by the walked end OR the map end: a walk can run far along the other
+            # plinth's band (same colour), which must not flip the end that meets the corner (T9g, hp08 t7)
+            ia, ib = _near_end(a, sa), _near_end(b, sb_)
+            if a.corner[ia] is not None or b.corner[ib] is not None:
+                _why(c, a, b, 'end already a corner')
+                continue
+            open_a, open_b = (a.ends[ia].get("action") == "open_cabinet", b.ends[ib].get("action") == "open_cabinet")
+            if open_a and open_b or (open_a or open_b) and not c.get("corner_past_open"):
+                _why(c, a, b, 'open cabinet')
+                continue                             # rule 1: never across an open cabinet / void to a corner
+            ra, rb = c["corner_reach"] * a.hm, c["corner_reach"] * b.hm
+            # the crossing lies outside (or just inside) both ends, within reach of each - the end after the photo walk
+            # or the run's own end (a walk can run on along the other plinth's band, which has the same colour)
+            ok_r, bay = True, None
+            for pl, sx, ix, rr in ((a, sa, ia, ra), (b, sb_, ib, rb)):
+                sg = 1 if ix == 1 else -1
+                inside = max(c["corner_in_share"] * rr, c.get("corner_in_len", 0.0) * (pl.s[1] - pl.s[0]))
+                if not any(-inside <= (sx - e) * sg <= rr for e in (pl.s[ix], pl.s_map[ix])):
+                    if bay is None and c.get("corner_bay") and _bay_to_corner(pl, ix, sx, parts, lab, W, H, c,
+                                                                              b if pl is a else a):
+                        bay = (pl, ix, sx)           # T9k: across an open bay (one plinth only)
+                        bay_end = pl.floor(pl.s_map[ix])     # its own map end (a joint retop resets s_map)
+                    else:
+                        ok_r = False
+            if ok_r and bay is not None:             # the corner where the photo's floor seam under the bay meets
+                bf = _bay_floor(lab, *bay, W, H, c)  # the other plinth's floor line - not the far-fitted line's
+                o = b if bay[0] is a else a          # extension (owner eye on T9k crops 1, 2: sh08 old)
+                xb2 = None if bf is None else _seg_x(bf[0], bf[1], o.F0, o.F1)
+                if xb2 is None:
+                    ok_r = False
+                else:
+                    xb = xb2
+                    sa, sb_ = float((xb - a.T0) @ a.u), float((xb - b.T0) @ b.u)
+            if not ok_r:
+                _why(c, a, b, 'crossing out of reach', sa, sb_, a.s, a.s_map, b.s, b.s_map, ia, ib)
+                continue
+            ph = (_ph(a, a.s[ia]) + _ph(b, b.s[ib])) / 2
+            p, d, snapped = _vertical_line(verts, xb, a, a.s[ia], c["snap_corner"] * ph, c)
+            na, nb = _s_on_top(a, p, d), _s_on_top(b, p, d)
+            if na is None or nb is None:
+                _why(c, a, b, 'no joint line')
+                continue
+            ok = True
+            for pl, s_new in ((a, na), (b, nb)):           # joint height: top line down to the floor crossing
+                h = float(np.linalg.norm(pl.top(s_new) - (p + ((xb - p) @ d) * d)))
+                if not (c["corner_min_h"] * ph <= h <= c["corner_max_h"] * ph) or pl.top(s_new)[1] >= xb[1]:
+                    ok = False
+            if not ok:
+                _why(c, a, b, 'joint height')
+                continue
+            if (na - a.s[1 - ia]) * (1 if ia == 1 else -1) <= 0 or (nb - b.s[1 - ib]) * (1 if ib == 1 else -1) <= 0:
+                _why(c, a, b, 'joint beyond other end')
+                continue                             # the joint would lie beyond a plinth's other end
+            # rule 3 clarified: a plinth hidden near the corner is not extended into the hidden area; the visible one
+            # still ends on the shared corner line
+            hid_a = parts is not None and (na - a.s[ia]) * (1 if ia == 1 else -1) > 0 \
+                and _hidden_between(parts, a, a.s[ia], na, c["end_step_px"])
+            hid_b = parts is not None and (nb - b.s[ib]) * (1 if ib == 1 else -1) > 0 \
+                and _hidden_between(parts, b, b.s[ib], nb, c["end_step_px"])
+            if open_a or open_b:                     # T9i: the other plinth still reaches the corner (owner T9h
+                hid_a, hid_b = open_a, open_b        # crop 2); the one under the open cabinet keeps its end
+            if hid_a and hid_b:
+                continue
+            j = (p, d, xb)
+            if hid_a or hid_b:
+                vis, iv, ns = (b, ib, nb) if hid_a else (a, ia, na)
+                hid, ih = (a, ia) if hid_a else (b, ib)
+                vis.s[iv] = ns
+                vis.corner[iv] = j
+                vis.ends[iv] = dict(vis.ends[iv], action="corner", snapped=snapped)
+                hid.ends[ih] = dict(hid.ends[ih], hidden_to_corner=True)
+                continue
+            a.s[ia], b.s[ib] = na, nb
+            if c.get("shared_joint"):                # rule 3: one joint, top AND bottom shared
+                ta, tb = a.top(na), b.top(nb)
+                tj = p + (((ta + tb) / 2 - p) @ d) * d
+                if c.get("occlusion_trim") and parts is not None:
+                    tj = _below_fronts(tj, d, parts)  # T9i (owner T9h crop 9): fronts in front hide the plinth
+                if max(np.linalg.norm(ta - tj), np.linalg.norm(tb - tj)) <= c["joint_max_tilt"] * ph:
+                    for pl, ix in ((a, ia), (b, ib)):
+                        far = pl.top(pl.s[1 - ix])
+                        pl.retop(tj, far) if ix == 0 else pl.retop(far, tj)
+            j = (p, d, xb)
+            a.corner[ia] = b.corner[ib] = j
+            a.ends[ia] = dict(a.ends[ia], action="corner", snapped=snapped)
+            b.ends[ib] = dict(b.ends[ib], action="corner", snapped=snapped)
+            if bay is not None:
+                bay[0].bay_side, bay[0].bay_end = bay[1], bay_end     # T9k r3: refitted over the bay (_bay_split)
+
+
+def _vertical_ends(pls, verts, c):
+    """Owner rule 1: every free short end is a vertical line (the nearest cabinet / tower side line's direction, on
+    that line when close: snap_kept x plinth height for a map end, snap_photo for an end found in the photo)."""
+    for pl in pls:
+        pl.end_line = [None, None]
+        for side in (0, 1):
+            if pl.corner[side] is not None:
+                p, d, _ = pl.corner[side]
+                pl.end_line[side] = (p, d)
+                continue
+            if getattr(pl, "fixed_end", None) and pl.fixed_end[side] is not None:
+                pl.end_line[side] = pl.fixed_end[side]           # T9j: the edge of a door ajar in front
+                continue
+            s = pl.s[side]
+            act = pl.ends[side].get("action", "kept")
+            snap = (c["snap_kept"] if act == "kept" else c["snap_photo"]) * _ph(pl, s)
+            if pl.ends[side].get("end_type") in ("appliance", "wall", "set_back", "object"):
+                snap = 0.0                           # T9i: the end rule placed it; only the side's direction is used
+            anchor = pl.top(s)
+            p, d, snapped = _vertical_line(verts, anchor, pl, s, snap, c)
+            s_new = _s_on_top(pl, p, d)
+            if s_new is None:
+                continue
+            other = pl.s[1 - side]
+            if (s_new - other) * (1 if side == 1 else -1) < 4 * c["end_step_px"]:
+                continue
+            pl.s[side] = s_new
+            pl.end_line[side] = (p, d)
+            if snapped:
+                pl.ends[side] = dict(pl.ends[side], snapped=True)
+
+
+def _top_drop(lab, pl, side, d, W, H, c):
+    """How far (px, along d, downward) the photo's plinth top lies below pl's top point at that end. The colour just
+    above the top point (2-4 px up, 2-6 px inside the end) is what stands over the plinth there (a door, a drawer, a
+    corner post) - and must match the run's own front a little further in. The band below the top point keeps that colour (dE < end_de) down to a SHARP step (>= corner_top_de
+    within 1.5 px) and stays off it for >= 2 px: the plinth top is at that step. A slow change (shade on the plinth,
+    light fall-off) is no edge. 0.0 = the colour changes at once (the top point is on the edge) or no sharp step
+    within corner_top_max x the plinth height."""
+    tp = pl.top(pl.s[side])
+    inward = pl.u if side == 0 else -pl.u
+    mx = c["corner_top_max"] * _ph(pl, pl.s[side])
+    offs = np.arange(-4.0, mx + 2.0 + 1e-9, 0.5)
+    P = tp[None, None] + offs[:, None, None] * d[None, None] + np.array([2.0, 4.0, 6.0])[None, :, None] * inward
+    if mx < 1.0 or not _inside(P.reshape(-1, 2), W, H, c["border_px"]).all():
+        return 0.0
+    col = np.median(_sample_lab(lab, P), axis=1)
+    above = np.median(col[(offs >= -4.0) & (offs <= -2.0)], axis=0)
+    # what stands over the top point must look like the run's own front just above its top line, further in (a
+    # panel or cabinet side in front of the end - hp04 t7 - is not the door / post over the plinth)
+    ph = _ph(pl, pl.s[side])
+    F = tp[None] + np.array([-3.0, -2.0])[:, None, None] * d[None, None] \
+        + np.linspace(0.5 * ph, 1.0 * ph, 5)[None, :, None] * inward[None, None]
+    if not _inside(F.reshape(-1, 2), W, H, c["border_px"]).all():
+        return 0.0
+    front = np.median(_sample_lab(lab, F).reshape(-1, 3), axis=0)
+    if np.linalg.norm(above - front) >= c["end_de"]:
+        return 0.0
+    off_door = np.linalg.norm(col - above, axis=1) >= c["end_de"]
+    i0 = int(np.searchsorted(offs, 0.0))
+    run = 4                                                  # 2 px at 0.5 px steps
+    for i in range(i0, len(offs) - run + 1):
+        if off_door[i:i + run].all():
+            drop = max(0.0, float(offs[i] - 0.5))
+            sharp = float(np.linalg.norm(col[min(i + 2, len(offs) - 1)] - col[max(i - 2, 0)]))
+            if drop > mx or sharp < c["corner_top_de"]:
+                return 0.0
+            return drop
+    return 0.0
+
+
+def _corner_top(pls, lab, W, H, c):
+    """T9k (owner T9j crops 4, 8: at the corner the plinth reaches up into the door / post): at a corner joint each
+    plinth's top point moves DOWN along the joint line onto the photo's plinth top (a sharp colour step just inside
+    its end), up to corner_top_max x the plinth height; never up. The two plinths keep the shared floor crossing;
+    their top points follow each one's own photo edge (rule 3's shared top point stays where the photo shows no
+    sharp step). Object ends (crop 3, bs06) are not moved: there the plinth's shaded corner and the panel above
+    differ too little for a sure edge. The far end of each top line stays."""
+    for pl in pls:
+        pl.corner_top = [None, None]
+    for pl in pls:
+        for side in (0, 1):
+            j = pl.corner[side]
+            if j is None:
+                continue
+            el = (getattr(pl, "end_line", None) or [None, None])[side]
+            d = np.asarray(j[1] if j is not None else (el[1] if el is not None else (-pl.u[1], pl.u[0])), float)
+            d = d / max(np.hypot(*d), 1e-9)
+            if d[1] < 0:
+                d = -d
+            drop = _top_drop(lab, pl, side, d, W, H, c)
+            if drop < 1.0:
+                continue
+            tp = pl.top(pl.s[side]) + drop * d
+            far = pl.top(pl.s[1 - side])
+            pl.retop(tp, far) if side == 0 else pl.retop(far, tp)
+            pl.corner_top[side] = round(drop, 1)
+
+
+def _strip_col(lab, pl, s, o1, o2, W, H, c):
+    """Median Lab of the door strip just above the plinth top at s (o1..o2 px up, along the image vertical)."""
+    t = pl.top(s)
+    pts = np.array([t - np.array([0.0, o]) for o in np.linspace(o1, o2, 5)])
+    if not _inside(pts, W, H, c["border_px"]).all():
+        return None
+    return np.median(_sample_lab(lab, pts[None])[0], 0)
+
+
+def _band_cap(lab, pl, s, W, H, c):
+    """Band colour for the end rules: the top of the plinth band, at most end_band_cap x column height deep (a floor
+    line found too low - a tile joint - must not put the samples on the floor)."""
+    t, f = pl.top(s), pl.floor(s)
+    h = float(np.linalg.norm(f - t))
+    d = (f - t) / max(h, 1e-9)
+    h = min(h, c["end_band_cap"] * pl.hm)
+    pts = np.array([t + a * h * d for a in (0.3, 0.45, 0.6, 0.75)])
+    if not _inside(pts, W, H, c["border_px"]).all():
+        return None
+    return np.median(_sample_lab(lab, pts[None])[0], 0)
+
+
+def _end_part_beyond(parts, pl, s, side, o):
+    """A map part (not of this run) at the strip or band point just beyond the end: (id, type or "panel") or None."""
+    own = set(pl.r.get("parts", []))
+    t, f = pl.top(s), pl.floor(s)
+    for m in (t - np.array([0.0, o]), t + 0.5 * (f - t)):
+        for fid, typ, kind, q in parts:
+            if fid in own or typ == "plinth":
+                continue
+            if kind == "panel":
+                typ = "panel"
+            if cv2.pointPolygonTest(q.astype(np.float32), (float(m[0]), float(m[1])), False) >= 0:
+                return fid, typ
+    return None
+
+
+def _reach_object(lab, pl, s_e, sgn, mu_p, W, H, c):
+    """T9j: from the cabinet side s_e outward, the band keeps the plinth's colour just inside the side (median of
+    reach_win px, dE <= end_de) for >= end_side_min x column height, then turns off it for good (setback_out x plinth
+    height, >= 6 px) into one object down to the floor (the door strip above and the band there within
+    end_one_object_de, not the floor's colour). Returns the s where the object starts, or None."""
+    step = 1.0
+    hm = pl.hm
+    o1, o2 = c["end_strip"][0] * hm, c["end_strip"][1] * hm
+    reach = c["end_reach"] * hm
+    ph = min(_ph(pl, s_e), c["end_band_cap"] * hm)
+    k_out = max(6, int(round(c["setback_out"] * ph)))
+    win = c["reach_win"]
+    xs = np.arange(0.0, reach + k_out + win, step)
+    cols = [_band_cap(lab, pl, float(s_e + sgn * x), W, H, c) for x in xs]
+    def med(i):
+        w = [cols[j] for j in range(max(0, i - win // 2), min(len(cols), i + win // 2 + 1)) if cols[j] is not None]
+        return np.median(np.array(w), 0) if len(w) >= max(2, win // 2) else None
+    M = [med(i) for i in range(len(cols))]
+    lim = c["end_de"]
+    near = [b for b in (_band_cap(lab, pl, float(s_e - sgn * x), W, H, c) for x in range(2, 11)) if b is not None]
+    if len(near) < 5:
+        return None
+    mu_p = np.median(np.array(near), 0)              # the plinth just inside the cabinet side
+    i = 0
+    while i < len(M) and M[i] is not None and np.linalg.norm(M[i] - mu_p) <= lim and xs[i] <= reach:
+        i += 1
+    if xs[min(i, len(xs) - 1)] < c["end_side_min"] * hm or i + k_out >= len(M):
+        return None
+    out = M[i + win // 2 + 1:i + win // 2 + 1 + k_out]
+    if len(out) < k_out or any(x is None or np.linalg.norm(x - mu_p) <= lim for x in out):
+        return None
+    s_o = float(s_e + sgn * xs[i])
+    sx = [_strip_col(lab, pl, float(s_o + sgn * x), o1, o2, W, H, c) for x in np.linspace(win, win + k_out, 5)]
+    if any(x is None for x in sx):
+        return None
+    ms, mb = np.median(np.array(sx), 0), np.median(np.array(out), 0)
+    if np.linalg.norm(ms - mb) > c["end_one_object_de"]:
+        return None
+    if np.isfinite(pl.mu_f).all() and np.linalg.norm(mb - pl.mu_f) <= lim:
+        return None
+    return s_o
+
+
+def _end_rules(pls, parts, verts, lab, W, H, c):
+    """T9i (owner review INTEG 2026-12-21, rules 1-6). Every free end (not a corner, not already ended by an object in
+    front, an open cabinet or a crossing plinth):
+    1. guide: the end as found so far (the end front above it, after the photo walk);
+    2. a floor-standing appliance of the map is a hard stop: the end never lies inside it;
+    3. the cabinet side in the photo: from inside the run outward along the door strip just above the plinth, the
+       first place the strip leaves the doors' colour (contrast either way) and stays off it for end_out_min x column
+       height, within end_guide_reach of the guide; none found -> the guide;
+    4. end type: beyond that side a map part (appliance, tall unit) or one object down to the floor (strip and band
+       the same colour, neither plinth nor floor) -> FLUSH with the cabinet side; the photo frame -> unchanged;
+       otherwise open space -> SET BACK: the visible plinth end (band contrast either way, inner side the plinth's
+       colour) within setback_max x plinth height, else setback_default x plinth height.
+    Brightness is never the test for where the run ends."""
+    step = c["end_step_px"]
+    lim = c["end_de"]
+    for pl in pls:
+        for side in (0, 1):
+            e = pl.ends[side]
+            if pl.corner[side] is not None or e.get("hidden_to_corner") \
+                    or e.get("action") in ("object_in_front", "open_cabinet", "crossing", "void"):
+                continue
+            sgn = -1.0 if side == 0 else 1.0
+            L = pl.s[1] - pl.s[0]
+            s_g = pl.s[side]
+            if e.get("action") == "trimmed":             # rule 4: a trim by the floor's colour is no end - the guide
+                s_g = pl.s_map[side]                     # is the end front's own side
+            info = {"guide_s": round(float(s_g), 1)}
+            # 2. hard stop: never inside a floor-standing appliance / unit of the map
+            s = s_g
+            while abs(s - s_g) < 0.5 * L:
+                st = _stopper(parts, pl, s, bridge=True)
+                if st is None or st[1] or st[0] in pl.r.get("parts", []):
+                    break
+                s -= sgn * step
+            if abs(s - s_g) > step:
+                info["stop_in"] = round(float(abs(s - s_g)), 1)
+                s_g = s
+            hm = pl.hm
+            o1, o2 = c["end_strip"][0] * hm, c["end_strip"][1] * hm
+            R = c["end_guide_reach"] * hm
+            n_out = max(3, int(round(c["end_out_min"] * hm)))
+            if _band_cap(lab, pl, s_g, W, H, c) is None or _strip_col(lab, pl, s_g, o1, o2, W, H, c) is None:
+                pl.ends[side] = dict(e, end_type="frame", **info)
+                continue
+            # door colour: the strip inside the run, beyond the search window
+            lo_, hi_ = min(pl.s[0], s_g), max(pl.s[1], s_g)      # T9j fix: a trimmed end's guide lies outside pl.s
+            ins = [s_g - sgn * x for x in np.linspace(R + 2, R + 0.15 * hm, 8) if lo_ < s_g - sgn * x < hi_]
+            ds = [d for d in (_strip_col(lab, pl, x, o1, o2, W, H, c) for x in ins) if d is not None]
+            s_e, found = s_g, False
+            bs = [b for b in (_band_cap(lab, pl, x, W, H, c) for x in ins) if b is not None]
+            mu_p = np.median(np.array(bs), 0) if len(bs) >= 3 else pl.mu_p      # the plinth's colour near this end
+            if len(ds) >= 3:
+                mu_d = np.median(np.array(ds), 0)
+                ss = s_g + sgn * np.arange(-R - 4, R + n_out + 2, 1.0)      # inside -> outside
+                om = 0.5 * (o1 + o2)
+                hits = []
+                for oa, ob in ((o1, om), (om, o2)):      # a cabinet side is a line through both halves of the strip
+                    cols = [_strip_col(lab, pl, float(x), oa, ob, W, H, c) for x in ss]
+                    best = None
+                    for i in range(4, len(ss) - n_out):
+                        if abs(ss[i] - s_g) > R:
+                            continue
+                        inn, out = cols[i - 4:i], cols[i:i + n_out]
+                        if any(x is None for x in inn + out):
+                            continue
+                        mi = np.median(np.array(inn), 0)
+                        if np.linalg.norm(mi - mu_d) > lim:              # the inner side is the doors' colour
+                            continue
+                        if any(np.linalg.norm(x - mi) <= lim for x in out):   # off it all the way out (no groove)
+                            continue
+                        k = float(np.linalg.norm(np.median(np.array(out[:4]), 0) - mi))
+                        if k >= c["end_side_de"] and (best is None or k > best[0] + 1e-6 or
+                                                      (abs(k - best[0]) < 1e-6 and
+                                                       abs(ss[i] - s_g) < abs(best[1] - s_g))):
+                            best = (k, float(ss[i] - sgn * 0.5))
+                    hits.append(best)
+                if all(h is not None for h in hits) and abs(hits[0][1] - hits[1][1]) <= 3.0:
+                    s_e, found = 0.5 * (hits[0][1] + hits[1][1]), True
+            if found and abs(s_e - s_g) < c["end_side_min"] * hm:
+                s_e, found = s_g, False                  # a few px: the map's side line is as good (door gaps)
+            if not found and e.get("action", "kept") in ("kept", "trimmed"):   # map side: onto the cabinet line
+                p_, d_, snapped_ = _vertical_line(verts, pl.top(s_g), pl, s_g, c["snap_kept"] * _ph(pl, s_g), c)
+                s_v = _s_on_top(pl, p_, d_) if snapped_ else None
+                if s_v is not None and abs(s_v - s_g) < 0.5 * L:
+                    s_e = s_v
+            info["side"] = "photo" if found else "map"
+            info["side_px"] = round(float((s_e - pl.s[side]) * sgn), 1)
+            ph = min(_ph(pl, s_e), c["end_band_cap"] * pl.hm)       # a floor line found too low must not scale it
+            # 4. end type
+            o_mid = 0.5 * (o1 + o2)
+            nb = _end_part_beyond(parts, pl, s_e + sgn * max(3.0, 0.5 * n_out), side, o_mid)
+            etype = None
+            if nb is not None:
+                # a side / end panel right beyond the end is the cabinet's own outer side: the run ends in the open
+                # (hp15, owner rule 3); a front, unit or appliance of the map stands there: flush (rules 2, 8)
+                etype = None if nb[1] == "panel" else "appliance"
+                info["beyond"] = "%s %s" % (nb[1], nb[0])
+            else:
+                outs = [s_e + sgn * x for x in np.linspace(3, max(4, n_out), 5)]
+                cs = [_strip_col(lab, pl, x, o1, o2, W, H, c) for x in outs]
+                cb = [_band_cap(lab, pl, x, W, H, c) for x in outs]
+                if any(x is None for x in cs + cb):
+                    etype = "frame"
+                else:
+                    ms, mb = np.median(np.array(cs), 0), np.median(np.array(cb), 0)
+                    d_sb = float(np.linalg.norm(ms - mb))
+                    d_p = float(np.linalg.norm(mb - mu_p))
+                    d_f = float(np.linalg.norm(mb - pl.mu_f)) if np.isfinite(pl.mu_f).all() else 99.0
+                    info["beyond_de"] = {"strip_band": round(d_sb, 1), "band_plinth": round(d_p, 1),
+                                         "band_floor": round(d_f, 1)}
+                    if d_f > lim and d_p > lim:          # something stands there, down to the floor
+                        if d_sb <= c["end_one_object_de"]:
+                            etype = "appliance"          # one object in strip and band (fridge, cooker)
+                            info["beyond"] = "object down to the floor"
+                        else:
+                            etype = "wall"               # wall above, skirting below
+                            info["beyond"] = "wall"
+            if etype == "frame":
+                pl.ends[side] = dict(e, end_type="frame", **info)
+                continue
+            if etype is None and nb is None and c.get("reach_object"):
+                # T9j (owner T9i crop 4, bs06 old): the plinth runs on past the cabinet side, in its own colour, up
+                # to an object standing on the floor (a tall unit's side panel): that is the corner - flush with it
+                s_o = _reach_object(lab, pl, s_e, sgn, mu_p, W, H, c)
+                if s_o is not None:
+                    info["reached_object_px"] = round(float((s_o - s_e) * sgn), 1)
+                    info["beyond"] = "object down to the floor past the cabinet side"
+                    if (s_o - pl.s[1 - side]) * sgn >= 4 * step:
+                        pl.s[side] = float(s_o)
+                        pl.ends[side] = dict(e, end_type="object", setback_px=0.0, **info)
+                    continue
+            # the visible plinth end in the band (contrast either way): the plinth's colour inside, off it for the
+            # whole outer stretch (a thin joint between two boards is never an end)
+            smax = c["setback_max"] * _ph(pl, s_e)
+            k_out = max(6, int(round(c["setback_out"] * ph)))
+            cand = s_e - sgn * np.arange(-2.0 - k_out, smax + 1, 1.0)
+            cols = [_band_cap(lab, pl, float(x), W, H, c) for x in cand]
+            best = None
+            for i in range(3, len(cand) - 3):
+                if any(cols[j] is None for j in range(i - 3, i + 4)):
+                    continue
+                out_c = np.median(np.array(cols[i - 3:i]), 0)          # outer side (towards the cabinet side)
+                in_c = np.median(np.array(cols[i + 1:i + 4]), 0)       # inner side
+                if np.linalg.norm(in_c - mu_p) > lim or np.linalg.norm(out_c - mu_p) <= lim:
+                    continue
+                far = [cols[j] for j in range(max(0, i - k_out), i)]
+                if len(far) < k_out or any(x is None or np.linalg.norm(x - mu_p) <= lim for x in far):
+                    continue
+                k = float(np.linalg.norm(in_c - out_c))
+                if k >= c["setback_de"] and (best is None or k > best[0]):
+                    best = (k, float(cand[i]))
+            vis = None if best is None else best[1]
+            vis_in = None if vis is None else float((s_e - vis) * sgn)       # > 0: inside the cabinet side
+            if etype is None:
+                etype = "set_back"
+                if vis_in is not None and vis_in >= 0.5 * c["setback_default"] * ph:
+                    s_new = vis                          # rule 3: an open end is never flush with the cabinet side
+                    info["setback"] = "photo"
+                else:
+                    s_new = s_e - sgn * c["setback_default"] * ph
+                    info["setback"] = "default %.2f x plinth height" % c["setback_default"]
+            elif etype == "appliance":
+                s_new = s_e
+            else:
+                s_new = s_e - sgn * c["wall_gap"] * ph
+                info["wall_gap_px"] = round(float(c["wall_gap"] * ph), 1)
+            info["setback_px"] = round(float((s_e - s_new) * sgn), 1)
+            if (s_new - pl.s[1 - side]) * sgn < 4 * step:
+                continue
+            pl.s[side] = float(s_new)
+            pl.ends[side] = dict(e, end_type=etype, **info)
+
+
+def _ajar_end(lab, parts, ajar, pl, side, W, H, c):
+    """T9j (owner T9i crop 7, own_075348): a door of the run standing ajar hangs in front of the plinth - the plinth
+    behind it (and any corner hidden there) is not visible and is never painted over the door. Along each row of the
+    band, from inside the run outward, the first place the band takes the open door's colour (the door strip just above
+    the plinth inside its quad, dE <= end_de) and keeps it for door_min_steps is the door's edge; a straight line
+    through those points (the door's bottom edge seen from the side) is the plinth's end line.
+    Returns (s on the top line, (point, direction)) or None."""
+    own = [x for x in parts if x[0] in pl.r.get("parts", []) and x[0] in ajar]
+    step = c["end_step_px"]
+    sgn = -1.0 if side == 0 else 1.0
+    for fid, typ, kind, q in own:
+        bl, br = (q[3], q[2])
+        sa, sb = sorted(float((x - pl.T0) @ pl.u) for x in (bl, br))
+        if not (sa - step <= pl.s[side] <= sb + step or (side == 1 and sb >= pl.s[1] - step)
+                or (side == 0 and sa <= pl.s[0] + step)):
+            continue
+        hm = pl.hm
+        o1, o2 = c["end_strip"][0] * hm, c["end_strip"][1] * hm
+        mid = 0.5 * (sa + sb)
+        ds = [_strip_col(lab, pl, float(x), o1, o2, W, H, c) for x in np.linspace(sa + 0.2 * (sb - sa),
+                                                                                  sb - 0.2 * (sb - sa), 7)]
+        ds = [d for d in ds if d is not None]
+        if len(ds) < 3:
+            continue
+        mu_d = np.median(np.array(ds), 0)
+        s_in = (sa if side == 1 else sb) - sgn * 0.25 * (sb - sa)      # start inside the run, before the door
+        ss = np.arange(0.0, abs(pl.s[side] - s_in) + 0.5 * (sb - sa), 1.0)
+        pts = []
+        for fr in np.linspace(0.15, 0.85, 8):
+            row = []
+            for x in ss:
+                s_ = s_in + sgn * x
+                t, f = pl.top(s_), pl.floor(s_)
+                pt = t + fr * (f - t)
+                if not _inside(pt[None], W, H, c["border_px"]).all():
+                    row.append(None)
+                    continue
+                row.append((pt, _sample_lab(lab, pt[None, None])[0, 0]))
+            n_in = c["door_min_steps"]
+            for i in range(len(row) - n_in):
+                if any(r_ is None for r_ in row[i:i + n_in]):
+                    continue
+                if all(np.linalg.norm(r_[1] - mu_d) <= c["end_de"] for r_ in row[i:i + n_in]):
+                    if i > 0 and row[i - 1] is not None and np.linalg.norm(row[i - 1][1] - mu_d) > c["end_de"]:
+                        pts.append(row[i][0])
+                    break
+        if len(pts) < 5:
+            continue
+        P = np.array(pts)
+        A = np.vstack([P[:, 1], np.ones(len(P))]).T                   # x = a y + b (the door edge, near upright)
+        a, b = np.linalg.lstsq(A, P[:, 0], rcond=None)[0]
+        res = np.abs(P[:, 0] - (a * P[:, 1] + b))
+        if np.median(res) > 2.0:
+            continue
+        d = np.array([a, 1.0]) / np.hypot(a, 1.0)
+        p0 = np.array([a * P[:, 1].mean() + b, P[:, 1].mean()])
+        s_new = _s_on_top(pl, p0, d)
+        if s_new is None or (s_new - pl.s[1 - side]) * sgn <= 4 * step:
+            continue
+        if (s_new - pl.s[side]) * sgn > step:                            # the door edge lies beyond the end: no cut
+            continue
+        return s_new, (p0, d), fid
+    return None
+
+
+def _ajar_door_ends(pls, parts, ajar, lab, W, H, c):
+    for pl in pls:
+        pl.fixed_end = [None, None]
+        for side in (0, 1):
+            r = _ajar_end(lab, parts, ajar, pl, side, W, H, c)
+            if r is None:
+                continue
+            s_new, line, fid = r
+            pl.ends[side] = dict(pl.ends[side], action="object_in_front", end_type="door_in_front",
+                                 door=fid, px=round(float(abs(s_new - pl.s[side])), 1))
+            pl.s[side] = float(s_new)
+            pl.fixed_end[side] = line
+
+
 def finish_t9e(spec, accepted, lab, W, H, c):
     """Ends (photo), merges across built-in appliances, corners. accepted: list of (search report, hm)."""
     Q = _quads(spec)
@@ -774,6 +1970,16 @@ def finish_t9e(spec, accepted, lab, W, H, c):
     for pl in pls:
         for side in (0, 1):
             pl.s[side], pl.ends[side] = _walk(lab, parts, pl, side, W, H, c)
+            if c["vertical_ends"]:
+                ft = _front_trim(lab, pl, side, W, H, c)
+                if ft is not None:
+                    pl.s[side], pl.ends[side] = ft
+                vt = _void_trim(lab, pl, side, W, H, c) if c.get("void_dl") else None
+                if vt is not None:
+                    pl.s[side], pl.ends[side] = vt
+                ot = _open_trim(lab, pl, side, W, H, c) if pl.corner[side] is None else None
+                if ot is not None:
+                    pl.s[side], pl.ends[side] = ot
     # merge colinear neighbours that now touch or overlap (one plinth under a run broken by a built-in appliance)
     merged = True
     while merged:
@@ -791,7 +1997,9 @@ def finish_t9e(spec, accepted, lab, W, H, c):
                 tol = max(c["join_tol_min_px"], c["join_tol_frac"] * a.hm)
                 fa, fb = a.floor(a.s[1]), b.floor(b.s[0])
                 ahead = (sb - a.top(a.s[0])) @ a.u > 0 and (b.top(b.s[1]) - ea) @ a.u > 0
-                if ahead and gap <= c["end_step_px"] * 2 and abs((sb - ea) @ nrm) <= tol \
+                bridge = ahead and gap > c["end_step_px"] * 2 and abs((sb - ea) @ nrm) <= tol \
+                    and abs((fb - fa) @ nrm) <= 2 * tol and _plinth_under_appliance(lab, parts, a, gap, W, H, c)
+                if ahead and (gap <= c["end_step_px"] * 2 or bridge) and abs((sb - ea) @ nrm) <= tol \
                         and abs((fb - fa) @ nrm) <= 2 * tol:
                     pts_t = np.array([a.top(a.s[0]), a.top(a.s[1]), b.top(b.s[0]), b.top(b.s[1])])
                     pts_f = np.array([a.floor(a.s[0]), a.floor(a.s[1]), b.floor(b.s[0]), b.floor(b.s[1])])
@@ -807,6 +2015,20 @@ def finish_t9e(spec, accepted, lab, W, H, c):
                     break
             if merged:
                 break
+    if c["vertical_ends"]:
+        verts = _verticals(spec, Q, c)
+        if c.get("ajar_door_ends"):
+            _ajar_door_ends(pls, parts, {f["id"] for f in spec["fronts"] if f.get("state") == "ajar"}, lab, W, H, c)
+        _corners_t9f(pls, verts, c, parts, lab, W, H)
+        _crossing_trim(pls, c)
+        if c.get("end_rules"):
+            _end_rules(pls, parts, verts, lab, W, H, c)
+        _vertical_ends(pls, verts, c)
+        if c.get("corner_top"):
+            _corner_top(pls, lab, W, H, c)
+        if c.get("corner_bay"):
+            _bay_split(pls, verts, lab, W, H, c)
+        return pls
     # corners (owner point 5): two plinths at an angle whose ends lie near the crossing of their floor lines meet there
     for i, a in enumerate(pls):
         for b in pls[i + 1:]:
@@ -818,8 +2040,9 @@ def finish_t9e(spec, accepted, lab, W, H, c):
             if xb is None or xt is None:
                 continue
             sa, sb_ = float((xt - a.T0) @ a.u), float((xt - b.T0) @ b.u)
-            ia = 0 if abs(sa - a.s[0]) < abs(sa - a.s[1]) else 1
-            ib = 0 if abs(sb_ - b.s[0]) < abs(sb_ - b.s[1]) else 1
+            # the end nearest the crossing, by the walked end OR the map end: a walk can run far along the other
+            # plinth's band (same colour), which must not flip the end that meets the corner (T9g, hp08 t7)
+            ia, ib = _near_end(a, sa), _near_end(b, sb_)
             ra = c["corner_reach"] * a.hm
             rb = c["corner_reach"] * b.hm
             # the corner must lie outside (or just inside) both plinths' ends, within reach of each
@@ -859,6 +2082,80 @@ def _line_through(a, b, ext=1.0):
     return [(a - ext * d).round(2).tolist(), (b + ext * d).round(2).tolist()]
 
 
+def _top_score(Lw, occ, p, q, c, w=3.0):
+    """The door-bottom edge's response along the line p-q (best of +-3 px at each end), as search_floor's top_resp;
+    samples outside the photo (border_px) give none, and a line less than min_visible_share inside scores 0."""
+    p, q = np.asarray(p, float), np.asarray(q, float)
+    R, offs, ts = seam_response(Lw, p, q, 5.0, occ)
+    H, W = Lw.shape[:2]
+    bd = c["border_px"]
+    nrm = np.array([-(q - p)[1], (q - p)[0]]) / max(np.hypot(*(q - p)), 1e-9)
+    P = p[None, None] + ts[:, None, None] * (q - p)[None, None] + offs[None, :, None] * nrm[None, None]
+    out = (P[..., 0] < bd) | (P[..., 0] > W - 1 - bd) | (P[..., 1] < bd) | (P[..., 1] > H - 1 - bd)
+    if (~out[:, len(offs) // 2]).mean() < c["min_visible_share"]:
+        return 0.0
+    R = R.copy()
+    R[out] = np.nan
+    g = np.arange(-3.0, 3.0 + 1e-9, 1.0)
+    g0, g1 = np.meshgrid(g, g, indexing="ij")
+    sc = _path_scores(R, offs, g0.ravel(), g1.ravel(), ts)
+    return float(np.nanmax(sc)) if np.isfinite(sc).any() else 0.0
+
+
+def _on_line(a, b, x):
+    """The point of the line a-b at photo column x (plinth tops are far from vertical: max_tilt_deg)."""
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    if abs(b[0] - a[0]) < 1e-6:
+        return None
+    return np.array([x, a[1] + (x - a[0]) * (b[1] - a[1]) / (b[0] - a[0])])
+
+
+def _wall_line(accepted, Lw, occ, W, H, c, lab):
+    """T9k (owner T9j crop 10, sh08 old): the map's bottom lines of one straight wall can be broken pieces, so a run
+    sits on a line that is off (its plinth then runs across the floor). Each run is checked against its accepted
+    neighbours on the same wall (top lines within wall_line_deg, ends within wall_line_reach x column height): the
+    neighbour's top line, carried over this run's stretch, replaces this run's when the photo's door-bottom edge
+    follows it better there (>= wall_line_gain x this run's own line and >= line_guard). The floor is then searched
+    again under the new top. A run whose own line is the better one keeps it (a bent photo keeps its pieces)."""
+    out = []
+    tops = [(np.asarray(r["top"][0], float), np.asarray(r["top"][1], float)) for _, r in accepted]
+    own = [_top_score(Lw, occ, p, q, c) for p, q in tops]
+    for i, (run, r) in enumerate(accepted):
+        p, q = tops[i]
+        u = (q - p) / max(np.hypot(*(q - p)), 1e-9)
+        best = None
+        for j, (p2, q2) in enumerate(tops):
+            if j == i:
+                continue
+            u2 = (q2 - p2) / max(np.hypot(*(q2 - p2)), 1e-9)
+            ang = np.degrees(np.arccos(np.clip(abs(u @ u2), -1, 1)))
+            reach = c["wall_line_reach"] * max(r.get("hm", 0.0), accepted[j][1].get("hm", 0.0))
+            gap = min(np.hypot(*(a - b)) for a in (p, q) for b in (p2, q2))
+            if ang > c["wall_line_deg"] or gap > reach:
+                continue
+            a, b = _on_line(p2, q2, p[0]), _on_line(p2, q2, q[0])
+            if a is None or b is None:
+                continue
+            if max(abs(a[1] - p[1]), abs(b[1] - q[1])) < 2.0:
+                continue                                 # already the same line
+            sc = _top_score(Lw, occ, a, b, c)
+            if sc >= c["line_guard"] and sc >= c["wall_line_gain"] * max(own[i], 1e-6) \
+                    and (best is None or sc > best[0]):
+                best = (sc, a, b, accepted[j][1].get("parts"))
+        if best is None:
+            out.append((run, r))
+            continue
+        r2 = search_floor(run, Lw, occ, W, H, c, lab, (best[1], best[2]))
+        if not r2["accepted"]:
+            r["wall_line"] = "kept: no floor line under the neighbour's top"
+            out.append((run, r))
+            continue
+        r2["wall_line"] = {"from": best[3], "top_resp_own": round(own[i], 2), "top_resp_wall": round(best[0], 2),
+                           "old_top": r["top"]}
+        out.append((run, r2))
+    return out
+
+
 def add_plinths(spec, img, cfg=None):
     """Returns (new_spec, report). spec is not changed. With cfg["enabled"] false: unchanged copy, empty report."""
     c = dict(DEFAULTS)
@@ -882,9 +2179,27 @@ def add_plinths(spec, img, cfg=None):
                                 "reason": "appliance on its own (stands on the floor)"})
             continue
         r = search_floor(run, Lw, occ, W, H, c, lab)
+        if not r["accepted"] and r.get("reason", "").startswith("wrong map line") and c.get("realign"):
+            # T9h: never drop it - re-align the top to the photo's door bottom, then find the floor again
+            top = realign_top(run, Lw, occ, c)
+            c2 = dict(c, line_guard=0)
+            r2 = search_floor(run, Lw, occ, W, H, c2, lab, top) if top is not None else None
+            if r2 is None or not r2["accepted"]:
+                r2 = search_floor(run, Lw, occ, W, H, c2, lab)
+                r2["realigned"] = "kept the map line (no door-bottom edge found)"
+            else:
+                r2["realigned"] = "top re-aligned to the door bottom"
+            r2["guard"] = r.get("reason")
+            r = r2
         rep["runs"].append(r)
         if r["accepted"]:
             accepted.append((run, r))
+    if c.get("wall_line") and len(accepted) > 1:          # T9k: broken map bottom lines along one wall
+        new_acc = _wall_line(accepted, Lw, occ, W, H, c, lab)
+        for (_, r_old), (_, r_new) in zip(accepted, new_acc):
+            if r_new is not r_old:
+                rep["runs"][rep["runs"].index(r_old)] = r_new
+        accepted = new_acc
     n = 0
 
     def next_id():
@@ -927,7 +2242,22 @@ def add_plinths(spec, img, cfg=None):
         new["lines"][pid + "_t"] = _line_through(a, b, 0.25)
         new["lines"][pid + "_b"] = _line_through(fa, fb, 0.25)
         sides = []
+        el = getattr(pl, "end_line", None)
         for side, (tp, fp) in enumerate(((a, fa), (b, fb))):
+            if el is not None and el[side] is not None:          # T9f: vertical end / joint line
+                lp, ld = el[side]
+                if pl.corner[side] is not None:
+                    key = tuple(np.round(pl.corner[side][2], 1))
+                    if key not in corner_lines:
+                        cname = pid + ("_l" if side == 0 else "_r")
+                        corner_lines[key] = cname
+                        new["lines"][cname] = _line_through(lp - 0.5 * pl.hm * ld, lp + 0.5 * pl.hm * ld, 0.5)
+                    sides.append(corner_lines[key])
+                else:
+                    cname = pid + ("_l" if side == 0 else "_r")
+                    new["lines"][cname] = _line_through(lp - 0.5 * pl.hm * ld, lp + 0.5 * pl.hm * ld, 0.5)
+                    sides.append(cname)
+                continue
             if pl.corner[side] is not None:
                 key = tuple(np.round(pl.corner[side][1], 1))
                 if key not in corner_lines:
@@ -954,6 +2284,8 @@ def add_plinths(spec, img, cfg=None):
                               "source": f"plinth_rule {__version__}"})
         out.append({"id": pid, "parts": pl.r["parts"], "ends": pl.ends,
                     "corner": [x is not None for x in pl.corner]})
+        if any(x is not None for x in (getattr(pl, "corner_top", None) or [])):
+            out[-1]["corner_top"] = pl.corner_top
     for run, r in accepted:
         r["id"] = next((o["id"] for o in out if r["parts"][0] in o["parts"]), None)
     rep["plinths"] = out

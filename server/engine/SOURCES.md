@@ -50,3 +50,21 @@ T10 copy (`server/tests/test_engine_sync_t029.py`, golden hashes taken with the 
 | `renderer.py` | `Ruler/engine/renderer.py` (T10b, `5cf2323`) | `255de4bda9a7c36b7f1554370ba2747a9281b5507e5271d7df4fd5b2e63e2770` | none (copy SHA-256 = source). New `fill_shading` runs only when `build_mask` returns painted-over handles (pack `handles.paint_over`, off) |
 | `straighten.py` | `Ruler/engine/straighten.py` (T10b, `5cf2323`) | `14a390cc96e48e7f9db8acb0f49e9a7de5f91b9ca59585f03f43647d9971c134` | the same T-023 r2 change re-applied: `map_checked` also accepts `carpenter_checked`. Nothing else. Copy SHA-256 `510a3400b23720f92f48cfb6ed814f0bc6ab92eafb61eb16621b2adf4ffab3ea`. New `rim_fill_pt` (engine default 4.0 = on) and `min_move_pt` (0 = off) are set to 0.0 by the app pack |
 | `../packs/kitchens/rules.json` | `Ruler/packs/kitchens/rules.json` (pack T10b, `5cf2323`) | `e45cac3fe50e6068bf03dd09d8a4ee23336f172b64e6e4600a3d80612faecde0` | (1) the same surname word in `dimensions._doc` replaced by "reference kitchen" (privacy). (2) flags off in the app (Ruler has them on): `handles.paint_over` false, `seam_fill.enabled` false, `plinth_rule.enabled` false; `straighten` gets `"rim_fill_pt": 0.0, "min_move_pt": 0.0`; each `_doc` notes "ruler-app copy (T-029)". `straighten.enabled` stays false (T-023). Copy SHA-256 `31fc977222d6fc20bacbdb4acacc3e73e56fbc766fd0fb6dcb5d23e1586f29bd` |
+
+## T-082 (2026-12-24): plinth sync T9j + T9k
+
+Copied 2026-12-24 from the Ruler engine repo, read with `git show 36d5bda:<path>` (nothing in Ruler was checked out or
+changed). T9j = commit `784fba8` (owner answers on the T9i sheet), T9k = `b7820a5`, `585c709`, `36d5bda` (owner answers
+on the T9j sheet and the owner's eye on the T9k crops); `36d5bda` contains both, so the file is taken from there.
+Imports are unchanged since T9e (`vp_correct`, `line_fit`, and `engine.harness.quads` through the app's bridge).
+**Where the app uses it:** nowhere outside tests. The app's maps come from Yuval's agent (`vendor/yuval/agent`, called by
+`cloud/ai_provider.py`); renders use `vendor/yuval` too; from `server/engine` the app calls only `qa` (render bleed
+refusal), `quads`, `rulepack` + `straighten` (Align fronts, off) and `line_fit` / `vp_correct` (editor snap / Straighten
+to perspective). No `map_post` step exists, so `plinth_rule.enabled` stays **false**: turning it on needs a caller first.
+SHA-256 = of the file as stored in that commit (LF); copy SHA-256 = the file in this repo (LF).
+
+| File here | Source | Source SHA-256 at copy | Changes in this copy |
+|---|---|---|---|
+| `plinth.py` | `Ruler/engine/plinth.py` (T9k, `36d5bda`; replaces the T9e copy) | `f43b4b8aa82e43146be308687c3652861f5770a8c1f425f9c6228e3c44fa8fe4` | none (copy SHA-256 = source; `tests/test_engine_sync_t082.py` checks it). New since T9e (all from Ruler, every one behind a `plinth_rule` setting): T9f/T9g vertical ends + corner joints, T9h re-align + one plinth per run, T9i end rules, T9j `seam_gap_keep` / `tall_by_neighbour` / `ajar_door_ends` / `reach_object`, T9k `wall_line` / `corner_top` / `corner_bay` (+ bay split). The app copy's only earlier local fix (none on `plinth.py`; the recorded ones are `line_fit.py` import and `straighten.py` `carpenter_checked`) is untouched |
+| `../packs/kitchens/rules.json` | `plinth_rule` of `Ruler/packs/kitchens/rules.json` (pack T9k, `36d5bda`) | – (only this block) | the T9j / T9k settings copied (`end_rules`, `corner_in_len` 0.3, `corner_past_open`, `occlusion_trim`, `seam_gap_keep`, `tall_by_neighbour`, `ajar_door_ends`, `reach_object`, `wall_line`, `corner_top`, `corner_bay`) with their `_doc_t9j` / `_doc_t9k` notes and a `_doc_app` note; **`enabled` stays false** (Ruler has it on). Nothing else in the pack changed (the T10c / T11 blocks of the Ruler pack are not part of this card). Copy SHA-256 `e9919debc84fd8d1986137c6aab44d5141989167a7117eb97c0afbf6752eb47f` |
+| `../tests/test_plinth_t9j_t082.py`, `../tests/test_plinth_t9k_t082.py` | `Ruler/tests/test_plinth_t9j.py`, `test_plinth_t9k.py` (`36d5bda`) | – | one import each: `from tools import quads` (Yuval's baseline `code/`, not in this repo) -> `from engine.quads import quads`; the harness comment. Tests and thresholds unchanged |
