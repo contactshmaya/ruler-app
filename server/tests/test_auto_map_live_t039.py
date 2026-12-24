@@ -311,8 +311,9 @@ class TestConsentApi(ApiCase):
     # 2026-12-24 (8-core dev PC): the job alone 4.3-7.9 s wall, under 4 parallel copies 6.2-13.9 s wall, while its own
     # thread's CPU stays 3.7-6.1 s. The 10 s drain() is a wall-clock hang guard shared by every API test (their jobs
     # take milliseconds), not a speed check, so on a shared CPU this test errored (Vera: 9.9 s with e2e running). It
-    # waits up to 60 s (~4x the slowest measured), far below the job's own MAP_TIMEOUT_S (300 s), which is unchanged.
-    BLUR_JOB_WAIT_S = 60
+    # waits up to 20 s (owner decision D-233: 20 s, not 60 s; ~1.4x the slowest measured), far below the job's own
+    # MAP_TIMEOUT_S (300 s), which is unchanged. Every assertion is unchanged.
+    BLUR_JOB_WAIT_S = 20
 
     def test_agent_job_done_with_blur(self):
         fc, seen = self.agent()
