@@ -4,7 +4,8 @@ blank / noise images only).
 
 Checks: the committed model matches the pinned SHA-256 and SOURCES.md; a changed or missing model fails closed
 (PersonModelError → the provider raises BlurFailed, no client made, $0); the verified net is built once; the decoding
-keeps the person class only, at YOLOX_SCORE, after NMS, in image pixels; found people are blurred and counted; the real
+keeps the person class only, at YOLOX_SCORE, after NMS, in image pixels; found people are counted and their heads
+blurred (T-072, D-234: not the whole body; tests/test_face_only_blur_t072.py has the coverage checks); the real
 model finds no person on a blank and a noise 2016 px image within the time limit; blur_recall counts a box marked
 not_identifying as covered and lists it.
 """
@@ -156,12 +157,17 @@ class TestMerge(unittest.TestCase):
         rng = np.random.default_rng(5)
         img[300:700, 1450:1650] = rng.integers(0, 256, size=(400, 200, 3), dtype=np.uint8)   # a busy 'body' area
         body = (1460, 310, 180, 380)
+        # T-072 (D-234): a person's HEAD is blurred, not the whole body. The busy-patch step is off here so that
+        # only the person path is measured (it would blur this noise 'body' on its own).
         with mock.patch.object(PB, "find_people_yolox", return_value=[body]), \
-                mock.patch.object(PB, "find_people", return_value=[]):
+                mock.patch.object(PB, "find_people", return_value=[]), \
+                mock.patch.object(PB, "find_patches", side_effect=lambda g: np.zeros(g.shape[:2], bool)):
             out, rep = PB.blur_for_provider(img)
         self.assertGreaterEqual(rep.people, 1)
-        roi = (slice(320, 680), slice(1470, 1630))
-        self.assertLess(out[roi].std(), 0.25 * img[roi].std())              # the body is unreadable
+        head = (slice(310, 390), slice(1510, 1590))                         # top of the body box, 80 × 80 px
+        self.assertLess(out[head].std(), 0.25 * img[head].std())            # the head is unreadable
+        legs = (slice(560, 680), slice(1470, 1630))
+        self.assertTrue(np.array_equal(out[legs], img[legs]))               # D-234: the rest of the body stays
         fronts = (slice(160, 600), slice(210, 1390))
         self.assertTrue(np.array_equal(out[fronts], img[fronts]))           # fronts untouched
 
