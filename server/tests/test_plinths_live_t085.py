@@ -131,6 +131,55 @@ class TestPlinthsInTheJob(ApiCase):
         self.assertEqual([f for f in m["fronts"] if is_plinth(f)], [])
 
 
+class TestAgentPlinthsNotDoubled(unittest.TestCase):
+    """A fresh agent map that already has its own plinth part: after the step no two plinth parts overlap (> 5 % of
+    the smaller one) and the agent's part is kept (the engine's drop_duplicate_plinths drops a rule part over it)."""
+    def setUp(self):
+        self.img = kitchen_with_handles()
+        self.m = validate_map(agent_map(self.img))
+        self.ruled, _ = PlinthStep(ON).apply(self.m, self.img)
+
+    def with_agent_plinth(self, frac):
+        import numpy as np
+        from engine.quads import quads
+        m = copy.deepcopy(self.m)
+        pl = [f for f in self.ruled["fronts"] if is_plinth(f)][0]
+        q = np.asarray(quads(self.ruled)[pl["id"]], float)          # tl tr br bl
+        tr, br = q[0] + (q[1] - q[0]) * frac, q[3] + (q[2] - q[3]) * frac
+        m["lines"].update({"AP_t": [q[0].tolist(), tr.tolist()], "AP_b": [q[3].tolist(), br.tolist()],
+                           "AP_l": [q[0].tolist(), q[3].tolist()], "AP_r": [tr.tolist(), br.tolist()]})
+        m["fronts"].append({"id": "AP1", "type": "plinth", "group": "B", "sides": ["AP_t", "AP_r", "AP_b", "AP_l"]})
+        return validate_map(m)
+
+    def overlaps(self, m):
+        import itertools
+        import cv2
+        import numpy as np
+        from engine.quads import quads
+        Q = quads(m)
+        masks = {}
+        for f in m["fronts"]:
+            if is_plinth(f):
+                k = np.zeros(self.img.shape[:2], np.uint8)
+                cv2.fillPoly(k, [np.round(np.asarray(Q[f["id"]])).astype(np.int32)], 1)
+                masks[f["id"]] = k.astype(bool)
+        return [(a, b) for a, b in itertools.combinations(sorted(masks), 2)
+                if (masks[a] & masks[b]).sum() > 0.05 * max(1, min(masks[a].sum(), masks[b].sum()))]
+
+    def test_agent_plinth_over_the_whole_run(self):
+        doc = self.with_agent_plinth(1.0)
+        new, info = PlinthStep(ON).apply(doc, self.img)
+        self.assertEqual(self.overlaps(new), [])
+        self.assertIn("AP1", [f["id"] for f in new["fronts"]])
+        self.assertEqual(info["added"], [])
+
+    def test_agent_plinth_over_half_the_run(self):
+        doc = self.with_agent_plinth(0.5)
+        new, info = PlinthStep(ON).apply(doc, self.img)
+        self.assertEqual(self.overlaps(new), [])
+        self.assertIn("AP1", [f["id"] for f in new["fronts"]])
+
+
 class TestMapPostCopy(unittest.TestCase):
     """engine/map_post.py is Ruler 36d5bda:engine/map_post.py byte for byte (LF); the step passes it only the
     plinth rule, so its near_edge / bottom_snap branches (modules not in the app) never run."""
