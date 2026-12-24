@@ -1,5 +1,5 @@
 // @NATIVE_MIGRATION navigation: window resize + ResizeObserver + requestAnimationFrame + scrollLeft keep the open quote step in view in the scrolling step bar, window.matchMedia tells a phone width (short titles); native: ScrollView.scrollTo on layout, useWindowDimensions.
-// @NATIVE_MIGRATION layout: window scroll / resize + getBoundingClientRect place the inch box's fraction chips under the box (fixed, so a scrolling table never clips them); native: a keyboard accessory view (InputAccessoryView) or onLayout + Modal.
+// @NATIVE_MIGRATION layout: window scroll / resize + getBoundingClientRect place the inch box's fraction chips under the box (fixed, so a scrolling table never clips them), and window pointer events keep their room until the tap that closed them has ended (T-060); native: a keyboard accessory view (InputAccessoryView) or onLayout + Modal.
 // Shared pieces of the quote screens: the job's quote hook, money / size formatting, number field, segmented
 // control, the quote flow bar (carpenter screens only, never on the customer's estimate) and the action bar.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -205,6 +205,34 @@ export function InchField({ value, onChange, label, width = 80 }:
   // while the page scrolls, inside the screen; in Hebrew they line up with the box's right edge
   const [at, setAt] = useState<{ top: number; left?: number; right?: number } | null>(null);
   const [room, setRoom] = useState(0);
+  // T-060: the room stays while the tap that took the focus away is still going on. The blur comes on that tap's press
+  // (a finger: on the tap itself, after the finger is up; a mouse / pen: on the press), and dropping the room at once
+  // moved what was under the finger up by the layer's height before its release, so the tap missed ("Mark a tile"
+  // needed a second tap on an inch quote). The room goes once that tap's click has been handled.
+  const [keep, setKeep] = useState(false);
+  const down = useRef(0);
+  useEffect(() => {
+    if (!open) return;
+    const d = () => { down.current += 1; };
+    const u = () => { down.current = Math.max(0, down.current - 1); };
+    window.addEventListener('pointerdown', d, true);
+    window.addEventListener('pointerup', u, true);
+    window.addEventListener('pointercancel', u, true);
+    return () => { window.removeEventListener('pointerdown', d, true); window.removeEventListener('pointerup', u, true); window.removeEventListener('pointercancel', u, true); };
+  }, [open]);
+  const release = () => {
+    // after the tap: a press still held ends with its pointerup / pointercancel (its click comes in the same task);
+    // a finger's tap (already up) dispatches its click in the same task as the blur; both run before this timer
+    const later = () => {
+      window.removeEventListener('pointerup', later, true);
+      window.removeEventListener('pointercancel', later, true);
+      setTimeout(() => setKeep(false), 0);
+    };
+    if (down.current > 0) {
+      window.addEventListener('pointerup', later, true);
+      window.addEventListener('pointercancel', later, true);
+    } else later();
+  };
   const place = () => {
     const el = input.current?.parentElement;
     if (!el) return;
@@ -223,10 +251,10 @@ export function InchField({ value, onChange, label, width = 80 }:
   }, [open]);
   // the room under the box = the layer's height (measured once it is drawn), then placed again with its real width
   useLayoutEffect(() => {
-    const h = open && layer.current ? layer.current.offsetHeight + 8 : 0;
+    const h = open && layer.current ? layer.current.offsetHeight + 8 : keep ? room : 0;
     if (h !== room) setRoom(h);
     if (open && layer.current) place();
-  }, [open, odd, phone, at === null]);
+  }, [open, odd, phone, at === null, keep]);
   useEffect(() => {
     // Vera 5: a change from outside replaces the box's text, also while that text is not a size (core syncSizeBox)
     const next = syncSizeBox(value, text, 'in');
@@ -241,10 +269,11 @@ export function InchField({ value, onChange, label, width = 80 }:
   const fr = odd ? FRACTIONS_16 : FRACTIONS_8;
   return (
     <span className={`inch-field${open ? ' open' : ''}`} style={room ? { paddingBlockEnd: room } : undefined}
-      onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) { setOpen(false); setOdd(false); setAt(null); } }}>
+      onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) { setKeep(true); setOpen(false); setOdd(false); setAt(null); release(); } }}>
       <span className="unit-input">
         <input ref={input} aria-label={label} inputMode="decimal" dir="ltr" value={text} style={{ width }} aria-invalid={bad || undefined}
-          onFocus={() => setOpen(true)} onChange={(e) => apply(e.target.value)} />
+          onFocus={() => { setKeep(false); setOpen(true); }} onChange={(e) => apply(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }} />
       </span>
       {open && (
         <span ref={layer} className={`frac-row${phone ? ' grid' : ''}`} role="group" aria-label={t('quote.fractions')} dir="ltr"
