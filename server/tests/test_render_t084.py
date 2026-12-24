@@ -215,17 +215,25 @@ class TestPlinthOwnShade(unittest.TestCase):
     def test_zero_bleed(self):
         assert_no_bleed(self.img, self.out, self.mask)
 
-    def test_black_plinth_lit_like_the_fronts(self):
-        """The plinth's new black under the fronts' light: (rendered / target) of the plinth within 0.6-1.6 x the
-        same ratio of the painted fronts above it (Yuval's: ~0.07 x - the crush)."""
+    def test_black_plinth_shaded_not_crushed(self):
+        """T-088 r3 (owner's eye F1 + r2, option B): CHANGED INTENT, not a loosening. This was "lit like the fronts"
+        ((rendered / target) of the plinth 0.6-1.6 x the fronts'), but this synthetic kick has a real shaded kick's
+        photo ratio (~0.1 x the fronts) and real kicks sit in the shade under the cabinets: a recoloured kick is
+        darker than the fronts. Now: (rendered / target) of the plinth 0.3-0.6 x the fronts' (the shade kept, B's
+        0.41-0.53 on the real kitchens), and it still reads as a real black: L* 4-16, neutral (Yuval's crush:
+        ~0.07 x, L* ~1)."""
         x0, y0, x1, y1 = PLINTH
         pl = self.out[y0 + 6:y1 - 6, x0 + 10:x1 - 10].reshape(-1, 3)
         self.assertTrue(np.any(pl != self.img[y0 + 6:y1 - 6, x0 + 10:x1 - 10].reshape(-1, 3), axis=1).mean() > 0.9)
         fr = np.concatenate([self.out[inner(self.q[f], self.img.shape)] for f in ("B1", "B2", "B3")])
         ratio_front = _Y(fr) / _Y([[0x8A, 0x5C, 0x2B]])
         ratio_plinth = _Y(pl) / _Y([[0x20, 0x20, 0x20]])
-        self.assertGreater(ratio_plinth / ratio_front, 0.6, (ratio_plinth, ratio_front))
-        self.assertLess(ratio_plinth / ratio_front, 1.6, (ratio_plinth, ratio_front))
+        self.assertGreater(ratio_plinth / ratio_front, 0.3, (ratio_plinth, ratio_front))
+        self.assertLess(ratio_plinth / ratio_front, 0.6, (ratio_plinth, ratio_front))
+        lab = cv2.cvtColor((pl.reshape(-1, 1, 3).astype(np.float32) / 255.0), cv2.COLOR_BGR2LAB).reshape(-1, 3).mean(0)
+        self.assertGreater(lab[0], 4.0, lab)                    # a real black, not the crush
+        self.assertLess(lab[0], 16.0, lab)
+        self.assertLess(float(np.hypot(lab[1], lab[2])), 4.0, lab)
 
 
 if __name__ == "__main__":

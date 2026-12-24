@@ -1203,10 +1203,10 @@ RULER_PLINTH_DEFAULT = "front"
 # (0.88-1.14 of the fronts in the render, 0.06-0.32 in the photos): a recessed kick in shade came out as a glowing
 # strip. Its light is now the fronts' light x S, with S = its photographed luminance ratio to the fronts (r) after
 # taking out the old material's own darkness: r / RULER_PLINTH_MATERIAL, kept within RULER_PLINTH_SHADE (the kick
-# always reads darker than the fronts, never black). One photo cannot split material from shade; the material ratio is
-# a prior (a kick of another material than the fronts is about this much darker on its own). Its light ramp inside
-# stays the photo's. None = the T-084 F2 rule (the fronts' level).
-RULER_PLINTH_SHADE = (0.35, 0.72)
+# always reads darker than the fronts, never black; r3, the owner's option B: cap 0.5, was 0.72). One photo cannot
+# split material from shade; the material ratio is a prior (a kick of another material than the fronts is about this
+# much darker on its own). Its light ramp inside stays the photo's. None = the T-084 F2 rule (the fronts' level).
+RULER_PLINTH_SHADE = (0.35, 0.5)
 RULER_PLINTH_MATERIAL = 0.13
 
 
