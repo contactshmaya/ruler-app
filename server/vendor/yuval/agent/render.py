@@ -1199,6 +1199,16 @@ RULER_PLINTH_OWN_SHADE = True
 # "silver" are Yuval's fixed materials. Yuval's = "auto" (white / silver / black by the paint, a neutral plinth kept).
 RULER_PLINTH_DEFAULT = "front"
 
+# RULER-APP (T-088 r2, owner's eye F1 on f3c2018): the own-shade rule above set the plinth's light to the fronts' level
+# (0.88-1.14 of the fronts in the render, 0.06-0.32 in the photos): a recessed kick in shade came out as a glowing
+# strip. Its light is now the fronts' light x S, with S = its photographed luminance ratio to the fronts (r) after
+# taking out the old material's own darkness: r / RULER_PLINTH_MATERIAL, kept within RULER_PLINTH_SHADE (the kick
+# always reads darker than the fronts, never black). One photo cannot split material from shade; the material ratio is
+# a prior (a kick of another material than the fronts is about this much darker on its own). Its light ramp inside
+# stays the photo's. None = the T-084 F2 rule (the fronts' level).
+RULER_PLINTH_SHADE = (0.35, 0.72)
+RULER_PLINTH_MATERIAL = 0.13
+
 
 # RULER-APP (T-091): the grain (the photo's own noise drawn on a new face) is seeded per element from the photo and
 # that element's own id and geometry, so adding, moving or removing one part never re-rolls the grain on the others
@@ -1235,6 +1245,34 @@ def _plinth_own_rho(recs, g, med):
     if not lv or med <= 0:
         return None
     return float(np.clip(med / max(float(np.median(lv)), 1e-4), 0.01, 0.95))
+
+
+def _plinth_near(recs, Y, win, med):
+    """RULER-APP (T-088 r2): the painted fronts just above a plinth (their box overlaps it sideways and ends within
+    3 plinth heights above its top): (r, level) = the plinth's photographed luminance over theirs (medians, linear) and
+    their light level (median `Elevel`). None when no such front has a level."""
+    x0, y0, x1, y1 = win
+    h = max(y1 - y0, 8)
+    H, W = Y.shape[:2]
+    sel = []
+    for r in recs:
+        if r.get("side") or not r.get("Elevel"):
+            continue
+        q = np.asarray(r["q"], float)
+        qx0, qy0 = q.min(0)
+        qx1, qy1 = q.max(0)
+        if min(qx1, x1) - max(qx0, x0) < 0.25 * min(qx1 - qx0, x1 - x0) or not (y0 - 3 * h <= qy1 <= y1):
+            continue
+        sel.append(r)
+    if not sel or med <= 0:
+        return None
+    allq = np.concatenate([np.asarray(r["q"], float) for r in sel])
+    X0, Y0, X1, Y1 = _bbox(allq, (H, W), 0, 1)
+    m = _fill_win([r["q"] for r in sel], X0, Y0, X1 - X0, Y1 - Y0) > 200
+    if m.sum() < 50:
+        return None
+    yf = float(np.median(Y[Y0:Y1, X0:X1][m]))
+    return med / max(yf, 1e-6), float(np.median([float(r["Elevel"]) for r in sel]))
 
 
 def _near_rho(recs, RHO, win, shape, g0, pad=60):
@@ -1308,8 +1346,15 @@ def _prepare_extras(img, spec, extras, recs, cfg, Y, lin, occ, RHO, light, info,
             rho_px, g = _near_rho(recs, RHO, (x0, y0, x1, y1), img.shape, g0)
             rho = float(np.exp(np.median(np.log(rho_px[core]))))
         E, med = _luma_E(Y[y0:y1, x0:x1], core, a, sm, rho_px)
+        shade_rep = None
         if RULER_PLINTH_OWN_SHADE and mode is not None and "reflectance" not in e:   # RULER-APP (T-084 F2)
             rho_own = _plinth_own_rho(recs, g, med)
+            near = _plinth_near(recs, Y, (x0, y0, x1, y1), med) if RULER_PLINTH_SHADE is not None else None
+            if near is not None:                                             # RULER-APP (T-088 r2)
+                r_ph, lev = near
+                s_ = float(np.clip(r_ph / RULER_PLINTH_MATERIAL, *RULER_PLINTH_SHADE))
+                rho_own = med / max(s_ * lev, 1e-6)
+                shade_rep = dict(r=round(r_ph, 3), s=round(s_, 3))
             if rho_own is not None:
                 rho_px = rho = rho_own
                 E, med = _luma_E(Y[y0:y1, x0:x1], core, a, sm, rho_own)
@@ -1339,7 +1384,7 @@ def _prepare_extras(img, spec, extras, recs, cfg, Y, lin, occ, RHO, light, info,
             br = cv2.filter2D(n_, -1, ker)
             br = br / max(float(br.std()), 1e-6)
             rec["brush"] = (1 + X["plinth_brush"] * np.clip(br, -2.5, 2.5)).astype(np.float32)
-            rep[rec["id"]] = dict(rec["old"], mode=mode)
+            rep[rec["id"]] = dict(rec["old"], mode=mode, **({"shade": shade_rep} if shade_rep else {}))
         rng = np.random.default_rng(_grain_seed(photo_key, "x:" + str(e.get("id", i)), e["poly"], seed + 5003 + i))
         rec["noise"] = cv2.GaussianBlur(rng.standard_normal((y1 - y0, x1 - x0)).astype(np.float32), (0, 0), 0.55)
         done[y0:y1, x0:x1] |= core

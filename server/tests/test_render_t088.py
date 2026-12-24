@@ -1,6 +1,7 @@
 """T-088 (D-243): a recoloured plinth takes the FRONT colour by default (RULER-APP in our copy of Yuval's renderer,
 `render.RULER_PLINTH_DEFAULT` = "front"; Yuval's default was "auto": white / silver / black by the paint's lightness),
-shaded from its own old light (T-084 F2, `RULER_PLINTH_OWN_SHADE`). The map's `"plinth": "keep"` still keeps the
+shaded from its own old light (T-084 F2, `RULER_PLINTH_OWN_SHADE`) and, since r2 (owner's eye F1), kept darker than
+the fronts where the photo's kick is darker (`RULER_PLINTH_SHADE`). The map's `"plinth": "keep"` still keeps the
 photographed plinth; "auto" (written by the plinth engine) is front colour too; "black" etc. stay. Synthetic kitchen only, $0.
 """
 import os
@@ -67,14 +68,19 @@ class TestPlinthTakesTheFrontColour(unittest.TestCase):
         self.assertGreater(cp / cf, 0.5, (lp, lf))
         self.assertLess(cp / cf, 1.5, (lp, lf))
 
-    def test_plinth_light_is_its_own(self):
-        """(rendered / paint) of the plinth within 0.6-1.6 x the same ratio of the painted fronts (as T-084 F2), and
-        its own left-to-right light ramp is kept (brighter right end)."""
+    def test_plinth_stays_darker_than_the_fronts(self):
+        """T-088 r2 (owner's eye F1 on f3c2018): CHANGED INTENT, not a relaxation. The r1 pin (plinth light 0.6-1.6 x
+        the fronts') locked in a kick as bright as the doors (0.88-1.14 in the renders, 0.06-0.32 in the photos), a
+        glowing strip. Where the photo's plinth is darker than the fronts (here 0.07 x, in shade and of a darker
+        material), the painted plinth stays clearly darker than the painted fronts (< 0.8 x, same paint), never black
+        (> 0.3 x), and its own left-to-right light ramp follows the photo (brighter right end)."""
         pl = _band(self.out)
-        paint = [[int(PAINT[5:7], 16), int(PAINT[3:5], 16), int(PAINT[1:3], 16)]]
-        r = (_Y(pl.reshape(-1, 3)) / _Y(paint)) / (_Y(self.fronts) / _Y(paint))
-        self.assertGreater(r, 0.6, r)
-        self.assertLess(r, 1.6, r)
+        ph = _band(self.img)
+        fr_ph = np.concatenate([self.img[inner(self.q[f], self.img.shape)] for f in ("B1", "B2", "B3")])
+        self.assertLess(_Y(ph.reshape(-1, 3)) / _Y(fr_ph), 0.3)                  # precondition: the photo's kick is dark
+        r = _Y(pl.reshape(-1, 3)) / _Y(self.fronts)
+        self.assertLess(r, 0.8, r)
+        self.assertGreater(r, 0.3, r)
         w = pl.shape[1]
         left, right = _Y(pl[:, :w // 5].reshape(-1, 3)), _Y(pl[:, -w // 5:].reshape(-1, 3))
         self.assertGreater(right / left, 1.2, (left, right))
