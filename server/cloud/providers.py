@@ -943,6 +943,7 @@ class YuvalRenderEngine:
         self.self_test_state = "waiting" if self.self_test else "off"     # waiting / running / pass / fail / off
         self.self_test_code: str | None = None
         self.self_test_tries = 0                         # T-049: start-up tries so far (retried with backoff)
+        self.assets_tries = 0                            # T-059: failed asset downloads so far (same backoff)
         self.timing: dict | None = None                  # T-049: the start-up full-size timing render (log only)
         self._start_lock = threading.Lock()
         self._thread: threading.Thread | None = None
@@ -970,7 +971,8 @@ class YuvalRenderEngine:
         return "SELF_TEST_PENDING"
 
     # T-049: a failed start-up self-test is tried again after 30 s, 1 min, 2 min, 4 min, 8 min, then every 10 min
-    # until it passes (render stays off – fail closed – between tries). Tests shrink these.
+    # until it passes (render stays off – fail closed – between tries). T-059: a failed asset download too (its own
+    # count). Tests shrink these.
     RETRY_FIRST_S = 30.0
     RETRY_MAX_S = 600.0
     # T-049: after the first pass, one real-size synthetic render (≈ a phone photo after the server's resize) is timed
@@ -996,9 +998,19 @@ class YuvalRenderEngine:
         return ok
 
     def _start_work(self) -> None:
+        from .render_assets import RETRY_CODES, log_retry as log_assets_retry
         from .render_selftest import log_retry
-        if self.assets is not None and not self.assets.ready and not self.assets.load():
-            return                                       # the gate logged its reason; the self-test can't run
+        # T-059: a failed asset download is tried again with the self-test's backoff (render stays off between tries);
+        # codes a new try can't fix (no storage settings, a bad manifest, a missing or wrong file) wait for a restart.
+        while self.assets is not None and not self.assets.ready and not self.assets.load():
+            code = getattr(self.assets, "code", None)
+            if code not in RETRY_CODES:
+                return                                   # the gate logged its reason; the self-test can't run
+            self.assets_tries += 1
+            delay = self.retry_delay(self.assets_tries)
+            log_assets_retry(self.assets_tries, code, delay)
+            if self._stop.wait(delay):
+                return
         while self.self_test and self.self_test_state != "pass" and not self._stop.is_set():
             if self.run_self_test():
                 return
