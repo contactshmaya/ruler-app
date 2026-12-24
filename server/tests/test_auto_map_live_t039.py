@@ -306,11 +306,20 @@ class TestConsentApi(ApiCase):
         [row] = self.guard.rows()
         self.assertEqual((row.status, row.actual_usd), ("failed", 0.0))
 
+    # T-059: this is the one API test whose job does the real work on a full-size photo: the real blur (YOLOX +
+    # YuNet + HOG, 1.4-2.9 s on this PC) and the vendored agent's check_map on the scripted map (2.0-2.9 s). Measured
+    # 2026-12-24 (8-core dev PC): the job alone 4.3-7.9 s wall, under 4 parallel copies 6.2-13.9 s wall, while its own
+    # thread's CPU stays 3.7-6.1 s. The 10 s drain() is a wall-clock hang guard shared by every API test (their jobs
+    # take milliseconds), not a speed check, so on a shared CPU this test errored (Vera: 9.9 s with e2e running). It
+    # waits up to 20 s (owner decision D-233: 20 s, not 60 s; ~1.4x the slowest measured), far below the job's own
+    # MAP_TIMEOUT_S (300 s), which is unchanged. Every assertion is unchanged.
+    BLUR_JOB_WAIT_S = 20
+
     def test_agent_job_done_with_blur(self):
         fc, seen = self.agent()
         ph = self.photo(img=cv2.cvtColor(photo_on_wall(), cv2.COLOR_RGB2BGR))["photo_id"]
         r = self.auto_map(ph)
-        self.drain()
+        self.app.state.runner.drain(self.BLUR_JOB_WAIT_S)
         j = self.a.get(f"/api/v1/jobs/{r.json()['job_id']}").json()
         self.assertEqual(j["status"], "done", j)
         self.assertGreaterEqual(len(sent_images(seen)), 1)

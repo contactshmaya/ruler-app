@@ -50,6 +50,20 @@ _SEGMENT = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.\-]*$")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 
 
+# T-059: codes a later try can fix (network / Storage outage, a full or busy disk, an upload still running: the
+# upload script writes the manifest last). YuvalRenderEngine tries these again with its backoff; the rest (no storage
+# settings, a bad manifest, a missing or mismatching file) need a new upload and a restart, so a broken bucket is
+# never downloaded again and again.
+RETRY_CODES = frozenset({"ASSETS_DOWNLOAD_FAILED", "ASSETS_DISK_ERROR", "ASSETS_MANIFEST_MISSING", "ASSETS_ERROR"})
+
+
+def log_retry(tries: int, code: str | None, delay_s: float) -> None:
+    """T-059: one line per failed asset try that will be tried again: the code only (the ERROR line before it has the
+    manifest path); never a key, URL or local folder."""
+    log.warning("render assets try %d failed (%s) – renderer off (RENDER_OFF), next try in %.0f s",
+                tries, code or "ASSETS_ERROR", delay_s)
+
+
 class AssetsUnavailable(RuntimeError):
     """The assets can't be used. `code` = reason code for logs; `path` = the manifest path concerned (or None)."""
 
