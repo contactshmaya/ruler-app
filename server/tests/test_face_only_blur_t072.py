@@ -209,6 +209,76 @@ class TestFaceOrHead(unittest.TestCase):
         x, y, w, h = head
         self.assertTrue(full_weight(img, found)[y:y + h, x:x + w].all())
 
+    # T-072 r3 (Vera F1): only HIS face, at his head, stands in for his head blur. Each of these fails on 078ebca.
+    def test_another_face_low_in_his_box_keeps_his_head_blur(self):
+        """His own face is not found; another face is in his box (a child held at the chest, a print near the hip):
+        his head stays fully blurred and unreadable."""
+        body, head = HEADS["standing"]
+        for name, other in [("chest", (870, 450, 60, 75)), ("hip", (870, 650, 60, 75))]:
+            with self.subTest(name):
+                img = scene(faces=[other], bodies=[body], seed=21)
+                found, out, _ = run(img, faces=[other], people=[body])
+                ells = PB.soft_ellipses(found, W, H)
+                self.assertIn(PB.head_region(PB.pad_box(body, W, H)), ells)
+                x, y, w, h = head
+                self.assertTrue(full_weight(img, found)[y:y + h, x:x + w].all())
+                self.assertLess(detail(out[y:y + h, x:x + w]), 0.05 * detail(img[y:y + h, x:x + w]))
+                ox, oy, ow, oh = other                                     # the other face is blurred as well
+                self.assertTrue(full_weight(img, found)[oy:oy + oh, ox:ox + ow].all())
+
+    def test_a_face_at_his_head_of_the_wrong_size_keeps_his_head_blur(self):
+        """A face centred at his head but far too small to be his (a print on a cap, a false hit): head blur stays."""
+        body, head = HEADS["standing"]
+        tiny = (895, 240, 10, 12)
+        img = scene(faces=[tiny], bodies=[body])
+        found, _out, _ = run(img, faces=[tiny], people=[body])
+        self.assertIn(PB.head_region(PB.pad_box(body, W, H)), PB.soft_ellipses(found, W, H))
+        x, y, w, h = head
+        self.assertTrue(full_weight(img, found)[y:y + h, x:x + w].all())
+
+    def test_his_face_found_plus_a_child_face_lower_gives_two_face_ovals_only(self):
+        """His face at his head + a child's face at his chest: both face ovals, no head disc (D-234 faces only)."""
+        body, _head = HEADS["standing"]
+        his, child = (870, 215, 60, 75), (880, 480, 50, 62)
+        img = scene(faces=[his, child], bodies=[body])
+        found, out, rep = run(img, faces=[his, child], people=[body])
+        ells = PB.soft_ellipses(found, W, H)
+        self.assertEqual(len(ells), 2)
+        self.assertNotIn(PB.head_region(PB.pad_box(body, W, H)), ells)
+        full = full_weight(img, found)
+        for x, y, w, h in (his, child):
+            self.assertTrue(full[y:y + h, x:x + w].all())
+        side = (slice(330, 400), slice(800, 830))                          # inside the head disc, outside the face
+        self.assertTrue(np.array_equal(out[side], img[side]))
+
+    def test_two_people_overlapping_one_face_found(self):
+        """A in front with his face found; B behind, taller box over A's head, his face not found. A's face lies in
+        B's box (and B's grown head disc) but fits A's head better: A gets the face oval, B keeps his head blur."""
+        body_a, face_a = (800, 300, 200, 650), (865, 300, 70, 95)
+        body_b, head_b = (850, 150, 220, 800), (925, 150, 70, 95)
+        img = scene(faces=[face_a, head_b], bodies=[body_b, body_a], seed=5)
+        found, out, _ = run(img, faces=[face_a], people=[body_a, body_b])
+        ells = PB.soft_ellipses(found, W, H)
+        self.assertEqual(len(ells), 2)
+        self.assertIn(PB.head_region(PB.pad_box(body_b, W, H)), ells)
+        self.assertNotIn(PB.head_region(PB.pad_box(body_a, W, H)), ells)
+        full = full_weight(img, found)
+        for x, y, w, h in (face_a, head_b):
+            self.assertTrue(full[y:y + h, x:x + w].all())
+        x, y, w, h = head_b
+        self.assertLess(detail(out[y:y + h, x:x + w]), 0.05 * detail(img[y:y + h, x:x + w]))
+
+    def test_one_face_stands_in_for_one_person_only(self):
+        """Two near person boxes (both heads where the face is), one face found: only one head disc is dropped."""
+        body_1, body_2 = (800, 200, 200, 750), (830, 210, 200, 740)
+        face = (880, 220, 60, 75)
+        img = scene(faces=[face], bodies=[body_1])
+        found, _out, _ = run(img, faces=[face], people=[body_1, body_2])
+        people = PB.merge_duplicates([PB.pad_box(b, W, H) for b in found["person"]], thr=0.9)
+        self.assertEqual(len(people), 2)
+        heads = [e for e in PB.soft_ellipses(found, W, H) if e in [PB.head_region(b) for b in people]]
+        self.assertEqual(len(heads), len(people) - 1)
+
 
 def framed_scene(seed=4):
     """A busy picture in a thick wooden frame on the plain wall."""
