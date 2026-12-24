@@ -91,7 +91,7 @@ describe('provider notice before automatic mapping (T-039)', () => {
       for (const r of ['PROVIDER_CONSENT_REQUIRED', 'BLUR_FAILED']) expect(m.reason[r], r).toBeTruthy();
       expect(m.shell.mapConsent.text).toContain('Anthropic');
     }
-    expect((en as unknown as M).shell.mapConsent.text).toBe('Automatic mapping sends a copy of the photo to Anthropic (an AI service) to mark the cabinet fronts. Before sending, we blur people, framed photos, papers and screens. Anthropic does not train models on it.');
+    expect((en as unknown as M).shell.mapConsent.text).toBe('Automatic mapping sends a copy of the photo to Anthropic (an AI service) to mark the cabinet fronts. Before sending, we blur faces, framed photos, papers and screens. Anthropic does not train models on it.');
     expect((he as unknown as M).shell.mapConsent.send).toBe('שלחו למיפוי');
     expect((en as unknown as M).shell.mapConsent.send).toBe('Send for mapping');
     expect((he as unknown as M).shell.mapConsent.cancel).toBe('ביטול');
@@ -106,7 +106,7 @@ describe('provider notice before automatic mapping (T-039)', () => {
     const [h, e] = [he, en] as unknown as P[];
     expect(e!.privacy.autoMap.title).toBe('Automatic mapping');
     expect(h!.privacy.autoMap.title).toBe('מיפוי אוטומטי');
-    expect(e!.privacy.autoMap.text).toBe('When you tap "Send for mapping", the app sends one copy of that photo to Anthropic, PBC (USA), which runs the AI model that marks the cabinet fronts. Before it is sent, our server automatically blurs people, faces, framed or printed photos, papers and screens it finds in the photo. The automatic blur can miss things, so please still avoid photographing them. Anthropic receives the photo only to make your map. Under Anthropic\'s commercial terms, it may not use the photo to train its models. Anthropic deletes it within 30 days, unless it must keep it longer for safety or by law. Nothing is sent unless you tap "Send for mapping". You can always draw the map yourself instead.');   // D-217 sentence added
+    expect(e!.privacy.autoMap.text).toBe('When you tap "Send for mapping", the app sends one copy of that photo to Anthropic, PBC (USA), which runs the AI model that marks the cabinet fronts. Before it is sent, our server automatically blurs faces, framed or printed photos, papers and screens it finds in the photo. The automatic blur can miss things, so please still avoid photographing them. Anthropic receives the photo only to make your map. Under Anthropic\'s commercial terms, it may not use the photo to train its models. Anthropic deletes it within 30 days, unless it must keep it longer for safety or by law. Nothing is sent unless you tap "Send for mapping". You can always draw the map yourself instead.');   // D-217 sentence added
     expect(h!.privacy.autoMap.text).toContain('Anthropic, PBC');
     for (const m of [h!, e!]) {
       expect(m.privacy.autoMap.text).not.toMatch(/[[\]]|to verify|לבדיקה/);
