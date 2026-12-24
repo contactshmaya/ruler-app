@@ -60,7 +60,9 @@ person detection keeps it). Only what `blur_for_provider` blurs for them changed
   person with no face found (top ~25 % of the box, HEAD_MIN_H_FRAC);
 - T-072 r2 (owner's eye): framed / printed photos, papers, screens (rectangles) are blurred softly over the WHOLE
   padded box (`blur_soft_boxes`: full strength inside, soft fade outside), so a printed face no model finds is covered
-  when its frame is found. Busy patches are blurred as before.
+  when its frame is found.
+- T-075 (CTO option 1): busy patches keep exactly the same cells at full strength; only the look changed – a soft fade
+  of PATCH_FEATHER_CELLS outside the cells (`blur_mask`, `mask_alpha`) instead of a hard square edge.
 """
 import hashlib
 import os
@@ -122,6 +124,8 @@ PATCH_CELL = 20                # cell side in RECT_WORK_SIDE pixels
 PATCH_MIN_EDGES = 0.15         # share of edge pixels in a busy cell
 PATCH_MIN_STD = 35.0           # grey-level standard deviation in a busy cell
 PATCH_MIN_CELLS = 2            # smaller groups of busy cells are ignored
+PATCH_FEATHER_CELLS = 0.5      # T-075: soft fade OUTSIDE the busy cells, in cells (the cells stay fully blurred);
+                               # half a cell keeps the fade off neighbours the grown cells already stop short of
 PATCH_GROW = 1                 # busy groups grow by this many cells on every side
 
 # -- soft face / head blur (T-072, D-234)
@@ -502,15 +506,40 @@ def mask_boxes(mask: np.ndarray) -> list:
     return [tuple(int(v) for v in st[i][:4]) for i in range(1, n)]
 
 
+def patch_feather_px(mask: np.ndarray) -> int:
+    """Soft edge width for busy patches: PATCH_FEATHER_CELLS cells, in image pixels."""
+    H, W = mask.shape[:2]
+    cell = PATCH_CELL * max(H, W) / float(min(RECT_WORK_SIDE, max(H, W)))
+    return max(SOFT_FEATHER_MIN_PX, int(round(PATCH_FEATHER_CELLS * cell)))
+
+
+def mask_alpha(part: np.ndarray, f: int) -> np.ndarray:
+    """Blur weight for one patch part (bool tile): exactly 1.0 on every mask pixel, fading linearly to 0 over `f` px
+    outside it (Euclidean distance to the mask), float32."""
+    d = cv2.distanceTransform((~part).astype(np.uint8), cv2.DIST_L2, 5)
+    a = 1.0 - np.clip(d / float(f), 0.0, 1.0)
+    a[part] = 1.0
+    return a.astype(np.float32)
+
+
 def blur_mask(out: np.ndarray, mask: np.ndarray) -> int:
-    """Blur (in place) only the mask's pixels, one connected part at a time → number of parts."""
-    parts = mask_boxes(mask)
-    for x, y, w, h in parts:
-        tile = out[y:y + h, x:x + w].copy()
-        blur_region(tile, (0, 0, w, h))
-        m = mask[y:y + h, x:x + w]
-        out[y:y + h, x:x + w][m] = tile[m]
-    return len(parts)
+    """Blur (in place) the mask, one connected part at a time → number of parts. T-075 (CTO option 1): the same cells
+    at full strength (every mask pixel gets the irreversible `blur_region` tile, as before), plus a soft fade outside
+    them (`mask_alpha`, PATCH_FEATHER_CELLS) instead of a hard square edge. Coverage is never smaller than before."""
+    H, W = mask.shape[:2]
+    f = patch_feather_px(mask)
+    n, lab, st, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
+    for i in range(1, n):
+        x, y, w, h = (int(v) for v in st[i][:4])
+        x0, y0, x1, y1 = max(0, x - f), max(0, y - f), min(W, x + w + f), min(H, y + h + f)
+        part = lab[y0:y1, x0:x1] == i
+        tile = out[y0:y1, x0:x1].copy()
+        blur_region(tile, (0, 0, x1 - x0, y1 - y0))                   # irreversible over the part + its soft edge
+        a = mask_alpha(part, f)[:, :, None]
+        src = out[y0:y1, x0:x1]
+        mixed = src.astype(np.float32) * (1.0 - a) + tile.astype(np.float32) * a
+        out[y0:y1, x0:x1] = np.where(a >= 1.0, tile, np.clip(np.round(mixed), 0, 255).astype(out.dtype))
+    return n - 1
 
 
 # ---------------------------------------------------------------- soft face / head blur (T-072, D-234)
