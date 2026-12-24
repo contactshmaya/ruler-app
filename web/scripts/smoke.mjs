@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { childEnv, requireCleanChildren } from './childenv.mjs';
+import { takenPorts } from './ports.mjs';
 
 const web = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const server = resolve(web, '..', 'server');
@@ -22,6 +23,16 @@ const py = [process.env.RULER_PYTHON, venvPy(server), mainServer() && venvPy(mai
 if (!py) { console.error('smoke: no Python found (set RULER_PYTHON to the server venv python)'); process.exit(2); }
 const port = process.env.RULER_SMOKE_PORT || '8799';
 const cap = '5';
+// T-063: both engine ports must be free before anything starts (as e2e.mjs, T-045). Two smoke runs at once (another
+// checkout or agent on the same default ports) made the second run's engines fail to bind while its tests talked to
+// the first run's engines (another invite list, stopped halfway): 10/37 failed. Now that is a clear stop instead.
+const taken = await takenPorts({ engine: Number(port), 'invite-only engine': Number(port) + 1 });
+if (taken.length) {
+  for (const t of taken) {
+    console.error(`smoke: the ${t.name} port ${t.port} is taken (${t.why === 'answers' ? 'something answers there' : 'it cannot be bound'}) – stop what runs there or set RULER_SMOKE_PORT`);
+  }
+  process.exit(1);
+}
 const tmp = mkdtempSync(join(tmpdir(), 'ruler-smoke-'));
 
 // synthetic photos: the generated kitchen (1800 × 1200) and a 1000 px copy for the small-photo rule
@@ -84,6 +95,9 @@ for (const u of [url, inviteUrl]) {
   }
   if (!up) { console.error(`smoke: the engine at ${u} did not start`); stop(); process.exit(1); }
 }
+// T-063: what answered must be our own engines – one that quit (its port taken after the check) fails the run
+const quit = engines.filter((e) => e.exitCode !== null || e.signalCode !== null);
+if (quit.length) { console.error(`smoke: ${quit.length} of the started engines quit (port taken?) – the answers came from something else`); stop(); process.exit(1); }
 
 const vitest = spawnSync(process.execPath, [join(web, 'node_modules', 'vitest', 'vitest.mjs'), 'run', '--config', 'vitest.smoke.config.ts'], {
   cwd: web, stdio: 'inherit', env: envs.vitest(process.env),
