@@ -135,6 +135,7 @@ export default function SimApp({ maker }: { maker: string }) {
   const [slow, setSlow] = useState(false);
   const [saved, setSaved] = useState(false);
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
+  const [swatchUrls, setSwatchUrls] = useState<Record<string, string>>({});
   const fileInput = useRef<HTMLInputElement>(null);
   const urls = useRef<string[]>([]);
   const mapJobs = useRef<Record<string, Promise<void>>>({});
@@ -142,6 +143,8 @@ export default function SimApp({ maker }: { maker: string }) {
   useEffect(() => { markNoIndex(); }, []);
   useEffect(() => () => { urls.current.forEach(releaseImageUrl); }, []);
   const keepUrl = (u: string) => { urls.current.push(u); return u; };
+  const chipStyle = (c: SimColour) => swatchUrls[c.code]
+    ? { backgroundColor: c.hex, backgroundImage: `url(${swatchUrls[c.code]})` } : { backgroundColor: c.hex };
 
   const loadConfig = useCallback(async () => {
     try {
@@ -151,6 +154,10 @@ export default function SimApp({ maker }: { maker: string }) {
       setColour((x) => x ?? c.colours[0]?.code ?? null);
       setPageTitle(c.name[langRef.current]);
       if (c.logo) fetchImageUrl(client.assetPath(c.logo), client.headers()).then((u) => setLogoUrl(keepUrl(u))).catch(() => setLogoUrl(null));
+      for (const col of c.colours) {                          // the maker's swatch pictures; the hex fill until loaded
+        if (col.image) fetchImageUrl(client.assetPath(col.image), client.headers())
+          .then((u) => setSwatchUrls((x) => ({ ...x, [col.code]: keepUrl(u) }))).catch(() => { /* hex fill stays */ });
+      }
       return c;
     } catch (e) {
       const r = reasonOf(e);
@@ -363,7 +370,7 @@ export default function SimApp({ maker }: { maker: string }) {
         <h1 className="text-2xl leading-snug font-bold" data-testid="sim-headline">{t('sim.landing.headline', { maker: brand })}</h1>
         {cfg.tagline && <p className="opacity-80">{cfg.tagline[lang]}</p>}
         <div className="flex gap-2" aria-hidden="true">
-          {cfg.colours.slice(0, 6).map((c) => <span key={c.code} className="h-8 w-8 rounded-full border border-black/10" style={{ background: c.hex }} />)}
+          {cfg.colours.slice(0, 6).map((c) => <span key={c.code} className="h-8 w-8 rounded-full border border-black/10 bg-cover bg-center" style={chipStyle(c)} />)}
         </div>
         <Btn onClick={() => { setMessage(null); setScreen('upload'); }} testId="sim-start">{t('sim.landing.upload')}</Btn>
         {cfg.gallery && <Btn kind="plain" onClick={openGallery} testId="sim-examples">{t('sim.landing.examples')}</Btn>}
@@ -447,7 +454,7 @@ export default function SimApp({ maker }: { maker: string }) {
           <Strip title={t('sim.result.models')} items={cfg.models} selected={model} lang={lang} onPick={setModel} testId="sim-models"
             swatch={(m: SimModel) => <span className="text-[var(--sim-primary)]"><DoorIcon profile={m.profile} /></span>} />
           <Strip title={t('sim.result.colours')} items={cfg.colours} selected={colour} lang={lang} onPick={setColour} testId="sim-colours"
-            swatch={(c: SimColour) => <span className="h-8 w-8 shrink-0 rounded-full border border-black/15" style={{ background: c.hex }} />} />
+            swatch={(c: SimColour) => <span className="h-8 w-8 shrink-0 rounded-full border border-black/15 bg-cover bg-center" style={chipStyle(c)} />} />
           {note}
           <div className="flex flex-wrap gap-2">
             <Btn onClick={save} disabled={!renderUrl} testId="sim-save">{t('sim.result.save')}</Btn>
@@ -532,7 +539,7 @@ export default function SimApp({ maker }: { maker: string }) {
         </div>
         <div className="flex min-w-0 flex-col gap-3 pland:flex-1">
           <Strip title={t('sim.result.colours')} items={gColours} selected={gv} lang={lang} onPick={setGv} testId="sim-gallery-colours"
-            swatch={(c: SimColour) => <span className="h-8 w-8 shrink-0 rounded-full border border-black/15" style={{ background: c.hex }} />} />
+            swatch={(c: SimColour) => <span className="h-8 w-8 shrink-0 rounded-full border border-black/15 bg-cover bg-center" style={chipStyle(c)} />} />
           {note}
           <div className="flex flex-wrap gap-2">
             <Btn onClick={() => { setTried(false); setScreen('lead'); }}>{t('sim.result.send')}</Btn>

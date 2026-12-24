@@ -148,12 +148,18 @@ def parse_maker(doc: dict, base: Path | None = None) -> dict:
 
 
 def _image(v, base: Path | None, where: str) -> str | None:
-    """An optional image file next to the config (demo-only assets, never in git): a plain file name."""
+    """An optional image file next to the config (demo-only assets, never in git): a plain file name. Raster only: a
+    maker's SVG is rasterised offline first (T-073: downloaded SVG is never served or inlined)."""
     if v is None:
         return None
-    if not isinstance(v, str) or not re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}\.(png|jpg|jpeg|webp|svg)$", v):
-        raise MakerInvalid(f"{where}: a plain file name (.png .jpg .webp .svg)")
+    if not isinstance(v, str) or not re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}\.(png|jpg|jpeg|webp)$", v):
+        raise MakerInvalid(f"{where}: a plain file name (.png .jpg .webp)")
     return v
+
+
+def _is_raster(b: bytes, kind: str) -> bool:
+    return {"image/png": b[:8] == b"\x89PNG\r\n\x1a\n", "image/jpeg": b[:3] == b"\xff\xd8\xff",
+            "image/webp": b[:4] == b"RIFF" and b[8:12] == b"WEBP"}[kind]
 
 
 def load_makers(folder: Path = MAKERS_DIR) -> dict[str, dict]:
@@ -670,12 +676,11 @@ def add_sim_routes(app: FastAPI, sim: Sim, errors: dict, login_ok_key: str) -> N
         p = Path(m["_dir"]) / name
         if not p.is_file():
             raise ApiError("NOT_FOUND")
-        kind = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp",
-                ".svg": "image/svg+xml"}[p.suffix.lower()]
-        headers = dict(JPEG_HEADERS)
-        if kind == "image/svg+xml":
-            headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
-        return Response(p.read_bytes(), media_type=kind, headers=headers)
+        kind = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}[p.suffix.lower()]
+        data = p.read_bytes()
+        if not _is_raster(data, kind):                          # demo assets come from outside: the bytes must match
+            raise ApiError("NOT_FOUND")
+        return Response(data, media_type=kind, headers=dict(JPEG_HEADERS))
 
     @app.post("/api/v1/sim/{maker}/photos", response_model=SimPhotoOut, status_code=201, responses=errors, tags=["sim"],
               summary="T-073: upload a kitchen photo (raw JPEG / PNG / HEIC body); cleaned, faces and people blurred, "

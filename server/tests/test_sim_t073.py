@@ -10,6 +10,7 @@ Run from server/:  .venv/Scripts/python -m unittest tests.test_sim_t073 -v
 import json
 import logging
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -17,6 +18,7 @@ import uuid
 from pathlib import Path
 
 import cv2
+import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -191,6 +193,59 @@ class MakerConfigTest(unittest.TestCase):
         d["logo"] = "../../secret.png"
         with self.assertRaises(SIM.MakerInvalid):
             SIM.parse_maker(d)
+
+    def test_svg_assets_are_refused(self):
+        """Downloaded SVG is never served or inlined (T-073 Formex rule): a maker may name raster files only."""
+        for where in ("logo", "colour"):
+            d = self.doc()
+            if where == "logo":
+                d["logo"] = "logo.svg"
+            else:
+                d["colours"][0]["image"] = "swatch.svg"
+            with self.assertRaises(SIM.MakerInvalid):
+                SIM.parse_maker(d)
+
+    def test_every_committed_maker_loads_without_prices_and_stores_leads_only(self):
+        makers = SIM.load_makers()
+        self.assertIn("formex", makers)
+        for m in makers.values():
+            self.assertTrue(m["demo_only"])
+            self.assertEqual(m["leads"], {"mode": "store"})
+            for x in [m["logo"]] + [c["image"] for c in m["colours"] + m["models"]]:
+                self.assertTrue(x is None or not x.endswith(".svg"), x)
+
+
+class SimAssetTest(SimCase):
+    def maker_with(self, files: dict):
+        tmp = Path(tempfile.mkdtemp(prefix="sim-maker-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        d = json.loads((SERVER / "sim" / "makers" / "demo.json").read_text(encoding="utf-8"))
+        d["logo"] = "logo.png"
+        d["colours"][0]["image"] = "p1.jpg"
+        (tmp / "demo.json").write_text(json.dumps(d), encoding="utf-8")
+        (tmp / "demo").mkdir()
+        for name, data in files.items():
+            (tmp / "demo" / name).write_bytes(data)
+        self.sim.makers = SIM.load_makers(tmp)
+
+    def test_raster_assets_are_served_behind_the_code(self):
+        png = cv2.imencode(".png", np.full((8, 8, 3), 200, np.uint8))[1].tobytes()
+        self.maker_with({"logo.png": png, "p1.jpg": jpeg(synthetic_kitchen())})
+        r = self.v.get("/api/v1/sim/demo/assets/logo.png")
+        self.assertEqual((r.status_code, r.headers["content-type"]), (200, "image/png"))
+        self.assertEqual(self.v.get("/api/v1/sim/demo/assets/p1.jpg").status_code, 200)
+        self.assertEqual(self.client(self.visitor, code=None).get("/api/v1/sim/demo/assets/logo.png").status_code, 403)
+
+    def test_an_asset_whose_bytes_are_not_its_image_type_is_not_served(self):
+        self.maker_with({"logo.png": b"<!DOCTYPE html><script>x</script>", "p1.jpg": b"\x89PNG\r\n\x1a\nnot a jpeg"})
+        for name in ("logo.png", "p1.jpg"):
+            r = self.v.get(f"/api/v1/sim/demo/assets/{name}")
+            self.assertEqual(r.status_code, 404, name)
+            self.assertNotIn(b"script", r.content)
+
+    def test_files_not_named_by_the_config_are_not_served(self):
+        self.maker_with({"logo.png": b"x", "other.png": b"\x89PNG\r\n\x1a\n"})
+        self.assertEqual(self.v.get("/api/v1/sim/demo/assets/other.png").status_code, 404)
 
 
 class SimFlowTest(SimCase):
