@@ -102,6 +102,75 @@ class SimOffTest(SimCase):
         self.assertEqual((r.status_code, r.json()["reason"]), (404, "SIM_OFF"))
 
 
+class SimVisibilityTest(SimCase):
+    """D-236: the Formex maker may ship, so nothing may show it without the code: every sim route is off (404) when
+    SIM_DEMO_CODE is unset, a wrong code answers the same for a known and an unknown maker, no answer names a maker the
+    caller did not prove the code for, and every sim answer carries noindex."""
+    CODE_ON = False
+    IDS = {"photo_id": str(uuid.uuid4()), "job_id": str(uuid.uuid4()), "name": "logo.png", "kitchen": "k1",
+           "variant": "AC01"}
+
+    def sim_routes(self, maker):
+        out = []
+        for r in self.app.routes:
+            path = getattr(r, "path", "")
+            if not path.startswith(SIM.SIM_PREFIX):
+                continue
+            p = path.replace("{maker}", maker)
+            for k, v in self.IDS.items():
+                p = p.replace("{" + k + "}", v)
+            self.assertNotIn("{", p, path)
+            out += [(m, p) for m in sorted(r.methods) if m not in ("HEAD", "OPTIONS")]
+        self.assertGreaterEqual(len(out), 11)
+        return out
+
+    def test_every_sim_route_is_404_for_formex_and_demo_when_the_code_is_unset(self):
+        for maker in ("formex", "demo"):
+            for method, path in self.sim_routes(maker):
+                for code in (None, "anything-at-all"):
+                    r = self.client(self.visitor, code).request(method, path, content=b"{}",
+                                                                headers={"content-type": "application/json"})
+                    with self.subTest(route=f"{method} {path}", code=code is not None):
+                        self.assertEqual((r.status_code, r.json()["reason"]), (404, "SIM_OFF"))
+                        self.assertEqual(r.headers.get("x-robots-tag"), "noindex, nofollow")
+                        self.assertNotIn(b"formex", r.content.lower())
+
+    def test_a_wrong_code_answers_the_same_for_formex_and_an_unknown_maker(self):
+        self.make(sim_demo_code=fake_code())
+        answers = set()
+        for maker in ("formex", "no-such-maker"):
+            r = self.client(self.visitor, "wrong-" + fake_code()).get(f"/api/v1/sim/{maker}")
+            self.sim.gate._fails.clear()
+            self.assertEqual(r.headers.get("x-robots-tag"), "noindex, nofollow")
+            self.assertNotIn(b"formex", r.content.lower())
+            answers.add((r.status_code, r.content))
+        self.assertEqual(len(answers), 1, answers)
+
+    def test_no_public_engine_answer_names_the_maker(self):
+        self.make(sim_demo_code=fake_code())
+        self.assertIn("formex", self.sim.makers)                            # it is loaded …
+        public = [Client(self.app).get("/api/v1/health").content,          # … yet nothing public names it
+                  json.dumps(self.app.openapi()).encode(),
+                  (SERVER / "openapi" / "v1.json").read_bytes()]
+        for body in public:
+            self.assertNotIn(b"formex", body.lower())
+
+
+class SwatchColourTest(unittest.TestCase):
+    """D-236: swatch colours come from the matte side of a gloss-panel photo, not from its highlights."""
+
+    def test_highlights_are_left_out(self):
+        sys.path.insert(0, str(SERVER / "scripts"))
+        from swatch_colour import matte_hex
+        img = np.full((184, 140, 3), 30, np.uint8)                          # a near-black panel …
+        img[:, 70:] = 200                                                    # … with a bright reflection on half of it
+        cv2.GaussianBlur(img, (9, 9), 0, dst=img)
+        r, g, b = (int(matte_hex(img)[i:i + 2], 16) for i in (1, 3, 5))
+        self.assertLessEqual(max(r, g, b), 34)
+        flat = np.full((184, 140, 3), (90, 140, 200), np.uint8)             # a flat colour stays itself (BGR)
+        self.assertEqual(matte_hex(flat), "#C88C5A")
+
+
 class SimGateTest(SimCase):
     def test_right_code_gives_the_config_without_prices(self):
         r = self.v.get("/api/v1/sim/demo")

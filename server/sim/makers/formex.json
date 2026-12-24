@@ -33,7 +33,7 @@
         "he": "לבן עתיק",
         "en": "Antique white"
       },
-      "hex": "#FAFAFA",
+      "hex": "#F6F6F7",
       "image": "ac01.jpg"
     },
     {
@@ -42,7 +42,7 @@
         "he": "תכלת",
         "en": "Light blue"
       },
-      "hex": "#7F9EA0",
+      "hex": "#7A999B",
       "image": "ac02.jpg"
     },
     {
@@ -51,7 +51,7 @@
         "he": "ענן",
         "en": "Cloud"
       },
-      "hex": "#828487",
+      "hex": "#797D7F",
       "image": "ac03.jpg"
     },
     {
@@ -60,7 +60,7 @@
         "he": "אפור בהיר",
         "en": "Light grey"
       },
-      "hex": "#8B8B89",
+      "hex": "#868684",
       "image": "ac04.jpg"
     },
     {
@@ -69,7 +69,7 @@
         "he": "קשמיר",
         "en": "Cashmere"
       },
-      "hex": "#9B978F",
+      "hex": "#99958E",
       "image": "ac05.jpg"
     },
     {
@@ -78,7 +78,7 @@
         "he": "גרפיט",
         "en": "Graphite"
       },
-      "hex": "#63686C",
+      "hex": "#5C5F66",
       "image": "ac06.jpg"
     },
     {
@@ -87,7 +87,7 @@
         "he": "שחור",
         "en": "Black"
       },
-      "hex": "#515250",
+      "hex": "#4C4C4A",
       "image": "ac07.jpg"
     },
     {
@@ -96,7 +96,7 @@
         "he": "מנטה",
         "en": "Mint"
       },
-      "hex": "#8EB7B2",
+      "hex": "#89B2AE",
       "image": "ac08.jpg"
     },
     {
@@ -105,7 +105,7 @@
         "he": "כחול",
         "en": "Blue"
       },
-      "hex": "#526286",
+      "hex": "#47577B",
       "image": "ac09.jpg"
     },
     {
@@ -123,7 +123,7 @@
         "he": "שלג",
         "en": "Snow"
       },
-      "hex": "#FAFAFA",
+      "hex": "#F6F6F7",
       "image": "ac11.jpg"
     },
     {
