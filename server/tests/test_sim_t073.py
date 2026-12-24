@@ -156,6 +156,50 @@ class SimVisibilityTest(SimCase):
             self.assertNotIn(b"formex", body.lower())
 
 
+class SimHiddenColourTest(SimCase):
+    """CTO 2026-12-24: a colour marked hidden stays in the maker's file but is never offered: not in the API listing
+    (the strip is drawn from it), not renderable. Formex AC11 is hidden (the site uses AC01's picture for it)."""
+
+    def hide(self, code):
+        d = json.loads((SERVER / "sim" / "makers" / "demo.json").read_text(encoding="utf-8"))
+        for c in d["colours"]:
+            if c["code"] == code:
+                c["hidden"] = True
+        m = SIM.parse_maker(d)
+        m["_dir"] = self.sim.makers["demo"]["_dir"]
+        self.sim.makers["demo"] = m
+
+    def test_hidden_colour_is_not_listed_and_not_renderable(self):
+        self.hide("P527")
+        cfg = self.v.get("/api/v1/sim/demo").json()
+        self.assertNotIn("P527", [c["code"] for c in cfg["colours"]])
+        self.assertNotIn("P527", json.dumps(cfg))
+        pid, _ = self.mapped()
+        r = self.render(pid, colour="P527")
+        self.assertEqual((r.status_code, r.json()["reason"]), (422, "COLOR_INVALID"))
+        self.assertEqual(self.render(pid, colour="P318").status_code, 202)
+
+    def test_formex_shows_11_colours_without_ac11(self):
+        m = SIM.load_makers()["formex"]
+        codes = [c["code"] for c in m["colours"]]
+        self.assertEqual(len(codes), 11)
+        self.assertNotIn("AC11", codes)
+        self.assertNotIn("AC11", json.dumps(SIM.public_maker(m)))
+        raw = json.loads((SERVER / "sim" / "makers" / "formex.json").read_text(encoding="utf-8"))
+        self.assertEqual([c for c in raw["colours"] if c.get("hidden")][0]["code"], "AC11")   # kept in the file
+
+    def test_hidden_flag_is_checked(self):
+        d = json.loads((SERVER / "sim" / "makers" / "demo.json").read_text(encoding="utf-8"))
+        d["colours"][0]["hidden"] = "yes"
+        with self.assertRaises(SIM.MakerInvalid):
+            SIM.parse_maker(d)
+        d = json.loads((SERVER / "sim" / "makers" / "demo.json").read_text(encoding="utf-8"))
+        for c in d["colours"]:
+            c["hidden"] = True
+        with self.assertRaises(SIM.MakerInvalid):
+            SIM.parse_maker(d)
+
+
 class SwatchColourTest(unittest.TestCase):
     """D-236: swatch colours come from the matte side of a gloss-panel photo, not from its highlights."""
 

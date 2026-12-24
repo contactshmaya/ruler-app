@@ -124,7 +124,8 @@
         "en": "Snow"
       },
       "hex": "#F6F6F7",
-      "image": "ac11.jpg"
+      "image": "ac11.jpg",
+      "hidden": true
     },
     {
       "code": "AC14",

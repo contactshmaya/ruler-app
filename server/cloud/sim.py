@@ -130,8 +130,14 @@ def parse_maker(doc: dict, base: Path | None = None) -> dict:
         seen.add(code)
         if not isinstance(c.get("hex"), str) or not HEX.match(c["hex"]):
             raise MakerInvalid(f"maker.colours[{i}].hex: #RRGGBB")
+        if not isinstance(c.get("hidden", False), bool):
+            raise MakerInvalid(f"maker.colours[{i}].hidden: true or false")
+        if c.get("hidden"):                     # kept in the file, never offered: not listed, not renderable, no lead
+            continue
         out_colours.append({"code": code, "name": _names(c.get("name"), f"maker.colours[{i}].name"),
                             "hex": c["hex"].upper(), "image": _image(c.get("image"), base, f"maker.colours[{i}].image")})
+    if not out_colours:
+        raise MakerInvalid("maker.colours: at least one colour not hidden")
     leads = doc.get("leads") or {"mode": "store"}
     if leads.get("mode") != "store":
         raise MakerInvalid("maker.leads.mode: only 'store' (the demo never sends a lead anywhere)")
