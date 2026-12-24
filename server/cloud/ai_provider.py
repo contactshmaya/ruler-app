@@ -44,8 +44,9 @@ Privacy (T-039, D-184, D-209), before any client is made or any request is sent:
 Image frame (T-074, port of Ruler T-068): the agent's img_block would let the API shrink a photo over its image budget
 (e.g. a 2016 x 2016 work image) while its prompt and tools still use the photo's own pixels. The blurred copy is
 therefore shrunk here first (`agent_image.fit_for_api`, the agent's own `fit_size`) and the map is mapped back to work
-image pixels (`scale_map_back`); a map field that cannot be placed → ProviderError "agent error: map_frame" with what
-was spent. A photo within the budget (every 4:3 work image) is sent unchanged.
+image pixels (`scale_map_back`; a null / empty `light_box` = none); a map field that cannot be placed, or any
+error in that step → ProviderError "agent error: map_frame" with what was really spent. A photo within the budget
+(every 4:3 work image) is sent unchanged.
 
 Secrets: the key is read only from the environment variable named by `api_key_env` (ANTHROPIC_API_KEY), and only
 when RULER_RELAY is not set; errors and
@@ -368,7 +369,8 @@ class AgentMapProvider:
         if frame is not None:
             try:
                 spec = scale_map_back(spec, frame)
-            except ValueError:                                        # a field we cannot place: never a wrong frame
+            except Exception:                                         # noqa: BLE001 – a field we cannot place (or
+                # any other error here): never a map in the wrong frame, and the job settles what was really spent
                 self._log("error", meter, "map_frame")
                 raise ProviderError("agent error: map_frame", round(meter.spent, 6)) from None
         cfg = spec.get("config")

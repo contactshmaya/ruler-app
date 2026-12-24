@@ -87,9 +87,9 @@ def scale_map_back(spec, f):
                 out[k].append(fr)
         elif k == "config":
             c = dict(v)
-            if "light_box" in c:
-                lb = c["light_box"]
-                c["light_box"] = ([_box_back(b, f) for b in lb] if lb and isinstance(lb[0], (list, tuple))
+            lb = c.get("light_box")
+            if lb:                                            # None / [] = no light box: nothing to map, keep as is
+                c["light_box"] = ([_box_back(b, f) for b in lb] if isinstance(lb[0], (list, tuple))
                                   else _box_back(lb, f))
             rest = {kk: vv for kk, vv in c.items() if kk != "light_box" and kk not in _NON_COORD_CONFIG}
             if _has_number(rest):
