@@ -138,6 +138,27 @@ class TestPeopleHeads(unittest.TestCase):
                 self.assertTrue(full[y:y + h, x:x + w].all(), f"{name}: {float(full[y:y + h, x:x + w].mean()):.3f}")
                 self.assertLess(detail(out[y:y + h, x:x + w]), 0.05 * detail(img[y:y + h, x:x + w]), name)
 
+    def test_head_blur_is_round_above_the_box_top(self):
+        # owner's eye (T-072 r2 polish): no flat "D" top. The full blur and its fade reach above the person box's top
+        # (only the photo's own top edge can cut them), and the full blur over the head never shrinks
+        for name, (body, head) in HEADS.items():
+            with self.subTest(name):
+                pb = PB.pad_box(body, W, H)
+                e = PB.head_region(pb)
+                full_top, fade_top = e[1] - e[3], e[1] - e[3] - PB.feather_px(e)
+                if pb[1] > 0:
+                    self.assertLess(full_top, pb[1], name)                    # full blur above the box top
+                    self.assertLess(fade_top, full_top, name)                 # soft fade further above
+                img = np.random.default_rng(3).integers(0, 256, size=(H, W, 3), dtype=np.uint8)   # busy everywhere
+                found, out, _ = run(img, people=[body])
+                x, y, w, h = head
+                self.assertTrue(full_weight(img, found)[y:y + h, x:x + w].all(), name)        # head fully covered
+                above = int(max(0, np.floor(full_top) + 2)), pb[1]
+                if above[1] - above[0] >= 2:
+                    cx = int(e[0])
+                    col = (slice(above[0], above[1]), slice(cx - 2, cx + 3))
+                    self.assertFalse(np.array_equal(out[col], img[col]), name)          # blurred above the box top
+
     def test_the_body_below_the_head_stays_sharp(self):
         body = HEADS["standing"][0]
         img = scene(bodies=[body])
