@@ -1,6 +1,7 @@
 // npm run e2e – real-browser tests (Playwright, Chromium) of the app's main screens and the printed quote, $0 (T-032, D-198).
 // Like scripts/smoke.mjs: a clean environment (no env file, no key is read), synthetic photos only (server/make_synthetic.py),
 // fixed ports, everything stopped and the temp folder removed at the end. Steps:
+//   0. the run lock of both ports (scripts/runlock.mjs, T-066): a second run stops at once, before any test
 //   1. the ports must be free (a stale server there would answer instead of the fresh one)
 //   2. the synthetic kitchen photo (1800 × 1200) and a 1000 px copy into a temp folder
 //   3. the built app with the test login, as `npm run build:local` builds it (vite --mode localtest + the bundle
@@ -22,6 +23,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { childEnv, requireCleanChildren } from './childenv.mjs';
 import { takenPorts } from './ports.mjs';
+import { takePortLocks } from './runlock.mjs';
 import { productionHeaders } from './vercel-headers.mjs';
 
 const web = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -34,6 +36,18 @@ function mainServer() {
 const enginePort = Number(process.env.RULER_E2E_PORT || '8811');
 const appPort = enginePort + 1;
 const cap = '5';
+
+// 0. T-066 (Vera, T-063 r2 review): the run lock of both ports first (scripts/runlock.mjs, as smoke.mjs), at once and
+// before anything slow. The free-port check below alone left a window as long as the first run's start-up (synthetic
+// photo, build, engine import): its ports stay free until its servers bind, so a second run started then passed the
+// check and tested the first run's servers. Now that second run stops here, before any test; the lock goes at exit.
+const lock = takePortLocks([enginePort, appPort], 'e2e');
+if (!lock.ok) {
+  console.error(`e2e: port ${lock.port} is held by another test run (process ${lock.pid > 0 ? lock.pid : 'starting'}) – wait for it to end or set RULER_E2E_PORT`);
+  process.exit(1);
+}
+process.on('exit', lock.release);
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => process.exit(130));
 
 // 1. free ports only, checked first (T-045, Vera): the engine's and the app's port must be free on every local address
 // and nothing may answer there – else the tests would run against whatever answers. Stop with the port and the reason.
@@ -72,7 +86,6 @@ const tmp = mkdtempSync(join(tmpdir(), 'ruler-e2e-'));
 const children = [];
 const stop = () => { for (const c of children) { try { c.kill(); } catch { /* already gone */ } } };
 process.on('exit', () => { stop(); rmSync(tmp, { recursive: true, force: true }); });
-for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => process.exit(130));
 
 // every child's environment: the allowlist (scripts/childenv.mjs) + its own test settings, built from a parent env
 const envDir = join(tmp, 'env');          // empty: vite reads no env file
