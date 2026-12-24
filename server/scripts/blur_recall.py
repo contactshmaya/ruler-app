@@ -11,6 +11,11 @@ box counts as FALSE (blurred for nothing: often a cabinet front, a tile or an ap
 A human box marked `"not_identifying": true` (D-215, owner 2026-12-22: a fragment nobody can be identified from, e.g. a
 strip of clothing cut by the photo's edge) counts as COVERED whatever the detectors do; those boxes are listed
 separately ("not identifying: n").
+T-072 (D-234: faces only): the person score above is kept unchanged (it still treats a whole padded person box as
+blurred). Next to it, a FACE/HEAD score measures what the blur now really covers: a human "face" box, or the head of a
+human "person" box (privacy_blur.head_region of that box), counts as covered when ≥ COVER_AREA of it lies in the
+fully blurred area of `blur_for_provider` (face / head ellipses at full weight, rectangle boxes, busy patches).
+Same D-215 rule (not_identifying = covered). Other categories are not in this score.
 Exit 0 = done · 2 = refused.
 """
 import argparse
@@ -79,6 +84,55 @@ def score_photo(size, human: list, found: dict) -> dict:
             "not_identifying": not_ident}
 
 
+def full_blur_mask(size, found: dict) -> np.ndarray:
+    """T-072: the area `blur_for_provider` blurs at full strength for this `detect()` result (bool, image size)."""
+    W, H = size
+    m = np.zeros((H, W), bool) if found.get("patch_mask") is None else found["patch_mask"].copy()
+    for b in found.get("rect", []):
+        x, y, w, h = PB.pad_box(b, W, H)
+        m[y:y + h, x:x + w] = True
+    return m | (PB.soft_alpha((H, W), PB.soft_ellipses(found, W, H)) >= 1.0)
+
+
+def face_head_region(hb, W: int, H: int) -> np.ndarray | None:
+    """Bool mask of a human face box, or of the head disc of a human person box; None for other categories."""
+    m = np.zeros((H, W), bool)
+    if hb["category"] == "face":
+        x, y, w, h = PB.clip_box(hb["box"], W, H)
+        m[y:y + h, x:x + w] = True
+    elif hb["category"] == "person":
+        e = PB.head_region(tuple(hb["box"]))
+        if e is None:
+            return m
+        x0, y0, x1, y1 = PB.ellipse_bounds(e, W, H)
+        if x1 > x0 and y1 > y0:
+            cx, cy, rx, ry = e
+            xs = (np.arange(x0, x1) + 0.5 - cx) / rx
+            ys = (np.arange(y0, y1) + 0.5 - cy) / ry
+            m[y0:y1, x0:x1] = xs[None, :] ** 2 + ys[:, None] ** 2 <= 1.0
+    else:
+        return None
+    return m
+
+
+def face_head_score(size, human: list, found: dict) -> tuple[int, int]:
+    """T-072: (covered, total) over the human face boxes and person heads; see the module doc."""
+    W, H = size
+    full = full_blur_mask(size, found)
+    cov = tot = 0
+    for hb in human:
+        r = face_head_region(hb, W, H)
+        if r is None:
+            continue
+        tot += 1
+        if hb.get("not_identifying") is True:
+            cov += 1
+            continue
+        n = int(r.sum())
+        cov += int(n > 0 and (full & r).sum() / n >= COVER_AREA)
+    return cov, tot
+
+
 def blurred_share(size, human: list, found: dict) -> tuple[float, float]:
     """(share of the image blurred, share blurred outside every human box)."""
     W, H = size
@@ -105,6 +159,7 @@ def run(images: Path, boxes_path: Path, out_fn=print, detect=PB.detect) -> int:
     faces_checked = None
     not_ident = 0
     frac, outside = [], []
+    fh_c = fh_t = 0
     for name in sorted(photos):
         p = Path(images) / name
         if Path(name).name != name or Path(name).suffix.lower() not in PHOTO_EXT or not p.is_file():
@@ -121,6 +176,8 @@ def run(images: Path, boxes_path: Path, out_fn=print, detect=PB.detect) -> int:
         faces_checked = found.get("faces_checked")
         r = score_photo(size, photos[name].get("boxes", []), found)
         f, o = blurred_share(size, photos[name].get("boxes", []), found)
+        fc, ft = face_head_score(size, photos[name].get("boxes", []), found)
+        fh_c, fh_t = fh_c + fc, fh_t + ft
         frac.append(f)
         outside.append(o)
         for cat, (c, t) in r["covered"].items():
@@ -135,6 +192,8 @@ def run(images: Path, boxes_path: Path, out_fn=print, detect=PB.detect) -> int:
         ni = f"; not identifying {r['not_identifying']}" if r["not_identifying"] else ""
         out_fn(f"{name}: covered {cov}; detector boxes {sum(r['detections'].values())} "
                f"(false {sum(r['false'].values())}){ni}")
+        if ft:
+            out_fn(f"{name}: face/head covered {fc}/{ft}")
     out_fn("")
     out_fn("category | human boxes covered / total")
     for cat, (c, t) in sorted(total_cov.items()):
@@ -142,6 +201,7 @@ def run(images: Path, boxes_path: Path, out_fn=print, detect=PB.detect) -> int:
     allc, allt = sum(v[0] for v in total_cov.values()), sum(v[1] for v in total_cov.values())
     out_fn(f"all | {allc}/{allt}")
     out_fn(f"not identifying: {not_ident} (counted as covered, D-215)")
+    out_fn(f"face/head (T-072, what the blur covers now) | {fh_c}/{fh_t}")
     out_fn("detector | boxes | false (no overlap with any human box)")
     for k in DETECTOR_CATS:
         out_fn(f"{k} | {total_det[k]} | {total_false[k]}")

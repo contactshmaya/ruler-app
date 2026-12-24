@@ -56,7 +56,11 @@ person detection keeps it). Only what `blur_for_provider` blurs for them changed
   cut by the photo's edge) has no known head position, so the ellipse around the whole box is blurred;
 - the ellipse is blurred at full strength (the same irreversible `blur_region`), and a soft edge (SOFT_FEATHER_FRAC)
   fades the blur out OUTSIDE it, so the fitted area itself is never only partly blurred.
-Framed / printed photos, papers, screens (rectangles) and busy patches are blurred as before.
+- T-072 r2 (CTO): a person whose box holds a found face gets the face blur only; the head disc is the fallback for a
+  person with no face found (top ~25 % of the box, HEAD_MIN_H_FRAC);
+- T-072 r2 (owner's eye): framed / printed photos, papers, screens (rectangles) are blurred softly over the WHOLE
+  padded box (`blur_soft_boxes`: full strength inside, soft fade outside), so a printed face no model finds is covered
+  when its frame is found. Busy patches are blurred as before.
 """
 import hashlib
 import os
@@ -124,7 +128,7 @@ PATCH_GROW = 1                 # busy groups grow by this many cells on every si
 FACE_ELLIPSE_GROW = 1.15       # face ellipse radii / the padded box's half sides: chin, hair and a hand at the face
                                # stay covered (web148 review: the inscribed ellipse left 4 % of a face box's corners)
 HEAD_MIN_W_FRAC = 0.5         # head estimate side ≥ this share of the person box width (shoulders ≈ 2 head widths)
-HEAD_MIN_H_FRAC = 0.2          # ... and ≥ this share of its height (a standing body ≈ 7.5 heads: 0.2 is generous)
+HEAD_MIN_H_FRAC = 0.25         # ... and ≥ this share of its height: the top ~25 % of the box (CTO, T-072 r2)
 HEAD_RADIUS = 0.75             # head disc radius / estimate side: the disc covers the estimate square's corners
 HEAD_WIDE_RATIO = 1.0          # a person box wider than this × its height: the whole box is covered (no known head)
 SOFT_FEATHER_FRAC = 0.35       # soft edge outside the fully blurred ellipse, share of its smaller radius
@@ -604,13 +608,63 @@ def beyond_edges(b, W: int, H: int) -> tuple[int, int, int, int]:
     return (x0, y0, x1 - x0, y1 - y0)
 
 
+def box_feather_px(b) -> int:
+    return max(SOFT_FEATHER_MIN_PX, int(np.ceil(SOFT_FEATHER_FRAC * min(b[2], b[3]) / 2.0)))
+
+
+def box_bounds(b, W: int, H: int) -> tuple[int, int, int, int]:
+    x, y, w, h = b
+    f = box_feather_px(b)
+    return max(0, x - f), max(0, y - f), min(W, x + w + f), min(H, y + h + f)
+
+
+def box_alpha(b, x0: int, y0: int, w: int, h: int) -> np.ndarray:
+    """Blur weight for a rectangle (a framed / printed picture, paper, screen): exactly 1.0 on every pixel of the box,
+    fading linearly to 0 over box_feather_px(b) outside it (Euclidean distance to the box), float32."""
+    bx, by, bw, bh = b
+    xs = np.arange(x0, x0 + w, dtype=np.float64) + 0.5
+    ys = np.arange(y0, y0 + h, dtype=np.float64) + 0.5
+    dx = np.maximum(np.maximum(bx - xs, xs - (bx + bw)), 0.0)
+    dy = np.maximum(np.maximum(by - ys, ys - (by + bh)), 0.0)
+    d = np.sqrt(dx[None, :] ** 2 + dy[:, None] ** 2)
+    a = 1.0 - np.clip(d / box_feather_px(b), 0.0, 1.0)
+    return a.astype(np.float32)
+
+
+def blur_soft_boxes(out: np.ndarray, boxes) -> int:
+    """T-072 r2 (owner's eye): rectangles blurred softly – the whole box (the picture inside a frame, with its frame)
+    at full strength by `blur_region`, a soft fade outside it, no hard square edge → number blurred."""
+    H, W = out.shape[:2]
+    n = 0
+    for b in boxes:
+        b = clip_box(b, W, H)
+        if b[2] <= 0 or b[3] <= 0:
+            continue
+        x0, y0, x1, y1 = box_bounds(b, W, H)
+        tile = out[y0:y1, x0:x1].copy()
+        blur_region(tile, (0, 0, x1 - x0, y1 - y0))
+        a = box_alpha(b, x0, y0, x1 - x0, y1 - y0)[:, :, None]
+        mixed = out[y0:y1, x0:x1].astype(np.float32) * (1.0 - a) + tile.astype(np.float32) * a
+        out[y0:y1, x0:x1] = np.where(a >= 1.0, tile, np.clip(np.round(mixed), 0, 255).astype(out.dtype))
+        n += 1
+    return n
+
+
 def soft_ellipses(found: dict, W: int, H: int) -> list:
     """The face ellipses + head ellipses of one `detect()` result (image pixels), after the usual padding."""
     faces = merge_duplicates([b for b in (pad_box(b, W, H) for b in found["face"]) if b[2] > 0 and b[3] > 0], thr=0.9)
     faces = [beyond_edges(b, W, H) for b in faces]
     people = merge_duplicates([b for b in (pad_box(b, W, H) for b in found["person"]) if b[2] > 0 and b[3] > 0],
                               thr=0.9)
+    people = [b for b in people if not any(face_in_person(f, b) for f in found["face"])]   # face found → face only
     return [e for e in [face_ellipse(b) for b in faces] + [head_region(b) for b in people] if e is not None]
+
+
+def face_in_person(face, person) -> bool:
+    """T-072 r2 (CTO): a person with a face found inside the box gets the face blur only; the head fallback is for a
+    person with no face found (seen from behind, turned away, face too small for YuNet). Inside = face centre in box."""
+    cx, cy = face[0] + face[2] / 2.0, face[1] + face[3] / 2.0
+    return person[0] <= cx <= person[0] + person[2] and person[1] <= cy <= person[1] + person[3]
 
 
 # ---------------------------------------------------------------- the one entry point
@@ -642,7 +696,7 @@ def blur_for_provider(rgb: np.ndarray) -> tuple[np.ndarray, BlurReport]:
     ellipses = soft_ellipses(found, W, H)
     out = rgb.copy()
     patches = blur_mask(out, found["patch_mask"])
-    out = blur_boxes(out, boxes)
+    blur_soft_boxes(out, boxes)
     soft = blur_soft(out, ellipses)
     if out.shape != rgb.shape or out.dtype != rgb.dtype:             # never: blur changes pixels, not size
         raise RuntimeError("blur changed the image size")

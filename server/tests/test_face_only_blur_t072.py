@@ -7,6 +7,8 @@ A test here FAILS if any face is left unblurred:
 - the pixels of every such face are unreadable in the copy that is sent (detail measured before / after);
 - every head of a detected person (standing, upper body, sitting, an arm out, cut by the photo's top or side,
   crouching / lying = wider than tall) lies wholly in the fully blurred area.
+r2 (CTO + owner's eye): a person with a face found inside gets the face blur only, without one the head blur; a found
+frame blurs the whole picture inside it softly.
 And: the rest of a person's body stays sharp (D-234), the blur has a soft edge (no hard square), `detect()` still
 returns the whole person boxes (checks that use person detection keep it), nothing else in the image changes.
 """
@@ -21,6 +23,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from cloud import privacy_blur as PB  # noqa: E402
+from scripts import blur_recall  # noqa: E402
 from tests.test_auto_map_live_t039 import photo_on_wall  # noqa: E402
 
 W, H = 1800, 1200
@@ -148,6 +151,128 @@ class TestPeopleHeads(unittest.TestCase):
         body = HEADS["standing"][0]
         found, _out, _ = run(scene(bodies=[body]), people=[body])
         self.assertIn(body, found["person"])
+
+
+class TestFaceOrHead(unittest.TestCase):
+    """T-072 r2 (CTO): person + face found inside → the face blur only; person + no face → the head blur."""
+
+    def test_person_with_a_face_gets_the_face_blur_only(self):
+        body, head = HEADS["standing"]
+        face = (870, 215, 60, 75)                                          # inside the body box, at the head
+        img = scene(faces=[face], bodies=[body])
+        found, out, rep = run(img, faces=[face], people=[body])
+        self.assertEqual((rep.people, rep.faces), (1, 1))
+        [e] = PB.soft_ellipses(found, W, H)                                # one ellipse: the face's
+        self.assertEqual(e, PB.face_ellipse(PB.beyond_edges(PB.pad_box(found["face"][0], W, H), W, H)))
+        full = full_weight(img, found)
+        x, y, w, h = face
+        self.assertTrue(full[y:y + h, x:x + w].all())
+        side = (slice(330, 400), slice(800, 830))                          # inside the head disc, outside the face
+        self.assertTrue(np.array_equal(out[side], img[side]))
+
+    def test_person_without_a_face_gets_the_head_blur(self):
+        body, head = HEADS["standing"]
+        img = scene(bodies=[body])
+        found, out, _ = run(img, people=[body])
+        [e] = PB.soft_ellipses(found, W, H)
+        self.assertEqual(e, PB.head_region(PB.pad_box(body, W, H)))
+        x, y, w, h = head
+        self.assertTrue(full_weight(img, found)[y:y + h, x:x + w].all())
+
+    def test_a_face_outside_the_person_box_keeps_the_head_blur(self):
+        body, head = HEADS["standing"]
+        face = (1300, 300, 50, 60)                                         # someone else's face
+        img = scene(faces=[face], bodies=[body])
+        found, _out, _ = run(img, faces=[face], people=[body])
+        self.assertEqual(len(PB.soft_ellipses(found, W, H)), 2)
+        x, y, w, h = head
+        self.assertTrue(full_weight(img, found)[y:y + h, x:x + w].all())
+
+
+def framed_scene(seed=4):
+    """A busy picture in a thick wooden frame on the plain wall."""
+    img = photo_on_wall()
+    rng = np.random.default_rng(seed)
+    x, y, w, h, t = FRAME
+    wood = np.clip(rng.normal(0, 1, (h, w)).cumsum(axis=1) * 3 + 120, 40, 200)
+    img[y:y + h, x:x + w] = np.stack([wood, wood * 0.7, wood * 0.45], 2).astype(np.uint8)
+    pic = rng.integers(60, 235, size=((h - 2 * t) // 4, (w - 2 * t) // 4, 3), dtype=np.uint8)   # busy, as web148's
+    img[y + t:y + h - t, x + t:x + w - t] = cv2.resize(pic, (w - 2 * t, h - 2 * t), interpolation=cv2.INTER_NEAREST)
+    return img
+
+
+FRAME = (1450, 700, 240, 200, 22)       # x, y, w, h, frame width
+
+
+class TestFramedPicture(unittest.TestCase):
+    """T-072 r2 (owner's eye): a found frame blurs the WHOLE picture inside it, softly."""
+
+    def test_the_frame_is_found_and_the_whole_picture_blurred(self):
+        img = framed_scene()
+        x, y, w, h, t = FRAME
+        rects = PB.find_rects(cv2.cvtColor(img, cv2.COLOR_RGB2GRAY))
+        self.assertTrue(any(b[0] <= x + t and b[1] <= y + t and b[0] + b[2] >= x + w - t and b[1] + b[3] >= y + h - t
+                            for b in rects), rects)                       # one box holds the whole picture
+        with mock.patch.object(PB, "find_patches", side_effect=no_patches):
+            out, rep = PB.blur_for_provider(img)
+        self.assertGreaterEqual(rep.rects, 1)
+        pic = (slice(y + t, y + h - t), slice(x + t, x + w - t))
+        self.assertLess(detail(out[pic]), 0.05 * detail(img[pic]))
+        fronts = (slice(160, 600), slice(210, 1390))
+        self.assertTrue(np.array_equal(out[fronts], img[fronts]))         # fronts untouched
+
+    def test_a_plain_front_in_a_textured_surround_is_not_taken(self):
+        # a plain panel framed by wood grain (a cabinet door in a textured carcass) is not a picture
+        img = framed_scene()
+        x, y, w, h, t = FRAME
+        img[y + t:y + h - t, x + t:x + w - t] = (225, 222, 215)
+        rects = PB.find_rects(cv2.cvtColor(img, cv2.COLOR_RGB2GRAY))
+        self.assertFalse(any(b[0] < x + w and b[1] < y + h and b[0] + b[2] > x and b[1] + b[3] > y for b in rects), rects)
+
+    def test_rectangle_blur_is_soft_full_inside(self):
+        rng = np.random.default_rng(2)
+        img = rng.integers(0, 256, size=(300, 400, 3), dtype=np.uint8)
+        out = img.copy()
+        b = (100, 80, 120, 90)
+        self.assertEqual(PB.blur_soft_boxes(out, [b]), 1)
+        x0, y0, x1, y1 = PB.box_bounds(b, 400, 300)
+        a = PB.box_alpha(b, x0, y0, x1 - x0, y1 - y0)
+        self.assertTrue((a[b[1] - y0:b[1] - y0 + b[3], b[0] - x0:b[0] - x0 + b[2]] == 1.0).all())   # whole box full
+        self.assertGreater(int(((a > 0.05) & (a < 0.95)).sum()), 0)                                # soft fade outside
+        self.assertLess(detail(out[80:170, 100:220]), 0.05 * detail(img[80:170, 100:220]))
+        mask = np.ones(img.shape[:2], bool)
+        mask[y0:y1, x0:x1] = False
+        self.assertTrue(np.array_equal(out[mask], img[mask]))
+
+
+class TestRecallFaceHead(unittest.TestCase):
+    """T-072 r2: blur_recall keeps the old person-box score and adds a face/head score of what is blurred now."""
+
+    def found(self, faces=(), people=(), rects=()):
+        return {"face": list(faces), "person": list(people), "rect": list(rects), "patch": [],
+                "patch_mask": np.zeros((H, W), bool)}
+
+    def test_face_found_covered_face_missed_not(self):
+        human = [{"category": "face", "box": [900, 600, 40, 50]}, {"category": "face", "box": [100, 100, 40, 50]}]
+        f = self.found(faces=[PB.pad_box((900, 600, 40, 50), W, H, PB.FACE_PAD_FRAC)])
+        self.assertEqual(blur_recall.face_head_score([W, H], human, f), (1, 2))
+
+    def test_person_old_score_kept_face_head_score_by_head(self):
+        body = (800, 200, 200, 750)
+        human = [{"category": "person", "box": list(body)}]
+        f = self.found(people=[body])
+        self.assertEqual(blur_recall.score_photo([W, H], human, f)["covered"], {"person": [1, 1]})   # unchanged rule
+        self.assertEqual(blur_recall.face_head_score([W, H], human, f), (1, 1))                     # head blurred
+        legs_only = self.found(people=[(800, 700, 200, 250)])          # a detector box on the legs only
+        self.assertEqual(blur_recall.face_head_score([W, H], human, legs_only), (0, 1))
+        # the old rule still counts it (IoU 0.33 ≥ COVER_IOU): exactly the overstatement the new score shows
+        self.assertEqual(blur_recall.score_photo([W, H], human, legs_only)["covered"], {"person": [1, 1]})
+
+    def test_face_in_a_found_frame_covered_other_categories_ignored(self):
+        human = [{"category": "face", "box": [1500, 720, 20, 24]}, {"category": "papers", "box": [10, 10, 50, 50]},
+                 {"category": "person", "box": [300, 300, 100, 300], "not_identifying": True}]
+        f = self.found(rects=[(1450, 700, 240, 200)])
+        self.assertEqual(blur_recall.face_head_score([W, H], human, f), (2, 2))
 
 
 class TestShape(unittest.TestCase):
