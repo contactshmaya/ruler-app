@@ -436,7 +436,16 @@
     "RATE_STRAIGHTEN_short": "Too many align-fronts previews in a short time. You can start them again in a few minutes; the as-is preview, the map and the quote still work.",
     "RATE_PDF_short": "Too many PDFs made in a short time. You can make PDFs again in a few minutes; the on-screen elevation, the map and the quote still work.",
     "RATE_FEEDBACK_short": "Too many feedback notes in a short time. The note is kept on this device and sent by itself in a few minutes; everything else still works.",
-    "JOBS_BUSY_short": "You already have several maps or previews in progress. Wait until one of them has finished, then try again; marking by hand and the quote still work."
+    "JOBS_BUSY_short": "You already have several maps or previews in progress. Wait until one of them has finished, then try again; marking by hand and the quote still work.",
+    "SIM_OFF": "The simulator is not active right now. You can contact us directly.",
+    "SIM_CODE": "The access code is wrong. Check it and try again.",
+    "SIM_CODE_LOCKED": "Too many tries with a wrong code. You can try again in 10 minutes.",
+    "SIM_PHOTOS_DAILY": "You have uploaded all the photos possible today. You can keep colouring the photos you already uploaded, and upload more tomorrow (after midnight).",
+    "SIM_RENDERS_DAILY": "You have reached today's number of previews. You can save the picture and leave your details; tomorrow (after midnight) you can colour again.",
+    "SIM_CAP": "The simulator is fully booked today and comes back tomorrow after midnight. Leave your details and we will contact you.",
+    "SIM_LEAD_INVALID": "Some details are missing. Check the first name, phone or email, and region.",
+    "SIM_VISITOR_INVALID": "Something went wrong in the browser. Reload the page and try again.",
+    "SIM_CONSENT_REQUIRED": "To send, please agree to the privacy policy."
   },
   "shell": {
     "photoHowTo": {
@@ -1111,5 +1120,91 @@
       "title": "Automatic mapping",
       "text": "When you tap \"Send for mapping\", the app sends one copy of that photo to Anthropic, PBC (USA), which runs the AI model that marks the cabinet fronts. Before it is sent, our server automatically blurs people, faces, framed or printed photos, papers and screens it finds in the photo. The automatic blur can miss things, so please still avoid photographing them. Anthropic receives the photo only to make your map. Under Anthropic's commercial terms, it may not use the photo to train its models. Anthropic deletes it within 30 days, unless it must keep it longer for safety or by law. Nothing is sent unless you tap \"Send for mapping\". You can always draw the map yourself instead."
     }
+  },
+  "sim": {
+    "lang": "עברית",
+    "code": {
+      "title": "Access code",
+      "label": "Enter the access code you received",
+      "go": "Enter"
+    },
+    "landing": {
+      "headline": "See your kitchen in {{maker}}",
+      "headlineLatin": "See your kitchen in {{maker}}",
+      "upload": "Upload a photo of your kitchen",
+      "examples": "See examples"
+    },
+    "upload": {
+      "title": "Your kitchen photos",
+      "tipTitle": "How to take the photo",
+      "tip1": "Stand in front of the cabinets, not at the side",
+      "tip2": "All the cabinets in the photo, in good light",
+      "tip3": "No people in the photo",
+      "pick": "Choose photos",
+      "more": "Another photo",
+      "max": "Up to 3 photos",
+      "remove": "Remove photo {{n}}",
+      "notice": "Before sending, we blur faces, framed photos, papers and screens. The blurred copy goes to an outside AI service, only to find the cabinet fronts.",
+      "agree": "Agree and continue",
+      "back": "Back"
+    },
+    "working": {
+      "title": "Preparing your preview",
+      "upload": "Uploading the photo",
+      "map": "Finding the cabinet fronts",
+      "paint": "Painting",
+      "slow": "This is taking a little longer. Meanwhile you can see examples."
+    },
+    "result": {
+      "models": "Model",
+      "colours": "Colour",
+      "before": "Before",
+      "after": "After",
+      "slider": "Slide between before and after",
+      "save": "Save & share",
+      "send": "Send to a carpenter",
+      "photo": "Photo {{n}}",
+      "painting": "Painting…",
+      "saved": "Picture saved",
+      "mapping": "Finding the fronts…",
+      "newPhoto": "New photo"
+    },
+    "lead": {
+      "title": "Send to a carpenter",
+      "firstName": "First name",
+      "contact": "Phone or email",
+      "region": "Region",
+      "regions": {
+        "north": "North",
+        "centre": "Centre",
+        "south": "South"
+      },
+      "privacy": "I agree that my details and photos are kept so a carpenter can get back to me (privacy policy)",
+      "marketing": "Send me news and offers",
+      "send": "Send",
+      "sending": "Sending…",
+      "back": "Back",
+      "fix": {
+        "firstName": "Please fill in your first name",
+        "contact": "Please fill in a phone or email",
+        "region": "Please choose a region",
+        "privacy": "Please agree to send"
+      }
+    },
+    "sent": {
+      "title": "Your details are saved",
+      "body": "A carpenter will get back to you soon.",
+      "back": "Back to the preview"
+    },
+    "contact": {
+      "title": "Contact us",
+      "form": "Leave your details"
+    },
+    "gallery": {
+      "title": "Examples",
+      "kitchen": "Kitchen {{n}}",
+      "back": "Back"
+    },
+    "retry": "Try again"
   }
 }

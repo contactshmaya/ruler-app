@@ -8,8 +8,15 @@ without editing this file) is called with: no header, a non-Bearer header, junk,
 wrong issuer, the wrong audience, a wrong signature, a token with no `sub` (the shape of the public anon key) and the
 fake-login form. Each must answer 401 with an AUTH_* reason, and the answer must not contain any seeded id or title.
 Only /api/v1/health answers without a login (status only, no user data).
+
+T-073 (owner's tap, option a): the maker-site simulator routes are for anonymous visitors, so they take no login; a demo
+access code (SIM_DEMO_CODE, X-Sim-Code header) guards them instead. They are a NAMED list here (SIM_ROUTES), not a
+prefix rule: the list may hold only /api/v1/sim/ routes, every sim route the app has must be on it, and each must refuse
+403 SIM_CODE without the code or with a wrong one (with or without a valid login), 404 SIM_OFF when no code is set,
+never carrying a seeded id or title. Every other route keeps the 401 rule above.
 """
 import os
+import secrets
 import sys
 import time
 import unittest
@@ -25,11 +32,26 @@ URL = "https://abcdefghijklmnopqrst.supabase.co"
 SECRET = "t056-test-secret-" + "x" * 32
 PUBLIC = {("GET", "/api/v1/health")}
 TITLE = "t056-secret-title"
+SIM_CODE = "t056-" + secrets.token_hex(8)                            # a fake code per run, never a real one
+SIM_ROUTES = {
+    ("GET", "/api/v1/sim/{maker}"),
+    ("GET", "/api/v1/sim/{maker}/assets/{name}"),
+    ("POST", "/api/v1/sim/{maker}/photos"),
+    ("GET", "/api/v1/sim/{maker}/photos/{photo_id}/image"),
+    ("POST", "/api/v1/sim/{maker}/maps"),
+    ("POST", "/api/v1/sim/{maker}/renders"),
+    ("GET", "/api/v1/sim/{maker}/jobs/{job_id}"),
+    ("GET", "/api/v1/sim/{maker}/jobs/{job_id}/image"),
+    ("POST", "/api/v1/sim/{maker}/leads"),
+    ("GET", "/api/v1/sim/{maker}/gallery"),
+    ("GET", "/api/v1/sim/{maker}/gallery/{kitchen}/{variant}"),
+}
+SIM_IDS = {"maker": "demo", "name": "logo.png", "kitchen": "k1", "variant": "P110"}
 
 
 class EveryRouteNeedsLogin(ApiCase):
     def setUp(self):
-        self.make(auth_mode="supabase", supabase_url=URL, supabase_jwt_secret=SECRET)
+        self.make(auth_mode="supabase", supabase_url=URL, supabase_jwt_secret=SECRET, sim_demo_code=SIM_CODE)
         self.iss = issuer_for(URL)
         self.user = str(uuid.uuid4())
         good = make_hs256_token(SECRET, self.user, time.time() + 600, iss=self.iss)
@@ -67,7 +89,7 @@ class EveryRouteNeedsLogin(ApiCase):
         }
 
     def routes(self):
-        ids = {"project_id": self.project, "photo_id": self.photo, "job_id": self.job}
+        ids = {"project_id": self.project, "photo_id": self.photo, "job_id": self.job, **SIM_IDS}
         out = []
         for r in self.app.routes:
             path = getattr(r, "path", "")
@@ -88,7 +110,7 @@ class EveryRouteNeedsLogin(ApiCase):
         self.assertGreaterEqual(len(routes), 30)                     # the whole API, not a few routes
         checked = 0
         for method, template, path in routes:
-            if (method, template) in PUBLIC:
+            if (method, template) in PUBLIC or (method, template) in SIM_ROUTES:
                 continue
             for name, header in self.tokens().items():
                 hdrs = {"Accept-Language": "en", "content-type": "application/json"}
@@ -103,6 +125,63 @@ class EveryRouteNeedsLogin(ApiCase):
                         self.assertNotIn(s, body)
                 checked += 1
         self.assertGreaterEqual(checked, 30 * len(self.tokens()))
+
+    def test_sim_list_holds_only_sim_routes_and_every_sim_route(self):
+        for method, template in SIM_ROUTES:
+            self.assertTrue(template.startswith("/api/v1/sim/"), template)
+        app_sim = {(m, t) for m, t, _ in self.routes() if t.startswith("/api/v1/sim/")}
+        self.assertEqual(app_sim, SIM_ROUTES)                       # a new sim route must be added here on purpose
+        self.assertFalse(PUBLIC & SIM_ROUTES)
+
+    def sim_headers(self):
+        good = "Bearer " + make_hs256_token(SECRET, self.user, time.time() + 600, iss=self.iss)
+        out = {}
+        for name, login in {**self.tokens(), "valid login": good}.items():
+            for code_name, code in (("no code", None), ("wrong code", SIM_CODE + "x"), ("empty code", ""),
+                                    ("code with a different case", SIM_CODE.upper())):
+                h = {"Accept-Language": "en", "content-type": "application/json", "X-Sim-Visitor": str(uuid.uuid4())}
+                if login is not None:
+                    h["Authorization"] = login
+                if code is not None:
+                    h["X-Sim-Code"] = code
+                out[f"{name} / {code_name}"] = h
+        return out
+
+    def test_every_sim_route_403_without_the_code_and_no_data(self):
+        routes = [r for r in self.routes() if (r[0], r[1]) in SIM_ROUTES]
+        self.assertEqual(len(routes), len(SIM_ROUTES))
+        checked = 0
+        for method, template, path in routes:
+            for name, hdrs in self.sim_headers().items():
+                self.app.state.sim.gate._fails.clear()               # one address here: keep the lock-out out of it
+                r = Client(self.app, hdrs).request(method, path, content=b"{}")
+                with self.subTest(route=f"{method} {template}", case=name):
+                    self.assertEqual(r.status_code, 403, r.content[:200])
+                    self.assertEqual(r.json()["reason"], "SIM_CODE")
+                    body = r.content.decode("utf-8", "replace")
+                    for s in self.secrets + [SIM_CODE]:
+                        self.assertNotIn(s, body)
+                checked += 1
+        self.assertGreaterEqual(checked, len(SIM_ROUTES) * len(self.sim_headers()))
+
+    def test_every_sim_route_404_when_no_code_is_set(self):
+        self.make(auth_mode="supabase", supabase_url=URL, supabase_jwt_secret=SECRET)    # SIM_DEMO_CODE unset
+        good = "Bearer " + make_hs256_token(SECRET, self.user, time.time() + 600, iss=self.iss)
+        for method, template, path in [r for r in self.routes() if (r[0], r[1]) in SIM_ROUTES]:
+            for code in (None, SIM_CODE):
+                for login in (None, good):
+                    h = {"Accept-Language": "en", "content-type": "application/json", "X-Sim-Visitor": str(uuid.uuid4())}
+                    if code is not None:
+                        h["X-Sim-Code"] = code
+                    if login is not None:
+                        h["Authorization"] = login
+                    r = Client(self.app, h).request(method, path, content=b"{}")
+                    with self.subTest(route=f"{method} {template}", code=code is not None, login=login is not None):
+                        self.assertEqual(r.status_code, 404, r.content[:200])
+                        self.assertEqual(r.json()["reason"], "SIM_OFF")
+                        body = r.content.decode("utf-8", "replace")
+                        for s in self.secrets:
+                            self.assertNotIn(s, body)
 
     def test_health_is_the_only_open_route_and_has_no_user_data(self):
         r = Client(self.app).get("/api/v1/health")

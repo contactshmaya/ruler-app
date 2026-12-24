@@ -58,5 +58,14 @@
   "KITCHEN_INVALID": "The kitchen could not be saved: it names a photo or front that is not part of this job. Reload the job and try again; the photos and maps are unchanged.",
   "KITCHEN_TOO_LARGE": "The kitchen is too big to save: too many fronts or links. Remove photos you don't need from this job and try again; the photos and maps are unchanged.",
   "KITCHEN_CONFLICT": "The kitchen was changed elsewhere (now version {current}). Reload it and make your change again.",
-  "RATE_FEEDBACK": "Too many feedback notes in a short time. The note is kept on this device and sent by itself in {minutes} min; everything else still works."
+  "RATE_FEEDBACK": "Too many feedback notes in a short time. The note is kept on this device and sent by itself in {minutes} min; everything else still works.",
+  "SIM_OFF": "The simulator is not active right now. You can contact us directly.",
+  "SIM_CODE": "The access code is wrong. Check it and try again.",
+  "SIM_CODE_LOCKED": "Too many tries with a wrong code. You can try again in 10 minutes.",
+  "SIM_PHOTOS_DAILY": "You have uploaded all the photos possible today. You can keep colouring the photos you already uploaded, and upload more tomorrow (after midnight).",
+  "SIM_RENDERS_DAILY": "You have reached today's number of previews. You can save the picture and leave your details; tomorrow (after midnight) you can colour again.",
+  "SIM_CAP": "The simulator is fully booked today and comes back tomorrow after midnight. Leave your details and we will contact you.",
+  "SIM_LEAD_INVALID": "Some details are missing. Check the first name, phone or email, and region.",
+  "SIM_VISITOR_INVALID": "Something went wrong in the browser. Reload the page and try again.",
+  "SIM_CONSENT_REQUIRED": "To send, please agree to the privacy policy."
 }

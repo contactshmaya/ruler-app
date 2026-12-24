@@ -1,0 +1,25 @@
+{
+  "id": "demo",
+  "demo_only": true,
+  "name": { "he": "מטבחי דוגמה", "en": "Sample Kitchens" },
+  "tagline": { "he": "חזיתות למטבח, בהתאמה אישית", "en": "Made-to-measure kitchen fronts" },
+  "theme": { "primary": "#2F4858", "accent": "#C8A96A", "background": "#F6F4EF", "text": "#1D232A" },
+  "logo": null,
+  "models": [
+    { "code": "Q101", "name": { "he": "חלקה", "en": "Flat" }, "profile": "flat" },
+    { "code": "Q205", "name": { "he": "מסגרת", "en": "Shaker" }, "profile": "frame" },
+    { "code": "Q310", "name": { "he": "חריץ", "en": "Groove" }, "profile": "groove" },
+    { "code": "Q420", "name": { "he": "ידית שקועה", "en": "Handleless" }, "profile": "handleless" }
+  ],
+  "colours": [
+    { "code": "P110", "name": { "he": "לבן שלג", "en": "Snow white" }, "hex": "#F2F1EC" },
+    { "code": "P214", "name": { "he": "חול", "en": "Sand" }, "hex": "#D9CBB0" },
+    { "code": "P236", "name": { "he": "מרווה", "en": "Sage" }, "hex": "#9DAE94" },
+    { "code": "P318", "name": { "he": "גרפיט", "en": "Graphite" }, "hex": "#4A4F55" },
+    { "code": "P402", "name": { "he": "כחול לילה", "en": "Night blue" }, "hex": "#2E3E57" },
+    { "code": "P527", "name": { "he": "אגוז", "en": "Walnut" }, "hex": "#7A5A43" }
+  ],
+  "lead_colour": "P318",
+  "limits": { "photos_per_day": 3, "renders_per_day": 10 },
+  "leads": { "mode": "store" }
+}

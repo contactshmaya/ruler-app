@@ -110,6 +110,10 @@ const users = {                           // the engine: invite only, fresh ids 
 const invited = [users.he.carpenter, users.he.noUpload, users.he.second, users.he.multi, users.he.kitchen, users.he.openings, users.he.phone, users.he.feedback, users.he.hint, users.he.scale, users.he.session, users.he.offline, users.he.zoom,
   users.en.carpenter, users.en.noUpload, users.en.second, users.en.multi, users.en.kitchen, users.en.openings, users.en.phone, users.en.feedback, users.en.hint, users.en.scale, users.en.session, users.en.offline, users.en.zoom];
 const appUrl = `http://127.0.0.1:${appPort}`;
+// T-073: the simulator's demo access code for this run only: a fake random value (never the owner's), and a synthetic
+// fallback gallery (drawn kitchen only) in the temp folder
+const simCode = `e2e-${randomUUID().slice(0, 12)}`;
+const simGallery = join(tmp, 'sim-gallery');
 const envs = {
   python: (from) => childEnv({}, from),
   build: (from) => childEnv({ RULER_ENV_DIR: envDir }, from),
@@ -118,22 +122,25 @@ const envs = {
     RULER_ENV: 'development', AUTH_MODE: 'fake', DATA_MODE: 'memory', SPEND_MODE: 'memory', STORAGE_MODE: 'local',
     LOCAL_STORAGE_DIR: join(tmp, 'storage'), AUTO_MAP_PROVIDER: 'fake', RENDER_ENGINE: 'fake',
     MAX_PHOTOS_PER_PROJECT: '8', CAP_USER_DAILY_MAPS: cap, PYTHONIOENCODING: 'utf-8',
+    SIM_DEMO_CODE: simCode, SIM_GALLERY_DIR: simGallery,
     INVITES: 'list', INVITE_ALLOWLIST: invited.join(','), RAW_UPLOAD_ALLOWLIST: `${users.he.carpenter},${users.en.carpenter},${users.he.multi},${users.en.multi},${users.he.kitchen},${users.en.kitchen},${users.he.openings},${users.en.openings},${users.he.phone},${users.en.phone},${users.he.hint},${users.en.hint},${users.he.scale},${users.en.scale},${users.he.zoom},${users.en.zoom}`,
   }, from),
   preview: (from) => childEnv({ RULER_ENV_DIR: envDir, RULER_CLOUD_PORT: String(enginePort) }, from),
   playwright: (from) => childEnv({ RULER_E2E_URL: appUrl, RULER_E2E_PHOTO: photo, RULER_E2E_SMALL: smallPhoto, RULER_E2E_CAP: cap,
     RULER_E2E_USERS: JSON.stringify(users), RULER_E2E_CLOCK_PIN: clockPin, RULER_E2E_CLOCK_REAL: clockReal,
+    RULER_E2E_SIM_CODE: simCode,
     // T-042: optional folder for the owner's-eye screenshots of the Kitchen step (synthetic kitchen only); off when unset
     ...(process.env.RULER_E2E_SHOTS ? { RULER_E2E_SHOTS: process.env.RULER_E2E_SHOTS } : {}) }, from),
 };
 // T-035 item 3: the names each child may get on top of the allowlist, written out (not read from the builders above),
 // so a name a builder adds by mistake stops the run
 const ENGINE_NAMES = ['RULER_ENV', 'AUTH_MODE', 'DATA_MODE', 'SPEND_MODE', 'STORAGE_MODE', 'LOCAL_STORAGE_DIR', 'AUTO_MAP_PROVIDER',
-  'RENDER_ENGINE', 'MAX_PHOTOS_PER_PROJECT', 'CAP_USER_DAILY_MAPS', 'PYTHONIOENCODING', 'INVITES', 'INVITE_ALLOWLIST', 'RAW_UPLOAD_ALLOWLIST'];
+  'RENDER_ENGINE', 'MAX_PHOTOS_PER_PROJECT', 'CAP_USER_DAILY_MAPS', 'PYTHONIOENCODING', 'INVITES', 'INVITE_ALLOWLIST', 'RAW_UPLOAD_ALLOWLIST',
+  'SIM_DEMO_CODE', 'SIM_GALLERY_DIR'];
 requireCleanChildren('e2e', envs, {
   python: [], build: ['RULER_ENV_DIR'], privacy: [], engine: ENGINE_NAMES, preview: ['RULER_ENV_DIR', 'RULER_CLOUD_PORT'],
   playwright: ['RULER_E2E_URL', 'RULER_E2E_PHOTO', 'RULER_E2E_SMALL', 'RULER_E2E_CAP', 'RULER_E2E_USERS', 'RULER_E2E_CLOCK_PIN',
-    'RULER_E2E_CLOCK_REAL', 'RULER_E2E_SHOTS'],
+    'RULER_E2E_CLOCK_REAL', 'RULER_E2E_SHOTS', 'RULER_E2E_SIM_CODE'],
 });
 
 // 2. the synthetic kitchen
@@ -146,6 +153,18 @@ img = cv2.imread(str(m.OUT / "images" / "syn1.jpg"))
 assert img.shape[:2] == (1200, 1800), img.shape
 cv2.imwrite(${JSON.stringify(photo)}, img)
 cv2.imwrite(${JSON.stringify(smallPhoto)}, cv2.resize(img, (1000, 667)))
+# T-073: the simulator's fallback gallery, drawn kitchen only: before + two colours
+import json, os, numpy as np
+k = os.path.join(${JSON.stringify(simGallery)}, "demo", "k1")
+os.makedirs(k)
+small = cv2.resize(img, (900, 600))
+cv2.imwrite(os.path.join(k, "before.jpg"), small)
+bright = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY) > 215
+for code, bgr in (("P236", (148, 174, 157)), ("P402", (87, 62, 46))):
+    out = small.copy(); out[bright] = bgr
+    cv2.imwrite(os.path.join(k, code + ".jpg"), out)
+open(os.path.join(${JSON.stringify(simGallery)}, "demo", "manifest.json"), "w").write(json.dumps(
+    {"kitchens": [{"id": "k1", "variants": [{"colour_code": "P236"}, {"colour_code": "P402"}]}]}))
 `], { stdio: 'inherit', env: envs.python(process.env) });
 if (mk.status !== 0) process.exit(mk.status ?? 1);
 
@@ -186,6 +205,9 @@ if (quit.length) { console.error(`e2e: ${quit.length} of the started servers qui
 const page = await fetch(`${appUrl}/app`);
 const wrong = Object.entries(productionHeaders()).filter(([k, v]) => page.headers.get(k) !== v).map(([k]) => k);
 if (wrong.length) { console.error(`e2e: the app is not served with the production headers: ${wrong.join(', ')}`); stop(); process.exit(1); }
+// T-073: the simulator page is served (same index.html) with the noindex header
+const simPage = await fetch(`${appUrl}/s/demo`);
+if (!simPage.ok || simPage.headers.get('x-robots-tag') !== 'noindex, nofollow') { console.error('e2e: /s/demo is not served with X-Robots-Tag noindex'); stop(); process.exit(1); }
 
 // 6. the browser tests
 const cli = join(web, 'node_modules', '@playwright', 'test', 'cli.js');

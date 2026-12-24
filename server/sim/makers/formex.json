@@ -1,0 +1,149 @@
+{
+  "id": "formex",
+  "demo_only": true,
+  "name": {
+    "he": "פורמקס",
+    "en": "Formex"
+  },
+  "tagline": {
+    "he": "חזיתות בטכנולוגיה מתקדמת",
+    "en": "Kitchen fronts, advanced technology"
+  },
+  "theme": {
+    "primary": "#ED1448",
+    "accent": "#4F4F4F",
+    "background": "#FFFFFF",
+    "text": "#2B2B2B"
+  },
+  "logo": "logo.png",
+  "models": [
+    {
+      "code": "CT-ACRYL",
+      "name": {
+        "he": "CleanTech Acryl",
+        "en": "CleanTech Acryl"
+      },
+      "profile": "flat"
+    }
+  ],
+  "colours": [
+    {
+      "code": "AC01",
+      "name": {
+        "he": "לבן עתיק",
+        "en": "Antique white"
+      },
+      "hex": "#F6F6F7",
+      "image": "ac01.jpg"
+    },
+    {
+      "code": "AC02",
+      "name": {
+        "he": "תכלת",
+        "en": "Light blue"
+      },
+      "hex": "#7B999B",
+      "image": "ac02.jpg"
+    },
+    {
+      "code": "AC03",
+      "name": {
+        "he": "ענן",
+        "en": "Cloud"
+      },
+      "hex": "#797C7E",
+      "image": "ac03.jpg"
+    },
+    {
+      "code": "AC04",
+      "name": {
+        "he": "אפור בהיר",
+        "en": "Light grey"
+      },
+      "hex": "#868684",
+      "image": "ac04.jpg"
+    },
+    {
+      "code": "AC05",
+      "name": {
+        "he": "קשמיר",
+        "en": "Cashmere"
+      },
+      "hex": "#99958E",
+      "image": "ac05.jpg"
+    },
+    {
+      "code": "AC06",
+      "name": {
+        "he": "גרפיט",
+        "en": "Graphite"
+      },
+      "hex": "#5C5F66",
+      "image": "ac06.jpg"
+    },
+    {
+      "code": "AC07",
+      "name": {
+        "he": "שחור",
+        "en": "Black"
+      },
+      "hex": "#4C4C4A",
+      "image": "ac07.jpg",
+      "hidden": true
+    },
+    {
+      "code": "AC08",
+      "name": {
+        "he": "מנטה",
+        "en": "Mint"
+      },
+      "hex": "#89B1AE",
+      "image": "ac08.jpg"
+    },
+    {
+      "code": "AC09",
+      "name": {
+        "he": "כחול",
+        "en": "Blue"
+      },
+      "hex": "#47577B",
+      "image": "ac09.jpg"
+    },
+    {
+      "code": "AC10",
+      "name": {
+        "he": "אבן",
+        "en": "Stone"
+      },
+      "hex": "#80807E",
+      "image": "ac10.jpg"
+    },
+    {
+      "code": "AC11",
+      "name": {
+        "he": "שלג",
+        "en": "Snow"
+      },
+      "hex": "#F6F6F7",
+      "image": "ac11.jpg",
+      "hidden": true
+    },
+    {
+      "code": "AC14",
+      "name": {
+        "he": "אדמה",
+        "en": "Earth"
+      },
+      "hex": "#655C4B",
+      "image": "ac14.jpg"
+    }
+  ],
+  "lead_colour": "AC09",
+  "limits": {
+    "photos_per_day": 3,
+    "renders_per_day": 10
+  },
+  "leads": {
+    "mode": "store"
+  }
+}

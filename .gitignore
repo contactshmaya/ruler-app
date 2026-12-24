@@ -44,3 +44,9 @@ backups/
 web/e2e-results/
 web/playwright-report/
 web/blob-report/
+
+# T-073: the simulator fallback gallery (owner kitchen renders, D-164): this PC only, never committed
+server/sim/gallery/
+# T-073: maker demo assets (downloaded logos / swatches) stay on this PC; only manifests + SOURCES are committed
+server/sim/makers/*/*
+!server/sim/makers/*/SOURCES.md

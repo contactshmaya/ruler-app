@@ -13,6 +13,7 @@ import { setGlassFlag } from './core/glass';
 setGlassFlag(appConfig().glass);   // T-024 feature flag (build config)
 
 const Shell = lazy(() => import('./ui/shell/Shell'));
+const SimApp = lazy(() => import('./ui/sim/SimApp'));          // T-073: the maker-site simulator (/s/<maker>)
 const LocalEditor = __PRODUCTION_BUILD__ ? null : lazy(() => import('./ui/LocalEditor'));
 
 const entry = pageEntry(__PRODUCTION_BUILD__);
@@ -20,7 +21,8 @@ const entry = pageEntry(__PRODUCTION_BUILD__);
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <Suspense fallback={null}>
-      {entry.page === 'editor' && LocalEditor ? <LocalEditor /> : <Shell />}
+      {entry.page === 'sim' && entry.maker ? <SimApp maker={entry.maker} />
+        : entry.page === 'editor' && LocalEditor ? <LocalEditor /> : <Shell />}
     </Suspense>
   </StrictMode>,
 );

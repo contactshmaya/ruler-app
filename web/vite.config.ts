@@ -6,7 +6,7 @@ import tailwindcss from '@tailwindcss/vite';
 import { buildAuthMode } from './src/core/auth.ts';
 import { buildFlags } from './src/core/flags.ts';
 import { metaCsp } from './src/core/csp.ts';
-import { productionHeaders } from './scripts/vercel-headers.mjs';
+import { productionHeaders, simPageHeaders } from './scripts/vercel-headers.mjs';
 
 // Build-time app settings (not secrets; app-CLAUDE §2: only VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY carry VITE_).
 //   AUTH_MODE    fake (default for dev and local builds, D-105) | supabase. A production build (`npm run build`)
@@ -62,6 +62,16 @@ export default defineConfig(({ command, mode }) => {
   }
   return {
   plugins: [react(), tailwindcss(), {
+    // T-073: `vite preview` sends vercel.json's simulator rule too (X-Robots-Tag noindex on /s/…), as the host does
+    name: 'ruler-sim-noindex',
+    configurePreviewServer(server) {
+      const extra = simPageHeaders();
+      server.middlewares.use((req, res, next) => {
+        if (req.url?.startsWith('/s/')) for (const [k, v] of Object.entries(extra)) res.setHeader(k, v);
+        next();
+      });
+    },
+  }, {
     name: 'ruler-csp-meta',
     apply: 'build',
     transformIndexHtml: () => [{ tag: 'meta', attrs: { 'http-equiv': 'Content-Security-Policy', content: csp }, injectTo: 'head-prepend' }],

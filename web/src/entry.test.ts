@@ -1,6 +1,6 @@
 // T-038: which app a page load shows (core/entry.ts) and the production wiring (main.tsx, web/vercel.json).
 import { describe, expect, it } from 'vitest';
-import { entryFor, isShellPath } from './core/entry';
+import { entryFor, isShellPath, simMakerOf } from './core/entry';
 
 const raw = (glob: Record<string, unknown>) => Object.values(glob)[0] as string;
 
@@ -37,6 +37,26 @@ describe('page entry (T-038)', () => {
     const v = JSON.parse(raw(import.meta.glob('../vercel.json', { query: '?raw', import: 'default', eager: true }))) as
       { redirects: unknown[]; rewrites: unknown[] };
     expect(v.redirects).toEqual([{ source: '/', destination: '/app', permanent: false }]);
-    expect(v.rewrites).toEqual([{ source: '/app', destination: '/index.html' }]);
+    expect(v.rewrites).toEqual([{ source: '/app', destination: '/index.html' },
+      { source: '/s/:maker', destination: '/index.html' }]);              // T-073: the simulator page
+  });
+
+  it('T-073: /s/<maker> is the simulator in every build, never redirected; other /s paths are not', () => {
+    for (const production of [true, false]) {
+      expect(entryFor({ production, pathname: '/s/demo', hash: '' })).toEqual({ page: 'sim', maker: 'demo' });
+      expect(entryFor({ production, pathname: '/s/demo/', hash: '' })).toEqual({ page: 'sim', maker: 'demo' });
+    }
+    expect(simMakerOf('/s/Demo')).toBeNull();
+    expect(simMakerOf('/s/demo/x')).toBeNull();
+    expect(simMakerOf('/s/')).toBeNull();
+    expect(simMakerOf('/s/../app')).toBeNull();
+    expect(entryFor({ production: true, pathname: '/s/', hash: '' })).toEqual({ page: 'shell', redirect: '/app' });
+  });
+
+  it('T-073: the simulator pages are unlisted (vercel.json X-Robots-Tag noindex on /s/)', () => {
+    const v = JSON.parse(raw(import.meta.glob('../vercel.json', { query: '?raw', import: 'default', eager: true }))) as
+      { headers: { source: string; headers: { key: string; value: string }[] }[] };
+    const rule = v.headers.find((h) => h.source === '/s/(.*)');
+    expect(rule?.headers).toEqual([{ key: 'X-Robots-Tag', value: 'noindex, nofollow' }]);
   });
 });

@@ -39,6 +39,9 @@ STATUS = {
     "KITCHEN_INVALID": 422, "KITCHEN_CONFLICT": 409, "KITCHEN_TOO_LARGE": 422,
     # T-047: feedback notes (cloud/feedback.py)
     "RATE_FEEDBACK": 429,
+    # T-073: the maker-site simulator (cloud/sim.py)
+    "SIM_OFF": 404, "SIM_CODE": 403, "SIM_CODE_LOCKED": 429, "SIM_PHOTOS_DAILY": 429, "SIM_RENDERS_DAILY": 429,
+    "SIM_CAP": 429, "SIM_LEAD_INVALID": 422, "SIM_VISITOR_INVALID": 422, "SIM_CONSENT_REQUIRED": 403,
 }
 REASONS = tuple(STATUS)
 # T-034: the daily limits' texts name the real reset time ({time} {zone}, on the account's clock: Israel time for every

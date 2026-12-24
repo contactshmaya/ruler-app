@@ -75,7 +75,8 @@ TABLES = ("profiles", "projects", "photos", "map_versions", "jobs", "business_pr
 OWN_INSERT = ("feedback",)
 # T-056 (migration 20261223000003): engine-only tables – no browser grant and no policy. Seeded with the secret key; every
 # browser read (own row or the other's) comes back refused or empty and every insert / update / delete is refused.
-ENGINE_ONLY = ("quote_pins",)
+ENGINE_ONLY = ("quote_pins",
+               "sim_leads")          # T-073 (migration 20261224000001): simulator leads, user_id = a visitor's pseudonymous id
 BUCKETS = ("photos", "renders", "training")
 BROWSER_BUCKETS = ("photos", "renders")         # the owner may read these with a login token; `training`: nobody
 # Private buckets that exist only in some projects (T-027 audit fix 3): checked like `training` (nobody from the browser)
@@ -359,7 +360,11 @@ class RlsCheck:
     def _engine_row(self, table, owner: User) -> dict:
         """T-056: a valid row of an engine-only table (synthetic: a hash of nothing, never a real code)."""
         return {"quote_pins": {"user_id": owner.id, "algo": "pbkdf2-sha256", "salt": secrets.token_hex(16),
-                               "hash": secrets.token_hex(32), "iterations": 1}}[table]
+                               "hash": secrets.token_hex(32), "iterations": 1},
+                # T-073: a synthetic lead (no real name or contact)
+                "sim_leads": {"user_id": owner.id, "maker": "rls-check", "request_id": str(uuid.uuid4()),
+                              "first_name": "rls-check", "contact": "rls-check@example.invalid", "contact_kind": "email",
+                              "region": "centre", "privacy_consent": True, "consent_version": "rls-check"}}[table]
 
     def _seed(self, u: User):
         for t in TABLES:
@@ -369,8 +374,8 @@ class RlsCheck:
         for t in ENGINE_ONLY:                                   # T-056: positive control = the secret key reads it back
             r = self.admin.post(f"/rest/v1/{t}", json=self._engine_row(t, u), headers={"Prefer": "return=minimal"})
             if r.status_code not in (200, 201):
-                raise Refused(f"could not seed {t} for user {u.name} (HTTP {r.status_code}) – migration "
-                              f"20261223000003 applied?")
+                raise Refused(f"could not seed {t} for user {u.name} (HTTP {r.status_code}) – migrations "
+                              f"20261223000003 / 20261224000001 applied?")
             r = self.admin.get(f"/rest/v1/{t}", params={"select": "user_id", "user_id": f"eq.{u.id}"})
             if r.status_code != 200 or len(self._rows(r) or []) != 1:
                 raise Refused(f"the secret key can't read back {t} of user {u.name} (HTTP {r.status_code}) – INCONCLUSIVE")
@@ -635,7 +640,8 @@ class RlsCheck:
                         left.append(f"{b} files of user {u.id} (HTTP {r.status_code})")
                 except httpx.HTTPError as e:
                     left.append(f"{b} files of user {u.id} ({type(e).__name__})")
-            for t in ("projects", "profiles"):                  # projects cascade to photos, map versions, jobs
+            for t in ("projects", "profiles", "sim_leads"):     # projects cascade to photos, map versions, jobs;
+                #                                               T-073: sim_leads has no foreign key, so its own delete
                 try:
                     r = self.admin.delete(f"/rest/v1/{t}", params={"user_id": f"eq.{u.id}"})
                     if r.status_code not in (200, 204):

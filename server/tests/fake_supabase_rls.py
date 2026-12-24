@@ -27,8 +27,9 @@ import httpx
 
 TABLES = ("profiles", "projects", "photos", "map_versions", "jobs", "business_profiles", "kitchens",   # T-040, T-042
           "feedback",                                                                                  # T-047
-          "quote_pins")                                                                                # T-056
-ENGINE_ONLY = ("quote_pins",)
+          "quote_pins",                                                                                # T-056
+          "sim_leads")                                                                                 # T-073
+ENGINE_ONLY = ("quote_pins", "sim_leads")
 SIGNATURES = {"engine_reserve": {"p_user", "p_job", "p_request", "p_service", "p_kind", "p_est", "p_user_tz"},
               "engine_settle": {"p_ledger", "p_actual", "p_ok"},
               "engine_spend_status": {"p_user", "p_user_tz"},
@@ -50,7 +51,8 @@ REQUIRED = {"profiles": {"user_id"}, "projects": {"id", "user_id"},
             "business_profiles": {"user_id"},
             "kitchens": {"project_id", "user_id", "version", "doc"},
             "feedback": {"user_id", "client_id", "screen", "text"},
-            "quote_pins": {"user_id", "algo", "salt", "hash"}}
+            "quote_pins": {"user_id", "algo", "salt", "hash"},
+            "sim_leads": {"user_id", "maker", "request_id", "first_name", "contact", "region", "privacy_consent"}}
 
 
 class FakeSupabaseRls:

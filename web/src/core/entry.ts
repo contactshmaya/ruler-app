@@ -6,7 +6,9 @@
 export const SHELL_PATH = '/app';
 
 export interface Entry {
-  page: 'shell' | 'editor';
+  page: 'shell' | 'editor' | 'sim';
+  /** T-073: the maker id of a simulator page (/s/<maker>). */
+  maker?: string;
   /** Production only: the URL to replace the current one with (path + kept hash); absent = keep the URL. */
   redirect?: string;
 }
@@ -14,7 +16,15 @@ export interface Entry {
 /** Whether a path is the shell's page (/app, with or without a trailing slash). */
 export const isShellPath = (pathname: string): boolean => pathname.replace(/\/+$/, '').endsWith(SHELL_PATH);
 
+/** T-073: the maker-site simulator's page, /s/<maker> (unlisted, behind a demo access code): the maker id, or null. */
+export function simMakerOf(pathname: string): string | null {
+  const m = /^\/s\/([a-z0-9][a-z0-9-]{1,31})\/?$/.exec(pathname);
+  return m ? m[1]! : null;
+}
+
 export function entryFor(o: { production: boolean; pathname: string; hash: string }): Entry {
+  const maker = simMakerOf(o.pathname);
+  if (maker) return { page: 'sim', maker };
   if (isShellPath(o.pathname)) return { page: 'shell' };
   if (!o.production) return { page: 'editor' };
   return { page: 'shell', redirect: SHELL_PATH + o.hash };

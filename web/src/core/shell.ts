@@ -85,6 +85,9 @@ export const REASONS = [
   'KITCHEN_INVALID', 'KITCHEN_CONFLICT', 'KITCHEN_TOO_LARGE',
   // T-047: feedback notes (server/cloud/feedback.py)
   'RATE_FEEDBACK',
+  // T-073: the maker-site simulator (server/cloud/sim.py)
+  'SIM_OFF', 'SIM_CODE', 'SIM_CODE_LOCKED', 'SIM_PHOTOS_DAILY', 'SIM_RENDERS_DAILY', 'SIM_CAP', 'SIM_LEAD_INVALID',
+  'SIM_VISITOR_INVALID', 'SIM_CONSENT_REQUIRED',
 ] as const;
 export type Reason = (typeof REASONS)[number];
 

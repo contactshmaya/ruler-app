@@ -47,6 +47,7 @@ from . import business                                      # T-040
 from . import quote_pin                                     # T-056
 from . import kitchen                                       # T-042 P1
 from . import feedback                                      # T-047
+from . import sim as SIM                                    # T-073
 from .supabase import SupabaseClient, SupabaseError, SupabaseRepo, SupabaseSpendGuard, SupabaseStorage, SupabaseUnavailable
 
 API_VERSION = "1.0.0"
@@ -357,7 +358,7 @@ def _cap_tries(jobs) -> int:
 
 def create_app(settings: Settings | None = None, *, repo=None, storage=None, spend=None, map_provider=None,
                render_engine=None, verifier: Verifier | None = None, clock=None, sleep=time.sleep, straightener=None,
-               supabase_transport=None, jwk_client=None, accounts=None) -> FastAPI:
+               supabase_transport=None, jwk_client=None, accounts=None, sim=None) -> FastAPI:
     s = settings or Settings.from_env()
     s.check_login_mode()          # also for settings built in code: no fake login outside development / test (T-027)
     s.check_auto_map()            # T-033: no automatic maps on real photos before blur + consent check
@@ -424,12 +425,14 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
                                   "feedback": ((s.rate_feedback[0], 60.0), (s.rate_feedback[1], 3600.0))})   # T-047
     app.state.uploads = InFlight(s.uploads_per_user)
     app.add_middleware(BodyLimit, max_bytes=s.max_body_kb * 1024, upload_max_bytes=int(s.max_upload_mb * 1024 * 1024),
-                       upload=lambda sc: sc.get("method") == "POST" and UPLOAD_PATH.match(sc.get("path", "")) is not None,
+                       upload=lambda sc: sc.get("method") == "POST" and (
+                           UPLOAD_PATH.match(sc.get("path", "")) or SIM.SIM_UPLOAD_PATH.match(sc.get("path", ""))) is not None,
                        trusted=lambda sc: sc.get(LOGIN_OK) is True, log=log)
     if s.cors_origins:
         app.add_middleware(CORSMiddleware, allow_origins=list(s.cors_origins), allow_credentials=False,
                            allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-                           allow_headers=["Authorization", "Content-Type", "Accept-Language"])
+                           allow_headers=["Authorization", "Content-Type", "Accept-Language",
+                                          "X-Sim-Code", "X-Sim-Visitor"])   # T-073: the simulator's code + visitor id
 
     # -- errors (reason code + message in the caller's language)
     def _lang(request: Request) -> str:
@@ -479,6 +482,16 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
         route = request.scope.get("route")
         log.info("%s %s %d ms=%d", request.method, getattr(route, "path", "-"), response.status_code,
                  int(1000 * (time.time() - t0)))                     # route template only: no ids, no query
+        return response
+
+    @app.middleware("http")
+    async def _sim_noindex(request: Request, call_next):
+        """T-073: every simulator answer (refusals too) is unlisted: noindex + no-store."""
+        response = await call_next(request)
+        if request.url.path.startswith(SIM.SIM_PREFIX):
+            for k, v in SIM.ROBOTS.items():
+                response.headers.setdefault(k, v)
+            response.headers["X-Robots-Tag"] = SIM.ROBOTS["X-Robots-Tag"]
         return response
 
     # -- login
@@ -1165,4 +1178,18 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             raise ApiError("NOT_FOUND")
         return Response(data, media_type="image/jpeg", headers=JPEG_HEADERS)
 
+    # -- T-073: the maker-site simulator (cloud/sim.py): its own memory store, the same engine pipeline and spend guard
+    sim = sim or SIM.Sim(settings=s, spend=spend, map_provider=map_provider, render_engine=render_engine, clock=clock,
+                         sleep=sleep, leads=_sim_leads(s, sb, storage, supabase_transport))
+    app.state.sim = sim
+    SIM.add_sim_routes(app, sim, ERRORS, LOGIN_OK)
+
     return app
+
+
+def _sim_leads(s: Settings, sb, storage, transport):
+    """T-073: where leads are stored (never sent anywhere): memory (demo default) or the sim_leads table."""
+    if s.sim_leads != "supabase":
+        return SIM.MemoryLeads()
+    client = sb or SupabaseClient(s.supabase_url, s.supabase_secret_key, transport=transport)
+    return SIM.SupabaseLeads(client, storage if s.storage_mode == "supabase" else SupabaseStorage(client))

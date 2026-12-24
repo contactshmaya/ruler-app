@@ -2,6 +2,15 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "headers": [
     {
+      "source": "/s/(.*)",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        }
+      ]
+    },
+    {
       "source": "/(.*)",
       "headers": [
         {
@@ -37,6 +46,10 @@
   "rewrites": [
     {
       "source": "/app",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/s/:maker",
       "destination": "/index.html"
     }
   ]
