@@ -20,6 +20,8 @@ const WIDTH: Record<'he' | 'en', string> = { he: '600', en: '24' };
 type Size = { width: number; height: number };
 const PHONE: Size = { width: 390, height: 844 };
 const LAND: Size = { width: 844, height: 390 };
+// T-065: short sideways phones (375 px tall, e.g. iPhone SE / mini; 360 px tall, small Android): 5b runs there too
+const SHORT_LAND: Size[] = [{ width: 667, height: 375 }, { width: 740, height: 360 }];
 const SIZES: Size[] = [PHONE, LAND, { width: 768, height: 1024 }, { width: 1366, height: 1024 }];
 const sizeName = (s: Size) => `${s.width}x${s.height}`;
 
@@ -245,7 +247,7 @@ for (const lang of LANGS) {
       };
       const inside = (a: { x: number; y: number; width: number; height: number }, b: { x: number; y: number; width: number; height: number }) =>
         a.x >= b.x - 0.5 && a.y >= b.y - 0.5 && a.x + a.width <= b.x + b.width + 0.5 && a.y + a.height <= b.y + b.height + 0.5;
-      for (const size of [LAND, PHONE]) {
+      for (const size of [LAND, ...SHORT_LAND, PHONE]) {
         const where = sizeName(size);
         await page.setViewportSize(size);
         await page.locator('svg.scale-svg').evaluate((e) => e.scrollIntoView({ block: 'center' }));
@@ -303,7 +305,7 @@ for (const lang of LANGS) {
       // labels stay off the crosses at every size (the label moves, never the point)
       await page.setViewportSize(PHONE);
       await toCorner();
-      for (const size of SIZES) {
+      for (const size of [...SIZES, ...SHORT_LAND]) {
         await page.setViewportSize(size);
         await settle();
         const hits = await page.evaluate(() => {
@@ -323,7 +325,7 @@ for (const lang of LANGS) {
     test('6. owner\'s eye shots (A10 sizes): the scale screen with both points, and zoomed crops of the cross', async () => {
       test.skip(!SHOTS, 'RULER_E2E_SHOTS not set');
       mkdirSync(SHOTS, { recursive: true });
-      for (const size of SIZES) {
+      for (const size of [...SIZES, ...SHORT_LAND]) {
         await page.setViewportSize(size);
         await toTop();
         await settle();

@@ -123,6 +123,10 @@
    left 21.5 px each side, under a corner point's 22 px target radius (T-054 r3 5b missed by 0.3 px once the frame grew
    its label band); 61dvh leaves room with the photo box centred */
 @media (orientation: landscape) and (max-height: 500px) { .shell .scale-svg { height: min(61dvh, 640px); } }
+/* T-065: 61dvh is tuned to a 390 px-tall phone; at 667×375 a corner target crossed the action bar by 1.25 px. Where the
+   sideways layout gives the content its own scroller between the bars (shell.css T-048 r3), the box's height comes from
+   that scroller's real height instead (Scale.tsx → --side-h, core sidewaysBoxHeight: room − 2 × (22 + 1) px) */
+@media (max-height: 520px) and (orientation: landscape) and (max-width: 950px) { .shell .scale-svg { height: min(var(--side-h, 61dvh), 640px); } }
 .shell .scale-svg .fr { fill: rgba(86, 180, 233, .18); stroke: #56B4E9; stroke-width: 2; cursor: pointer; }
 .shell .scale-svg .fr.on { fill: rgba(245, 184, 0, .35); stroke: var(--c-select); stroke-width: 4; }
 /* T-044 (owner's eye, P1b round 3): the big front number is solid dark (--c-text) on a thin white halo, like the small

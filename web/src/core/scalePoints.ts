@@ -15,6 +15,14 @@ export const LOUPE_SIZE = 120;
 export const LOUPE_ZOOM = 3;
 export const LOUPE_LIFT = 36;
 
+/**
+ * T-065: the photo box's height on a sideways phone, from the room its scroller gives it (the scroller's inner height
+ * between the real top and bottom bars, screen px). A box centred in that room leaves a corner point's whole touch
+ * target (radius `r`) plus `slack` px clear above and below, so it shrinks no more than that; never above `max`.
+ */
+export const sidewaysBoxHeight = (room: number, max = 640, r = HANDLE_R, slack = 1): number =>
+  Math.max(0, Math.min(max, Math.floor(room - 2 * (r + slack))));
+
 /** The point nearest to `at` (screen px) within the touch target, or null. */
 export function pickPoint(v: View, pts: readonly Pt[], at: Pt, r = HANDLE_R): number | null {
   let best: number | null = null, d0 = r;

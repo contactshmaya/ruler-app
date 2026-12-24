@@ -21,6 +21,8 @@ const SHOTS = process.env.RULER_E2E_SHOTS ?? '';
 type Size = { width: number; height: number };
 const PHONE: Size = { width: 390, height: 844 };
 const SIZES: Size[] = [PHONE, { width: 844, height: 390 }, { width: 768, height: 1024 }, { width: 1366, height: 1024 }];
+// T-065: short sideways phones (375 px and 360 px tall): the overlap test 6b runs there too
+const SHORT_LAND: Size[] = [{ width: 667, height: 375 }, { width: 740, height: 360 }];
 const sizeName = (s: Size) => `${s.width}x${s.height}`;
 const WIDTH: Record<'he' | 'en', string> = { he: '600', en: '24' };
 type Pt = [number, number];
@@ -323,7 +325,7 @@ for (const lang of LANGS) {
       type R = { x: number; y: number; width: number; height: number };
       const meet = (a: R, b: R) => Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x) > 0.5 && Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y) > 0.5;
       const box = async (sel: string) => (await page.locator(sel).first().boundingBox())!;
-      for (const size of SIZES) {
+      for (const size of [...SIZES, ...SHORT_LAND]) {
         const where = sizeName(size);
         await page.setViewportSize(size);
         // preview: the picture's own box at fit
@@ -363,7 +365,7 @@ for (const lang of LANGS) {
     test('7. owner\'s eye shots (A10 sizes): scale and preview, at fit and zoomed', async () => {
       test.skip(!SHOTS, 'RULER_E2E_SHOTS not set');
       mkdirSync(SHOTS, { recursive: true });
-      for (const size of SIZES) {
+      for (const size of [...SIZES, ...SHORT_LAND]) {
         await page.setViewportSize(size);
         await page.evaluate((x) => { location.hash = `#/jobs/${x.j}/photo/${x.p}/preview`; }, { j: job, p: photo });
         await expect(page.locator('[data-label="preview"]')).toBeVisible({ timeout: 15_000 });

@@ -191,6 +191,9 @@
 .shell .zoom-btn { display: inline-grid; place-items: center; width: var(--t-min); height: var(--t-min); border: 0; border-radius: var(--r-sm);
   background: rgba(255, 255, 255, .92); color: #1B1A18; cursor: pointer; padding: 0; user-select: none; -webkit-user-select: none; }
 .shell .zoom-btn:disabled { opacity: .45; cursor: default; }
+/* T-065: on a sideways phone the photo is height-bound and the buttons sit beside it; in a row (144 px) they reached
+   over the photo's edge on a narrower phone (667×375: scale and preview); one above the other they need 44 px of side */
+@media (orientation: landscape) and (max-height: 500px) { .shell .zoom-btns { flex-direction: column; } }
 /* T-053: the preview's photo zooms inside the stage: not zoomed, a swipe scrolls the page (pan-y); zoomed, the stage
    holds the touch (one finger pans, two pinch) */
 .shell .stage.zoomable { touch-action: pan-y; user-select: none; -webkit-user-select: none; }
