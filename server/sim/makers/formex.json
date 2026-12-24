@@ -88,7 +88,8 @@
         "en": "Black"
       },
       "hex": "#4C4C4A",
-      "image": "ac07.jpg"
+      "image": "ac07.jpg",
+      "hidden": true
     },
     {
       "code": "AC08",
@@ -137,6 +138,7 @@
       "image": "ac14.jpg"
     }
   ],
+  "lead_colour": "AC09",
   "limits": {
     "photos_per_day": 3,
     "renders_per_day": 10

@@ -138,6 +138,9 @@ def parse_maker(doc: dict, base: Path | None = None) -> dict:
                             "hex": c["hex"].upper(), "image": _image(c.get("image"), base, f"maker.colours[{i}].image")})
     if not out_colours:
         raise MakerInvalid("maker.colours: at least one colour not hidden")
+    lead = doc.get("lead_colour")              # owner's eye F6: the colour the result opens on (else the first shown)
+    if lead is not None and lead not in [c["code"] for c in out_colours]:
+        raise MakerInvalid("maker.lead_colour: one of the shown (not hidden) colour codes")
     leads = doc.get("leads") or {"mode": "store"}
     if leads.get("mode") != "store":
         raise MakerInvalid("maker.leads.mode: only 'store' (the demo never sends a lead anywhere)")
@@ -150,7 +153,8 @@ def parse_maker(doc: dict, base: Path | None = None) -> dict:
             "theme": {k: theme[k].upper() for k in ("primary", "accent", "background", "text")},
             "logo": _image(doc.get("logo"), base, "maker.logo"),
             "models": out_models, "colours": out_colours, "limits": {k: limits[k] for k in limits},
-            "leads": {"mode": "store"}, "demo_only": bool(doc.get("demo_only", False))}
+            "leads": {"mode": "store"}, "demo_only": bool(doc.get("demo_only", False)),
+            "lead_colour": lead or out_colours[0]["code"]}
 
 
 def _image(v, base: Path | None, where: str) -> str | None:
@@ -464,6 +468,7 @@ class SimConfig(BaseModel):
     logo: str | None = Field(None, description="Logo file name (GET …/assets/{file}); null = the name as a word mark")
     models: list[SimModel]
     colours: list[SimColour]
+    lead_colour: str = Field(description="The colour code the result opens on (a shown colour; the maker's choice)")
     left: SimLeft | None = Field(None, description="This visitor's photos and previews left today (with X-Sim-Visitor)")
     services: SimServices
     gallery: bool = Field(description="A pre-rendered example gallery is available")

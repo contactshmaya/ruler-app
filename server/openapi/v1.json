@@ -1912,6 +1912,11 @@
             "title": "Id",
             "type": "string"
           },
+          "lead_colour": {
+            "description": "The colour code the result opens on (a shown colour; the maker's choice)",
+            "title": "Lead Colour",
+            "type": "string"
+          },
           "left": {
             "anyOf": [
               {
@@ -1968,6 +1973,7 @@
           "theme",
           "models",
           "colours",
+          "lead_colour",
           "services",
           "gallery"
         ],

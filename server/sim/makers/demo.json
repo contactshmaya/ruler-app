@@ -19,6 +19,7 @@
     { "code": "P402", "name": { "he": "כחול לילה", "en": "Night blue" }, "hex": "#2E3E57" },
     { "code": "P527", "name": { "he": "אגוז", "en": "Walnut" }, "hex": "#7A5A43" }
   ],
+  "lead_colour": "P318",
   "limits": { "photos_per_day": 3, "renders_per_day": 10 },
   "leads": { "mode": "store" }
 }

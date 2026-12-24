@@ -179,14 +179,30 @@ class SimHiddenColourTest(SimCase):
         self.assertEqual((r.status_code, r.json()["reason"]), (422, "COLOR_INVALID"))
         self.assertEqual(self.render(pid, colour="P318").status_code, 202)
 
-    def test_formex_shows_11_colours_without_ac11(self):
+    def test_formex_shows_10_colours_without_ac07_and_ac11_and_opens_on_ac09(self):
         m = SIM.load_makers()["formex"]
         codes = [c["code"] for c in m["colours"]]
-        self.assertEqual(len(codes), 11)
-        self.assertNotIn("AC11", codes)
-        self.assertNotIn("AC11", json.dumps(SIM.public_maker(m)))
+        self.assertEqual(len(codes), 10)
+        for hidden in ("AC07", "AC11"):              # AC11: the site's picture is AC01's; AC07: grey until T-078
+            self.assertNotIn(hidden, codes)
+            self.assertNotIn(hidden, json.dumps(SIM.public_maker(m)))
+        self.assertEqual(m["lead_colour"], "AC09")
         raw = json.loads((SERVER / "sim" / "makers" / "formex.json").read_text(encoding="utf-8"))
-        self.assertEqual([c for c in raw["colours"] if c.get("hidden")][0]["code"], "AC11")   # kept in the file
+        self.assertEqual(sorted(c["code"] for c in raw["colours"] if c.get("hidden")), ["AC07", "AC11"])   # kept
+
+    def test_lead_colour_is_a_shown_colour_and_reaches_the_app(self):
+        cfg = self.v.get("/api/v1/sim/demo").json()
+        self.assertEqual(cfg["lead_colour"], "P318")                       # contrasts with a white kitchen (F6)
+        d = json.loads((SERVER / "sim" / "makers" / "demo.json").read_text(encoding="utf-8"))
+        for bad in ("P999", "P110"):
+            d2 = json.loads(json.dumps(d))
+            d2["lead_colour"] = bad
+            if bad == "P110":
+                d2["colours"][0]["hidden"] = True                           # a hidden colour can't lead
+            with self.assertRaises(SIM.MakerInvalid):
+                SIM.parse_maker(d2)
+        del d["lead_colour"]
+        self.assertEqual(SIM.parse_maker(d)["lead_colour"], d["colours"][0]["code"])
 
     def test_hidden_flag_is_checked(self):
         d = json.loads((SERVER / "sim" / "makers" / "demo.json").read_text(encoding="utf-8"))

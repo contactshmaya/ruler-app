@@ -41,7 +41,7 @@ magic bytes; non-images were dropped (`/images/apple-touch-icon.png` answered an
 
 Notes: English colour names are our translation. Colours are taken from the matte / shadow side (highlights dropped,
 D-236). The large images are the same photos at higher resolution and give the same colours (within 1 level), so the
-site's own pictures set the limit: AC07 "black" reads #4C4C4A and stays so: **as shown on Formex's site** (CTO 2026-12-24). **AC01 and AC11 are one identical picture on the site**
+site's own pictures set the limit: AC07 "black" reads #4C4C4A, as shown on Formex's site; **AC07 is hidden** (`"hidden": true`, CTO 2026-12-24): it renders mid grey until T-078 (dark-colour render fix) passes. The demo opens on AC09 (`lead_colour`) and shows 10 colours. **AC01 and AC11 are one identical picture on the site**
 (thumbnail and large image byte-identical; the group page's own alt tags pair 1950 = AC01, 1984 = AC11), so AC11 "snow"
 cannot be told apart from AC01 "antique white" here. **AC11 is hidden** (`"hidden": true` in formex.json; CTO 2026-12-24): the site uses AC01's picture for it, so the demo shows 11 colours. AC10 and AC14 are flat
 fills (the same colour in every half of the image): stable. Only the CleanTech Acryl group was used; it is one flat model
