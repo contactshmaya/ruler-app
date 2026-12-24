@@ -51,6 +51,18 @@ from . import sim as SIM                                    # T-073
 from .supabase import SupabaseClient, SupabaseError, SupabaseRepo, SupabaseSpendGuard, SupabaseStorage, SupabaseUnavailable
 
 API_VERSION = "1.0.0"
+COMMIT_ENV = "RAILWAY_GIT_COMMIT_SHA"                       # T-087: set by Railway on every deploy
+_SHA = re.compile(r"[0-9a-fA-F]{7,40}")
+
+
+def deployed_commit(environ=None) -> str:
+    """T-087: the short sha of the deployed commit for the open /health route, or "unknown". Only this one variable
+    is read, and only its first 7 characters ever leave, after the whole value is checked to be a 7–40 char hex sha."""
+    import os
+    v = (os.environ if environ is None else environ).get(COMMIT_ENV)
+    if not isinstance(v, str) or not _SHA.fullmatch(v):
+        return "unknown"
+    return v[:7]
 log = logging.getLogger("ruler.engine.api")
 COLOR = re.compile(r"^#[0-9A-Fa-f]{6}$")
 UPLOAD_PATH = re.compile(r"^/api/v1/projects/[^/]+/photos/?$")     # T-030 item 5: the one body that may be big
@@ -86,6 +98,8 @@ class Health(BaseModel):
                                                 "self-test code) is in the engine's log, never on this open route")
     straighten: ServiceState | None = Field(None, description="T-023: the \"align fronts\" preview step (D-176); "
                                             "off unless STRAIGHTEN_PREVIEW is set and, for the engine, the pack has it on")
+    commit: str = Field("unknown", description="T-087: the deployed commit, the first 7 characters of "
+                        "RAILWAY_GIT_COMMIT_SHA; \"unknown\" when it is not set or not a 7–40 character hex sha")
 
 
 class Limit(BaseModel):
@@ -617,7 +631,8 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             sr = ServiceState(available=False, reason="STRAIGHTEN_OFF")
         else:
             sr = ServiceState(available=r_ok, reason=None if r_ok else "RENDER_OFF")
-        return Health(ok=guard_ok, api=API_VERSION, env=None if prod else s.env, auto_map=am, render=rd, straighten=sr)
+        return Health(ok=guard_ok, api=API_VERSION, env=None if prod else s.env, auto_map=am, render=rd, straighten=sr,
+                      commit=deployed_commit())
 
     @app.get("/api/v1/me", response_model=Me, responses=ERRORS, tags=["account"],
              summary="My profile and automatic maps left today")

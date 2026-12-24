@@ -794,6 +794,12 @@
           "auto_map": {
             "$ref": "#/components/schemas/ServiceState"
           },
+          "commit": {
+            "default": "unknown",
+            "description": "T-087: the deployed commit, the first 7 characters of RAILWAY_GIT_COMMIT_SHA; \"unknown\" when it is not set or not a 7–40 character hex sha",
+            "title": "Commit",
+            "type": "string"
+          },
           "env": {
             "anyOf": [
               {
