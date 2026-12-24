@@ -26,19 +26,10 @@ from cloud.providers import (RenderChildFailed, RenderTimeout, YuvalRenderEngine
 from cloud.render_child import failure  # noqa: E402
 from tests.test_cloud_api import ApiCase, rid  # noqa: E402
 from tests.asgi_client import Client  # noqa: E402
-
-
-def child_ok(args):
-    return {"engine": "ok", "error": None}
-
-
-def child_raises(args):
-    raise ValueError("C:\\Users\\someone\\photos\\kitchen.jpg /data/render-assets/materials/X/board.jpg")
-
-
-def child_bad_import(args):
-    import ruler_t046_no_such_module  # noqa: F401
-    return {}
+# T-064: the render-process targets live in their own module, always imported as `tests.render_children_t046`, so the
+# child is handed the same module name however this file was loaded (`discover -s tests` loads it as a top-level
+# module, and the absolute tests folder on sys.path would let the child import that name without the server folder)
+from tests.render_children_t046 import child_bad_import, child_ok, child_raises  # noqa: E402
 
 
 class ReadyGate:
@@ -98,7 +89,7 @@ class TestChildFailureText(unittest.TestCase):
             with self.assertRaises(RenderChildFailed) as ctx:
                 _run_child(child_raises, None, time.monotonic() + 60)
         text = str(ctx.exception) + "\n".join(cm.output)
-        self.assertIn("ValueError at test_render_selftest_t046.py:", text)
+        self.assertIn("ValueError at render_children_t046.py:", text)
         self.assertIn("child_raises", text)
         for bad in ("someone", "kitchen.jpg", "board.jpg", "render-assets", "Users"):
             self.assertNotIn(bad, text)
@@ -117,7 +108,7 @@ class TestChildFailureText(unittest.TestCase):
         except ValueError as e:
             f = failure(e)
         self.assertEqual(f["type"], "ValueError")
-        self.assertTrue(f["where"].startswith("test_render_selftest_t046.py:") and f["where"].endswith("child_raises"))
+        self.assertTrue(f["where"].startswith("render_children_t046.py:") and f["where"].endswith("child_raises"))
         self.assertEqual(f["ours"], f["where"])
         self.assertIsNone(f["module"])
         self.assertNotIn("kitchen", repr(f))
