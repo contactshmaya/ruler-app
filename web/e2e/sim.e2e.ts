@@ -32,8 +32,8 @@ async function noSideScroll(page: Page) {
 }
 
 /** `tryWrong`: one wrong code first (once per run: wrong codes from one address lock it out after 10). */
-async function enter(page: Page, lang: Lang, tryWrong = false) {
-  await page.goto('/s/demo');
+async function enter(page: Page, lang: Lang, tryWrong = false, maker = 'demo') {
+  await page.goto(`/s/${maker}`);
   await expect(page.locator('meta[name="robots"]')).toHaveAttribute('content', 'noindex, nofollow');
   await expect(page.getByRole('heading', { name: exact(msg('he', 'sim.code.title')) })).toBeVisible();
   if (tryWrong) {
@@ -131,6 +131,48 @@ for (const lang of LANGS) {
     await shot(page, lang, 390, 844, '7-gallery');
     await context.close();
   });
+}
+
+// D-236 / CTO 2026-12-24: the Formex demo maker: its own page, 11 colours (AC11 hidden), never a price; noindex.
+// Its logo and swatch pictures are local demo files (git-ignored): without them the page shows the name and hex chips.
+for (const lang of LANGS) {
+  for (const { w, h } of [SIZES[0], SIZES[2]]) {
+    test(`simulator formex ${lang} ${w}x${h}`, async ({ browser }) => {
+      const context = await browser.newContext({ viewport: { width: w, height: h }, hasTouch: w < 1000 });
+      const page = await context.newPage();
+      await pinClock(page);
+      const r = await page.request.get(`${API}/sim/formex`, { headers: { 'X-Sim-Code': CODE } });
+      expect(r.status()).toBe(200);
+      expect(r.headers()['x-robots-tag']).toBe('noindex, nofollow');
+      const cfg = (await r.json()) as { colours: { code: string }[] };
+      expect(cfg.colours.map((c) => c.code)).not.toContain('AC11');
+      expect(cfg.colours).toHaveLength(11);
+      await enter(page, lang, false, 'formex');
+      await noSideScroll(page);
+      await formexShot(page, lang, w, h, '1-landing');
+      await page.getByTestId('sim-start').click();
+      await page.getByTestId('sim-file').setInputFiles(PHOTO);
+      await page.getByTestId('sim-agree').click();
+      await expect(page.getByTestId('sim-after')).toBeVisible({ timeout: 60_000 });
+      await expect(page.getByTestId('sim-colours').getByRole('button')).toHaveCount(11);
+      const text = await page.getByTestId('sim-root').innerText();
+      expect(text).not.toContain('AC11');
+      expect(text).not.toMatch(/\u20aa|\$|price|מחיר/i);
+      await page.getByTestId('sim-colours').getByRole('button', { name: /AC07/ }).click();
+      await expect(page.getByTestId('sim-colours').getByRole('button', { name: /AC07/ })).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.getByTestId('sim-save')).toBeEnabled({ timeout: 30_000 });          // AC07's render is in
+      await noSideScroll(page);
+      await formexShot(page, lang, w, h, '2-result-AC07');
+      await context.close();
+    });
+  }
+}
+
+async function formexShot(page: Page, lang: Lang, w: number, h: number, name: string) {
+  if (!SHOTS) return;
+  const dir = join(SHOTS, 'T-073', 'formex');
+  mkdirSync(dir, { recursive: true });
+  await page.screenshot({ path: join(dir, `formex-${lang}-${w}x${h}-${name}.png`), fullPage: false });
 }
 
 test('simulator engine routes refuse without the code, with noindex', async ({ request }) => {
