@@ -49,6 +49,22 @@ _CACHE_CH = {}
 # light field (base + the front's level) and the real joints near the edges; None = Yuval's value.
 RULER_MID_KEEP = 0.0
 
+# RULER-APP (T-091): the map's own extra elements (a plinth, a strip) are not part of any front here. Yuval's: what the
+# engine painted within 6 px of a front - a plinth under a base run - was given to the nearest front, so the front's
+# photo statistics (its level, its grain strength) changed when a plinth was added, and every front's render moved a
+# little (web010: ~2k px after the T-091 grain seed). Now they keep the engine's own drawing. False = Yuval's.
+RULER_PB_EXTRAS_OWN = True
+
+
+def _extras_mask(spec, shape, work_w):
+    """the map's plinths / strips at the page size (bool)"""
+    sc = shape[1] / float(work_w)
+    m = np.zeros(shape[:2], np.uint8)
+    for f in spec.get("fronts", []) or []:
+        if f.get("type") in ("plinth", "strip") and f.get("quad") is not None:
+            cv2.fillPoly(m, [np.round(np.asarray(f["quad"], np.float64) * sc).astype(np.int32)], 1)
+    return m > 0
+
 
 # ------------------------------------------------------------------ small helpers
 def _boxes(lbl):
@@ -243,6 +259,8 @@ def _photo(before, eng, spec, work_w, force_eng, skip, mode, P, R):
     painted = cv2.morphologyEx(painted.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((9, 9), np.uint8)) > 0
     if force_eng is not None:
         painted &= ~force_eng
+    if RULER_PB_EXTRAS_OWN:                                    # RULER-APP (T-091): extras keep the engine's drawing
+        painted &= ~_extras_mask(spec, (H, W), work_w)
     lbl0, grp0, ids = page_fronts(spec, (H, W), work_w, painted, skip)
     lbl0 = np.where(painted, lbl0, 0)
     grp0 = np.where(painted, grp0, 0)
