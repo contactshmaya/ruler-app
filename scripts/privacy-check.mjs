@@ -2,6 +2,8 @@
 //   node scripts/privacy-check.mjs            -> checks the files git would commit (tracked + staged)
 //   node scripts/privacy-check.mjs --dir web/dist  -> scans a built bundle for key patterns (build check)
 //   … --dir web/dist --prod  -> also fails on any fake-login marker (production bundle: no test login, T-013d)
+//   node scripts/privacy-check.mjs --dir <tree> --source  -> a source tree (e.g. `git archive` → tar): the normal mode's
+//        rules exactly (no bundle allowance), on the folder's files instead of git's list (T-076)
 //   node scripts/privacy-check.mjs --self-test  -> only the key-pattern self-test (it also runs before every scan)
 import { execSync } from 'node:child_process';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -113,9 +115,10 @@ const prod = process.argv.includes('--prod');
 const problems = [];
 const dirArg = process.argv.indexOf('--dir');
 let files;
-const bundle = dirArg > 0;
+const fromDir = dirArg > 0;
+const bundle = fromDir && !process.argv.includes('--source');   // the bundle rules only for a real built bundle
 let root = '.';
-if (bundle) {
+if (fromDir) {
   root = process.argv[dirArg + 1];
   files = [];
   (function walk(d, rel) {                          // paths relative to the folder, as git ls-files gives them
