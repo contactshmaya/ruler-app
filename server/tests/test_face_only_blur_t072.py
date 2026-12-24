@@ -253,7 +253,7 @@ class TestFaceOrHead(unittest.TestCase):
 
     def test_two_people_overlapping_one_face_found(self):
         """A in front with his face found; B behind, taller box over A's head, his face not found. A's face lies in
-        B's box (and B's grown head disc) but fits A's head better: A gets the face oval, B keeps his head blur."""
+        B's box (and B's head square) but fits A's head better: A gets the face oval, B keeps his head blur."""
         body_a, face_a = (800, 300, 200, 650), (865, 300, 70, 95)
         body_b, head_b = (850, 150, 220, 800), (925, 150, 70, 95)
         img = scene(faces=[face_a, head_b], bodies=[body_b, body_a], seed=5)
@@ -278,6 +278,27 @@ class TestFaceOrHead(unittest.TestCase):
         self.assertEqual(len(people), 2)
         heads = [e for e in PB.soft_ellipses(found, W, H) if e in [PB.head_region(b) for b in people]]
         self.assertEqual(len(heads), len(people) - 1)
+
+    # T-072 r4 (Vera F2): a face cancels his head blur only when it mostly sits in his head square. Fail on 44b42eb.
+    def check_head_kept(self, other, seed):
+        body, head = HEADS["standing"]
+        img = scene(faces=[other, head], bodies=[body], seed=seed)          # his head is busy, his face not found
+        found, out, _ = run(img, faces=[other], people=[body])
+        self.assertIn(PB.head_region(PB.pad_box(body, W, H)), PB.soft_ellipses(found, W, H))
+        full = full_weight(img, found)
+        x, y, w, h = head
+        self.assertTrue(full[y:y + h, x:x + w].all())
+        self.assertLess(detail(out[y:y + h, x:x + w]), 0.05 * detail(img[y:y + h, x:x + w]))
+        ox, oy, ow, oh = other                                             # the other face keeps its own oval
+        self.assertTrue(full[oy:oy + oh, ox:ox + ow].all())
+
+    def test_a_face_beside_his_head_keeps_his_head_blur(self):
+        """Vera F2: a second (undetected) person's face at his head height, beside his head; his own face not found."""
+        self.check_head_kept((990, 230, 60, 75), seed=31)
+
+    def test_a_face_partly_over_his_head_edge_keeps_his_head_blur(self):
+        """A face over the edge of his head square (most of it inside, its centre outside the inner part)."""
+        self.check_head_kept((960, 230, 60, 75), seed=32)
 
 
 def framed_scene(seed=4):

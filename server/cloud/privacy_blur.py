@@ -58,8 +58,9 @@ person detection keeps it). Only what `blur_for_provider` blurs for them changed
   fades the blur out OUTSIDE it, so the fitted area itself is never only partly blurred.
 - T-072 r2 (CTO): a person whose own face is found gets the face blur only; the head disc is the fallback for a
   person with no face found (top ~25 % of the box, HEAD_MIN_H_FRAC). r3 (Vera F1): "his own face" = a face centred in
-  his head disc (grown by FACE_AT_HEAD_GROW), of a head's size, each face for one person only; any other face in his
-  box (a child held in front, a print, a false hit) leaves his head blur on. When in doubt, the head is blurred;
+  his head square (r4: ≥ FACE_AT_HEAD_OVERLAP of the face box inside it, its centre in the inner part), of a head's size,
+  each face for one person only; any other face in his box or beside his head (a child held in front, a second
+  person's face next to his, a print, a false hit) leaves his head blur on. When in doubt, the head is blurred;
 - T-072 r2 (owner's eye): framed / printed photos, papers, screens (rectangles) are blurred softly over the WHOLE
   padded box (`blur_soft_boxes`: full strength inside, soft fade outside), so a printed face no model finds is covered
   when its frame is found. Busy patches are blurred as before.
@@ -133,7 +134,8 @@ HEAD_MIN_W_FRAC = 0.5         # head estimate side ≥ this share of the person 
 HEAD_MIN_H_FRAC = 0.25         # ... and ≥ this share of its height: the top ~25 % of the box (CTO, T-072 r2)
 HEAD_RADIUS = 0.75             # head disc radius / estimate side: the disc covers the estimate square's corners
 HEAD_WIDE_RATIO = 1.0          # a person box wider than this × its height: the whole box is covered (no known head)
-FACE_AT_HEAD_GROW = 1.25       # a face stands in for a head blur only with its centre in the head disc grown by this
+FACE_AT_HEAD_OVERLAP = 0.5     # a face stands in for a head blur only with ≥ this share of its box in his head square
+FACE_AT_HEAD_INNER = 0.6       # ... its centre in the middle INNER × INNER part of that square (r4, Vera F2)
 FACE_AT_HEAD_MIN = 0.2         # ... and its longer side within [MIN, MAX] × the head estimate side (plausibly his)
 FACE_AT_HEAD_MAX = 1.5         # (T-072 r3, Vera F1: any other face in the box no longer cancels his head blur)
 SOFT_FEATHER_FRAC = 0.35       # soft edge outside the fully blurred ellipse, share of its smaller radius
@@ -666,24 +668,30 @@ def soft_ellipses(found: dict, W: int, H: int) -> list:
 
 
 def face_at_head(face, person) -> float | None:
-    """T-072 r3 (Vera F1): how well a found face fits as this person's own face, or None when it can't be his. A face
-    stands in for the person's head blur only when its centre lies in his head disc (head_region of the padded box)
-    grown by FACE_AT_HEAD_GROW and its longer side is FACE_AT_HEAD_MIN..FACE_AT_HEAD_MAX × the head estimate side. A
-    face lower in the box (a child held in front, a T-shirt print, a fridge photo behind him, a false hit) is not
-    his: his head blur stays. A box wider than tall has no known head: never replaced (fail safe). Lower = closer."""
+    """T-072 r3/r4 (Vera F1, F2): how well a found face fits as this person's own face, or None when it can't be his.
+    His head square is the s × s square at the top centre of the padded box (s = the head estimate side, as in
+    head_region). A face stands in for his head blur only when ≥ FACE_AT_HEAD_OVERLAP of its box lies in that square,
+    its centre lies in the square's middle FACE_AT_HEAD_INNER × FACE_AT_HEAD_INNER part, and its longer side is
+    FACE_AT_HEAD_MIN..FACE_AT_HEAD_MAX × s. A face lower in the box (a child held in front, a T-shirt print), beside
+    his head (a second person's face at the same height) or over the square's edge is not his: his head blur stays
+    (the face keeps its own oval). A box wider than tall has no known head: never replaced (fail safe).
+    Lower = closer to the square's centre."""
     x, y, w, h = person
-    if w <= 0 or h <= 0 or w > HEAD_WIDE_RATIO * h:
-        return None
-    e = head_region(person)
-    if e is None:
+    if w <= 0 or h <= 0 or w > HEAD_WIDE_RATIO * h or face[2] <= 0 or face[3] <= 0:
         return None
     s = min(max(HEAD_MIN_W_FRAC * w, HEAD_MIN_H_FRAC * h), w, h)
-    side = max(face[2], face[3])
-    if not (FACE_AT_HEAD_MIN * s <= side <= FACE_AT_HEAD_MAX * s):
+    if not (FACE_AT_HEAD_MIN * s <= max(face[2], face[3]) <= FACE_AT_HEAD_MAX * s):
         return None
-    cx, cy = face[0] + face[2] / 2.0, face[1] + face[3] / 2.0
-    d = ((cx - e[0]) / (FACE_AT_HEAD_GROW * e[2])) ** 2 + ((cy - e[1]) / (FACE_AT_HEAD_GROW * e[3])) ** 2
-    return d if d <= 1.0 else None
+    sx0, sy0 = x + w / 2.0 - s / 2.0, y
+    ix = max(0.0, min(face[0] + face[2], sx0 + s) - max(face[0], sx0))
+    iy = max(0.0, min(face[1] + face[3], sy0 + s) - max(face[1], sy0))
+    if ix * iy < FACE_AT_HEAD_OVERLAP * face[2] * face[3]:
+        return None
+    dx = (face[0] + face[2] / 2.0 - (sx0 + s / 2.0)) / (FACE_AT_HEAD_INNER * s / 2.0)
+    dy = (face[1] + face[3] / 2.0 - (sy0 + s / 2.0)) / (FACE_AT_HEAD_INNER * s / 2.0)
+    if abs(dx) > 1.0 or abs(dy) > 1.0:
+        return None
+    return dx * dx + dy * dy
 
 
 def heads_without_face(people, faces) -> list:
