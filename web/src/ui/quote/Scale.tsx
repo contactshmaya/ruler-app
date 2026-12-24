@@ -1,4 +1,4 @@
-// @NATIVE_MIGRATION photo: SVG <image> + getBoundingClientRect / ResizeObserver to turn a touch into photo pixels, pointer capture for a point drag and for a pinch / pan (maths in core/view.ts, core/scalePoints.ts, core/zoom.ts); native: react-native-svg + onLayout + a PanResponder / gesture handler.
+// @NATIVE_MIGRATION photo: SVG <image> + getBoundingClientRect / ResizeObserver to turn a touch into photo pixels, pointer capture for a point drag and for a pinch / pan (maths in core/view.ts, core/scalePoints.ts, core/zoom.ts), scrollIntoView + requestAnimationFrame + matchMedia (reduced motion) bring the photo back into view when the tile marking starts (T-067); native: react-native-svg + onLayout + a PanResponder / gesture handler, ScrollView.scrollTo.
 // Scale step (D-111): the carpenter taps one front and types its real width; optionally marks a floor tile (two taps
 // across one whole tile) and its size, and the app cross-checks the two. One scale per photo. No how-to text (D-131).
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
@@ -76,6 +76,27 @@ export default function Scale({ job, s, q, maps, photoNo, update, measurer = fal
     ro.observe(sc);
     return () => ro.disconnect();
   }, [pm]);
+  // T-067 (owner's eye, T-060 note 1): when the tile marking starts, the photo comes back into view, smoothly and once
+  // (on an upright phone "Mark a tile" sits under the photo, so the photo had scrolled off the top). Nothing moves when
+  // it is already whole in view, and nothing moves again while marking. Done after the tap has settled (an inch box's
+  // fraction-key room goes on the next tick, T-060).
+  const marked = useRef(false);
+  useEffect(() => {
+    const on = marking !== null;
+    const start = on && !marked.current;
+    marked.current = on;
+    if (!start) return;
+    let frame = 0;
+    const timer = setTimeout(() => {
+      frame = requestAnimationFrame(() => {
+        const cv = svg.current?.closest('section');
+        if (!cv) return;
+        const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+        cv.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: calm ? 'auto' : 'smooth' });
+      });
+    }, 0);
+    return () => { clearTimeout(timer); cancelAnimationFrame(frame); };
+  }, [marking]);
   const shown: Pt[] = marking ?? (sc?.tile ? [sc.tile.a, sc.tile.b] : []);
   const [drag, setDrag] = useState<{ i: number; p: Pt } | null>(null);
   const press = useRef<{ id: number; at: Pt; front: string | null; grab: { i: number; off: Pt } | null } | null>(null);

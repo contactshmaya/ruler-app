@@ -1,15 +1,15 @@
-// @NATIVE_MIGRATION photo: <img> with a CSS transform for pinch-zoom / pan, ResizeObserver + getBoundingClientRect + offsetLeft to turn a touch into box px, pointer capture (maths in core/zoom.ts); native: an Image in a gesture-handler view with the same core maths.
+// @NATIVE_MIGRATION photo: <img> with a CSS transform for pinch-zoom / pan, ResizeObserver + getBoundingClientRect + offsetLeft to turn a touch into box px, pointer capture (maths in core/zoom.ts); on a sideways phone a ResizeObserver on the page + getComputedStyle size the picture to the room under the bars (T-067, core previewFitHeight); native: an Image in a gesture-handler view with the same core maths.
 // Colour preview of one photo (server render, $0, refused on any paint outside the fronts). Always labelled
 // "preview" (app-CLAUDE §6: no screen claims measurement accuracy).
 // T-023 (flag `straighten`, off = this screen exactly as before): a second button "Align fronts" (D-176 step 2) after
 // the as-is preview, on checked maps only (D-177); then a toggle As is | Aligned. Rules in core/straighten.ts.
-import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from 'zustand';
 import { AlignCenterVertical, Check, Palette, PenLine } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import { mappedFirst } from '../../core/photoPick';
-import { previewPhase } from '../../core/previews';
+import { previewFitHeight, previewPhase } from '../../core/previews';
 import { jobOpen, reasonText } from '../../core/shell';
 import { straightenKey, straightenScreen, type NotShownCode } from '../../core/straighten';
 import { client, flags, shellStore, straightenStore } from './deps';
@@ -116,6 +116,27 @@ export default function Preview({ job, photo }: { job: string; photo: string }) 
     ro.observe(imgEl);
     return () => ro.disconnect();
   }, [imgEl]);
+  // T-067 (owner's eye, T-065 N1): on a sideways phone the picture's height comes from the real room under the bars
+  // (core previewFitHeight; shell.css uses it there), so the whole picture and its zoom buttons show on the first view.
+  // Measured in the page that scrolls (.shell); the stage's top does not follow the picture's height (no loop).
+  const [fitH, setFitH] = useState(0);
+  useEffect(() => {
+    const st = stage.current;
+    const page = st?.closest('.shell');
+    if (!st || !(page instanceof HTMLElement)) return;
+    const measure = () => {
+      if (getComputedStyle(page).overflowY === 'hidden') { setFitH(0); return; }
+      const cs = getComputedStyle(st);
+      const content = st.closest('.content');
+      setFitH(previewFitHeight({ view: page.clientHeight, top: st.getBoundingClientRect().top - page.getBoundingClientRect().top + page.scrollTop,
+        padTop: parseFloat(cs.paddingTop) || 0, padBottom: parseFloat(cs.paddingBottom) || 0,
+        gap: content ? parseFloat(getComputedStyle(content).paddingBottom) || 0 : 0 }));
+    };
+    const ro = new ResizeObserver(measure);
+    ro.observe(page);
+    if (st.parentElement) ro.observe(st.parentElement);
+    return () => ro.disconnect();
+  }, []);
   const frame: Frame | null = useMemo(() => (ibox ? { imgW: ibox.w, imgH: ibox.h, boxW: ibox.w, boxH: ibox.h } : null), [ibox]);
   const zm = useZoom(frame);
   useEffect(() => { zm.fit(); }, [photo]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -179,7 +200,7 @@ export default function Preview({ job, photo }: { job: string; photo: string }) 
           {pv?.error && <ReasonBanner r={pv.error} />}
           {sv.error && <ReasonBanner r={sv.error} />}
           <div ref={stage} className={`stage zoomable${zm.zoomed ? ' zoomed' : ''}`} data-zoomed={zm.zoomed ? 'true' : undefined}
-            data-preview-ms={stepMs ?? undefined}
+            data-preview-ms={stepMs ?? undefined} style={fitH ? ({ '--pv-h': `${fitH}px` } as CSSProperties) : undefined}
             onPointerDown={zDown} onPointerMove={zMove} onPointerUp={zUp} onPointerCancel={zCancel}>
             {(render.url ?? base.url) && <img ref={setImgEl} src={render.url ?? base.url!} alt={t('shell.photo', { n: Math.max(n, 1) })} draggable={false}
               onLoad={(e) => setLoadedUrl(e.currentTarget.getAttribute('src'))} onError={(e) => setLoadedUrl(e.currentTarget.getAttribute('src'))}

@@ -6,6 +6,7 @@
 //          places a point where the finger / pen is, with no offset; a drag shows the magnifier and moves the point.
 //   T-060: on an inch quote, with the tile box focused (its fraction keys open), ONE tap on "Mark a tile" starts the
 //          marking (the keys' room no longer goes before that tap ends); 390 × 844 and 844 × 390, HE + EN screens.
+//   T-067: on an upright phone the photo comes back into view (smoothly, once) when the tile marking starts; HE + EN.
 // Touches go through Chromium's own input pipeline (CDP Input.dispatchTouchEvent), so touch-action is under test.
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
@@ -396,6 +397,72 @@ for (const lang of LANGS) {
           await ub('quote.scale.tilePoints', { n: 0 }).click();
           await expect(ub('quote.scale.markTile')).toBeVisible();
         }
+        if (ui !== lang) {
+          await page.getByRole('button', { name: exact(msg(ui, 'lang.other')) }).click();
+          await expect(page.getByRole('heading', { name: exact(t('quote.scale.step1')) })).toBeVisible();
+        }
+      }
+      await page.setViewportSize(PHONE);
+    });
+
+    test('8. T-067: on an upright phone the photo comes back into view (once) when the tile marking starts; HE + EN screen', async () => {
+      const other = lang === 'he' ? 'en' : 'he';
+      const vh = PHONE.height;
+      const photoTop = async () => (await page.locator('svg.scale-svg').boundingBox())!;
+      for (const ui of [lang, other] as const) {
+        const tu = (key: string, params?: Record<string, string | number>) => msg(ui, key, params);
+        const ub = (key: string, params?: Record<string, string | number>) => page.getByRole('button', { name: exact(tu(key, params)) });
+        if (ui !== lang) {
+          await page.getByRole('button', { name: exact(msg(lang, 'lang.other')) }).click();
+          await expect(page.getByRole('heading', { name: exact(tu('quote.scale.step1')) })).toBeVisible();
+        }
+        const where = `${ui} ${sizeName(PHONE)}`;
+        await page.setViewportSize(PHONE);
+        await settle();
+        if (await ub('quote.scale.noTiles').isEnabled()) await ub('quote.scale.noTiles').click();
+        await expect(ub('quote.scale.markTile')).toBeVisible();
+        // as the owner did: the tile box is tapped (focus; on an inch quote its fraction keys open), then "Mark a tile"
+        const tileBox = page.locator('aside [data-scale-tile] input');
+        await tileBox.evaluate((e) => e.scrollIntoView({ block: 'center' }));
+        await settle();
+        const bb = (await tileBox.boundingBox())!;
+        await page.touchscreen.tap(bb.x + bb.width / 2, bb.y + bb.height / 2);
+        await expect.poll(() => tileBox.evaluate((e) => e === document.activeElement)).toBe(true);
+        await settle();
+        const mb = (await ub('quote.scale.markTile').boundingBox())!;
+        const before = await photoTop();
+        expect(before.y, `${where}: before the tap the photo is (partly) off the top, so the test means something`).toBeLessThan(0);
+        await page.touchscreen.tap(mb.x + mb.width / 2, mb.y + mb.height / 2);
+        await expect(ub('quote.scale.tilePoints', { n: 0 }), `${where}: one tap started the marking`).toHaveAttribute('aria-pressed', 'true');
+        // the photo comes back: its whole box (and so every point on it) between the screen's top and the action bar
+        const barTop = async () => (await page.locator('.actionbar').first().boundingBox())!.y;
+        await expect.poll(async () => { const p = await photoTop(); return p.y >= -0.5 && p.y + p.height <= (await barTop()) + 0.5; },
+          { message: `${where}: the whole photo is in view once marking has started`, timeout: 5_000 }).toBe(true);
+        // wait for the (smooth) scroll to end
+        let last = -1;
+        await expect.poll(async () => { const s = await scrollTop(); const still = Math.abs(s - last) < 0.5; last = s; return still; }, { intervals: [150] }).toBe(true);
+        const p = await photoTop();
+        console.log(`T-067 ${where}: photo top ${before.y.toFixed(1)} → ${p.y.toFixed(1)} (height ${p.height.toFixed(1)}, action bar at ${(await barTop()).toFixed(1)}, screen ${vh})`);
+        if (SHOTS) {
+          mkdirSync(SHOTS, { recursive: true });
+          await page.screenshot({ path: join(SHOTS, `tile_3_photo_back_${sizeName(PHONE)}_${ui}${ui === lang ? '' : `_on_${lang}_account`}.png`), scale: 'css' });
+        }
+        // once: while marking, the page stays where the carpenter scrolls it (no pull back to the photo)
+        const moved = await page.evaluate(() => { const s = document.querySelector('.shell')!; s.scrollTop += 150; return s.scrollTop; });
+        await page.waitForTimeout(600);
+        expect(Math.abs((await scrollTop()) - moved), `${where}: the page is not pulled back to the photo again`).toBeLessThanOrEqual(1);
+        // a point placed on the photo (in view again by a swipe) does not scroll the page either
+        await page.locator('svg.scale-svg').evaluate((e) => e.scrollIntoView({ block: 'center' }));
+        await settle();
+        const s0 = await scrollTop();
+        const pb = await photoTop();
+        await page.touchscreen.tap(pb.x + pb.width * 0.5, pb.y + pb.height * 0.85);
+        await expect(ub('quote.scale.tilePoints', { n: 1 }), `${where}: the first point is placed`).toBeVisible();
+        await page.waitForTimeout(400);
+        expect(Math.abs((await scrollTop()) - s0), `${where}: placing a point does not scroll the page`).toBeLessThanOrEqual(1);
+        // stop marking again (one point, not saved)
+        await ub('quote.scale.tilePoints', { n: 1 }).click();
+        await expect(ub('quote.scale.markTile')).toBeVisible();
         if (ui !== lang) {
           await page.getByRole('button', { name: exact(msg(ui, 'lang.other')) }).click();
           await expect(page.getByRole('heading', { name: exact(t('quote.scale.step1')) })).toBeVisible();
