@@ -135,6 +135,15 @@ def url_problem(v: str) -> str | None:
 ON_OFF = ("on", "off")
 
 
+def sim_code_problem(v: str) -> str | None:
+    """T-073: the demo access code (SIM_DEMO_CODE): 6–64 visible ASCII characters, no spaces. The broken rule only."""
+    if not 6 <= len(v) <= 64:
+        return "6 to 64 characters"
+    if not all(33 <= ord(ch) <= 126 for ch in v):
+        return "visible ASCII letters, digits or signs only, no spaces"
+    return None
+
+
 def _text_problem(v: str) -> str | None:
     """Paths and other free text may hold non-ASCII (a Hebrew folder name in development) but never control characters."""
     for i, ch in enumerate(v):
@@ -295,6 +304,14 @@ class Settings:
     job_queue_max: int = 40                 # queued + running jobs in this engine; new paid / background work refused
     maintenance_interval_s: float | None = None  # T-033: seconds between in-engine maintenance runs; 0 = off;
                                             # None → 0 for RULER_ENV=test, else DEFAULT_MAINTENANCE_INTERVAL_S
+    # T-073: the maker-site simulator demo (/s/<maker>, cloud/sim.py). Off (every sim route 404 SIM_OFF) unless the owner
+    # sets SIM_DEMO_CODE; the code is never in code, logs or tests (tests use a fake value of their own).
+    sim_demo_code: str | None = field(default=None, repr=False)
+    sim_daily_usd: float = 5.0              # route-level spend cap per app day (automatic maps); reached → SIM_CAP
+    sim_photos_per_day: int = 3             # per visitor per app day (one automatic map per photo)
+    sim_renders_per_day: int = 10           # per visitor per app day ($0 recolours)
+    sim_leads: str = "memory"               # memory (demo: stored in the engine only, lost on restart) | supabase
+    sim_gallery_dir: str = ""               # pre-rendered fallback gallery (never in git); "" = none
 
     @classmethod
     def from_env(cls, env=None, *, startup: bool = False) -> "Settings":
@@ -363,6 +380,12 @@ class Settings:
             user_open_jobs=r.num("USER_OPEN_JOBS", 12, int),
             job_queue_max=r.num("JOB_QUEUE_MAX", 40, int),
             maintenance_interval_s=r.num("MAINTENANCE_INTERVAL_S", None),
+            sim_demo_code=r.secret("SIM_DEMO_CODE", sim_code_problem, "a usable demo access code"),
+            sim_daily_usd=r.num("SIM_DAILY_USD", 5.0),
+            sim_photos_per_day=r.num("SIM_PHOTOS_PER_DAY", 3, int),
+            sim_renders_per_day=r.num("SIM_RENDERS_PER_DAY", 10, int),
+            sim_leads=r.choice("SIM_LEADS", ("memory", "supabase"), "memory"),
+            sim_gallery_dir=r.get("SIM_GALLERY_DIR", ""),
         )
         if r.problems:
             # CORS needs only RULER_ENV + CORS_ORIGINS: list it with the shapes too (unless an entry is already named)
@@ -474,6 +497,10 @@ class Settings:
         run(self.check_auto_map)
         if self.maintenance_interval_s < 0 or 0 < self.maintenance_interval_s < 60:
             bad("MAINTENANCE_INTERVAL_S must be 0 (off) or at least 60")
+        if self.sim_daily_usd < 0 or self.sim_photos_per_day < 0 or self.sim_renders_per_day < 0:
+            bad("SIM_DAILY_USD / SIM_PHOTOS_PER_DAY / SIM_RENDERS_PER_DAY must be 0 or more")
+        if self.sim_leads == "supabase" and not (self.supabase_url and self.supabase_secret_key):
+            bad("SIM_LEADS=supabase needs SUPABASE_URL and SUPABASE_SECRET_KEY")
         if self.env == "production" and not self.maintenance_interval_s:
             bad("MAINTENANCE_INTERVAL_S=0 is not allowed when RULER_ENV=production (retention and the "
                 "stale-reservation sweep run in the engine)")
