@@ -69,3 +69,14 @@ export function previewPhase(o: {
   if (!o.shownJob || o.imageFailed) return 'idle';
   return o.imageUrl !== null && o.loadedUrl === o.imageUrl ? 'idle' : 'loading';
 }
+
+/**
+ * T-067: the preview picture's height on a sideways phone, so the whole picture (and the zoom buttons beside it) shows
+ * on the first view, under the real bars. `view` = the page's visible height; `top` = the stage's top from the page's
+ * top (the bars and anything above the stage); `padTop` / `padBottom` = the stage's own bands (the label band above
+ * the picture); `gap` = the room kept under the stage. Whole px, rounded down; never under `min` (then the page
+ * scrolls, as before) and never above `max`. The preview has no corner points, so no grab room is kept.
+ */
+export const previewFitHeight = (o: { view: number; top: number; padTop: number; padBottom: number; gap: number },
+  min = 120, max = 640): number =>
+  Math.max(min, Math.min(max, Math.floor(o.view - o.top - o.padTop - o.padBottom - o.gap)));

@@ -1,6 +1,6 @@
 // T-054 / T-055: the scale screen's tile points (cross, touch target, tap vs scroll, drag, magnifier).
 import { describe, expect, it } from 'vitest';
-import { clampToImage, CROSS_ARM, CROSS_GAP, crossArms, dragTo, grabOffset, HANDLE_R, isTap, loupe, LOUPE_SIZE, LOUPE_ZOOM, pickPoint, trimLine, labelClear } from './scalePoints';
+import { clampToImage, CROSS_ARM, CROSS_GAP, crossArms, dragTo, grabOffset, HANDLE_R, isTap, loupe, LOUPE_SIZE, LOUPE_ZOOM, pickPoint, sidewaysBoxHeight, trimLine, labelClear } from './scalePoints';
 import { fitView, toScreen } from './view';
 
 const v = fitView(1800, 1200, 390, 260, 0);   // a 390 px wide phone photo box: 0.2167 screen px per image px
@@ -65,5 +65,16 @@ describe('T-054 the tile points', () => {
     expect(below[1] - 580).toBeGreaterThanOrEqual(reach + 0.6 * fs - 1e-9);
     const above = labelClear([500, 600], [[510, 620]], k, fs, 2);     // the cross just below: the label goes up
     expect(above[1]).toBeLessThan(600);
+  });
+});
+
+describe('T-065 the photo box on a sideways phone', () => {
+  it('leaves a corner target (22 px) + 1 px clear on both sides of a centred box, whole px, capped', () => {
+    expect(sidewaysBoxHeight(285)).toBe(239);          // e.g. 844 × 390: about 285 px between the bars
+    expect(sidewaysBoxHeight(270)).toBe(224);          // e.g. 667 × 375
+    expect(sidewaysBoxHeight(255.5)).toBe(209);        // a fraction: rounded down, never into the margin
+    for (const room of [200, 255.5, 270, 285, 400]) expect((room - sidewaysBoxHeight(room)) / 2).toBeGreaterThanOrEqual(HANDLE_R + 1);
+    expect(sidewaysBoxHeight(2000)).toBe(640);
+    expect(sidewaysBoxHeight(30)).toBe(0);
   });
 });

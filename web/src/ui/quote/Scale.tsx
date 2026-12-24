@@ -1,7 +1,7 @@
-// @NATIVE_MIGRATION photo: SVG <image> + getBoundingClientRect / ResizeObserver to turn a touch into photo pixels, pointer capture for a point drag and for a pinch / pan (maths in core/view.ts, core/scalePoints.ts, core/zoom.ts); native: react-native-svg + onLayout + a PanResponder / gesture handler.
+// @NATIVE_MIGRATION photo: SVG <image> + getBoundingClientRect / ResizeObserver to turn a touch into photo pixels, pointer capture for a point drag and for a pinch / pan (maths in core/view.ts, core/scalePoints.ts, core/zoom.ts), scrollIntoView + requestAnimationFrame + matchMedia (reduced motion) bring the photo back into view when the tile marking starts (T-067); native: react-native-svg + onLayout + a PanResponder / gesture handler, ScrollView.scrollTo.
 // Scale step (D-111): the carpenter taps one front and types its real width; optionally marks a floor tile (two taps
 // across one whole tile) and its size, and the app cross-checks the two. One scale per photo. No how-to text (D-131).
-import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, ArrowLeft, Coins, Grid2x2, Lock, Ruler as RulerIcon } from 'lucide-react';
 import { go } from '../../adapters/nav';
@@ -9,7 +9,7 @@ import { quads, centroid } from '../../core/geom';
 import { fitView, toImage, toScreen, type View } from '../../core/view';
 import { viewBoxOf, type Frame } from '../../core/zoom';
 import { useZoom, ZoomButtons } from '../zoom';
-import { CROSS_ARM, CROSS_GAP, crossArms, dragTo, grabOffset, HANDLE_R, isTap, labelClear, loupe, pickPoint, trimLine } from '../../core/scalePoints';
+import { CROSS_ARM, CROSS_GAP, crossArms, dragTo, grabOffset, HANDLE_R, isTap, labelClear, loupe, pickPoint, sidewaysBoxHeight, trimLine } from '../../core/scalePoints';
 import type { Pt } from '../../core/schema';
 import {
   frontLabels, jobFronts, mmPerPx, quotedArea, quoteUnits, scaleMeasured, tileCheck, tileWidth, type JobQuote, type PhotoMap, type PhotoScale, type QuoteSettings,
@@ -65,6 +65,38 @@ export default function Scale({ job, s, q, maps, photoNo, update, measurer = fal
     ro.observe(el);
     return () => ro.disconnect();
   }, [pm]);
+  // T-065: on a sideways phone the photo box's height comes from the room between the real bars (core
+  // sidewaysBoxHeight; quote.css uses it there), so a corner point's target fits on every phone height. Only a scroller
+  // whose own height does not follow its content is measured (no loop through the box's own height).
+  const [room, setRoom] = useState(0);
+  useEffect(() => {
+    const sc = svg.current?.closest('.content');
+    if (!(sc instanceof HTMLElement)) return;
+    const ro = new ResizeObserver(() => setRoom(getComputedStyle(sc).overflowY === 'visible' ? 0 : sc.clientHeight));
+    ro.observe(sc);
+    return () => ro.disconnect();
+  }, [pm]);
+  // T-067 (owner's eye, T-060 note 1): when the tile marking starts, the photo comes back into view, smoothly and once
+  // (on an upright phone "Mark a tile" sits under the photo, so the photo had scrolled off the top). Nothing moves when
+  // it is already whole in view, and nothing moves again while marking. Done after the tap has settled (an inch box's
+  // fraction-key room goes on the next tick, T-060).
+  const marked = useRef(false);
+  useEffect(() => {
+    const on = marking !== null;
+    const start = on && !marked.current;
+    marked.current = on;
+    if (!start) return;
+    let frame = 0;
+    const timer = setTimeout(() => {
+      frame = requestAnimationFrame(() => {
+        const cv = svg.current?.closest('section');
+        if (!cv) return;
+        const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+        cv.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: calm ? 'auto' : 'smooth' });
+      });
+    }, 0);
+    return () => { clearTimeout(timer); cancelAnimationFrame(frame); };
+  }, [marking]);
   const shown: Pt[] = marking ?? (sc?.tile ? [sc.tile.a, sc.tile.b] : []);
   const [drag, setDrag] = useState<{ i: number; p: Pt } | null>(null);
   const press = useRef<{ id: number; at: Pt; front: string | null; grab: { i: number; off: Pt } | null } | null>(null);
@@ -184,7 +216,7 @@ export default function Scale({ job, s, q, maps, photoNo, update, measurer = fal
           <div className="qgrid">
             <section className="cv cv-zoom" aria-label={t('quote.scale.photoAria', { n: maps.indexOf(pm) + 1 })}>
               <div className={`scale-wrap${zm.zoomed ? ' zoomed' : ''}`} data-zoomed={zm.zoomed ? 'true' : undefined} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel} onPointerLeave={() => setHover(null)}>
-              <svg ref={svg} className="scale-svg" viewBox={(view && box ? viewBoxOf(view, box.w, box.h) : [0, 0, pm.w, pm.h]).join(' ')} preserveAspectRatio="xMidYMid meet">
+              <svg ref={svg} className="scale-svg" style={room ? ({ '--side-h': `${sidewaysBoxHeight(room)}px` } as CSSProperties) : undefined} viewBox={(view && box ? viewBoxOf(view, box.w, box.h) : [0, 0, pm.w, pm.h]).join(' ')} preserveAspectRatio="xMidYMid meet">
                 {img.url && <image href={img.url} x={0} y={0} width={pm.w} height={pm.h} />}
                 {[...qs].map(([id, qd]) => {
                   const l = labels.get(id);

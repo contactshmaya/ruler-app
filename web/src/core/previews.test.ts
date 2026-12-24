@@ -1,7 +1,7 @@
 // T-041b: a finished preview shows after a reload and on another device (the engine's latest_render seeds the store).
 import { describe, expect, it } from 'vitest';
 import type { CloudClient, Job, LatestRender, Photo, Project } from './cloud';
-import { previewPhase, renderJobOf, seedPreview, seedPreviews, shownPreviewJob } from './previews';
+import { previewFitHeight, previewPhase, renderJobOf, seedPreview, seedPreviews, shownPreviewJob } from './previews';
 import { createShellStore, type Kv } from './shellStore';
 
 const lr = (job_id: string, finished_at: string, color = '#4F7A6A'): LatestRender => ({ job_id, color, finished_at, map_version: 1 });
@@ -126,5 +126,19 @@ describe('T-053 the preview button waits for the picture', () => {
     expect(previewPhase({ ...base, status: 'done', shownJob: 'j1', imageFailed: true })).toBe('idle');
     expect(previewPhase(base)).toBe('idle');
     expect(previewPhase({ ...base, status: 'failed' })).toBe('idle');
+  });
+});
+
+describe('T-067 the preview picture on a sideways phone', () => {
+  it('takes the room between the bars and the screen bottom, less its own bands and the gap; whole px, capped', () => {
+    // e.g. 740 × 360: bars + content padding 112.5 px above the stage, a 60 px label band, 8 px kept under it
+    expect(previewFitHeight({ view: 360, top: 112.5, padTop: 60, padBottom: 0, gap: 8 })).toBe(179);
+    expect(previewFitHeight({ view: 375, top: 112, padTop: 60, padBottom: 0, gap: 8 })).toBe(195);
+    for (const o of [{ view: 360, top: 112.5 }, { view: 390, top: 113.2 }, { view: 375, top: 100 }]) {
+      const h = previewFitHeight({ ...o, padTop: 60, padBottom: 0, gap: 8 });
+      expect(o.top + 60 + h + 8).toBeLessThanOrEqual(o.view);   // the whole stage and the gap fit on the screen
+    }
+    expect(previewFitHeight({ view: 2000, top: 100, padTop: 60, padBottom: 60, gap: 8 })).toBe(640);
+    expect(previewFitHeight({ view: 300, top: 250, padTop: 60, padBottom: 0, gap: 8 })).toBe(120);   // too little room: the floor, the page scrolls
   });
 });

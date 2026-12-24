@@ -7,6 +7,7 @@
 //   busy until the new picture is on screen (part 2).
 //   r3: a zoomed tile-point drag (magnifier) lands right; at the A10 sizes no zoom button or label covers the photo at fit,
 //   and the label stays off a zoomed photo (owner's eye N1 / N2).
+//   T-067: on a sideways phone (844 × 390, 667 × 375, 740 × 360) the preview's first view shows the whole picture and its zoom buttons.
 // Touches go through Chromium's own input pipeline (CDP Input.dispatchTouchEvent), so touch-action is under test.
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
@@ -21,6 +22,8 @@ const SHOTS = process.env.RULER_E2E_SHOTS ?? '';
 type Size = { width: number; height: number };
 const PHONE: Size = { width: 390, height: 844 };
 const SIZES: Size[] = [PHONE, { width: 844, height: 390 }, { width: 768, height: 1024 }, { width: 1366, height: 1024 }];
+// T-065: short sideways phones (375 px and 360 px tall): the overlap test 6b runs there too
+const SHORT_LAND: Size[] = [{ width: 667, height: 375 }, { width: 740, height: 360 }];
 const sizeName = (s: Size) => `${s.width}x${s.height}`;
 const WIDTH: Record<'he' | 'en', string> = { he: '600', en: '24' };
 type Pt = [number, number];
@@ -323,7 +326,7 @@ for (const lang of LANGS) {
       type R = { x: number; y: number; width: number; height: number };
       const meet = (a: R, b: R) => Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x) > 0.5 && Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y) > 0.5;
       const box = async (sel: string) => (await page.locator(sel).first().boundingBox())!;
-      for (const size of SIZES) {
+      for (const size of [...SIZES, ...SHORT_LAND]) {
         const where = sizeName(size);
         await page.setViewportSize(size);
         // preview: the picture's own box at fit
@@ -360,10 +363,49 @@ for (const lang of LANGS) {
       await page.setViewportSize(PHONE);
     });
 
+    test('6c. T-067: on a sideways phone the preview\'s first view shows the whole picture and all three zoom buttons, clear of the bars and of each other', async () => {
+      type R = { x: number; y: number; width: number; height: number };
+      const meet = (a: R, b: R) => Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x) > 0.5 && Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y) > 0.5;
+      const box = async (sel: string) => (await page.locator(sel).first().boundingBox())!;
+      for (const size of [{ width: 844, height: 390 }, ...SHORT_LAND]) {
+        const where = sizeName(size);
+        await page.setViewportSize(size);
+        await page.evaluate((x) => { location.hash = `#/jobs/${x.j}/photo/${x.p}/preview`; }, { j: job, p: photo });
+        await expect(page.locator('[data-label="preview"]')).toBeVisible({ timeout: 15_000 });
+        await expect(btn('zoom.in')).toBeVisible();
+        await expect.poll(() => page.locator('.stage img').evaluate((e) => (e as HTMLImageElement).complete && (e as HTMLImageElement).naturalWidth > 0)).toBe(true);
+        await toTop();
+        await settle();
+        await settle();
+        const pic = await box('.stage img');
+        const bars = await box('.stepper');
+        console.log(`T-067 ${lang} ${where} preview: picture ${pic.x.toFixed(1)}, ${pic.y.toFixed(1)} ${pic.width.toFixed(1)} × ${pic.height.toFixed(1)}; bars end at ${(bars.y + bars.height).toFixed(1)}`);
+        expect(pic.y, `${where}: the picture starts under the bars`).toBeGreaterThanOrEqual(bars.y + bars.height);
+        expect(pic.y + pic.height, `${where}: the whole picture is on the first view`).toBeLessThanOrEqual(size.height);
+        expect(pic.x, `${where}: the picture's start edge is on screen`).toBeGreaterThanOrEqual(0);
+        expect(pic.x + pic.width, `${where}: the picture's end edge is on screen`).toBeLessThanOrEqual(size.width);
+        for (const k of ['zoom.in', 'zoom.out', 'zoom.fit']) {
+          const b = (await btn(k).boundingBox())!;
+          expect(Math.min(b.width, b.height), `${where}: ${k} ≥ 44 px`).toBeGreaterThanOrEqual(44);
+          expect(b.y, `${where}: ${k} under the bars`).toBeGreaterThanOrEqual(bars.y + bars.height);
+          expect(b.y + b.height, `${where}: ${k} is on the first view`).toBeLessThanOrEqual(size.height);
+          expect(b.x >= 0 && b.x + b.width <= size.width, `${where}: ${k} inside the screen's width`).toBe(true);
+          expect(meet(b, pic), `${where}: ${k} on the picture`).toBe(false);
+          // the button itself takes a tap there (nothing on top of it)
+          const top = await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.closest('button')?.getAttribute('aria-label') ?? null, [b.x + b.width / 2, b.y + b.height / 2]);
+          expect(top, `${where}: ${k} is the element under its own centre`).toBe(t(k));
+        }
+        expect(meet(await box('[data-label="preview"]'), pic), `${where}: the label on the picture`).toBe(false);
+        const sideways = await page.evaluate(() => { const s = document.querySelector('.shell')!; return s.scrollWidth - s.clientWidth; });
+        expect(sideways, `${where}: no sideways page scroll`).toBeLessThanOrEqual(0);
+      }
+      await page.setViewportSize(PHONE);
+    });
+
     test('7. owner\'s eye shots (A10 sizes): scale and preview, at fit and zoomed', async () => {
       test.skip(!SHOTS, 'RULER_E2E_SHOTS not set');
       mkdirSync(SHOTS, { recursive: true });
-      for (const size of SIZES) {
+      for (const size of [...SIZES, ...SHORT_LAND]) {
         await page.setViewportSize(size);
         await page.evaluate((x) => { location.hash = `#/jobs/${x.j}/photo/${x.p}/preview`; }, { j: job, p: photo });
         await expect(page.locator('[data-label="preview"]')).toBeVisible({ timeout: 15_000 });
