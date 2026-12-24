@@ -13,7 +13,7 @@ import { markNoIndex, setPageTitle, shareOrSave, simCode, simVisitor, watermarke
 import { EngineError } from '../../core/cloud';
 import { reasonText } from '../../core/shell';
 import {
-  createSimClient, inkOn, leadBody, leadProblems, renderKey, SIM_MAX_PHOTOS, SIM_REGIONS, waitJob, wantsContact,
+  createSimClient, headlineKey, inkOn, leadBody, leadProblems, renderKey, SIM_MAX_PHOTOS, SIM_REGIONS, waitJob, wantsContact,
   watermarkLines, shareFileName, type LeadDraft, type LeadField, type SimColour, type SimConfig, type SimGallery,
   type SimLang, type SimModel, type SimProfile,
 } from '../../core/sim';
@@ -58,20 +58,22 @@ function Btn(p: { onClick?: () => void; children: React.ReactNode; kind?: 'main'
   );
 }
 
-/** Before / after: the "after" picture covers the part right of the handle. Always left-to-right (it is a picture). */
-function BeforeAfter({ before, after, label, beforeText, afterText, busy }: { before: string; after: string | null; label: string; beforeText: string; afterText: string; busy?: string | null }) {
+/** Before / after. `pos` = how much of the picture, from the reading start, shows "before". Left-to-right: before on
+ * the left, after covers the right part. Hebrew (owner's eye F5): before on the right, after on the left, and the range
+ * fills from the right. The picture itself is never mirrored. */
+function BeforeAfter({ before, after, label, beforeText, afterText, busy, rtl }: { before: string; after: string | null; label: string; beforeText: string; afterText: string; busy?: string | null; rtl: boolean }) {
   const [pos, setPos] = useState(50);
   return (
-    <div dir="ltr" className="relative mx-auto w-full select-none" data-testid="sim-before-after">
+    <div dir={rtl ? 'rtl' : 'ltr'} className="relative mx-auto w-full select-none" data-testid="sim-before-after">
       <div className="relative w-full overflow-hidden rounded-xl bg-black/5">
         <img src={before} alt={beforeText} className="block h-auto max-h-[58dvh] w-full object-contain pland:max-h-[70dvh]" draggable={false} />
         {after && (
           <img src={after} alt={afterText} data-testid="sim-after" draggable={false}
-            className="absolute inset-0 block h-full w-full object-contain" style={{ clipPath: `inset(0 0 0 ${pos}%)` }} />
+            className="absolute inset-0 block h-full w-full object-contain" style={{ clipPath: rtl ? `inset(0 ${pos}% 0 0)` : `inset(0 0 0 ${pos}%)` }} />
         )}
-        {after && <div className="pointer-events-none absolute inset-y-0 w-0.5 bg-white shadow" style={{ left: `${pos}%` }} />}
-        <span className="absolute start-2 top-2 rounded bg-black/55 px-2 py-0.5 text-xs text-white">{beforeText}</span>
-        {after && <span className="absolute end-2 top-2 rounded bg-black/55 px-2 py-0.5 text-xs text-white">{afterText}</span>}
+        {after && <div className="pointer-events-none absolute inset-y-0 w-0.5 bg-white shadow" data-testid="sim-divider" style={rtl ? { right: `${pos}%` } : { left: `${pos}%` }} />}
+        <span className="absolute start-2 top-2 rounded bg-black/55 px-2 py-0.5 text-xs text-white" data-testid="sim-before-label">{beforeText}</span>
+        {after && <span className="absolute end-2 top-2 rounded bg-black/55 px-2 py-0.5 text-xs text-white" data-testid="sim-after-label">{afterText}</span>}
         {busy && <div className="absolute inset-x-0 bottom-0 bg-black/55 py-2 text-center text-sm text-white" role="status">{busy}</div>}
       </div>
       {after && (
@@ -151,7 +153,7 @@ export default function SimApp({ maker }: { maker: string }) {
       const c = await client.config();
       setCfg(c);
       setModel((m) => m ?? c.models[0]?.code ?? null);
-      setColour((x) => x ?? c.colours[0]?.code ?? null);
+      setColour((x) => x ?? c.lead_colour ?? c.colours[0]?.code ?? null);   // F6: the maker's opening colour
       setPageTitle(c.name[langRef.current]);
       if (c.logo) fetchImageUrl(client.assetPath(c.logo), client.headers()).then((u) => setLogoUrl(keepUrl(u))).catch(() => setLogoUrl(null));
       for (const col of c.colours) {                          // the maker's swatch pictures; the hex fill until loaded
@@ -367,7 +369,7 @@ export default function SimApp({ maker }: { maker: string }) {
   } else if (screen === 'landing') {
     body = (
       <div className="mx-auto flex w-full max-w-xl flex-col items-center gap-5 px-4 pt-8 text-center pland:pt-2">
-        <h1 className="text-2xl leading-snug font-bold" data-testid="sim-headline">{t('sim.landing.headline', { maker: brand })}</h1>
+        <h1 className="text-2xl leading-snug font-bold" data-testid="sim-headline">{t(headlineKey(brand), { maker: brand })}</h1>
         {cfg.tagline && <p className="opacity-80">{cfg.tagline[lang]}</p>}
         <div className="flex gap-2" aria-hidden="true">
           {cfg.colours.slice(0, 6).map((c) => <span key={c.code} className="h-8 w-8 rounded-full border border-black/10 bg-cover bg-center" style={chipStyle(c)} />)}
@@ -446,7 +448,7 @@ export default function SimApp({ maker }: { maker: string }) {
               ))}
             </div>
           )}
-          {current.before && <BeforeAfter before={current.before} after={renderUrl} label={t('sim.result.slider')}
+          {current.before && <BeforeAfter rtl={lang === 'he'} before={current.before} after={renderUrl} label={t('sim.result.slider')}
             beforeText={t('sim.result.before')} afterText={t('sim.result.after')} busy={busy} />}
           {current.error && <p role="alert" className="mt-2 text-sm text-red-800">{reasonOf(new EngineError(current.error, 0)).text}</p>}
         </div>
@@ -535,7 +537,7 @@ export default function SimApp({ maker }: { maker: string }) {
               ))}
             </div>
           )}
-          {before && <BeforeAfter before={before} after={after} label={t('sim.result.slider')} beforeText={t('sim.result.before')} afterText={t('sim.result.after')} />}
+          {before && <BeforeAfter rtl={lang === 'he'} before={before} after={after} label={t('sim.result.slider')} beforeText={t('sim.result.before')} afterText={t('sim.result.after')} />}
         </div>
         <div className="flex min-w-0 flex-col gap-3 pland:flex-1">
           <Strip title={t('sim.result.colours')} items={gColours} selected={gv} lang={lang} onPick={setGv} testId="sim-gallery-colours"

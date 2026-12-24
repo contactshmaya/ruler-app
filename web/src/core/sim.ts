@@ -12,7 +12,7 @@ export interface SimTheme { primary: string; accent: string; background: string;
 export interface SimLeft { photos: number; renders: number; photos_per_day: number; renders_per_day: number; resets_at: string }
 export interface SimConfig {
   id: string; name: SimName; tagline?: SimName | null; theme: SimTheme; logo?: string | null;
-  models: SimModel[]; colours: SimColour[]; left?: SimLeft | null;
+  models: SimModel[]; colours: SimColour[]; lead_colour: string; left?: SimLeft | null;
   services: { auto_map: boolean; render: boolean; capped: boolean }; gallery: boolean;
 }
 export interface SimPhoto { photo_id: string; width: number; height: number; photos_left: number }
@@ -176,4 +176,10 @@ export function inkOn(hex: string): '#111111' | '#FFFFFF' {
 export function sliderAt(x: number, left: number, width: number): number {
   if (width <= 0) return 50;
   return Math.max(0, Math.min(100, ((x - left) / width) * 100));
+}
+
+/** The landing title's key (owner's eye F4): a Hebrew name takes the prefix as one word («בפורמקס»); a Latin name
+ * takes «ב־» joined to it with a word joiner, so the line never breaks after the prefix. */
+export function headlineKey(makerName: string): 'sim.landing.headline' | 'sim.landing.headlineLatin' {
+  return /^[A-Za-z0-9]/.test(makerName.trim()) ? 'sim.landing.headlineLatin' : 'sim.landing.headline';
 }

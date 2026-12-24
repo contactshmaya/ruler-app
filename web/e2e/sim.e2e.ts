@@ -25,6 +25,21 @@ async function makerName(page: Page, lang: Lang): Promise<string> {
   return ((await r.json()) as { name: Record<Lang, string> }).name[lang];
 }
 
+/** Owner's eye F5: "before" sits at the reading start (right in Hebrew, left in English), the range fills from there,
+ * and at value v the divider is v % in from that side. */
+async function sliderReadsFromTheStart(page: Page, lang: Lang, v: number) {
+  const box = (await page.getByTestId('sim-before-after').locator('div').first().boundingBox())!;
+  const before = (await page.getByTestId('sim-before-label').boundingBox())!;
+  const after = (await page.getByTestId('sim-after-label').boundingBox())!;
+  const divider = (await page.getByTestId('sim-divider').boundingBox())!;
+  await expect(page.getByTestId('sim-before-label')).toHaveText(msg(lang, 'sim.result.before'));
+  if (lang === 'he') expect(before.x).toBeGreaterThan(after.x); else expect(before.x).toBeLessThan(after.x);
+  const fromStart = lang === 'he' ? box.x + box.width - divider.x - divider.width / 2 : divider.x + divider.width / 2 - box.x;
+  expect(Math.abs(fromStart / box.width * 100 - v)).toBeLessThan(2);
+  const dir = await page.getByTestId('sim-slider').evaluate((el) => getComputedStyle(el).direction);
+  expect(dir).toBe(lang === 'he' ? 'rtl' : 'ltr');
+}
+
 /** Nothing wider than the screen: no sideways page scroll (owner's eye A10). */
 async function noSideScroll(page: Page) {
   const over = await page.getByTestId('sim-root').evaluate((el) => el.scrollWidth - el.clientWidth);
@@ -88,6 +103,7 @@ for (const lang of LANGS) {
       await page.getByTestId('sim-models').getByRole('button').nth(1).click();
       await expect(page.getByTestId('sim-models').getByRole('button').nth(1)).toHaveAttribute('aria-pressed', 'true');
       await page.getByTestId('sim-slider').fill('20');
+      await sliderReadsFromTheStart(page, lang, 20);
       await shot(page, lang, w, h, '4-switched');
 
       // save: no share sheet in the test browser → a download with the codes in its name
@@ -133,7 +149,8 @@ for (const lang of LANGS) {
   });
 }
 
-// D-236 / CTO 2026-12-24: the Formex demo maker: its own page, 11 colours (AC11 hidden), never a price; noindex.
+// D-236 / CTO 2026-12-24: the Formex demo maker: its own page, 10 colours (AC07 + AC11 hidden), opens on AC09, never a
+// price; noindex.
 // Its logo and swatch pictures are local demo files (git-ignored): without them the page shows the name and hex chips.
 for (const lang of LANGS) {
   for (const { w, h } of [SIZES[0], SIZES[2]]) {
@@ -145,8 +162,8 @@ for (const lang of LANGS) {
       expect(r.status()).toBe(200);
       expect(r.headers()['x-robots-tag']).toBe('noindex, nofollow');
       const cfg = (await r.json()) as { colours: { code: string }[] };
-      expect(cfg.colours.map((c) => c.code)).not.toContain('AC11');
-      expect(cfg.colours).toHaveLength(11);
+      for (const hidden of ['AC07', 'AC11']) expect(cfg.colours.map((c) => c.code)).not.toContain(hidden);
+      expect(cfg.colours).toHaveLength(10);
       await enter(page, lang, false, 'formex');
       await noSideScroll(page);
       await formexShot(page, lang, w, h, '1-landing');
@@ -154,18 +171,60 @@ for (const lang of LANGS) {
       await page.getByTestId('sim-file').setInputFiles(PHOTO);
       await page.getByTestId('sim-agree').click();
       await expect(page.getByTestId('sim-after')).toBeVisible({ timeout: 60_000 });
-      await expect(page.getByTestId('sim-colours').getByRole('button')).toHaveCount(11);
+      await expect(page.getByTestId('sim-colours').getByRole('button')).toHaveCount(10);
+      await expect(page.getByTestId('sim-colours').getByRole('button', { name: /AC09/ })).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.getByTestId('sim-save')).toBeEnabled({ timeout: 30_000 });          // AC09's render is in
+      await formexShot(page, lang, w, h, '2-result-AC09');
       const text = await page.getByTestId('sim-root').innerText();
-      expect(text).not.toContain('AC11');
+      for (const hidden of ['AC07', 'AC11']) expect(text).not.toContain(hidden);
       expect(text).not.toMatch(/\u20aa|\$|price|מחיר/i);
-      await page.getByTestId('sim-colours').getByRole('button', { name: /AC07/ }).click();
-      await expect(page.getByTestId('sim-colours').getByRole('button', { name: /AC07/ })).toHaveAttribute('aria-pressed', 'true');
-      await expect(page.getByTestId('sim-save')).toBeEnabled({ timeout: 30_000 });          // AC07's render is in
+      await page.getByTestId('sim-colours').getByRole('button', { name: /AC02/ }).click();
+      await expect(page.getByTestId('sim-colours').getByRole('button', { name: /AC02/ })).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.getByTestId('sim-save')).toBeEnabled({ timeout: 30_000 });
+      await page.getByTestId('sim-slider').fill('30');
+      await sliderReadsFromTheStart(page, lang, 30);
       await noSideScroll(page);
-      await formexShot(page, lang, w, h, '2-result-AC07');
+      await formexShot(page, lang, w, h, '3-result-AC02');
       await context.close();
     });
   }
+}
+
+// Owner's eye Q1: Hebrew at 1366 × 1024 (tablet layout). The text in the page is the messages' text, letter for letter,
+// and nothing on the page mirrors or overrides the text direction (transform with a negative scale, bidi-override).
+for (const maker of ['demo', 'formex']) {
+  test(`simulator Hebrew at 1366x1024 reads as written (${maker})`, async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width: 1366, height: 1024 } });
+    const page = await context.newPage();
+    await pinClock(page);
+    await enter(page, 'he', false, maker);
+    const r = await page.request.get(`${API}/sim/${maker}`, { headers: { 'X-Sim-Code': CODE } });
+    const name = ((await r.json()) as { name: Record<Lang, string> }).name.he;
+    await expect(page.getByTestId('sim-headline')).toHaveText(msg('he', 'sim.landing.headline', { maker: name }));
+    await page.getByTestId('sim-start').click();
+    await page.getByTestId('sim-file').setInputFiles(PHOTO);
+    await page.getByTestId('sim-agree').click();
+    await expect(page.getByTestId('sim-save')).toBeEnabled({ timeout: 60_000 });
+    for (const key of ['sim.result.models', 'sim.result.colours']) {
+      await expect(page.getByText(msg('he', key), { exact: true })).toBeVisible();
+    }
+    await expect(page.getByTestId('sim-save')).toHaveText(msg('he', 'sim.result.save'));
+    await expect(page.getByTestId('sim-send')).toHaveText(msg('he', 'sim.result.send'));
+    await expect(page.getByTestId('sim-before-label')).toHaveText(msg('he', 'sim.result.before'));
+    const mirrored = await page.evaluate(() => [...document.querySelectorAll('*')].filter((el) => {
+      const cs = getComputedStyle(el);
+      const m = cs.transform.match(/^matrix\(([^,]+),/);
+      return (m && Number(m[1]) < 0) || /override|isolate-override/.test(cs.unicodeBidi) || cs.scale.startsWith('-');
+    }).map((el) => el.tagName + (el.getAttribute('data-testid') ? '#' + el.getAttribute('data-testid') : '')));
+    expect(mirrored).toEqual([]);
+    expect(await page.locator('html').getAttribute('dir')).toBe('rtl');
+    if (SHOTS) {
+      const dir = join(SHOTS, 'T-073');
+      mkdirSync(dir, { recursive: true });
+      await page.screenshot({ path: join(dir, `rtl-check-he-1366x1024-${maker}.png`) });
+    }
+    await context.close();
+  });
 }
 
 async function formexShot(page: Page, lang: Lang, w: number, h: number, name: string) {

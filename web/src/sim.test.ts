@@ -4,7 +4,7 @@ import he from '../messages/he.json';
 import en from '../messages/en.json';
 import { EngineError } from './core/cloud';
 import {
-  contactKind, createSimClient, inkOn, leadBody, leadProblems, renderKey, shareFileName, sliderAt, waitJob, wantsContact,
+  contactKind, createSimClient, headlineKey, inkOn, leadBody, leadProblems, renderKey, shareFileName, sliderAt, waitJob, wantsContact,
   watermarkLines, type SimConfig, type SimJob,
 } from './core/sim';
 
@@ -12,7 +12,7 @@ const FAKE_CODE = 'test-only-code';
 const cfg: SimConfig = {
   id: 'demo', name: { he: 'מטבחי דוגמה', en: 'Sample Kitchens' }, theme: { primary: '#2F4858', accent: '#C8A96A', background: '#F6F4EF', text: '#1D232A' },
   models: [{ code: 'Q101', name: { he: 'חלקה', en: 'Flat' }, profile: 'flat' }],
-  colours: [{ code: 'P110', name: { he: 'לבן', en: 'White' }, hex: '#F2F1EC' }],
+  colours: [{ code: 'P110', name: { he: 'לבן', en: 'White' }, hex: '#F2F1EC' }], lead_colour: 'P110',
   services: { auto_map: true, render: true, capped: false }, gallery: false,
 };
 
@@ -105,6 +105,19 @@ describe('picture helpers', () => {
 
 describe('simulator texts', () => {
   const flat = (o: object): string[] => Object.values(o).flatMap((v) => (v && typeof v === 'object' ? flat(v) : [String(v)]));
+  it('owner\'s eye F4: the landing title joins «ב» to a Hebrew name; a Latin name gets «ב־» that never breaks', () => {
+    expect(headlineKey('פורמקס')).toBe('sim.landing.headline');
+    expect(headlineKey('מטבחי דוגמה')).toBe('sim.landing.headline');
+    expect(headlineKey('Formex')).toBe('sim.landing.headlineLatin');
+    expect(he.sim.landing.headline.replace('{{maker}}', 'פורמקס')).toBe('ראו את המטבח שלכם בפורמקס');
+    expect(he.sim.landing.headlineLatin).toBe('ראו את המטבח שלכם ב\u05BE\u2060{{maker}}');   // maqaf + word joiner
+  });
+
+  it('owner\'s eye F4 / D-238: the upload notice names what is blurred before sending', () => {
+    expect(he.sim.upload.notice.startsWith('לפני השליחה אנחנו מטשטשים פנים, תמונות ממוסגרות, ניירות ומסכים.')).toBe(true);
+    expect(en.sim.upload.notice.startsWith('Before sending, we blur faces, framed photos, papers and screens.')).toBe(true);
+  });
+
   it('no price word anywhere in the simulator texts (the maker hides its prices)', () => {
     for (const m of [he, en]) {
       const text = flat((m as { sim: object }).sim).join('\n');

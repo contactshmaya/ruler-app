@@ -1130,6 +1130,7 @@
     },
     "landing": {
       "headline": "See your kitchen in {{maker}}",
+      "headlineLatin": "See your kitchen in {{maker}}",
       "upload": "Upload a photo of your kitchen",
       "examples": "See examples"
     },
@@ -1143,7 +1144,7 @@
       "more": "Another photo",
       "max": "Up to 3 photos",
       "remove": "Remove photo {{n}}",
-      "notice": "Faces and people in the photo are blurred. A blurred copy goes to an outside AI service, only to find the cabinet fronts.",
+      "notice": "Before sending, we blur faces, framed photos, papers and screens. The blurred copy goes to an outside AI service, only to find the cabinet fronts.",
       "agree": "Agree and continue",
       "back": "Back"
     },
