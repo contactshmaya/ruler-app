@@ -2,6 +2,8 @@
 //   node scripts/privacy-check.mjs            -> checks the files git would commit (tracked + staged)
 //   node scripts/privacy-check.mjs --dir web/dist  -> scans a built bundle for key patterns (build check)
 //   … --dir web/dist --prod  -> also fails on any fake-login marker (production bundle: no test login, T-013d)
+//   node scripts/privacy-check.mjs --dir <tree> --source  -> a source tree (e.g. `git archive` → tar): the normal mode's
+//        rules exactly (no bundle allowance), on the folder's files instead of git's list (T-076)
 //   node scripts/privacy-check.mjs --self-test  -> only the key-pattern self-test (it also runs before every scan)
 import { execSync } from 'node:child_process';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -37,9 +39,11 @@ const ROLE_NAME = /\bservice_role\b/g;
 // Obvious test values in the server tests (`sb_secret_test_only`, `…_never_printed`) are not keys.
 const FAKE_VALUE = /test_only|never_print/i;
 
+// `path` is relative to the checked tree in both modes (repo root, or the --dir folder), so the T-030 list above is the
+// one allowance for both (T-076: `--dir` on a `git archive` of the repo must give the same result as the normal mode).
 function secretHits(text, bundle, path = '') {
   const hits = [];
-  const roleOk = !bundle && ROLE_NAME_PATHS.some((p) => p.test(path));
+  const roleOk = ROLE_NAME_PATHS.some((p) => p.test(path));
   for (const { name, re, bundleOk, rolePathsOk } of SECRETS) {
     if (bundle && bundleOk) continue;
     if (rolePathsOk && roleOk) text = text.replace(ROLE_NAME, '');
@@ -83,6 +87,8 @@ function selfTest() {
   if (!secretHits('x = SUPABASE_' + 'SERVICE_ROLE', false, mig).includes('service role key name')) bad.push('SUPABASE_SERVICE_ROLE passes in a migration');
   if (!secretHits('x = "sb_' + 'secret_' + r(31) + '"', false, mig).includes('Supabase secret key')) bad.push('a key-shaped value passes in a migration');
   if (!secretHits(`grant select on t to ${role.toUpperCase()};`, false, mig).includes('service role name')) bad.push('an upper-case role name passes in a migration');
+  if (!secretHits(`x="${role}"`, true, 'assets/index-abc.js').includes('service role name')) bad.push('the role name passes in a bundle file');
+  if (secretHits(`grant select on t to ${role};`, true, mig).length) bad.push('the plain role name is flagged in a migration under --dir');
   if (secretHits(`grant select on t to ${role};`, false, mig).length) bad.push('the plain role name is flagged in a migration');
   if (secretHits(`ROLES = ("anon", "${role}")`, false, 'server/scripts/rls_check.py').length) bad.push('the plain role name is flagged in rls_check.py');
   const pub = 'sb_' + 'publishable_' + r(31);
@@ -109,28 +115,31 @@ const prod = process.argv.includes('--prod');
 const problems = [];
 const dirArg = process.argv.indexOf('--dir');
 let files;
-const bundle = dirArg > 0;
-if (bundle) {
-  const root = process.argv[dirArg + 1];
+const fromDir = dirArg > 0;
+const bundle = fromDir && !process.argv.includes('--source');   // the bundle rules only for a real built bundle
+let root = '.';
+if (fromDir) {
+  root = process.argv[dirArg + 1];
   files = [];
-  (function walk(d) {
+  (function walk(d, rel) {                          // paths relative to the folder, as git ls-files gives them
     for (const n of readdirSync(d)) {
-      const p = join(d, n);
-      if (statSync(p).isDirectory()) walk(p);
-      else files.push(p.replaceAll('\\', '/'));
+      const p = join(d, n), r = rel ? `${rel}/${n}` : n;
+      if (statSync(p).isDirectory()) walk(p, r);
+      else files.push(r);
     }
-  })(root);
+  })(root, '');
 } else {
   const out = execSync('git ls-files --cached --others --exclude-standard', { encoding: 'utf8' });
   files = out.split('\n').filter(Boolean);
 }
 
 for (const f of files) {
+  const full = join(root, f);
   if (IMAGE.test(f) && !IMAGE_OK.test(f)) problems.push(`image file: ${f}`);
   if (FOLDERS.test(f)) problems.push(`forbidden folder: ${f}`);
   if (SECRET_FILE.test(f)) problems.push(`secret-type file: ${f}`);
-  if (IMAGE.test(f) || statSync(f).size > 2_000_000) continue;
-  const text = readFileSync(f, 'utf8');
+  if (IMAGE.test(f) || statSync(full).size > 2_000_000) continue;
+  const text = readFileSync(full, 'utf8');
   if (!f.endsWith('privacy-check.mjs')) for (const name of secretHits(text, bundle, f)) problems.push(`secret pattern (${name}) in ${f}`);
   if (prod) for (const re of FAKE_LOGIN_MARKERS) if (re.test(text)) problems.push(`fake-login marker ${re.source} in ${f}`);
   if (PRICE.test(text) && !/\.md$/.test(f) && !f.endsWith('privacy-check.mjs') && f !== 'CLAUDE.md') problems.push(`price / cost-sheet text in ${f}`);
