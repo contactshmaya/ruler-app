@@ -217,7 +217,10 @@ class TestJobSettlesActualSpend(ApiCase):
         self.make(provider=p, est=est)
         r = self.auto_map(self.photo(img=synthetic_kitchen(2016, 2016))["photo_id"])
         self.assertEqual(r.status_code, 202, r.content)
-        self.drain()
+        # Load-robust (T-074 r3): the job does a real agent pass on a 2016 px photo, which ran past the suite's 10 s
+        # drain under parallel load. Wait up to 60 s for this job's own worker to finish (the runner's pending set),
+        # then read its state; every spend assert below is unchanged.
+        self.app.state.runner.drain(60)
         return self.a.get(f"/api/v1/jobs/{r.json()['job_id']}").json()
 
     def script(self, **cfg):
