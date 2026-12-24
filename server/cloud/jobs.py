@@ -25,6 +25,7 @@ from .providers import (BlurFailed, ConsentMissing, MapProvider, NotConfigured, 
                         RenderTimeout, has_provider_consent, included_glass_painted)
 from .repo import Job, Repo
 from .storage import Storage
+from .plinths import PlinthStep
 from .straighten import OffStraightener
 
 log = logging.getLogger("ruler.engine.jobs")
@@ -53,10 +54,11 @@ class JobFailed(Exception):
 
 class JobRunner:
     def __init__(self, *, repo: Repo, storage: Storage, spend, map_provider: MapProvider,
-                 render_engine: RenderEngine, settings, clock, sleep=time.sleep, straightener=None):
+                 render_engine: RenderEngine, settings, clock, sleep=time.sleep, straightener=None, plinth_step=None):
         self.repo, self.storage, self.spend = repo, storage, spend
         self.map_provider, self.render_engine, self.s = map_provider, render_engine, settings
         self.straightener = straightener or OffStraightener()          # T-023 "align fronts" (cloud/straighten.py)
+        self.plinth_step = plinth_step or PlinthStep()                  # T-085: pack plinth_rule (cloud/plinths.py)
         self.clock, self.sleep = clock, sleep
         self._jobs = ThreadPoolExecutor(max_workers=max(1, settings.job_workers), thread_name_prefix="job")
         self._work = ThreadPoolExecutor(max_workers=max(2, 2 * settings.job_workers), thread_name_prefix="engine")
@@ -205,8 +207,12 @@ class JobRunner:
             doc = validate_map(res.map)
         except MapInvalid:
             raise JobFailed(ApiError("PROVIDER_DOWN"))
+        doc, pinfo = self.plinth_step.apply(doc, img)                   # T-085: $0, keeps the agent map on any problem
         v = self._retry(self.repo.save_map, job.user_id, photo.id, "auto", doc, None)
-        return {"map_version": v.version, "fronts": len(doc["fronts"])}
+        out = {"map_version": v.version, "fronts": len(doc["fronts"])}
+        if pinfo["added"]:
+            out["plinths_added"] = len(pinfo["added"])
+        return out
 
     def _render(self, job: Job) -> dict:
         photo, img = self._photo(job)

@@ -372,6 +372,7 @@ def _cap_tries(jobs) -> int:
 
 def create_app(settings: Settings | None = None, *, repo=None, storage=None, spend=None, map_provider=None,
                render_engine=None, verifier: Verifier | None = None, clock=None, sleep=time.sleep, straightener=None,
+               plinth_step=None,
                supabase_transport=None, jwk_client=None, accounts=None, sim=None) -> FastAPI:
     s = settings or Settings.from_env()
     s.check_login_mode()          # also for settings built in code: no fake login outside development / test (T-027)
@@ -405,7 +406,8 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
         verifier = (SupabaseVerifier(s.supabase_url, s.supabase_jwt_secret, jwk_client=jwk_client)
                     if s.auth_mode == "supabase" else FakeVerifier())
     runner = JobRunner(repo=repo, storage=storage, spend=spend, map_provider=map_provider,
-                       render_engine=render_engine, settings=s, clock=clock, sleep=sleep, straightener=straightener)
+                       render_engine=render_engine, settings=s, clock=clock, sleep=sleep, straightener=straightener,
+                       plinth_step=plinth_step)
     submit_lock = threading.Lock()
     maintenance = Maintenance(repo=repo, storage=storage, spend=spend, runner=runner, settings=s, clock=clock)
 

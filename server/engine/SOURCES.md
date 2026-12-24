@@ -68,3 +68,18 @@ SHA-256 = of the file as stored in that commit (LF); copy SHA-256 = the file in 
 | `plinth.py` | `Ruler/engine/plinth.py` (T9k, `36d5bda`; replaces the T9e copy) | `f43b4b8aa82e43146be308687c3652861f5770a8c1f425f9c6228e3c44fa8fe4` | none (copy SHA-256 = source; `tests/test_engine_sync_t082.py` checks it). New since T9e (all from Ruler, every one behind a `plinth_rule` setting): T9f/T9g vertical ends + corner joints, T9h re-align + one plinth per run, T9i end rules, T9j `seam_gap_keep` / `tall_by_neighbour` / `ajar_door_ends` / `reach_object`, T9k `wall_line` / `corner_top` / `corner_bay` (+ bay split). The app copy's only earlier local fix (none on `plinth.py`; the recorded ones are `line_fit.py` import and `straighten.py` `carpenter_checked`) is untouched |
 | `../packs/kitchens/rules.json` | `plinth_rule` of `Ruler/packs/kitchens/rules.json` (pack T9k, `36d5bda`) | – (only this block) | the T9j / T9k settings copied (`end_rules`, `corner_in_len` 0.3, `corner_past_open`, `occlusion_trim`, `seam_gap_keep`, `tall_by_neighbour`, `ajar_door_ends`, `reach_object`, `wall_line`, `corner_top`, `corner_bay`) with their `_doc_t9j` / `_doc_t9k` notes and a `_doc_app` note; **`enabled` stays false** (Ruler has it on). Nothing else in the pack changed (the T10c / T11 blocks of the Ruler pack are not part of this card). Copy SHA-256 `e9919debc84fd8d1986137c6aab44d5141989167a7117eb97c0afbf6752eb47f` |
 | `../tests/test_plinth_t9j_t082.py`, `../tests/test_plinth_t9k_t082.py` | `Ruler/tests/test_plinth_t9j.py`, `test_plinth_t9k.py` (`36d5bda`) | – | one import each: `from tools import quads` (Yuval's baseline `code/`, not in this repo) -> `from engine.quads import quads`; the harness comment. Tests and thresholds unchanged |
+
+## T-085 (2026-12-24): the plinth step in the auto-map job
+
+Copied 2026-12-24 from the Ruler engine repo with `git show 36d5bda:<path>` (nothing in Ruler changed).
+**Where the app uses it:** `cloud/plinths.py` (`PlinthStep`, new, app code) runs after the agent's map is validated in
+`cloud/jobs.py` `_auto_map`: `map_post.post_map` with only the pack's `plinth_rule` (so the `near_edge` / `bottom_snap`
+branches, whose modules are not in the app, never run), in a worker with a time limit (60 s). The agent's map is kept
+on a time-out, an error, a checked map, any change to a non-plinth front or an invalid result. `ready` = the pack's
+`plinth_rule.enabled` (still **false**: on by default only after the T-085 bench and the owner's eye). The step is
+version-agnostic: a later plinth sync replaces `plinth.py` / the pack block only.
+
+| File here | Source | Source SHA-256 at copy | Changes in this copy |
+|---|---|---|---|
+| `map_post.py` | `Ruler/engine/map_post.py` (T11, last changed `4301dd1`; read at `36d5bda`) | `967f43a883ed106034b88200b57102140e4ad0e19a2323d6340c24cb57845a45` | none (copy SHA-256 = source; `tests/test_plinths_live_t085.py` checks it) |
+| `../tests/test_plinth_t9f_t085.py`, `../tests/test_plinth_t9g_t085.py`, `../tests/test_plinth_t9i_t085.py` | `Ruler/tests/test_plinth_t9f.py`, `test_plinth_t9g.py`, `test_plinth_t9i.py` (`36d5bda`) | – | imports only (Vera's note on T-082): `from tools import quads` -> `from engine.quads import quads`; t9f's `validate` -> `from vendor.yuval.agent.tools import validate`; the harness comment. Tests and thresholds unchanged |
