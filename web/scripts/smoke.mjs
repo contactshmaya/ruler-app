@@ -10,6 +10,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { childEnv, requireCleanChildren } from './childenv.mjs';
 import { takenPorts } from './ports.mjs';
+import { takePortLocks } from './runlock.mjs';
 
 const web = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const server = resolve(web, '..', 'server');
@@ -26,6 +27,15 @@ const cap = '5';
 // T-063: both engine ports must be free before anything starts (as e2e.mjs, T-045). Two smoke runs at once (another
 // checkout or agent on the same default ports) made the second run's engines fail to bind while its tests talked to
 // the first run's engines (another invite list, stopped halfway): 10/37 failed. Now that is a clear stop instead.
+// T-063 r2: first the run lock of both ports (scripts/runlock.mjs), at once and before anything slow: a second run
+// started during the first one's start-up (its ports still free) stops here, before any test.
+const lock = takePortLocks([Number(port), Number(port) + 1], 'smoke');
+if (!lock.ok) {
+  console.error(`smoke: port ${lock.port} is held by another test run (process ${lock.pid > 0 ? lock.pid : 'starting'}) – wait for it to end or set RULER_SMOKE_PORT`);
+  process.exit(1);
+}
+process.on('exit', lock.release);
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => process.exit(130));
 const taken = await takenPorts({ engine: Number(port), 'invite-only engine': Number(port) + 1 });
 if (taken.length) {
   for (const t of taken) {
