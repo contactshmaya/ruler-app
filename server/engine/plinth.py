@@ -1,4 +1,4 @@
-__version__ = "T9k"
+__version__ = "T9l"
 """Plinth rule (D-173 rule 4, owner 2026-12-19 "Yes, start plinths"): add the plinth (toe-kick) strips to a map.
 
 A deterministic post-step on a finished map (agent or hand), $0, pure numpy / OpenCV, no network. It never moves,
@@ -143,6 +143,16 @@ DEFAULTS = {
     "seam_gap_up": 0.3,                # floor gap within this x plinth height above (own_075348: the shadow's edge)
     "ajar_door_ends": False,           # a door ajar in front ends the plinth at its edge (_ajar_end)
     "door_min_steps": 4,               # px: the band keeps the open door's colour this long beyond its edge
+    "ajar_nearest": False,             # T9l (T-083, owner T9j crop 5, own_075348): the door's edge is where the band
+                                       # turns from the plinth's colour (this row, inside the run) to nearer the door's
+                                       # than the plinth's, >= end_de from the plinth - the door's face over the plinth
+                                       # may be in shade, far from the door strip above
+    "end_colour_trim": False,          # T9l (T-083, owner T9j crop 6): a kept / walked end moves in (never out) to
+    "end_colour_trim_max": 0.15,       # the plinth's own colour edge, up to this x plinth height, at ends of these
+    "end_colour_trim_types": ["appliance", "object"],     # end_rules end types (something standing on the floor)
+    "end_seam": False,                 # T9l r2 (owner's eye on the T9l crop 5, own_075418): within that window a dark
+                                       # seam across the band (>= end_de darker than both sides, <= 3 px wide) on most
+                                       # rows is the plinth's end - the appliance's kick beside it may share its colour
     "reach_object": False,             # an open end runs on past the cabinet side to an object on the floor (corner)
     "reach_win": 5,                    # px: median window along the band for _reach_object
     "tall_by_neighbour": False,        # a base-row column > tall_factor x its corner / side neighbour's is a tall unit
@@ -161,6 +171,11 @@ DEFAULTS = {
                                        # this x column height of the extended floor line
     "corner_bay_search_fit": 0.08,     # T9k r3: the bay part's own top / floor fit, within this x column height;
     "corner_bay_split_px": 2.0,        # split off as its own plinth when > this px off the extended lines at the corner
+    "open_bay_band": False,            # D-245 (owner, replaces rule 1 for open cabinets): under an open cabinet / bay the
+                                       # photo decides - the band there shows plinth (nearer the plinth's colour than
+                                       # the floor's on >= corner_bay_share of the samples) -> the plinth continues
+                                       # under it (a missing door: the end report gets "open_bay" for the carpenter to
+                                       # confirm); no plinth in the band -> a cavity (appliance space), the plinth stops
     "corner_bay_min_len": 0.2,         # (bay part >= this x column height)             # 1.5 px) up to this x the plinth height below it
 }
 
@@ -1145,6 +1160,18 @@ def _open_trim(lab, pl, side, W, H, c):
     if dark_share < c["open_dark_share"] or float(np.percentile(zone, 75)) < c["open_p75_dl"]:
         return None                       # the inside of an open cabinet is DARK; a different door colour is not
     s_new = s0 - sgn * (last + step)
+    if c.get("open_bay_band") and np.isfinite(pl.mu_p).all() and np.isfinite(pl.mu_f).all():
+        good = n_ = 0                     # D-245: the band under the open zone - plinth there -> it continues
+        for k in np.arange(first, last + step / 2, step):
+            col = _band_colour(lab, pl, float(s0 - sgn * k), W, H, c)
+            if col is None:
+                continue
+            n_ += 1
+            good += np.linalg.norm(col - pl.mu_p) < np.linalg.norm(col - pl.mu_f)
+        if n_ >= 3 and good >= c["corner_bay_share"] * n_:
+            pl.ends[side] = dict(pl.ends[side], open_bay={"from_px": round(float(first), 1),
+                                                          "to_px": round(float(last + step), 1)})
+            return None
     return s_new, {"action": "open_cabinet", "px": round(last + step, 1)}
 
 
@@ -1332,6 +1359,73 @@ def _bay_floor(lab, pl, ix, sx, W, H, c):
     m, b0 = np.polyfit(k[:, 0], k[:, 1], 1)
     s0, s1 = float(k[0, 0]), float(k[-1, 0])
     return pl.floor(s0) + (m * s0 + b0) * nrm, pl.floor(s1) + (m * s1 + b0) * nrm
+
+
+def _end_colour_trim(pls, lab, W, H, c):
+    """T9l (T-083, owner T9j crop 6, own_075348 left end): an end against something standing on the floor (end rules'
+    end_type appliance / object) moves in, parallel to its end line, to the plinth's own edge: per row, where the
+    lightness crosses halfway between the band 1.5 px outside the line and the plinth further in (a blurred edge whose
+    middle is on the line gives ~0) - only when those two differ by >= end_de, and never out. Median over rows; up to
+    end_colour_trim_max x plinth height. Open (set back), wall, corner and door ends keep their own rules."""
+    skip = ("corner", "object_in_front", "bay_split")
+    for pl in pls:
+        el = getattr(pl, "end_line", None)
+        if el is None:
+            continue
+        for side in (0, 1):
+            if el[side] is None or pl.corner[side] is not None or pl.ends[side].get("action") in skip \
+                    or pl.ends[side].get("end_type") not in c["end_colour_trim_types"]:
+                continue
+            p, d = el[side]
+            sg = 1.0 if side == 1 else -1.0
+            ph = _ph(pl, pl.s[side])
+            mx = c["end_colour_trim_max"] * ph
+            offs, seams = [], []
+            for fr in np.linspace(0.2, 0.8, 7):
+                a0 = pl.top(pl.s[side] - 20 * sg) + fr * (pl.floor(pl.s[side] - 20 * sg) - pl.top(pl.s[side] - 20 * sg))
+                a1 = pl.top(pl.s[side] + 20 * sg) + fr * (pl.floor(pl.s[side] + 20 * sg) - pl.top(pl.s[side] + 20 * sg))
+                e = _seg_x(a0, a1, p, p + d)
+                if e is None:
+                    continue
+                v = (a1 - a0) / max(np.linalg.norm(a1 - a0), 1e-9)          # along the row, outward
+                ks = np.arange(-1.5, mx + (3.25 if c.get("end_seam") else 0.25), 0.25)   # + the seam's far side
+                pts = np.array([[e - k * v for k in ks] + [e - 0.3 * ph * v]])
+                if not _inside(pts[0], W, H, c["border_px"]).all():
+                    continue
+                col = _sample_lab(lab, pts)[0]
+                ref, col = col[-1], col[:-1]
+                if c.get("end_seam"):
+                    Lr = col[:, 0].astype(float)
+                    for i in range(4, len(ks) - 4):                  # 0.25 px steps: sides 1-3 px away
+                        if ks[i] < 0 or ks[i] > mx or Lr[i] > Lr[i - 1] or Lr[i] > Lr[i + 1]:
+                            continue
+                        if Lr[max(0, i - 12):i - 3].max() - Lr[i] >= c["end_de"] \
+                                and Lr[i + 4:i + 13].max() - Lr[i] >= c["end_de"]:
+                            seams.append(float(ks[i]))
+                            break
+                if np.linalg.norm(col[0] - ref) < c["end_de"]:
+                    offs.append(0.0)                         # no edge at the line: the band there is the plinth
+                    continue
+                half = 0.5 * (float(col[0][0]) + float(ref[0]))
+                sgn_l = 1.0 if ref[0] >= col[0][0] else -1.0
+                past = np.nonzero((sgn_l * (col[:, 0] - half) >= 0) & (ks <= mx + 0.25))[0]
+                if len(past):
+                    offs.append(max(0.0, float(ks[past[0]])))
+            seam = float(np.median(seams)) if c.get("end_seam") and len(seams) >= 0.6 * 7 else None
+            if len(offs) < 4 and seam is None:
+                continue
+            off = float(np.median(offs)) if len(offs) >= 4 else 0.0
+            if seam is not None:                             # the seam, unless the colour edge lies further in (a dark
+                off = max(off, seam)                         # gap's own middle is outside the plinth: own_075332)
+            if off < 0.75:
+                continue
+            p2 = p - sg * off * pl.u                         # in along the plinth (the rows run along it)
+            s2 = _s_on_top(pl, p2, d)
+            if s2 is None or (s2 - pl.s[1 - side]) * sg <= 4 * c["end_step_px"]:
+                continue
+            pl.s[side] = s2
+            el[side] = (p2, d)
+            pl.ends[side] = dict(pl.ends[side], colour_trim_px=round(off, 1))
 
 
 def _seam_line(lab, pl, ss, line, sgn, span, W, H, c):
@@ -1921,11 +2015,19 @@ def _ajar_end(lab, parts, ajar, pl, side, W, H, c):
                     continue
                 row.append((pt, _sample_lab(lab, pt[None, None])[0, 0]))
             n_in = c["door_min_steps"]
+            ref = [r_[1] for r_ in row[:5] if r_ is not None]
+            mu_r = np.median(np.array(ref), 0) if c.get("ajar_nearest") and len(ref) >= 3 else None
+
+            def door(col):
+                if mu_r is None:
+                    return np.linalg.norm(col - mu_d) <= c["end_de"]
+                dp = np.linalg.norm(col - mu_r)
+                return dp >= c["end_de"] and np.linalg.norm(col - mu_d) < dp
             for i in range(len(row) - n_in):
                 if any(r_ is None for r_ in row[i:i + n_in]):
                     continue
-                if all(np.linalg.norm(r_[1] - mu_d) <= c["end_de"] for r_ in row[i:i + n_in]):
-                    if i > 0 and row[i - 1] is not None and np.linalg.norm(row[i - 1][1] - mu_d) > c["end_de"]:
+                if all(door(r_[1]) for r_ in row[i:i + n_in]):
+                    if i > 0 and row[i - 1] is not None and not door(row[i - 1][1]):
                         pts.append(row[i][0])
                     break
         if len(pts) < 5:
@@ -2026,6 +2128,8 @@ def finish_t9e(spec, accepted, lab, W, H, c):
         _vertical_ends(pls, verts, c)
         if c.get("corner_top"):
             _corner_top(pls, lab, W, H, c)
+        if c.get("end_colour_trim"):
+            _end_colour_trim(pls, lab, W, H, c)
         if c.get("corner_bay"):
             _bay_split(pls, verts, lab, W, H, c)
         return pls

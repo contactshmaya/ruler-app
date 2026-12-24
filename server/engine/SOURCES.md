@@ -83,3 +83,16 @@ version-agnostic: a later plinth sync replaces `plinth.py` / the pack block only
 |---|---|---|---|
 | `map_post.py` | `Ruler/engine/map_post.py` (T11, last changed `4301dd1`; read at `36d5bda`) | `967f43a883ed106034b88200b57102140e4ad0e19a2323d6340c24cb57845a45` | none (copy SHA-256 = source; `tests/test_plinths_live_t085.py` checks it) |
 | `../tests/test_plinth_t9f_t085.py`, `../tests/test_plinth_t9g_t085.py`, `../tests/test_plinth_t9i_t085.py` | `Ruler/tests/test_plinth_t9f.py`, `test_plinth_t9g.py`, `test_plinth_t9i.py` (`36d5bda`) | – | imports only (Vera's note on T-082): `from tools import quads` -> `from engine.quads import quads`; t9f's `validate` -> `from vendor.yuval.agent.tools import validate`; the harness comment. Tests and thresholds unchanged |
+
+## T-085 r2 (2026-12-25): plinth sync T9l (T-083 r1 / r2 + D-245)
+
+Copied 2026-12-25 from the Ruler engine repo with `git show 0ec1d5a:<path>` (nothing in Ruler changed). T9l = `faa8fff`
+(T-083: ajar_nearest, end_colour_trim), `1e0d35a` (T-083 r2: end_seam), `0ec1d5a` (T-085 r2, owner D-245: under an
+open bay the plinth follows the photo's band - continues in one pass, or stops at a cavity; open_bay_band). The step
+(`cloud/plinths.py`) is unchanged; `plinth_rule.enabled` stays **false** until the owner's eye passes the T-085 crops.
+
+| File here | Source | Source SHA-256 at copy | Changes in this copy |
+|---|---|---|---|
+| `plinth.py` | `Ruler/engine/plinth.py` (T9l, `0ec1d5a`; replaces the T9k copy) | `a49f1a59c9b1fca10520be6affcfcedadaf5ed739f0db6d6a6bb13ae8913419d` | none (copy SHA-256 = source; `tests/test_engine_sync_t082.py` now pins this one, version T9l, source tag `plinth_rule T9l`) |
+| `../packs/kitchens/rules.json` | `plinth_rule` of `Ruler/packs/kitchens/rules.json` (pack T9l, `0ec1d5a`) | – (only this block) | the T9l settings copied (`ajar_nearest`, `end_colour_trim`, `end_seam`, `open_bay_band`) with `_doc_t9l`; **`enabled` stays false** |
+| `../tests/test_plinth_t9l_t085.py` | `Ruler/tests/test_plinth_t9l.py` (`0ec1d5a`) | – | imports only: `from tools import quads` -> `from engine.quads import quads`; the harness comment |
