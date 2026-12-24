@@ -368,7 +368,9 @@ def write_fronts(folder, map_name, n, width, out_dir):
 
 # 14.11 (יובל, ניסוי "צבע אחיד"): "בוא נביא את התמונה אלינו" - כל החזיתות בצבע הקטלוג המדויק (בלי אור וצל מהצילום;
 # נשארים הקווים בין החזיתות, המרקם ופרופיל השייקר), וכל הצילום מואר (לפני ואחרי באותה מידה - רק החזיתות שונות).
-WEB_DEFAULT_HANDLES = "integrated"   # 14.11 (יובל 22:25, "תחושת הוואו הראשונית"): render_job without a handle
+# RULER-APP (T-084, D-185 + D-242): the old handles are removed and the front painted whole, no routed pull drawn
+# ("none" = render.py's handleless clean fronts; "integrated" = the same plus the routed pull). Yuval's: "integrated".
+WEB_DEFAULT_HANDLES = "none"         # 14.11 (יובל 22:25, "תחושת הוואו הראשונית"): render_job without a handle
 def _switch(name, default):
     """A feature switch: <agent>\\switches.json {"REAL_LIGHT": true, ...} (read once, when the engine starts) over
     the default written here - so a feature is turned on or off without touching the code."""

@@ -741,6 +741,30 @@ PANEL_CLUTTER = 0.03     # 18.11 (בקרה 1, אלנה 1: קרש חיתוך, פ�
                          # is left as photographed - painting it would erase them.  0 = off
 
 
+RULER_KEEP_YIELDS = True  # RULER-APP (T-084, h09): Yuval's original: False (no such rule)
+
+
+def _keep_yields(occ, extras, real_occ, fq, shape):
+    """RULER-APP (T-084, h09 D1): a front left as photographed (`_keep_original`: a cluttered panel or an outlier,
+    turned into a "keep" strip) is an occluder for every front; where its quad overlaps a painted front's quad (a map
+    line a few px off) the painted front lost its corner to the old photo. Here those overlap pixels go back to the
+    painted front: they leave `occ` unless a real occluder (traced, or another kept element) covers them too."""
+    kp = [e["poly"] for e in extras
+          if e["type"] == "strip" and e.get("finish") == "keep" and e.get("keep_original")
+          and any(e["poly"] is p for p in real_occ)]
+    if not kp:
+        return occ
+    other = [p for p in real_occ if not any(p is k for k in kp)]
+    sel = (_poly_full(kp, shape) > 0.5) & (_poly_full(list(fq.values()), shape) > 0.5)
+    if other:
+        sel &= ~(_poly_full(other, shape) > 0.5)
+    if not sel.any():
+        return occ
+    occ = occ.copy()
+    occ[sel] = 0.0
+    return occ
+
+
 def cluttered_panels(img, spec):
     """ids of panels (kind "panel") that carry untraced objects.  A panel whose objects the map traced as occluders
     is painted around them as always."""
@@ -2141,6 +2165,8 @@ def _prepare_base(img, spec, key, hmode=None):
     occ = _poly_full(real_occ, img.shape) if real_occ else np.zeros(img.shape[:2], np.float32)
     if OCC_TIGHTEN and hmode and real_occ:
         occ = _tighten_occluders(img, occ, fq, real_occ)
+    if RULER_KEEP_YIELDS and real_occ and fq:                   # RULER-APP (T-084): a front kept as photographed
+        occ = _keep_yields(occ, extras, real_occ, fq, img.shape)    # never takes a painted front's own pixels
     occ_b = occ > 0.5
     grp = {f["id"]: f.get("group", "U" if f["id"][0] == "U" else "B") for f in fronts}
     virt = {f["id"] for f in fronts if f.get("virtual")}       # a missing door, drawn new (no photo inside)
