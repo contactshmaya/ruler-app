@@ -544,7 +544,7 @@
     },
     "mapConsent": {
       "title": "Automatic mapping",
-      "text": "Automatic mapping sends a copy of the photo to Anthropic (an AI service) to mark the cabinet fronts. Before sending, we blur people, framed photos, papers and screens. Anthropic does not train models on it.",
+      "text": "Automatic mapping sends a copy of the photo to Anthropic (an AI service) to mark the cabinet fronts. Before sending, we blur faces, framed photos, papers and screens. Anthropic does not train models on it.",
       "send": "Send for mapping",
       "cancel": "Cancel",
       "ask": "Automatic mapping",
@@ -1109,7 +1109,7 @@
   "privacy": {
     "autoMap": {
       "title": "Automatic mapping",
-      "text": "When you tap \"Send for mapping\", the app sends one copy of that photo to Anthropic, PBC (USA), which runs the AI model that marks the cabinet fronts. Before it is sent, our server automatically blurs people, faces, framed or printed photos, papers and screens it finds in the photo. The automatic blur can miss things, so please still avoid photographing them. Anthropic receives the photo only to make your map. Under Anthropic's commercial terms, it may not use the photo to train its models. Anthropic deletes it within 30 days, unless it must keep it longer for safety or by law. Nothing is sent unless you tap \"Send for mapping\". You can always draw the map yourself instead."
+      "text": "When you tap \"Send for mapping\", the app sends one copy of that photo to Anthropic, PBC (USA), which runs the AI model that marks the cabinet fronts. Before it is sent, our server automatically blurs faces, framed or printed photos, papers and screens it finds in the photo. The automatic blur can miss things, so please still avoid photographing them. Anthropic receives the photo only to make your map. Under Anthropic's commercial terms, it may not use the photo to train its models. Anthropic deletes it within 30 days, unless it must keep it longer for safety or by law. Nothing is sent unless you tap \"Send for mapping\". You can always draw the map yourself instead."
     }
   }
 }
