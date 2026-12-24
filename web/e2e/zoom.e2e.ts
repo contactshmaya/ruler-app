@@ -5,6 +5,8 @@
 //   swipe on the photo scrolls the page again (T-055). The + / − / whole-photo buttons are ≥ 44 px.
 //   Preview: a double tap zooms in and back out; + zooms; zoomed, one finger pans the picture. The preview button stays
 //   busy until the new picture is on screen (part 2).
+//   r3: a zoomed tile-point drag (magnifier) lands right; at the A10 sizes no zoom button or label covers the photo at fit,
+//   and the label stays off a zoomed photo (owner's eye N1 / N2).
 // Touches go through Chromium's own input pipeline (CDP Input.dispatchTouchEvent), so touch-action is under test.
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
@@ -202,6 +204,39 @@ for (const lang of LANGS) {
       if (SHOTS) { mkdirSync(SHOTS, { recursive: true }); await page.screenshot({ path: join(SHOTS, `scale_zoomed_points_${sizeName(PHONE)}_${lang}.png`), scale: 'css' }); }
     });
 
+    test('4b. scale, zoomed: a finger drags a tile point (magnifier shown), it lands at the right image point, the page and the zoom stay', async () => {
+      await expect(page.locator('.scale-wrap')).toHaveAttribute('data-zoomed', 'true');
+      const v = await scaleView();
+      const vb0 = await page.locator('svg.scale-svg').getAttribute('viewBox');
+      const tile0 = (await savedTile())!;
+      const hb = (await page.locator('[data-tile-handle="0"]').boundingBox())!;
+      const from: Pt = [hb.x + hb.width / 2 + 6, hb.y + hb.height / 2 - 6];   // 6 px off the point: no jump
+      const to: Pt = [from[0] - 40, from[1] - 30];
+      const before = await scrollTop();
+      let loupe = false;
+      await touch('touchStart', [from]);
+      for (let i = 1; i <= 12; i++) {
+        await touch('touchMove', [[from[0] + (to[0] - from[0]) * i / 12, from[1] + (to[1] - from[1]) * i / 12]]);
+        await new Promise((r) => setTimeout(r, 16));
+        if (i === 10) {
+          loupe = await page.locator('[data-loupe]').isVisible();
+          if (SHOTS) { mkdirSync(SHOTS, { recursive: true }); await page.screenshot({ path: join(SHOTS, `scale_zoomed_drag_loupe_${sizeName(PHONE)}_${lang}.png`), scale: 'css' }); }
+        }
+      }
+      await touch('touchEnd', []);
+      await settle();
+      expect(loupe, 'the magnifier shows while dragging, zoomed').toBe(true);
+      await expect(page.locator('[data-loupe]')).toHaveCount(0);
+      expect(Math.abs((await scrollTop()) - before), 'the page did not scroll').toBeLessThanOrEqual(1);
+      expect(await page.locator('svg.scale-svg').getAttribute('viewBox'), 'the photo did not pan under a point drag').toBe(vb0);
+      await expect.poll(async () => (await savedTile())?.a[0], { timeout: 10_000 }).not.toBe(tile0.a[0]);
+      const tile = (await savedTile())!;
+      console.log(`T-053 ${lang}: zoomed drag at ${v.k.toFixed(3)} screen px per image px moved point 1 by ${(tile.a[0] - tile0.a[0]).toFixed(2)}, ${(tile.a[1] - tile0.a[1]).toFixed(2)} image px (want ${(-40 / v.k).toFixed(2)}, ${(-30 / v.k).toFixed(2)})`);
+      expect(Math.abs(tile.a[0] - (tile0.a[0] - 40 / v.k)), 'x moved by the finger / zoomed scale').toBeLessThanOrEqual(2 / v.k);
+      expect(Math.abs(tile.a[1] - (tile0.a[1] - 30 / v.k)), 'y moved by the finger / zoomed scale').toBeLessThanOrEqual(2 / v.k);
+      expect(tile.b, 'the other point stays').toEqual(tile0.b);
+    });
+
     test('5. scale: the whole-photo button goes back to fit; then a swipe on the photo scrolls the page again (T-055)', async () => {
       await btn('zoom.fit').click();
       await expect(page.locator('.scale-wrap')).not.toHaveAttribute('data-zoomed', 'true');
@@ -235,6 +270,11 @@ for (const lang of LANGS) {
       await expect.poll(async () => page.locator('[data-preview-phase]').getAttribute('data-preview-phase'), { timeout: 30_000 }).toBe('loading');
       await expect(make, 'the job is done but the picture is not shown yet: still busy').toBeDisabled();
       await expect(page.getByText(t('shell.preview.loading'))).toBeVisible();
+      if (SHOTS) {                                         // owner's eye N4: the busy button and its status line
+        mkdirSync(SHOTS, { recursive: true });
+        await make.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: join(SHOTS, `preview_busy_${sizeName(PHONE)}_${lang}.png`), scale: 'css' });
+      }
       await expect(make).toBeEnabled({ timeout: 30_000 });
       expect(held, 'the picture download was held').toBeGreaterThan(0);
       // when the button came back the new picture was on screen (decoded)
@@ -276,6 +316,47 @@ for (const lang of LANGS) {
         const b = (await btn(k).boundingBox())!;
         expect(Math.min(b.width, b.height), `${k} ≥ 44 px`).toBeGreaterThanOrEqual(44);
       }
+    });
+
+    test('6b. owner\'s eye N1 / N2 at the A10 sizes: at fit no zoom button and no label on the photo; zoomed, the label stays off the photo', async () => {
+      type R = { x: number; y: number; width: number; height: number };
+      const meet = (a: R, b: R) => Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x) > 0.5 && Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y) > 0.5;
+      const box = async (sel: string) => (await page.locator(sel).first().boundingBox())!;
+      for (const size of SIZES) {
+        const where = sizeName(size);
+        await page.setViewportSize(size);
+        // preview: the picture's own box at fit
+        await page.evaluate((x) => { location.hash = `#/jobs/${x.j}/photo/${x.p}/preview`; }, { j: job, p: photo });
+        await expect(page.locator('[data-label="preview"]')).toBeVisible({ timeout: 15_000 });
+        await expect(btn('zoom.in')).toBeVisible();
+        await page.locator('.stage').evaluate((e) => e.scrollIntoView({ block: 'center' }));
+        await settle();
+        const pic = await box('.stage img');
+        expect.soft(meet(await box('.stage .zoom-btns'), pic), `${where} preview: zoom buttons on the picture at fit`).toBe(false);
+        expect.soft(meet(await box('[data-label="preview"]'), pic), `${where} preview: label on the picture`).toBe(false);
+        await btn('zoom.in').click();
+        await settle();
+        expect.soft(meet(await box('[data-label="preview"]'), pic), `${where} preview zoomed: label on the picture's box`).toBe(false);
+        // zoomed, the picture is drawn only inside its own box: just above it (the label band) is not the picture
+        const above = await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.tagName ?? null, [pic.x + pic.width / 2, pic.y - 6]);
+        expect.soft(above, `${where} preview zoomed: the picture reaches above its box`).not.toBe('IMG');
+        await btn('zoom.fit').click();
+        // scale: the photo as drawn at fit, and its box (a zoomed photo fills the box)
+        await page.evaluate((j) => { location.hash = `#/jobs/${j}/quote/scale`; }, job);
+        await expect(page.locator('svg.scale-svg image')).toBeAttached();
+        await expect(btn('zoom.in')).toBeVisible();
+        await page.locator('svg.scale-svg').evaluate((e) => e.scrollIntoView({ block: 'center' }));
+        await settle();
+        const ph = await box('svg.scale-svg > image');
+        const sv = await box('svg.scale-svg');
+        expect.soft(meet(await box('.cv .zoom-btns'), ph), `${where} scale: zoom buttons on the photo at fit`).toBe(false);
+        expect.soft(meet(await box('.cv > .tag'), sv), `${where} scale: label on the photo box`).toBe(false);
+        await btn('zoom.in').click();
+        await settle();
+        expect.soft(meet(await box('.cv > .tag'), await box('svg.scale-svg')), `${where} scale zoomed: label on the photo box`).toBe(false);
+        await btn('zoom.fit').click();
+      }
+      await page.setViewportSize(PHONE);
     });
 
     test('7. owner\'s eye shots (A10 sizes): scale and preview, at fit and zoomed', async () => {

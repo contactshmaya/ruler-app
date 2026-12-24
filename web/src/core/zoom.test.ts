@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { toImage, toScreen } from './view';
 import {
-  clampView, fitOf, isDoubleTap, isZoomed, PAN_MARGIN, panFrom, pinchFrom, refit, settle, stepZoom, viewBoxOf, ZOOM_MAX, ZOOM_STEP, zoomAround, zoomOf,
+  clampView, clipInset, fitOf, isDoubleTap, isZoomed, PAN_MARGIN, panFrom, pinchFrom, refit, settle, stepZoom, viewBoxOf, ZOOM_MAX, ZOOM_STEP, zoomAround, zoomOf,
   type Frame,
 } from './zoom';
 
@@ -97,5 +97,18 @@ describe('T-053 box changes and the SVG view', () => {
     const s = toScreen(z, p);
     expect((p[0] - x) * (390 / w)).toBeCloseTo(s[0]);
     expect((p[1] - y) * (300 / h)).toBeCloseTo(s[1]);
+  });
+});
+
+describe('T-053 r3 a zoomed picture stays in its box', () => {
+  it('the clip keeps exactly the part of the picture that lies inside its layout box', () => {
+    const g: Frame = { imgW: 400, imgH: 300, boxW: 400, boxH: 300 };   // the preview: the picture's own box, fit = 1
+    expect(clipInset(fitOf(g), 400, 300)).toEqual([0, 0, 0, 0]);
+    const z = { scale: 2, tx: -100, ty: -50 };
+    const [top, right, bottom, left] = clipInset(z, 400, 300);
+    expect(left).toBeCloseTo(50);            // local x 50 → screen 0
+    expect(400 - right).toBeCloseTo(250);    // local x 250 → screen 400
+    expect(top).toBeCloseTo(25);
+    expect(300 - bottom).toBeCloseTo(175);
   });
 });

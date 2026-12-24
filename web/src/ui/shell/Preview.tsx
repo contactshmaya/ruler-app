@@ -16,7 +16,7 @@ import { client, flags, shellStore, straightenStore } from './deps';
 import { ReasonBanner, Stepper, TopBar, useEngineImage } from './parts';
 import { isTap } from '../../core/scalePoints';
 import type { Pt } from '../../core/schema';
-import { isDoubleTap, type Frame } from '../../core/zoom';
+import { clipInset, isDoubleTap, type Frame } from '../../core/zoom';
 import { useZoom, ZoomButtons } from '../zoom';
 
 // neutral swatches only (no supplier catalogue colours without permission) – same set as the editor's preview
@@ -183,7 +183,9 @@ export default function Preview({ job, photo }: { job: string; photo: string }) 
             onPointerDown={zDown} onPointerMove={zMove} onPointerUp={zUp} onPointerCancel={zCancel}>
             {(render.url ?? base.url) && <img ref={setImgEl} src={render.url ?? base.url!} alt={t('shell.photo', { n: Math.max(n, 1) })} draggable={false}
               onLoad={(e) => setLoadedUrl(e.currentTarget.getAttribute('src'))} onError={(e) => setLoadedUrl(e.currentTarget.getAttribute('src'))}
-              style={zv ? { transform: `translate(${zv.tx}px, ${zv.ty}px) scale(${zv.scale})` } : undefined} />}
+              style={zv && ibox ? { transform: `translate(${zv.tx}px, ${zv.ty}px) scale(${zv.scale})`,
+                // T-053 r3 (N1): zoomed, the picture stays inside its own box, clear of the label band above it
+                clipPath: `inset(${clipInset(zv, ibox.w, ibox.h).map((n) => `${n}px`).join(' ')})` } : undefined} />}
             {!base.url && !base.failed && <span className="spin" style={{ color: '#fff' }} />}
             {render.url && <span className="chip chip-est tag" data-label="preview">{t('label.preview')}</span>}
             {sv.toggle && key && (

@@ -199,6 +199,9 @@
 /* T-053 (owner's eye A10): upright (and on a tall tablet) the picture can fill the stage's width, so the zoom buttons get their own band under it
    (no button over the picture at fit); on a sideways phone the picture is height-bound and the buttons sit beside it */
 @media (orientation: portrait), (min-height: 700px) { .shell .stage.zoomable { padding-block-end: 60px; } }
+/* T-053 r3 (owner's eye N1): the "preview" label and the As is | Aligned toggle get a band above the picture (zoomed, the
+   picture is clipped to its own box, so they never cover it) */
+.shell .stage.zoomable { padding-block-start: 60px; }
 
 /* T-042 P1: the Kitchen step. Photos and fronts run left → right as the kitchen stands (dir="ltr" on the strips);
    every target ≥ 44 px (--t-min). Unchecked links: amber dashed, as the screens draft (2026-12-22). */

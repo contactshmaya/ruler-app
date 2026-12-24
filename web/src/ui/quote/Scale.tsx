@@ -182,7 +182,7 @@ export default function Scale({ job, s, q, maps, photoNo, update, measurer = fal
         )}
         {!pm ? <div className="banner banner-info"><div className="banner-text">{t('quote.scale.noMap')}</div></div> : (
           <div className="qgrid">
-            <section className="cv" aria-label={t('quote.scale.photoAria', { n: maps.indexOf(pm) + 1 })}>
+            <section className="cv cv-zoom" aria-label={t('quote.scale.photoAria', { n: maps.indexOf(pm) + 1 })}>
               <div className={`scale-wrap${zm.zoomed ? ' zoomed' : ''}`} data-zoomed={zm.zoomed ? 'true' : undefined} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel} onPointerLeave={() => setHover(null)}>
               <svg ref={svg} className="scale-svg" viewBox={(view && box ? viewBoxOf(view, box.w, box.h) : [0, 0, pm.w, pm.h]).join(' ')} preserveAspectRatio="xMidYMid meet">
                 {img.url && <image href={img.url} x={0} y={0} width={pm.w} height={pm.h} />}
@@ -220,8 +220,9 @@ export default function Scale({ job, s, q, maps, photoNo, update, measurer = fal
                     {cross(drag.p, lp.size / lp.view[2], 'l', undefined, 'tile-x loupe-x')}
                   </svg>
                 </div>)}
-              <ZoomButtons zoom={zm} />
               </div>
+              {/* T-053 r3: the label and the zoom buttons sit in bands of the frame, outside the photo box (N1, N2) */}
+              <ZoomButtons zoom={zm} />
               <span className="chip chip-est tag">{t('label.preview')}</span>
             </section>
 

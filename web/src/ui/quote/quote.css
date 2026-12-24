@@ -114,6 +114,11 @@
 /* T-053: zoomed, the photo box holds every touch (one finger pans the photo, two pinch) and clips the zoomed photo;
    not zoomed it stays as T-055 / T-054 r3 left it (pan-y, edge markers drawn past the box) */
 .shell .scale-wrap.zoomed, .shell .scale-wrap.zoomed .scale-svg { touch-action: none; overflow: hidden; }
+/* T-053 r3 (owner's eye N1, N2): the "preview" label gets a band above the photo box (it covered a zoomed photo), and
+   upright / on a tall tablet the zoom buttons get a band under it (at fit they covered the photo's bottom edge where the
+   letterbox is thin, 1366×1024); on a sideways phone the photo is height-bound and the buttons sit beside it */
+.shell .cv.cv-zoom { padding-block-start: 44px; }
+@media (orientation: portrait), (min-height: 700px) { .shell .cv.cv-zoom { padding-block-end: 60px; } }
 .shell .scale-svg .fr { fill: rgba(86, 180, 233, .18); stroke: #56B4E9; stroke-width: 2; cursor: pointer; }
 .shell .scale-svg .fr.on { fill: rgba(245, 184, 0, .35); stroke: var(--c-select); stroke-width: 4; }
 /* T-044 (owner's eye, P1b round 3): the big front number is solid dark (--c-text) on a thin white halo, like the small

@@ -95,3 +95,10 @@ export const isDoubleTap = (prev: { t: number; at: Pt } | null, t: number, at: P
 export function viewBoxOf(v: View, boxW: number, boxH: number): [number, number, number, number] {
   return [-v.tx / v.scale, -v.ty / v.scale, boxW / v.scale, boxH / v.scale];
 }
+
+/** T-053 r3: a zoomed picture drawn with a CSS transform (screen = t + s × local, origin top-left) stays inside its own
+ * w × h layout box: the clip-path inset (top, right, bottom, left) in the picture's local px. Nothing is clipped at fit. */
+export function clipInset(v: View, w: number, h: number): [number, number, number, number] {
+  const s = v.scale;
+  return [Math.max(0, -v.ty / s), Math.max(0, w - (w - v.tx) / s), Math.max(0, h - (h - v.ty) / s), Math.max(0, -v.tx / s)];
+}
