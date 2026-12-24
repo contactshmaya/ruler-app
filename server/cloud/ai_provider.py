@@ -41,6 +41,13 @@ Privacy (T-039, D-184, D-209), before any client is made or any request is sent:
   the light colour (read locally from the unblurred image) are unchanged. If the blur raises → BlurFailed, $0,
   nothing sent (fail closed). Only the blur's counts and time are logged.
 
+Image frame (T-074, port of Ruler T-068): the agent's img_block would let the API shrink a photo over its image budget
+(e.g. a 2016 x 2016 work image) while its prompt and tools still use the photo's own pixels. The blurred copy is
+therefore shrunk here first (`agent_image.fit_for_api`, the agent's own `fit_size`) and the map is mapped back to work
+image pixels (`scale_map_back`; a null / empty `light_box` = none); a map field that cannot be placed, or any
+error in that step → ProviderError "agent error: map_frame" with what was really spent. A photo within the budget
+(every 4:3 work image) is sent unchanged.
+
 Secrets: the key is read only from the environment variable named by `api_key_env` (ANTHROPIC_API_KEY), and only
 when RULER_RELAY is not set; errors and
 logs name the variable, never its value, and never carry the API's error text, the photo or the map.
@@ -50,6 +57,7 @@ import logging
 import time
 
 from . import privacy_blur
+from .agent_image import fit_for_api, scale_map_back
 from .providers import BlurFailed, ConsentMissing, MapResult, NotConfigured, ProviderError, has_provider_consent
 
 log = logging.getLogger("ruler.engine.ai")
@@ -334,6 +342,9 @@ class AgentMapProvider:
         from vendor.yuval.agent import agent as A
         model = A.SHORT.get(self.model, self.model)
         sent_bgr = self.blurred_copy(image_bgr)                        # BlurFailed → nothing sent, $0
+        # T-074 (T-068): a photo over the agent's image budget is shrunk here, not by the API, so the image shown,
+        # the W x H in the prompt and every tool share one frame; the map is mapped back to photo px below.
+        sent_bgr, frame = fit_for_api(sent_bgr, A.tools.fit_size)
         meter = _Meter(prices=A.PRICES[model], max_usd=self.max_usd, max_output_tokens=self.max_output_tokens,
                        timeout_s=self.timeout_s, turn_retries=self.turn_retries, turn_guard=self.turn_guard,
                        sleep=self.sleep, clock=self.clock)
@@ -355,6 +366,13 @@ class AgentMapProvider:
         if spec is None:
             self._log("no_map", meter, "no checked map")
             raise ProviderError("agent stopped: no_map", round(meter.spent, 6))
+        if frame is not None:
+            try:
+                spec = scale_map_back(spec, frame)
+            except Exception:                                         # noqa: BLE001 – a field we cannot place (or
+                # any other error here): never a map in the wrong frame, and the job settles what was really spent
+                self._log("error", meter, "map_frame")
+                raise ProviderError("agent error: map_frame", round(meter.spent, 6)) from None
         cfg = spec.get("config")
         if isinstance(cfg, dict) and cfg.get("light_box"):
             try:                                                      # as agent.main did: light colour for the renderer
@@ -366,6 +384,9 @@ class AgentMapProvider:
                 "finished": bool(rep.get("finished")), "retries": meter.retries, "tokens": rep.get("tokens"),
                 "seconds": round(meter.clock() - meter.t0, 1), "agent_cost_usd": rep.get("cost_usd"),
                 "notes": rep.get("notes", "")}
+        if frame is not None:
+            info["sent_size"] = [int(sent_bgr.shape[1]), int(sent_bgr.shape[0])]
+            info["sent_scale"] = [round(frame[0], 6), round(frame[1], 6)]
         self._log("done", meter, "finished" if info["finished"] else "unfinished")
         return MapResult(spec, round(meter.spent, 6), info)
 
