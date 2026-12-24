@@ -206,6 +206,9 @@ class TestPlinthOwnShade(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.img, cls.map = plinth_case()
+        # T-088 (D-243): the default plinth colour (and "auto") is now the front colour; this F2 check is about the
+        # black that Yuval's "auto" gave this paint (#202020), so the map asks for "black" (the assertion is unchanged)
+        next(f for f in cls.map["fronts"] if f["id"] == "K1")["plinth"] = "black"
         cls.out, cls.mask, cls.info = YuvalRenderEngine().render(cls.img, cls.map, PAINT)
         cls.q = quads(cls.map)
 

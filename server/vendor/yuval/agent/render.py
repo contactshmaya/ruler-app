@@ -1193,6 +1193,12 @@ def _luma_E(Y, core, a, sm, rho):
 # new black (#202020, L* 12.5) came out at L* ~1. False = Yuval's behaviour.
 RULER_PLINTH_OWN_SHADE = True
 
+# RULER-APP (T-088, owner D-243 "until then, make it front color"): a plinth with no rule of its own - no "plinth" key,
+# or "auto" (what the plinth engine writes; no screen lets the carpenter choose yet) - takes the FRONT colour ("front"),
+# shaded from its own old light (RULER_PLINTH_OWN_SHADE). "keep" keeps the photographed plinth; "white" / "black" /
+# "silver" are Yuval's fixed materials. Yuval's = "auto" (white / silver / black by the paint, a neutral plinth kept).
+RULER_PLINTH_DEFAULT = "front"
+
 
 # RULER-APP (T-091): the grain (the photo's own noise drawn on a new face) is seeded per element from the photo and
 # that element's own id and geometry, so adding, moving or removing one part never re-rolls the grain on the others
@@ -1273,7 +1279,9 @@ def _prepare_extras(img, spec, extras, recs, cfg, Y, lin, occ, RHO, light, info,
             continue
         mode = None
         if e["type"] == "plinth":
-            mode = str(e.get("plinth", "auto"))
+            mode = str(e.get("plinth", RULER_PLINTH_DEFAULT))   # RULER-APP (T-088): Yuval's default "auto"
+            if mode == "auto":
+                mode = RULER_PLINTH_DEFAULT
             if mode == "keep":
                 rep[e.get("id", "plinth%d" % i)] = "keep"
                 continue
@@ -1393,7 +1401,10 @@ def _paint_extra(prep, x, paint, gloss, out, grain, report):
     x0, y0, x1, y1 = x["win"]
     L = prep["light"][x["g"]]
     base, ES = paint, x["E"]
-    if x["mode"] is not None:
+    if x["mode"] == "front":                                 # RULER-APP (T-088, D-243): the front colour itself
+        if report is not None:
+            report.setdefault("plinth", {})[x["id"]] = "front"
+    elif x["mode"] is not None:
         mat = plinth_material(paint, x["mode"])
         base = hex_lin(PLINTH_HEX[mat]).astype(np.float32)
         if mat == "silver":
