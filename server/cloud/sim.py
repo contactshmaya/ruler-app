@@ -158,8 +158,9 @@ def parse_maker(doc: dict, base: Path | None = None) -> dict:
 
 
 def _image(v, base: Path | None, where: str) -> str | None:
-    """An optional image file next to the config (demo-only assets, never in git): a plain file name. Raster only: a
-    maker's SVG is rasterised offline first (T-073: downloaded SVG is never served or inlined)."""
+    """An optional image file next to the config (demo-only assets; only the Formex logo + shown swatches are in git,
+    D-240): a plain file name. Raster only: a maker's SVG is rasterised offline first (T-073: downloaded SVG is never
+    served or inlined)."""
     if v is None:
         return None
     if not isinstance(v, str) or not re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}\.(png|jpg|jpeg|webp)$", v):

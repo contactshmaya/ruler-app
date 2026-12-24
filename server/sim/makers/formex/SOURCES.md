@@ -1,7 +1,8 @@
 # Formex demo assets – sources (T-073, owner approval `formex-demo-assets`, 2026-12-24)
 
 Demo only. Served by the engine only behind the simulator's access code (`/api/v1/sim/formex/assets/…`), never in the
-web bundle. The image files in this folder are git-ignored; only this file is committed. The config is
+web bundle. The image files in this folder are git-ignored, except the logo and the 10 shown colours committed under
+D-240 (list and hashes at the end); the hidden colours stay on this PC only. The config is
 `server/sim/makers/formex.json`.
 
 Fetched 2026-12-24 with plain GET from public pages (no login, forms, cookies or scripts). Every file was checked by
@@ -46,3 +47,25 @@ site's own pictures set the limit: AC07 "black" reads #4C4C4A, as shown on Forme
 cannot be told apart from AC01 "antique white" here. **AC11 is hidden** (`"hidden": true` in formex.json; CTO 2026-12-24): the site uses AC01's picture for it, so the demo shows 11 colours. AC10 and AC14 are flat
 fills (the same colour in every half of the image): stable. Only the CleanTech Acryl group was used; it is one flat model
 here (the renderer paints colour only). No prices were read or stored.
+
+## D-240: committed for the live demo (owner approval D-240, 2026-12-24; T-080)
+
+Scope: the live demo only. Demo-only maker, served only by `/api/v1/sim/formex/assets/{name}` behind the demo access
+code (404 SIM_OFF with no code set, 403 SIM_CODE with a wrong one), every answer `noindex`; never under `web/public/`
+and never in the web bundle. Exactly the logo and the 10 shown colours are committed (`.gitignore` names each file);
+the hidden colours AC07 and AC11 have no committed image. Sources: the URLs logged above (unchanged files: byte copies
+of the checked set, magic bytes + Pillow decode, no metadata). No gallery, no kitchen photos.
+
+| Committed file | SHA-256 |
+|---|---|
+| logo.png | 4ef581d5091bf1b2947e799867ab7dc395bc646b5e3bd9833298edab9e806881 |
+| ac01.jpg | c85f1eb35b43a9d5e1a0a0bd05980f7f837d0481320e08c71fd3f5e3cd23dee2 |
+| ac02.jpg | f2a2b5855e855adcaa5960a88c2efe735adcb21ccdb000479efedfc11beb8d26 |
+| ac03.jpg | 9de45722d4e3fe6979e54b912f6a0bc6ce155a0249b16452963a464073e38407 |
+| ac04.jpg | 038cc904dfc2db3bccc4d62192efad410e88b8c379cb92bd1862d4618b51854c |
+| ac05.jpg | e42b6c6d33770b6ce6153c8f179fbae75ff662e877441326a3310fd73dee5ea5 |
+| ac06.jpg | 566887fab7b4bde80896aefa2e9c8a0dc1cd6ff07688f5b602cb7e8d858d17ab |
+| ac08.jpg | 5f597ed08998d924e298edaa67b4d18b4c15d9a20581c71bc1385f4fe0ec8152 |
+| ac09.jpg | cc809e8345cfcb76f958ed8fa947843715c06a609b3d17df1c5d7960346988c7 |
+| ac10.jpg | eb889a3e088dd5d7ae65376f7cdc5937cfa69e66bcc25863c58d4cfece16959e |
+| ac14.jpg | 09f9ffa598e7bf1504727a973cd789a1adfa6bf37e0359504ba6cedd3bd4cad5 |

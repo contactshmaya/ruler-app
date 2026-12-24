@@ -6,11 +6,40 @@
 //        rules exactly (no bundle allowance), on the folder's files instead of git's list (T-076)
 //   node scripts/privacy-check.mjs --self-test  -> only the key-pattern self-test (it also runs before every scan)
 import { execSync } from 'node:child_process';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const IMAGE = /\.(jpe?g|png|heic|heif|webp)$/i;
 const IMAGE_OK = /^(web\/public\/|tests\/fixtures\/synthetic\/)/;
+// D-240 (owner, 2026-12-24; T-080): the Formex logo + the 10 shown swatches are committed for the live demo, served only
+// behind the demo code. Exactly these 11 paths, fully anchored: no folder or wildcard allowance; the hidden colours
+// (AC07, AC11), any other file, subfolder or maker stay flagged (self-test below). Content-bound (CTO): each path passes
+// only when the file's SHA-256 is the one pinned here (= the D-240 table in that folder's SOURCES.md); a missing,
+// unreadable or changed file at an allowed path is flagged.
+const D240_FORMEX = /^server\/sim\/makers\/formex\/(logo\.png|ac0[1-6]\.jpg|ac0[89]\.jpg|ac1[04]\.jpg)$/;
+const D240_FORMEX_SHA256 = {
+  'logo.png': '4ef581d5091bf1b2947e799867ab7dc395bc646b5e3bd9833298edab9e806881',
+  'ac01.jpg': 'c85f1eb35b43a9d5e1a0a0bd05980f7f837d0481320e08c71fd3f5e3cd23dee2',
+  'ac02.jpg': 'f2a2b5855e855adcaa5960a88c2efe735adcb21ccdb000479efedfc11beb8d26',
+  'ac03.jpg': '9de45722d4e3fe6979e54b912f6a0bc6ce155a0249b16452963a464073e38407',
+  'ac04.jpg': '038cc904dfc2db3bccc4d62192efad410e88b8c379cb92bd1862d4618b51854c',
+  'ac05.jpg': 'e42b6c6d33770b6ce6153c8f179fbae75ff662e877441326a3310fd73dee5ea5',
+  'ac06.jpg': '566887fab7b4bde80896aefa2e9c8a0dc1cd6ff07688f5b602cb7e8d858d17ab',
+  'ac08.jpg': '5f597ed08998d924e298edaa67b4d18b4c15d9a20581c71bc1385f4fe0ec8152',
+  'ac09.jpg': 'cc809e8345cfcb76f958ed8fa947843715c06a609b3d17df1c5d7960346988c7',
+  'ac10.jpg': 'eb889a3e088dd5d7ae65376f7cdc5937cfa69e66bcc25863c58d4cfece16959e',
+  'ac14.jpg': '09f9ffa598e7bf1504727a973cd789a1adfa6bf37e0359504ba6cedd3bd4cad5',
+};
+const sha256 = (b) => createHash('sha256').update(b).digest('hex');
+// `f` = the path as listed (repo-relative), `full` = where its bytes are on disk
+function imageFlagged(f, full) {
+  if (!IMAGE.test(f) || IMAGE_OK.test(f)) return false;
+  const m = D240_FORMEX.exec(f);
+  if (!m || !Object.hasOwn(D240_FORMEX_SHA256, m[1])) return true;
+  try { return sha256(readFileSync(full)) !== D240_FORMEX_SHA256[m[1]]; } catch { return true; }
+}
 const FOLDERS = /(^|\/)(images|refs|output|data|node_modules|venv|\.venv)\//;
 const SECRET_FILE = /(^|\/)\.env(\.|$)|\.(pem|key)$/;
 // Key patterns (T-027 audit fix 2). `bundleOk` patterns may appear in a built bundle (the public Supabase key is meant to
@@ -93,6 +122,27 @@ function selfTest() {
   if (secretHits(`ROLES = ("anon", "${role}")`, false, 'server/scripts/rls_check.py').length) bad.push('the plain role name is flagged in rls_check.py');
   const pub = 'sb_' + 'publishable_' + r(31);
   if (secretHits(pub, true).length) bad.push('the publishable key is flagged in a bundle');
+  // D-240 image allowance: exactly the 11 Formex names, each pinned to its bytes; everything around them is flagged
+  const fx = 'server/sim/makers/formex/';
+  const d240 = ['logo.png', 'ac01.jpg', 'ac02.jpg', 'ac03.jpg', 'ac04.jpg', 'ac05.jpg', 'ac06.jpg', 'ac08.jpg', 'ac09.jpg', 'ac10.jpg', 'ac14.jpg'];
+  if (Object.keys(D240_FORMEX_SHA256).sort().join() !== [...d240].sort().join()) bad.push('the D-240 hash list is not the 11 files');
+  for (const n of d240) if (!D240_FORMEX.test(fx + n)) bad.push(`the D-240 path ${n} does not match`);
+  const tmp = mkdtempSync(join(tmpdir(), 'privacy-selftest-'));
+  try {
+    for (const f of [fx + 'ac07.jpg', fx + 'ac11.jpg', fx + 'other.png', 'server/sim/gallery/x.jpg', fx + 'sub/ac01.jpg',
+      'server/sim/makers/other/ac01.jpg', fx + 'AC01.JPG', fx + 'ac01.jpg.png', 'x/' + fx + 'ac01.jpg', fx + 'ac01.png', fx + 'logo.jpg']) {
+      if (!imageFlagged(f, join(tmp, 'none'))) bad.push(`an image passes outside D-240: ${f}`);
+    }
+    // a different image under an allowed name (and a missing file) is flagged: the allowance is bound to the bytes
+    mkdirSync(join(tmp, fx), { recursive: true });
+    writeFileSync(join(tmp, fx, 'logo.png'), Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex'));
+    writeFileSync(join(tmp, fx, 'ac09.jpg'), Buffer.from('ffd8ffe000104a464946', 'hex'));
+    if (!imageFlagged(fx + 'logo.png', join(tmp, fx, 'logo.png'))) bad.push('a different logo.png passes under its D-240 name');
+    if (!imageFlagged(fx + 'ac09.jpg', join(tmp, fx, 'ac09.jpg'))) bad.push('a different ac09.jpg passes under its D-240 name');
+    if (!imageFlagged(fx + 'ac01.jpg', join(tmp, fx, 'ac01.jpg'))) bad.push('a missing D-240 file passes');
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
   if (!secretHits(pub + ' sb_' + 'secret_' + r(31), true).includes('Supabase secret key')) bad.push('a secret key passes in a bundle');
   if (bad.length) {
     console.error('PRIVACY CHECK SELF-TEST FAILED:\n' + bad.join('\n'));
@@ -135,7 +185,7 @@ if (fromDir) {
 
 for (const f of files) {
   const full = join(root, f);
-  if (IMAGE.test(f) && !IMAGE_OK.test(f)) problems.push(`image file: ${f}`);
+  if (imageFlagged(f, full)) problems.push(`image file: ${f}`);
   if (FOLDERS.test(f)) problems.push(`forbidden folder: ${f}`);
   if (SECRET_FILE.test(f)) problems.push(`secret-type file: ${f}`);
   if (IMAGE.test(f) || statSync(full).size > 2_000_000) continue;

@@ -50,3 +50,16 @@ server/sim/gallery/
 # T-073: maker demo assets (downloaded logos / swatches) stay on this PC; only manifests + SOURCES are committed
 server/sim/makers/*/*
 !server/sim/makers/*/SOURCES.md
+# T-080 (D-240): the Formex logo + the 10 visible swatches are committed for the live demo (served only behind the
+# demo code). Exactly these files by name; hidden colours (AC07, AC11) and anything else stay ignored.
+!server/sim/makers/formex/logo.png
+!server/sim/makers/formex/ac01.jpg
+!server/sim/makers/formex/ac02.jpg
+!server/sim/makers/formex/ac03.jpg
+!server/sim/makers/formex/ac04.jpg
+!server/sim/makers/formex/ac05.jpg
+!server/sim/makers/formex/ac06.jpg
+!server/sim/makers/formex/ac08.jpg
+!server/sim/makers/formex/ac09.jpg
+!server/sim/makers/formex/ac10.jpg
+!server/sim/makers/formex/ac14.jpg
