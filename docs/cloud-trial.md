@@ -27,7 +27,7 @@ bash scripts/cloud-setup.sh
 ```
 Python 3.13 venv at `server/.venv` from `server/requirements.lock.txt`, Node 24 check + `npm ci` in `web/`, Playwright
 1.65.1's Chromium headless shell (with system libraries and fonts when root / sudo is there). It prints each step's
-time. **It has not been run on Linux yet** (written on Windows, `bash -n` only): this trial is its first run.
+time. Written on Windows; its first Linux run was this trial, and it ran again in the T-103 rerun (results below).
 
 ## Commands (run one at a time, in this order)
 ```bash

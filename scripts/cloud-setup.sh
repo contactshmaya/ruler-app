@@ -7,7 +7,7 @@
 # Fails fast on the first error, prints each step's time and the total, aims for <= 5 min (the cloud cache limit).
 # Reads no key and no .env file, writes none, touches no photo; it only installs what the lockfiles pin.
 # Run from anywhere:  bash scripts/cloud-setup.sh
-# Written on Windows and checked with `bash -n` only: NOT yet run on Linux (first run = the CTO's cloud trial,
+# Written on Windows; run on Linux in the T-099 cloud trial and the T-103 rerun (results in
 # docs/cloud-trial.md).
 set -euo pipefail
 
