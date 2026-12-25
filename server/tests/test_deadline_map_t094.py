@@ -9,6 +9,7 @@ synthetic kitchen only).
 """
 import json
 import os
+from datetime import timedelta
 import re
 import sys
 import unittest
@@ -210,3 +211,99 @@ class TestDeadlineJob(ApiCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ---------------------------------------------------------------- T-094 r2: the unfinished flag persists
+from cloud.providers import FakeMapProvider, MapResult  # noqa: E402
+from tests.asgi_client import Client  # noqa: E402
+
+
+class UnfinishedProvider(FakeMapProvider):
+    """The fake map provider ($0), answering as the agent does after a deadline stop with a checked map."""
+
+    def __init__(self, reason="deadline"):
+        super().__init__()
+        self.reason = reason
+
+    def auto_map(self, image_bgr, job_params=None):
+        r = super().auto_map(image_bgr, job_params)
+        info = dict(r.info or {})
+        if self.reason:
+            info.update(finished=False, reason=self.reason)
+        return MapResult(r.map, r.cost_usd, info)
+
+
+class TestUnfinishedFlagPersists(ApiCase):
+    def setup_unfinished(self, reason="deadline"):
+        self.make(provider=UnfinishedProvider(reason))
+        ph, _ = self.mapped_photo()
+        return ph["project_id"], ph["photo_id"]
+
+    def flag(self, pid, phid, c=None):
+        c = c or self.a
+        proj = c.get(f"/api/v1/projects/{pid}").json()
+        [x] = [x for x in proj["photos"] if x["photo_id"] == phid]
+        one = c.get(f"/api/v1/photos/{phid}").json()
+        self.assertEqual(x["map_unfinished"], one["map_unfinished"])
+        return x["map_unfinished"]
+
+    def test_flag_survives_reload_edit_and_another_device(self):
+        pid, phid = self.setup_unfinished()
+        self.assertEqual(self.flag(pid, phid), "deadline")                         # a reload reads it back
+        url = f"/api/v1/photos/{phid}/map"
+        m = self.a.get(url).json()
+        doc = m["map"]
+        doc["fronts"][0]["kind"] = "drawer"
+        r = self.a.put(url, json={"map": doc, "base_version": m["version"]})        # an edit: a new map version
+        self.assertEqual((r.status_code, r.json()["version"]), (200, 2), r.content)
+        self.assertEqual(self.flag(pid, phid), "deadline")                         # edits never clear it
+        other = Client(self.app, {"Authorization": f"Bearer fake:{self.A}", "Accept-Language": "he"})
+        self.assertEqual(self.flag(pid, phid, other), "deadline")                  # a second device / session
+
+    def test_explicit_mark_clears_it_for_good(self):
+        pid, phid = self.setup_unfinished("turns")
+        self.assertEqual(self.flag(pid, phid), "turns")
+        r = self.a.post(f"/api/v1/photos/{phid}/map/checked")
+        self.assertEqual((r.status_code, r.json()), (200, {"photo_id": phid, "map_unfinished": None}))
+        self.assertIsNone(self.flag(pid, phid))
+        url = f"/api/v1/photos/{phid}/map"
+        m = self.a.get(url).json()
+        self.a.put(url, json={"map": m["map"], "base_version": m["version"]})
+        self.assertIsNone(self.flag(pid, phid))
+        self.assertEqual(self.a.post(f"/api/v1/photos/{phid}/map/checked").status_code, 200)   # repeat: harmless
+        [row] = [j for j in self.app.state.repo.auto_map_jobs(self.A, phid)]
+        self.assertTrue(row.result["checked_at"])
+        self.assertEqual(row.result["finished"], False)                            # the record itself is kept
+
+    def test_another_user_cannot_read_or_clear_it(self):
+        pid, phid = self.setup_unfinished()
+        r = self.b.post(f"/api/v1/photos/{phid}/map/checked")
+        self.assertEqual((r.status_code, r.json()["reason"]), (404, "NOT_FOUND"))
+        self.assertEqual(self.b.get(f"/api/v1/projects/{pid}").status_code, 404)
+        self.assertEqual(self.b.get(f"/api/v1/photos/{phid}").status_code, 404)
+        self.assertEqual(self.flag(pid, phid), "deadline")                         # A's flag untouched
+        # B's own photo with the same provider: B's flag is B's, A's mark later does not touch it
+        bp = self.photo(self.b)
+        self.assertEqual(self.auto_map(bp["photo_id"], c=self.b).status_code, 202)
+        self.drain()
+        self.a.post(f"/api/v1/photos/{phid}/map/checked")
+        self.assertEqual(self.flag(bp["project_id"], bp["photo_id"], self.b), "deadline")
+        self.assertIsNone(self.flag(pid, phid))
+
+    def test_finished_map_has_no_flag(self):
+        pid, phid = self.setup_unfinished(reason=None)
+        self.assertIsNone(self.flag(pid, phid))
+        self.assertEqual(self.a.post(f"/api/v1/photos/{phid}/map/checked").status_code, 200)
+        self.assertIsNone(self.flag(pid, phid))
+
+    def test_a_newer_finished_map_replaces_the_flag(self):
+        pid, phid = self.setup_unfinished()
+        self.provider.reason = None
+        self.clock.t += timedelta(minutes=5)                                        # a later job (the test clock is fixed)
+        self.assertEqual(self.auto_map(phid).status_code, 202)
+        self.drain()
+        self.assertIsNone(self.flag(pid, phid))
+
+
+class TestUnfinishedFlagPersistsSupabase(TestUnfinishedFlagPersists):
+    SUPABASE = True

@@ -8,7 +8,7 @@ import { useStore } from 'zustand';
 import { Check, ChevronRight, Eye, PenLine, RotateCcw } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import { defaultPhoto } from '../../core/photoPick';
-import { MAP_CONSENT_VERSION, mapUnfinished, photosNeedingConsent, photoStage, type Stage } from '../../core/shell';
+import { MAP_CONSENT_VERSION, photosNeedingConsent, photoStage, type Stage } from '../../core/shell';
 import { client, shellStore } from './deps';
 import { EngineImage, ReasonBanner, Stepper, TopBar, UnfinishedMapNote } from './parts';
 
@@ -34,7 +34,8 @@ export default function Processing({ job }: { job: string }) {
   const done = stages.filter((x) => x === 'mapped').length;
   const am = s.health?.auto_map;
   const [declined, setDeclined] = useState(false);
-  const [morePrivacy, setMorePrivacy] = useState(false);   // T-039 (D-214): the privacy paragraph, closed by default
+  const [morePrivacy, setMorePrivacy] = useState(false);
+  const [checking, setChecking] = useState<string | null>(null);   // T-094: the photo whose "Mark as checked" is on its way   // T-039 (D-214): the privacy paragraph, closed by default
   const pending = photosNeedingConsent(photos.map((ph) => ph.photo_id), s.maps, s.jobs, s.mapConsent);
   const mapOff = !!am && !am.available;
 
@@ -88,7 +89,8 @@ export default function Processing({ job }: { job: string }) {
             const st = stages[i]!;
             const j = s.jobs[ph.photo_id];
             const err = st === 'failed' ? j?.error : null;
-            const unfinished = st === 'mapped' ? mapUnfinished(j) : null;     // T-094: kept, but needs checking
+            // T-094: kept, but needs checking (the engine's flag, or this session's job) until marked checked
+            const unfinished = st === 'mapped' ? (s.unfinished[ph.photo_id] ?? null) : null;
             return (
               <article key={ph.photo_id} className="card job" data-stage={st}>
                 <div className="thumb"><EngineImage path={client.photoImagePath(ph.photo_id)} alt={t('shell.photo', { n: i + 1 })} /></div>
@@ -98,9 +100,11 @@ export default function Processing({ job }: { job: string }) {
                     {st === 'mapped' && !unfinished ? <Check size={16} /> : st === 'queued' || st === 'mapping' ? <span className="spin" /> : null}
                     {unfinished ? t('shell.unfinished.chip') : t(`shell.stage.${st}`)}
                   </span>
-                  {unfinished && <UnfinishedMapNote why={unfinished} />}
                   {err && <ReasonBanner r={{ reason: err.reason, resetsAt: err.resets_at, params: err.params }} />}
                 </div>
+                {/* T-094 r2 (owner's eye): its own grid row, so at phone width it is full width under the photo row */}
+                {unfinished && <UnfinishedMapNote why={unfinished} className="job-note" busy={checking === ph.photo_id}
+                  onChecked={() => { setChecking(ph.photo_id); void s.markMapChecked(ph.photo_id).finally(() => setChecking(null)); }} />}
                 <div className="acts">
                   {st === 'failed' && <button type="button" className="btn btn-outline" onClick={() => void s.retryMap(ph.photo_id)}>
                     <RotateCcw size={18} />{t('shell.processing.retry')}</button>}

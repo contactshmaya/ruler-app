@@ -15,7 +15,7 @@ from urllib.parse import quote
 import httpx
 
 from .errors import ApiError
-from .repo import BusinessProfile, business_detail_cols, Feedback, QuotePin, Job, KitchenConflict, KitchenVersion, MapConflict, MapVersion, Photo, Profile, Project, latest_by_photo
+from .repo import BusinessProfile, business_detail_cols, Feedback, QuotePin, Job, KitchenConflict, KitchenVersion, MapConflict, MapVersion, Photo, Profile, Project, is_done_auto_map, latest_by_photo
 from .spend import Limits, Reservation
 from .storage import BUCKETS, _check
 
@@ -267,6 +267,25 @@ class SupabaseRepo:
         rows = self.c.select("jobs", {"user_id": eq(user_id), "kind": eq("render"), "status": eq("done"),
                                       "photo_id": f"in.({','.join(ids)})", "order": "finished_at.desc"})
         return latest_by_photo(self._job(r) for r in rows)
+
+    def latest_auto_maps(self, user_id, photo_ids):
+        """T-094: one read per call: this user's finished automatic-map jobs of these photos."""
+        ids = [i for i in photo_ids if i]
+        if not ids:
+            return {}
+        rows = self.c.select("jobs", {"user_id": eq(user_id), "kind": eq("auto_map"), "status": eq("done"),
+                                      "photo_id": f"in.({','.join(ids)})", "order": "finished_at.desc"})
+        return latest_by_photo((self._job(r) for r in rows), is_done_auto_map)
+
+    def latest_photo_jobs(self, user_id, photo_ids):
+        """T-094 r2: the photo list's one jobs read: finished renders and automatic maps of these photos, own rows."""
+        ids = [i for i in photo_ids if i]
+        if not ids:
+            return {}, {}
+        rows = [self._job(r) for r in self.c.select("jobs", {
+            "user_id": eq(user_id), "kind": "in.(render,auto_map)", "status": eq("done"),
+            "photo_id": f"in.({','.join(ids)})", "order": "finished_at.desc"})]
+        return latest_by_photo(rows), latest_by_photo(rows, is_done_auto_map)
 
     def update_job(self, job):
         row = self._job_row(job)

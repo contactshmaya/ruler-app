@@ -1254,6 +1254,35 @@
         "title": "Limit",
         "type": "object"
       },
+      "MapCheckedOut": {
+        "properties": {
+          "map_unfinished": {
+            "anyOf": [
+              {
+                "enum": [
+                  "deadline",
+                  "turns"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "T-094: always null after the mark",
+            "title": "Map Unfinished"
+          },
+          "photo_id": {
+            "title": "Photo Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "photo_id"
+        ],
+        "title": "MapCheckedOut",
+        "type": "object"
+      },
       "MapIn": {
         "properties": {
           "base_version": {
@@ -1472,6 +1501,22 @@
               }
             ],
             "description": "T-041b: the photo's newest finished colour preview (\"align fronts\" jobs not included), so it shows after a reload and on every device; null = none yet, or the job's photos were deleted (D-17)"
+          },
+          "map_unfinished": {
+            "anyOf": [
+              {
+                "enum": [
+                  "deadline",
+                  "turns"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "T-094: the photo's newest automatic map came back unfinished ('deadline' = it ran out of time, 'turns' = it stopped early) and has not been marked checked (POST /api/v1/photos/{photo_id}/map/checked); map edits do not clear it; null = none",
+            "title": "Map Unfinished"
           },
           "photo_id": {
             "title": "Photo Id",
@@ -7104,6 +7149,184 @@
           }
         },
         "summary": "Save the carpenter's map (new version; checked against schema/map.schema.json)",
+        "tags": [
+          "maps"
+        ]
+      }
+    },
+    "/api/v1/photos/{photo_id}/map/checked": {
+      "post": {
+        "operationId": "mark_map_checked_api_v1_photos__photo_id__map_checked_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "photo_id",
+            "required": true,
+            "schema": {
+              "title": "Photo Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MapCheckedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Content Too Large"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unsupported Media Type"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          },
+          "501": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not Implemented"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Bad Gateway"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Gateway Timeout"
+          }
+        },
+        "summary": "T-094: the carpenter marks an unfinished automatic map as checked (clears map_unfinished; map edits never clear it). Own photos only; repeating it is harmless",
         "tags": [
           "maps"
         ]

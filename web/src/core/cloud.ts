@@ -27,6 +27,9 @@ export interface LatestRender { job_id: string; color: string; finished_at: stri
 export interface Photo {
   photo_id: string; project_id: string; width: number; height: number; small_override: boolean; created_at: string;
   latest_render?: LatestRender | null;
+  /** T-094: the newest automatic map came back unfinished and is not marked checked yet (engine; survives a reload,
+   * map edits and other devices). Optional: an older engine leaves it out. */
+  map_unfinished?: 'deadline' | 'turns' | null;
 }
 /** `job_number`: per-account number from 1, never reused (engine); shown when the job has no name.
  * T-025: `closed_at` (null = open), `photos_delete_at` (when the engine's retention deletes the photos; null = not
@@ -92,6 +95,8 @@ export interface CloudClient {
   /** `openingsSigned`: the job's customer signed (D-159 core gate open), so the save may set openings and handles;
    * without it the engine refuses such a save (OPENINGS_LOCKED). */
   putMap(photoId: string, map: unknown, baseVersion: number | null, openingsSigned?: boolean): Promise<MapVersion>;
+  /** T-094: the carpenter marks an unfinished automatic map as checked (the only thing that clears the flag). */
+  markMapChecked(photoId: string): Promise<{ photo_id: string; map_unfinished: null }>;
   /** T-039 (D-209): only after the carpenter tapped the provider notice; `consentVersion` = the notice's version
    * (MAP_CONSENT_VERSION). The engine refuses a map without it (PROVIDER_CONSENT_REQUIRED, nothing reserved or sent). */
   autoMap(photoId: string, requestId: string, consentVersion: string): Promise<Job>;
@@ -207,6 +212,7 @@ export function createCloudClient(o: CloudClientOptions): CloudClient {
     },
     putMap: (photoId, map, baseVersion, openingsSigned) => call(`/photos/${enc(photoId)}/map`,
       json('PUT', { map, base_version: baseVersion, ...(openingsSigned ? { openings_signed: true } : {}) })),
+    markMapChecked: (photoId) => call(`/photos/${enc(photoId)}/map/checked`, { method: 'POST' }),
     autoMap: (photoId, requestId, consentVersion) => call('/jobs/auto-map', json('POST',
       { photo_id: photoId, request_id: requestId, provider_consent: true, consent_version: consentVersion })),
     // T-024 (D-178): with the glass flag on, the engine paints glass the carpenter included (quote: true)

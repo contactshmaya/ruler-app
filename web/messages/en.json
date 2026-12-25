@@ -578,8 +578,9 @@
     "unfinished": {
       "chip": "Needs checking",
       "title": "This map is not finished",
-      "deadline": "The automatic map ran out of time before it finished. Some fronts may be missing or out of place. Open the map and check every front before you use it.",
-      "turns": "The automatic map stopped before it finished. Some fronts may be missing or out of place. Open the map and check every front before you use it."
+      "deadline": "The automatic map ran out of time before it finished. Some fronts may be missing or out of place. Open the map and check every front before you make the quote.",
+      "turns": "The automatic map stopped before it finished. Some fronts may be missing or out of place. Open the map and check every front before you make the quote.",
+      "markChecked": "Mark as checked"
     },
     "preview": {
       "colour": "Color",

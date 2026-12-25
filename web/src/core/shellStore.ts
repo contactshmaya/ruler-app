@@ -6,7 +6,7 @@ import { EngineError, type CloudClient, type Health, type Job, type Limits, type
 import { isCountry, type Country } from './locale';
 import type { LoginNote } from './auth';
 import { seedPreviews, type PreviewStateOf } from './previews';
-import { jobOpen, MAP_CONSENT_VERSION, NOT_INVITED, limitAckKey, limitDay, limitWarning, overLimitAckKey, photoCount, photoOrder, pollJob, stopsUploads, UPLOAD_NOT_ALLOWED, type ReasonLike } from './shell';
+import { jobOpen, mapUnfinished, MAP_CONSENT_VERSION, NOT_INVITED, limitAckKey, limitDay, limitWarning, overLimitAckKey, photoCount, photoOrder, pollJob, stopsUploads, UPLOAD_NOT_ALLOWED, type ReasonLike, type Unfinished } from './shell';
 
 /** T-025: what the shell keeps on the device for a photo (request ids of its map and preview). */
 export const photoDeviceKeys = (photoId: string) => [requestKey('auto_map', photoId), requestKey('render', photoId),
@@ -45,6 +45,9 @@ export interface ShellState {
   project: Project | null;
   maps: Record<string, number | null>;      // photo → latest map version (null = none yet)
   jobs: Record<string, Job>;                // photo → its automatic-map job
+  /** T-094: photo → its automatic map came back unfinished and is not marked checked (from the engine's photo list
+   * at open, and from a map job that ends in this session); null / missing = none. */
+  unfinished: Record<string, Unfinished | null>;
   previews: Record<string, PreviewState>;   // photo → last preview render
   health: Health | null;
   busy: boolean;
@@ -102,6 +105,9 @@ export interface ShellActions {
   forgetMapConsent(): void;
   /** The carpenter asks again after a failed map: a new request id (one tap = at most one new charge). */
   retryMap(photoId: string): Promise<void>;
+  /** T-094: the carpenter marks the photo's unfinished map as checked (engine first; on a refusal nothing changes).
+   * Map edits never clear the flag; only this does. */
+  markMapChecked(photoId: string): Promise<boolean>;
   preview(photoId: string, color: string): Promise<void>;
   clearRefusal(): void;
   /** T-030: set (the login ended, see `loginNote`) or clear (a new login try) the login screen's note. */
@@ -167,7 +173,8 @@ export function createShellStore(d: ShellDeps) {
       }).catch((e) => { set({ refusal: refusal(e, 'map', photoId) }); return null; });
       if (end?.status === 'done') {
         const mv = await d.client.getMap(photoId).catch(() => null);
-        set({ maps: { ...get().maps, [photoId]: mv?.version ?? null } });
+        set({ maps: { ...get().maps, [photoId]: mv?.version ?? null },
+          unfinished: { ...get().unfinished, [photoId]: mapUnfinished(end) } });   // T-094
       }
     }
 
@@ -177,6 +184,7 @@ export function createShellStore(d: ShellDeps) {
       project: null,
       maps: {},
       jobs: {},
+      unfinished: {},
       previews: {},
       health: null,
       busy: false,
@@ -212,7 +220,7 @@ export function createShellStore(d: ShellDeps) {
         set({ busy: true });
         try {
           const p = await d.client.createProject(title.trim(), false);
-          set({ busy: false, project: p, maps: {}, jobs: {}, previews: {}, refusal: null });
+          set({ busy: false, project: p, maps: {}, jobs: {}, unfinished: {}, previews: {}, refusal: null });
           counted(p);
           return p;
         } catch (e) {
@@ -243,7 +251,7 @@ export function createShellStore(d: ShellDeps) {
       },
 
       async openProject(id) {
-        if (get().project?.project_id !== id) set({ project: null, maps: {}, jobs: {}, previews: {} });
+        if (get().project?.project_id !== id) set({ project: null, maps: {}, jobs: {}, unfinished: {}, previews: {} });
         try {
           const p = await d.client.project(id);
           const maps: Record<string, number | null> = {};
@@ -256,7 +264,10 @@ export function createShellStore(d: ShellDeps) {
           for (const ph of p.photos) { const v = d.kv.get(mapConsentKey(ph.photo_id)); if (v === MAP_CONSENT_VERSION) consent[ph.photo_id] = v; }
           // T-041b: each photo's last finished preview from the engine (a reload, another device), unless this session
           // has a newer one or one on its way
-          set({ project: { ...p, photos: photoOrder(p.photos) }, maps: { ...get().maps, ...maps }, refusal: null,
+          // T-094: the engine's unfinished flags (a reload, another device)
+          const unfinished: Record<string, Unfinished | null> = {};
+          for (const ph of p.photos) unfinished[ph.photo_id] = ph.map_unfinished ?? null;
+          set({ project: { ...p, photos: photoOrder(p.photos) }, maps: { ...get().maps, ...maps }, refusal: null, unfinished,
             mapConsent: { ...get().mapConsent, ...consent }, previews: seedPreviews(get().previews, p.photos) });
           counted(p);
         } catch (e) { set({ refusal: refusal(e, 'project') }); }
@@ -319,7 +330,7 @@ export function createShellStore(d: ShellDeps) {
         const { [projectId]: _gone, ...photoCounts } = get().photoCounts;
         set({ busy: false, refusal: null, photoCounts,
           projects: get().projects?.filter((x) => x.project_id !== projectId) ?? null,
-          ...(open ? { project: null, maps: {}, jobs: {}, previews: {} } : {}),
+          ...(open ? { project: null, maps: {}, jobs: {}, unfinished: {}, previews: {} } : {}),
           overLimit: get().overLimit?.job === projectId ? null : get().overLimit });
         return photos;
       },
@@ -404,6 +415,17 @@ export function createShellStore(d: ShellDeps) {
         const { [photoId]: _drop, ...jobs } = get().jobs;
         set({ jobs, refusal: null });
         await get().startMaps();
+      },
+
+      async markMapChecked(photoId) {
+        try {
+          await d.client.markMapChecked(photoId);
+          set({ unfinished: { ...get().unfinished, [photoId]: null }, refusal: null });
+          return true;
+        } catch (e) {
+          set({ refusal: refusal(e, 'map', photoId) });
+          return false;
+        }
       },
 
       async preview(photoId, color) {

@@ -171,7 +171,8 @@ class SupabaseLatestRender(TestLatestRender):
         self.a.get(f"/api/v1/photos/{ph['photo_id']}")
         reads = [q for m, path, q in self.fake.requests[n:] if path == "/rest/v1/jobs" and m == "GET"]
         self.assertEqual(len(reads), 1)
-        self.assertEqual((reads[0]["user_id"], reads[0]["kind"], reads[0]["status"]), (f"eq.{self.A}", "eq.render", "eq.done"))
+        # T-094 r2: the same one read now also brings the finished automatic maps (the unfinished-map flag)
+        self.assertEqual((reads[0]["user_id"], reads[0]["kind"], reads[0]["status"]), (f"eq.{self.A}", "in.(render,auto_map)", "eq.done"))
 
 
 if __name__ == "__main__":

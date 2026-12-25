@@ -92,6 +92,9 @@ const envDir = join(tmp, 'env');          // empty: vite reads no env file
 mkdirSync(envDir);
 const photo = join(tmp, 'syn1.jpg');
 const smallPhoto = join(tmp, 'syn1-small.jpg');   // 1000 px: under the 1600 px rule (waits for "use it anyway")
+// T-094 r2: the same kitchen at 1700 px wide; the e2e engine's fake map provider answers it as an unfinished map
+// (the agent's deadline stop with a checked map), see scripts/e2e_engine.py UNFINISHED_W
+const unfinishedPhoto = join(tmp, 'syn1-unfinished.jpg');
 const users = {                           // the engine: invite only, fresh ids every run
   // second: D-201 (another login, same device); multi: T-041 (a job with 3 photos, only photo 2 mapped);
   // kitchen: T-042 P1 (a job with 3 mapped photos: one numbering, a link, "Confirm all")
@@ -127,7 +130,7 @@ const envs = {
     INVITES: 'list', INVITE_ALLOWLIST: invited.join(','), RAW_UPLOAD_ALLOWLIST: `${users.he.carpenter},${users.en.carpenter},${users.he.multi},${users.en.multi},${users.he.kitchen},${users.en.kitchen},${users.he.openings},${users.en.openings},${users.he.phone},${users.en.phone},${users.he.hint},${users.en.hint},${users.he.scale},${users.en.scale},${users.he.zoom},${users.en.zoom},${users.he.unfinished},${users.en.unfinished}`,
   }, from),
   preview: (from) => childEnv({ RULER_ENV_DIR: envDir, RULER_CLOUD_PORT: String(enginePort) }, from),
-  playwright: (from) => childEnv({ RULER_E2E_URL: appUrl, RULER_E2E_PHOTO: photo, RULER_E2E_SMALL: smallPhoto, RULER_E2E_CAP: cap,
+  playwright: (from) => childEnv({ RULER_E2E_URL: appUrl, RULER_E2E_PHOTO: photo, RULER_E2E_SMALL: smallPhoto, RULER_E2E_UNFINISHED: unfinishedPhoto, RULER_E2E_CAP: cap,
     RULER_E2E_USERS: JSON.stringify(users), RULER_E2E_CLOCK_PIN: clockPin, RULER_E2E_CLOCK_REAL: clockReal,
     RULER_E2E_SIM_CODE: simCode,
     // T-042: optional folder for the owner's-eye screenshots of the Kitchen step (synthetic kitchen only); off when unset
@@ -140,7 +143,7 @@ const ENGINE_NAMES = ['RULER_ENV', 'AUTH_MODE', 'DATA_MODE', 'SPEND_MODE', 'STOR
   'SIM_DEMO_CODE', 'SIM_GALLERY_DIR'];
 requireCleanChildren('e2e', envs, {
   python: [], build: ['RULER_ENV_DIR'], privacy: [], engine: ENGINE_NAMES, preview: ['RULER_ENV_DIR', 'RULER_CLOUD_PORT'],
-  playwright: ['RULER_E2E_URL', 'RULER_E2E_PHOTO', 'RULER_E2E_SMALL', 'RULER_E2E_CAP', 'RULER_E2E_USERS', 'RULER_E2E_CLOCK_PIN',
+  playwright: ['RULER_E2E_URL', 'RULER_E2E_PHOTO', 'RULER_E2E_SMALL', 'RULER_E2E_UNFINISHED', 'RULER_E2E_CAP', 'RULER_E2E_USERS', 'RULER_E2E_CLOCK_PIN',
     'RULER_E2E_CLOCK_REAL', 'RULER_E2E_SHOTS', 'RULER_E2E_SIM_CODE'],
 });
 
@@ -154,6 +157,7 @@ img = cv2.imread(str(m.OUT / "images" / "syn1.jpg"))
 assert img.shape[:2] == (1200, 1800), img.shape
 cv2.imwrite(${JSON.stringify(photo)}, img)
 cv2.imwrite(${JSON.stringify(smallPhoto)}, cv2.resize(img, (1000, 667)))
+cv2.imwrite(${JSON.stringify(unfinishedPhoto)}, cv2.resize(img, (1700, 1133)))
 # T-073: the simulator's fallback gallery, drawn kitchen only: before + two colours
 import json, os, numpy as np
 k = os.path.join(${JSON.stringify(simGallery)}, "demo", "k1")

@@ -70,3 +70,81 @@ describe('UnfinishedMapNote (ui) in both languages', () => {
     expect(/[֐-׿]/.test(he[1]!)).toBe(true);
   });
 });
+
+// ---------------------------------------------------------------- T-094 r2: the flag persists (engine) until marked checked
+import { createCloudClient, EngineError, type CloudClient, type CloudHttp, type Photo, type Project } from './core/cloud';
+import { createShellStore, type Kv } from './core/shellStore';
+
+describe('the unfinished flag in the shell store (r2)', () => {
+  const photo = (id: string, unf: Photo['map_unfinished']): Photo =>
+    ({ photo_id: id, project_id: 'j1', width: 1800, height: 1200, small_override: false, created_at: '', map_unfinished: unf });
+  function setup(flags: Record<string, Photo['map_unfinished']>, mark?: (id: string) => Promise<unknown>) {
+    const project: Project = { project_id: 'j1', job_number: 1, title: '', training_consent: false, created_at: '',
+      photos: Object.entries(flags).map(([id, u]) => photo(id, u)) };
+    const marked: string[] = [];
+    const client = {
+      project: async () => project,
+      getMap: async (id: string) => ({ photo_id: id, version: 2, source: 'edit', saved_at: '' }),
+      markMapChecked: mark ?? (async (id: string) => { marked.push(id); return { photo_id: id, map_unfinished: null }; }),
+    } as unknown as CloudClient;
+    const kv: Kv = { get: () => null, set: () => {}, del: () => {} };
+    const store = createShellStore({ client, kv, uuid: () => 'u', sleep: async () => {}, pollMs: 0 });
+    return { store, marked };
+  }
+
+  it('a reload reads the engine\'s flags (also after an edit: version 2 still flagged)', async () => {
+    const { store } = setup({ p1: 'deadline', p2: null, p3: 'turns' });
+    await store.getState().openProject('j1');
+    expect(store.getState().unfinished).toEqual({ p1: 'deadline', p2: null, p3: 'turns' });
+  });
+
+  it('"Mark as checked" goes to the engine first, then clears only that photo', async () => {
+    const { store, marked } = setup({ p1: 'deadline', p3: 'turns' });
+    await store.getState().openProject('j1');
+    expect(await store.getState().markMapChecked('p1')).toBe(true);
+    expect(marked).toEqual(['p1']);
+    expect(store.getState().unfinished).toEqual({ p1: null, p3: 'turns' });
+  });
+
+  it('a refused mark keeps the flag and shows the reason', async () => {
+    const { store } = setup({ p1: 'deadline' }, async () => { throw new EngineError('NOT_FOUND', 404); });
+    await store.getState().openProject('j1');
+    expect(await store.getState().markMapChecked('p1')).toBe(false);
+    expect(store.getState().unfinished.p1).toBe('deadline');
+    expect(store.getState().refusal?.reason).toBe('NOT_FOUND');
+  });
+
+  it('the client posts to the mark route', async () => {
+    const calls: { url: string; method?: string }[] = [];
+    const http: CloudHttp = async (url, init) => {
+      calls.push({ url, method: init?.method });
+      return { ok: true, status: 200, json: async () => ({ photo_id: 'p1', map_unfinished: null }) };
+    };
+    await createCloudClient({ http, root: '/api/v1', token: async () => 'fake:u', lang: () => 'he' }).markMapChecked('p1');
+    expect(calls).toEqual([{ url: '/api/v1/photos/p1/map/checked', method: 'POST' }]);
+  });
+});
+
+describe('the note\'s "Mark as checked" button (r2)', () => {
+  for (const lang of ['he', 'en'] as const) {
+    it(`${lang}: shown only with onChecked, text from the message files`, async () => {
+      await i18next.changeLanguage(lang);
+      const without = renderToStaticMarkup(createElement(UnfinishedMapNote, { why: 'deadline' }));
+      expect(without).not.toContain('data-map-checked');
+      const html = renderToStaticMarkup(createElement(UnfinishedMapNote, { why: 'deadline', onChecked: () => {}, className: 'job-note' }));
+      expect(html).toContain('data-map-checked');
+      expect(html).toContain('job-note');
+      const label = i18next.t('shell.unfinished.markChecked');
+      expect(label).not.toBe('shell.unfinished.markChecked');
+      expect(html).toContain(label);
+    });
+  }
+
+  it('the texts tie the check to the quote (owner\'s eye FIX)', async () => {
+    await i18next.changeLanguage('en');
+    expect(i18next.t('shell.unfinished.deadline')).toMatch(/before you make the quote\.$/);
+    await i18next.changeLanguage('he');
+    expect(i18next.t('shell.unfinished.deadline')).toMatch(/^המיפוי האוטומטי נעצר כי נגמר הזמן\./);
+    expect(i18next.t('shell.unfinished.deadline')).toMatch(/לפני שמכינים הצעת מחיר\.$/);
+  });
+});

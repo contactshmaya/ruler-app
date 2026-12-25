@@ -38,7 +38,7 @@ from .mapdoc import MapInvalid, validate_map
 from .photos import clean_photo
 from .providers import make_map_provider, make_render_engine
 from .straighten import make_straightener
-from .repo import InMemoryRepo, Job, Photo, Profile, Project, MapConflict, new_id, now_utc
+from .repo import InMemoryRepo, Job, Photo, Profile, Project, MapConflict, map_unfinished, new_id, now_utc
 from .spend import InMemorySpendGuard, Limits
 from .storage import LocalDiskStorage
 from .training import delete_copy as delete_training_copy, withdraw as withdraw_training
@@ -161,6 +161,15 @@ class PhotoOut(BaseModel):
     latest_render: LatestRender | None = Field(None, description="T-041b: the photo's newest finished colour preview "
                                                "(\"align fronts\" jobs not included), so it shows after a reload and on "
                                                "every device; null = none yet, or the job's photos were deleted (D-17)")
+    map_unfinished: Literal["deadline", "turns"] | None = Field(
+        None, description="T-094: the photo's newest automatic map came back unfinished ('deadline' = it ran out of "
+                          "time, 'turns' = it stopped early) and has not been marked checked (POST "
+                          "/api/v1/photos/{photo_id}/map/checked); map edits do not clear it; null = none")
+
+
+class MapCheckedOut(BaseModel):
+    photo_id: str
+    map_unfinished: Literal["deadline", "turns"] | None = Field(None, description="T-094: always null after the mark")
 
 
 class ProjectOut(BaseModel):
@@ -679,12 +688,15 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
         log.info("account deleted user=%s files=%s", user_id, n)
         return Response(status_code=204)
 
-    def _latest_renders(user_id: str, photos, purged_at) -> dict[str, LatestRender]:
-        """T-041b: the newest finished preview per photo, own rows only. A render from before the retention purge has
-        no image any more (D-17), so it is not offered."""
+    def _photo_jobs(user_id: str, photos, purged_at) -> tuple[dict[str, LatestRender], dict[str, str]]:
+        """T-041b + T-094 r2, one jobs read: the newest finished preview per photo (own rows; a render from before
+        the retention purge has no image any more, D-17, so it is not offered) and the unfinished-map flags."""
         if not photos:
-            return {}
-        got = repo.latest_renders(user_id, [x.id for x in photos])
+            return {}, {}
+        renders, autos = repo.latest_photo_jobs(user_id, [x.id for x in photos])
+        return _latest_from(renders, purged_at), {k: u for k, j in autos.items() if (u := map_unfinished(j))}
+
+    def _latest_from(got, purged_at) -> dict[str, LatestRender]:
         return {k: LatestRender(job_id=j.id, color=str(j.params.get("color", "")), finished_at=_iso(j.finished_at or j.created_at),
                                 map_version=int(j.params.get("map_version") or 0))
                 for k, j in got.items() if purged_at is None or (j.finished_at or j.created_at) > purged_at}
@@ -699,12 +711,12 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
     quote_pin.add_routes(app, repo=repo, current_user=current_user, errors=ERRORS, clock=clock)
 
     def _project_out(pr: Project, photos=()) -> ProjectOut:
-        latest = _latest_renders(pr.user_id, photos, pr.photos_purged_at)
+        latest, unf = _photo_jobs(pr.user_id, photos, pr.photos_purged_at)
         return ProjectOut(project_id=pr.id, job_number=pr.number, title=pr.title, training_consent=pr.training_consent,
                           created_at=_iso(pr.created_at), closed_at=_iso(pr.closed_at),
                           photos_delete_at=_iso(retention.photos_delete_at(pr.closed_at, pr.training_consent,
                                                                            pr.photos_purged_at)),
-                          photos_deleted_at=_iso(pr.photos_purged_at), photos=[_photo_out(x, latest.get(x.id)) for x in photos])
+                          photos_deleted_at=_iso(pr.photos_purged_at), photos=[_photo_out(x, latest.get(x.id), unf.get(x.id)) for x in photos])
 
     def reopen_on_work(p: Profile, project_id: str) -> None:
         """New work on a closed job (photo, map save, map / preview job) opens it again: its photos are in use, so
@@ -717,13 +729,28 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
                 repo.set_closed(p.user_id, project_id, None, reset_purge=True)
             log.info("project %s opened again by new work", project_id)
 
-    def _photo_out(ph: Photo, latest: LatestRender | None | bool = False) -> PhotoOut:
-        """latest False = read it now (one photo); None or a LatestRender = already read (the job's photo list)."""
-        if latest is False:
+    def _photo_out(ph: Photo, latest: LatestRender | None | bool = False, unfinished: str | None | bool = False) -> PhotoOut:
+        """latest / unfinished False = read it now (one photo); otherwise already read (the job's photo list)."""
+        if latest is False or unfinished is False:
             pr = repo.get_project(ph.user_id, ph.project_id)
-            latest = _latest_renders(ph.user_id, [ph], pr.photos_purged_at if pr else None).get(ph.id)
+            got_l, got_u = _photo_jobs(ph.user_id, [ph], pr.photos_purged_at if pr else None)
+            latest = got_l.get(ph.id) if latest is False else latest
+            unfinished = got_u.get(ph.id) if unfinished is False else unfinished
         return PhotoOut(photo_id=ph.id, project_id=ph.project_id, width=ph.width, height=ph.height,
-                        small_override=ph.small_override, created_at=_iso(ph.created_at), latest_render=latest)
+                        small_override=ph.small_override, created_at=_iso(ph.created_at), latest_render=latest,
+                        map_unfinished=unfinished)
+
+    @app.post("/api/v1/photos/{photo_id}/map/checked", response_model=MapCheckedOut, responses=ERRORS, tags=["maps"],
+              summary="T-094: the carpenter marks an unfinished automatic map as checked (clears map_unfinished; "
+                      "map edits never clear it). Own photos only; repeating it is harmless")
+    def mark_map_checked(photo_id: str, p: Profile = Depends(current_user)):
+        ph = own_photo(p, photo_id)                  # someone else's photo: 404, nothing read or changed
+        j = repo.latest_auto_maps(p.user_id, [ph.id]).get(ph.id)
+        if j is not None and map_unfinished(j):
+            j.result = {**(j.result or {}), "checked_at": _iso(clock())}
+            repo.update_job(j)
+            log.info("photo %s unfinished map marked checked (job %s)", ph.id, j.id)
+        return MapCheckedOut(photo_id=ph.id, map_unfinished=None)
 
     @app.post("/api/v1/projects", response_model=ProjectOut, status_code=201, responses=ERRORS, tags=["projects"],
               summary="Start a kitchen job")

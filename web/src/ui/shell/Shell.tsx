@@ -77,7 +77,7 @@ export default function Shell() {
   useEffect(() => {
     if (session) void shellStore.getState().loadLimits();
     // T-056: the job list, the open job, its photos' maps, map jobs and previews leave memory too
-    else shellStore.setState({ projects: null, photoCounts: {}, project: null, maps: {}, jobs: {}, previews: {}, busy: false,
+    else shellStore.setState({ projects: null, photoCounts: {}, project: null, maps: {}, jobs: {}, unfinished: {}, previews: {}, busy: false,
       limits: null, userId: null, limitWarn: null, country: null, account: 'idle', tz: null, uploadsClosed: false });   // logged out: nothing of that login stays
   }, [session, route]);
   // D-201: no login (logged out, expired, ended, or opened without one): the open quote leaves memory; the device's

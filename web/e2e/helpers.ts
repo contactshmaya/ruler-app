@@ -13,6 +13,8 @@ export const PIN = '2580';
 export const WRONG_PIN = '1111';
 export const PHOTO = process.env.RULER_E2E_PHOTO!;
 export const SMALL_PHOTO = process.env.RULER_E2E_SMALL!;   // the same kitchen at 1000 px (under the 1600 px rule)
+/** T-094 r2: the same kitchen at 1700 px; the e2e engine's fake provider maps it as unfinished (deadline). */
+export const UNFINISHED_PHOTO = process.env.RULER_E2E_UNFINISHED!;
 /** The device's own time zone per language (the profile's zone stays the engine's default, Asia/Jerusalem): English
  * runs on a US clock, so its reset times must name the account's zone (T-030 item 10). */
 export const DEVICE_TZ: Record<'he' | 'en', string> = { he: 'Asia/Jerusalem', en: 'America/New_York' };

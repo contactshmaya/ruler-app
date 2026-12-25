@@ -1030,6 +1030,7 @@ class TestCrossUser(ApiCase):
             ("POST", "/api/v1/jobs/render", {"photo_id": phid, "request_id": rid(), "color": "#112233"}),
             ("POST", "/api/v1/jobs/straighten", {"photo_id": phid, "request_id": rid(), "color": "#112233"}),  # T-023
             ("PATCH", f"/api/v1/projects/{pid}", {"closed": True}),              # T-025
+            ("POST", f"/api/v1/photos/{phid}/map/checked", None),               # T-094
             ("DELETE", f"/api/v1/photos/{phid}", None),                         # T-025
             ("DELETE", f"/api/v1/projects/{pid}", None),                        # T-025
         ]

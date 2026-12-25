@@ -132,15 +132,19 @@ export function ReasonBanner({ r, extra, children }: { r: ReasonLike; extra?: Re
 }
 
 /** T-094: the automatic map came back unfinished (the agent ran out of time or stopped early): the map is kept, and
- * the carpenter is told plainly that it needs checking before it is used. */
-export function UnfinishedMapNote({ why }: { why: Unfinished }) {
+ * the carpenter is told plainly that it needs checking before the quote. r2: the flag stays (engine) until the
+ * carpenter taps "Mark as checked" (`onChecked`); map edits never clear it. */
+export function UnfinishedMapNote({ why, onChecked, busy, className }: { why: Unfinished; onChecked?: () => void;
+  busy?: boolean; className?: string }) {
   const { t } = useTranslation();
   return (
-    <div className="banner banner-warn" role="status" data-map-unfinished={why}>
+    <div className={`banner banner-warn${className ? ` ${className}` : ''}`} role="status" data-map-unfinished={why}>
       <AlertTriangle size={20} />
       <div className="banner-text vstack" style={{ gap: 4 }}>
         <strong>{t('shell.unfinished.title')}</strong>
         <span>{t(`shell.unfinished.${why}`)}</span>
+        {onChecked && <button type="button" className="btn btn-outline" style={{ alignSelf: 'flex-start', marginBlockStart: 4 }}
+          data-map-checked="" disabled={busy} onClick={onChecked}>{t('shell.unfinished.markChecked')}</button>}
       </div>
     </div>
   );

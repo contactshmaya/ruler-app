@@ -169,17 +169,32 @@ def is_preview_render(j: "Job") -> bool:
     return j.kind == "render" and j.status == "done" and (j.params or {}).get("mode") != "straighten"
 
 
-def latest_by_photo(jobs) -> dict[str, "Job"]:
-    """T-041b: the newest finished preview per photo (by finished_at, then created_at), from any list of jobs."""
+def latest_by_photo(jobs, keep=None) -> dict[str, "Job"]:
+    """T-041b: the newest finished preview per photo (by finished_at, then created_at), from any list of jobs.
+    `keep` (T-094): another test for which jobs count (default: a finished preview render)."""
     out: dict[str, Job] = {}
     for j in jobs:
-        if not is_preview_render(j):
+        if not (keep or is_preview_render)(j):
             continue
         key = (j.finished_at or j.created_at, j.created_at)
         cur = out.get(j.photo_id)
         if cur is None or key > (cur.finished_at or cur.created_at, cur.created_at):
             out[j.photo_id] = j
     return out
+
+
+def is_done_auto_map(j: "Job") -> bool:
+    return j.kind == "auto_map" and j.status == "done"
+
+
+def map_unfinished(j: "Job | None") -> str | None:
+    """T-094: the photo's newest finished automatic map came back unfinished (result finished false) and the
+    carpenter has not marked it checked (result checked_at): 'deadline' / 'turns'; else None. Kept on the job row,
+    so it survives a reload, map edits (new map versions) and other devices; only the explicit mark clears it."""
+    r = (j.result or {}) if j is not None else {}
+    if r.get("finished") is not False or r.get("checked_at"):
+        return None
+    return "deadline" if r.get("reason") == "deadline" else "turns"
 
 
 class Repo(Protocol):
@@ -206,6 +221,12 @@ class Repo(Protocol):
     def latest_renders(self, user_id: str, photo_ids: list[str]) -> dict[str, Job]:
         """T-041b: this user's newest finished preview render per photo (photos without one are left out). Own rows
         only: another user's photo ids give nothing."""
+        ...
+    def latest_auto_maps(self, user_id: str, photo_ids: list[str]) -> dict[str, Job]:
+        """T-094: this user's newest finished automatic-map job per photo (own rows only)."""
+        ...
+    def latest_photo_jobs(self, user_id: str, photo_ids: list[str]) -> tuple[dict[str, Job], dict[str, Job]]:
+        """T-094 r2: (latest_renders, latest_auto_maps) of these photos in ONE read (the photo list stays one jobs read)."""
         ...
     def delete_user(self, user_id: str) -> None: ...
     def get_business(self, user_id: str) -> BusinessProfile | None: ...
@@ -382,6 +403,15 @@ class InMemoryRepo:
         with self._lock:
             return {k: copy.deepcopy(v) for k, v in latest_by_photo(
                 j for j in self._jobs.values() if j.user_id == user_id and j.photo_id in want).items()}
+
+    def latest_auto_maps(self, user_id, photo_ids):
+        want = set(photo_ids)
+        with self._lock:
+            return {k: copy.deepcopy(v) for k, v in latest_by_photo(
+                (j for j in self._jobs.values() if j.user_id == user_id and j.photo_id in want), is_done_auto_map).items()}
+
+    def latest_photo_jobs(self, user_id, photo_ids):
+        return self.latest_renders(user_id, photo_ids), self.latest_auto_maps(user_id, photo_ids)
 
     def update_job(self, job):
         with self._lock:

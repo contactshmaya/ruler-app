@@ -25,6 +25,10 @@ REQUIRED = {
     "AUTO_MAP_PROVIDER": ("fake",),
     "RENDER_ENGINE": ("fake",),
 }
+# T-094 r2: a photo this wide (the e2e run's 1700 px copy of the synthetic kitchen) gets an unfinished automatic map
+# from the fake provider, as the agent answers after a deadline stop with a checked map; every other photo as before
+UNFINISHED_W = 1700
+
 # names that carry a real service's address or credentials (SUPABASE_URL, SUPABASE_SECRET_KEY, ANTHROPIC_API_KEY, …)
 REAL_SERVICE = re.compile(r"^(SUPABASE_|ANTHROPIC_|OPENAI_|GEMINI_|GOOGLE_|STRIPE_|RAILWAY_|VERCEL_)"
                           r"|(_KEY|_SECRET|_TOKEN|_URL|_PASSWORD|_DSN)$", re.IGNORECASE)
@@ -84,7 +88,16 @@ def main(argv) -> None:
         if (s.auth_mode, s.data_mode, s.spend_mode, s.storage_mode, s.auto_map_provider, s.render_engine) != \
                 ("fake", "memory", "memory", "local", "fake", "fake") or s.env not in REQUIRED["RULER_ENV"]:
             sys.exit("e2e engine not started: the parsed settings are not the test modes")
-        app = create_app(s, clock=clock)
+        from cloud.providers import FakeMapProvider, MapResult
+
+        class E2eMapProvider(FakeMapProvider):
+            def auto_map(self, image_bgr, job_params=None):
+                r = super().auto_map(image_bgr, job_params)
+                if image_bgr.shape[1] != UNFINISHED_W:
+                    return r
+                return MapResult(r.map, r.cost_usd, {**(r.info or {}), "finished": False, "reason": "deadline"})
+
+        app = create_app(s, clock=clock, map_provider=E2eMapProvider())
     except ConfigError as e:
         logging.getLogger("cloud").critical("engine not started: %s", e)
         sys.exit(1)
