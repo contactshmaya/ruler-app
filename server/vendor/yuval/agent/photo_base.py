@@ -318,8 +318,9 @@ def _photo(before, eng, spec, work_w, force_eng, skip, mode, P, R):
     if RULER_PB_GRAIN_PER_FRONT:                               # RULER-APP (T-093): each front's own noise
         sg_all = _mad(hp[::3, ::3].ravel())                    # the whole page (no map in it): small fronts
         sgm = np.full((H, W), sg_all, np.float32)
+        own = K._inner_by_label(lbl0)                          # each front, past the JPEG's reach from its edge
         for i in _boxes(lbl0):
-            mk = inner & (lbl0 == i)
+            mk = own & (lbl0 == i)
             if mk.sum() >= PB_GRAIN_MIN_PX:
                 sgm[lbl == i] = float(np.clip(_mad(hp[mk]), PB_GRAIN_FLOOR * sg_all, PB_GRAIN_CAP * sg_all))
         sg = sg_all if sg_all > 0 else sg
@@ -543,10 +544,10 @@ def grooves(S, plan, sc, P, R_, rep=None):
 
 
 # ------------------------------------------------------------------ the grain, in a closed loop after the JPEG
-def grain_fit(base, before, glayer, w, codec, P, lbl=None):
+def grain_fit(base, before, glayer, w, codec, P, lbl=None, lbl0=None):
     """after the JPEG the noise on the fronts = the noise that was on them in the "before" (the same pixels)"""
     if RULER_PB_GRAIN_PER_FRONT and lbl is not None:
-        return _grain_fit_per_front(base, before, glayer, w, codec, P, lbl)
+        return _grain_fit_per_front(base, before, glayer, w, codec, P, lbl, lbl0)
     inner = cv2.erode(w.astype(np.uint8), np.ones((11, 11), np.uint8)) > 0
     if inner.sum() < 500:
         return base, dict(g=0.0)
@@ -577,10 +578,12 @@ def grain_fit(base, before, glayer, w, codec, P, lbl=None):
     return r, dict(g=round(g, 2), before=round(sb, 2), after=round(s1, 2), steps=it + 1)
 
 
-def _grain_fit_per_front(base, before, glayer, w, codec, P, lbl):
+def _grain_fit_per_front(base, before, glayer, w, codec, P, lbl, lbl0=None):
     """RULER-APP (T-093): grain_fit with one gain per front, each fitted on that front's own pixels (the JPEG runs over
     the whole page, once per step, as before). A front too small to measure gets the measured fronts' median gain."""
-    inner = K._inner_by_label(np.where(w, lbl, 0))                      # each front eroded on its own
+    # measured inside each front's own outline (lbl0: its quad, not the joints / strips full_labels gives it, which
+    # change when a part is painted next to it), eroded on its own past the JPEG's reach
+    inner = K._inner_by_label(np.where(w, lbl if lbl0 is None else lbl0, 0))
     if inner.sum() < 500:
         return base, dict(g=0.0)
     gray = lambda x: cv2.cvtColor(codec(x), cv2.COLOR_BGR2GRAY).astype(np.float32)
@@ -774,7 +777,7 @@ def page(X, eng, before, spec, work_w, code, quality, force_eng=None, plan=None,
         mix = _srgb(_lin(res) * a3 + _lin(eng) * (1 - a3))
         res = np.where(w[:, :, None], mix, res)
     codec = lambda x: X._decode(X._encode(x, quality))
-    res, g = grain_fit(res, before, glayer, w, codec, P, S["lbl"])
+    res, g = grain_fit(res, before, glayer, w, codec, P, S["lbl"], S["lbl0"])
     if rep is not None:
         rep["photo"].update(grain=g, color_s=round(time.time() - t0 - t_photo, 2), **grep)
     return res
