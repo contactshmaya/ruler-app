@@ -566,7 +566,14 @@
       "retry": "Try again",
       "openMap": "Open the map",
       "markByHand": "Mark by hand",
-      "toKitchen": "Continue to the kitchen"
+      "toKitchen": "Continue to the kitchen",
+      "wait": {
+        "elapsed": "Time so far: {{time}}",
+        "start": "Most photos take under 2 minutes. Kitchens with many cabinets can take up to 5.",
+        "long": "Many cabinets in this photo. Still working, this can take up to 5 minutes.",
+        "late": "This one is taking longer than usual. Still working. If it stops, you can mark this photo by hand.",
+        "leave": "You can leave this screen. The map keeps going and is here when you come back."
+      }
     },
     "stage": {
       "uploaded": "Uploaded",

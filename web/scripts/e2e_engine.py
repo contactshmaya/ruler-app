@@ -28,6 +28,10 @@ REQUIRED = {
 # T-094 r2: a photo this wide (the e2e run's 1700 px copy of the synthetic kitchen) gets an unfinished automatic map
 # from the fake provider, as the agent answers after a deadline stop with a checked map; every other photo as before
 UNFINISHED_W = 1700
+# T-095: a photo this wide (the e2e run's 1650 px copy) is held inside the fake provider while the file named by
+# E2E_MAP_HOLD exists (at most HOLD_MAX_S), so a test sees a map that "takes long", leaves the screen and comes back
+HOLD_W = 1650
+HOLD_MAX_S = 100
 
 # names that carry a real service's address or credentials (SUPABASE_URL, SUPABASE_SECRET_KEY, ANTHROPIC_API_KEY, …)
 REAL_SERVICE = re.compile(r"^(SUPABASE_|ANTHROPIC_|OPENAI_|GEMINI_|GOOGLE_|STRIPE_|RAILWAY_|VERCEL_)"
@@ -92,6 +96,11 @@ def main(argv) -> None:
 
         class E2eMapProvider(FakeMapProvider):
             def auto_map(self, image_bgr, job_params=None):
+                hold = os.environ.get("E2E_MAP_HOLD", "")
+                if hold and image_bgr.shape[1] == HOLD_W:
+                    t0 = time.time()
+                    while os.path.exists(hold) and time.time() - t0 < HOLD_MAX_S:
+                        time.sleep(0.1)
                 r = super().auto_map(image_bgr, job_params)
                 if image_bgr.shape[1] != UNFINISHED_W:
                     return r

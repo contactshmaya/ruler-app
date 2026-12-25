@@ -15,13 +15,16 @@ export const PHOTO = process.env.RULER_E2E_PHOTO!;
 export const SMALL_PHOTO = process.env.RULER_E2E_SMALL!;   // the same kitchen at 1000 px (under the 1600 px rule)
 /** T-094 r2: the same kitchen at 1700 px; the e2e engine's fake provider maps it as unfinished (deadline). */
 export const UNFINISHED_PHOTO = process.env.RULER_E2E_UNFINISHED!;
+/** T-095: the same kitchen at 1650 px; the e2e engine holds its automatic map while the file HOLD_FILE exists. */
+export const SLOW_PHOTO = process.env.RULER_E2E_SLOW!;
+export const HOLD_FILE = process.env.RULER_E2E_HOLD!;
 /** The device's own time zone per language (the profile's zone stays the engine's default, Asia/Jerusalem): English
  * runs on a US clock, so its reset times must name the account's zone (T-030 item 10). */
 export const DEVICE_TZ: Record<'he' | 'en', string> = { he: 'Asia/Jerusalem', en: 'America/New_York' };
 export const PHOTO_W = 1800;                  // the synthetic kitchen (scripts/e2e.mjs checks its size)
 export const PHOTO_H = 1200;
 export const CAP = Number(process.env.RULER_E2E_CAP ?? '5');
-export const USERS = JSON.parse(process.env.RULER_E2E_USERS ?? '{}') as Record<Lang, { carpenter: string; noUpload: string; second: string; multi: string; kitchen: string; openings: string; phone: string; feedback: string; hint: string; scale: string; session: string; offline: string; zoom: string; unfinished: string }>;
+export const USERS = JSON.parse(process.env.RULER_E2E_USERS ?? '{}') as Record<Lang, { carpenter: string; noUpload: string; second: string; multi: string; kitchen: string; openings: string; phone: string; feedback: string; hint: string; scale: string; session: string; offline: string; zoom: string; unfinished: string; waiting: string }>;
 export const BASE = process.env.RULER_E2E_URL!;
 /** T-062: the run's pinned clock (scripts/e2e.mjs): it started at CLOCK_PIN (12:00 Israel time) at the real moment
  * CLOCK_REAL and runs on from there, for the engine (scripts/e2e_engine.py) and every browser (pinClock), so a run never

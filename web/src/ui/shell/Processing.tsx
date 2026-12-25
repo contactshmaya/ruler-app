@@ -2,12 +2,15 @@
 // still works (D-13). A photo without an automatic map can always be opened and marked by hand.
 // T-039 (D-209): before any photo is sent for automatic mapping, a one-tap notice says that a blurred copy goes to
 // Anthropic; only its "Send for mapping" tap sends (with the notice version). "Cancel" sends nothing.
-import { useEffect, useState } from 'react';
+// T-095 (D-250): while a photo maps, its elapsed time moves, an honest expectation (T-090 times) and after about 2 min a
+// calmer line; "You can leave this screen" once the map has begun (core/mappingWait.ts). No percentage bar.
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from 'zustand';
 import { Check, ChevronRight, Eye, PenLine, RotateCcw } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import { defaultPhoto } from '../../core/photoPick';
+import { mappingWait } from '../../core/mappingWait';
 import { MAP_CONSENT_VERSION, photosNeedingConsent, photoStage, type Stage } from '../../core/shell';
 import { client, shellStore } from './deps';
 import { EngineImage, ReasonBanner, Stepper, TopBar, UnfinishedMapNote } from './parts';
@@ -38,6 +41,23 @@ export default function Processing({ job }: { job: string }) {
   const [checking, setChecking] = useState<string | null>(null);   // T-094: the photo whose "Mark as checked" is on its way   // T-039 (D-214): the privacy paragraph, closed by default
   const pending = photosNeedingConsent(photos.map((ph) => ph.photo_id), s.maps, s.jobs, s.mapConsent);
   const mapOff = !!am && !am.available;
+  // T-095: a 1 s tick while a photo maps (the elapsed time); `seen` = when this screen first saw each running job (the
+  // fallback when the device clock is far off the engine's)
+  const [now, setNow] = useState(() => Date.now());
+  const seen = useRef<Record<string, number>>({});
+  const anyMapping = stages.includes('mapping');
+  useEffect(() => {
+    if (!anyMapping) return;
+    setNow(Date.now());
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [anyMapping]);
+  const waits = photos.map((ph, i) => {
+    if (stages[i] !== 'mapping') return null;
+    seen.current[ph.photo_id] ??= now;
+    return mappingWait(s.jobs[ph.photo_id], now, seen.current[ph.photo_id]!);
+  });
+  const leave = waits.some((w) => w?.leave);
 
   return (
     <>
@@ -56,6 +76,7 @@ export default function Processing({ job }: { job: string }) {
             <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={photos.length} aria-valuenow={done}>
               <i style={{ width: `${photos.length ? (100 * done) / photos.length : 0}%` }} />
             </div>
+            {leave && <p className="muted" data-map-leave="">{t('shell.processing.wait.leave')}</p>}
           </div>
           {pending.length > 0 && !mapOff && !declined && (
             <div className="card vstack map-consent" role="dialog" aria-labelledby="map-consent-title" data-map-consent="">
@@ -100,6 +121,12 @@ export default function Processing({ job }: { job: string }) {
                     {st === 'mapped' && !unfinished ? <Check size={16} /> : st === 'queued' || st === 'mapping' ? <span className="spin" /> : null}
                     {unfinished ? t('shell.unfinished.chip') : t(`shell.stage.${st}`)}
                   </span>
+                  {waits[i] && (
+                    <div className="vstack map-wait" data-map-wait={waits[i]!.phase}>
+                      <span className="num" data-map-elapsed="">{t('shell.processing.wait.elapsed', { time: waits[i]!.clock })}</span>
+                      <span className="muted">{t(`shell.processing.wait.${waits[i]!.line}`)}</span>
+                    </div>
+                  )}
                   {err && <ReasonBanner r={{ reason: err.reason, resetsAt: err.resets_at, params: err.params }} />}
                 </div>
                 {/* T-094 r2 (owner's eye): its own grid row, so at phone width it is full width under the photo row */}

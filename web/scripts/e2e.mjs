@@ -95,6 +95,10 @@ const smallPhoto = join(tmp, 'syn1-small.jpg');   // 1000 px: under the 1600 px 
 // T-094 r2: the same kitchen at 1700 px wide; the e2e engine's fake map provider answers it as an unfinished map
 // (the agent's deadline stop with a checked map), see scripts/e2e_engine.py UNFINISHED_W
 const unfinishedPhoto = join(tmp, 'syn1-unfinished.jpg');
+// T-095: the same kitchen at 1650 px wide; the e2e engine holds its automatic map while the hold file exists
+// (scripts/e2e_engine.py HOLD_W), so the "still working" spec sees a running map, leaves the screen and comes back
+const slowPhoto = join(tmp, 'syn1-slow.jpg');
+const holdFile = join(tmp, 'map-hold');
 const users = {                           // the engine: invite only, fresh ids every run
   // second: D-201 (another login, same device); multi: T-041 (a job with 3 photos, only photo 2 mapped);
   // kitchen: T-042 P1 (a job with 3 mapped photos: one numbering, a link, "Confirm all")
@@ -108,11 +112,12 @@ const users = {                           // the engine: invite only, fresh ids 
   // and reaches the engine at the next online look)
   // zoom: T-053 (pinch-zoom / pan on the scale photo and the preview; the preview button waits for the picture)
   // unfinished: T-094 (an automatic map that came back unfinished: the processing screen's "needs checking" notice)
-  he: { carpenter: randomUUID(), noUpload: randomUUID(), second: randomUUID(), multi: randomUUID(), kitchen: randomUUID(), openings: randomUUID(), phone: randomUUID(), feedback: randomUUID(), hint: randomUUID(), scale: randomUUID(), session: randomUUID(), offline: randomUUID(), zoom: randomUUID(), unfinished: randomUUID() },
-  en: { carpenter: randomUUID(), noUpload: randomUUID(), second: randomUUID(), multi: randomUUID(), kitchen: randomUUID(), openings: randomUUID(), phone: randomUUID(), feedback: randomUUID(), hint: randomUUID(), scale: randomUUID(), session: randomUUID(), offline: randomUUID(), zoom: randomUUID(), unfinished: randomUUID() },
+  // waiting: T-095 (a map that takes long: elapsed time, the calmer line, leave the screen and come back)
+  he: { carpenter: randomUUID(), noUpload: randomUUID(), second: randomUUID(), multi: randomUUID(), kitchen: randomUUID(), openings: randomUUID(), phone: randomUUID(), feedback: randomUUID(), hint: randomUUID(), scale: randomUUID(), session: randomUUID(), offline: randomUUID(), zoom: randomUUID(), unfinished: randomUUID(), waiting: randomUUID() },
+  en: { carpenter: randomUUID(), noUpload: randomUUID(), second: randomUUID(), multi: randomUUID(), kitchen: randomUUID(), openings: randomUUID(), phone: randomUUID(), feedback: randomUUID(), hint: randomUUID(), scale: randomUUID(), session: randomUUID(), offline: randomUUID(), zoom: randomUUID(), unfinished: randomUUID(), waiting: randomUUID() },
 };
-const invited = [users.he.carpenter, users.he.noUpload, users.he.second, users.he.multi, users.he.kitchen, users.he.openings, users.he.phone, users.he.feedback, users.he.hint, users.he.scale, users.he.session, users.he.offline, users.he.zoom, users.he.unfinished,
-  users.en.carpenter, users.en.noUpload, users.en.second, users.en.multi, users.en.kitchen, users.en.openings, users.en.phone, users.en.feedback, users.en.hint, users.en.scale, users.en.session, users.en.offline, users.en.zoom, users.en.unfinished];
+const invited = [users.he.carpenter, users.he.noUpload, users.he.second, users.he.multi, users.he.kitchen, users.he.openings, users.he.phone, users.he.feedback, users.he.hint, users.he.scale, users.he.session, users.he.offline, users.he.zoom, users.he.unfinished, users.he.waiting,
+  users.en.carpenter, users.en.noUpload, users.en.second, users.en.multi, users.en.kitchen, users.en.openings, users.en.phone, users.en.feedback, users.en.hint, users.en.scale, users.en.session, users.en.offline, users.en.zoom, users.en.unfinished, users.en.waiting];
 const appUrl = `http://127.0.0.1:${appPort}`;
 // T-073: the simulator's demo access code for this run only: a fake random value (never the owner's), and a synthetic
 // fallback gallery (drawn kitchen only) in the temp folder
@@ -127,10 +132,11 @@ const envs = {
     LOCAL_STORAGE_DIR: join(tmp, 'storage'), AUTO_MAP_PROVIDER: 'fake', RENDER_ENGINE: 'fake',
     MAX_PHOTOS_PER_PROJECT: '8', CAP_USER_DAILY_MAPS: cap, PYTHONIOENCODING: 'utf-8',
     SIM_DEMO_CODE: simCode, SIM_GALLERY_DIR: simGallery,
-    INVITES: 'list', INVITE_ALLOWLIST: invited.join(','), RAW_UPLOAD_ALLOWLIST: `${users.he.carpenter},${users.en.carpenter},${users.he.multi},${users.en.multi},${users.he.kitchen},${users.en.kitchen},${users.he.openings},${users.en.openings},${users.he.phone},${users.en.phone},${users.he.hint},${users.en.hint},${users.he.scale},${users.en.scale},${users.he.zoom},${users.en.zoom},${users.he.unfinished},${users.en.unfinished}`,
+    INVITES: 'list', INVITE_ALLOWLIST: invited.join(','), RAW_UPLOAD_ALLOWLIST: `${users.he.carpenter},${users.en.carpenter},${users.he.multi},${users.en.multi},${users.he.kitchen},${users.en.kitchen},${users.he.openings},${users.en.openings},${users.he.phone},${users.en.phone},${users.he.hint},${users.en.hint},${users.he.scale},${users.en.scale},${users.he.zoom},${users.en.zoom},${users.he.unfinished},${users.en.unfinished},${users.he.waiting},${users.en.waiting}`,
+    E2E_MAP_HOLD: holdFile,
   }, from),
   preview: (from) => childEnv({ RULER_ENV_DIR: envDir, RULER_CLOUD_PORT: String(enginePort) }, from),
-  playwright: (from) => childEnv({ RULER_E2E_URL: appUrl, RULER_E2E_PHOTO: photo, RULER_E2E_SMALL: smallPhoto, RULER_E2E_UNFINISHED: unfinishedPhoto, RULER_E2E_CAP: cap,
+  playwright: (from) => childEnv({ RULER_E2E_URL: appUrl, RULER_E2E_PHOTO: photo, RULER_E2E_SMALL: smallPhoto, RULER_E2E_UNFINISHED: unfinishedPhoto, RULER_E2E_SLOW: slowPhoto, RULER_E2E_HOLD: holdFile, RULER_E2E_CAP: cap,
     RULER_E2E_USERS: JSON.stringify(users), RULER_E2E_CLOCK_PIN: clockPin, RULER_E2E_CLOCK_REAL: clockReal,
     RULER_E2E_SIM_CODE: simCode,
     // T-042: optional folder for the owner's-eye screenshots of the Kitchen step (synthetic kitchen only); off when unset
@@ -140,10 +146,10 @@ const envs = {
 // so a name a builder adds by mistake stops the run
 const ENGINE_NAMES = ['RULER_ENV', 'AUTH_MODE', 'DATA_MODE', 'SPEND_MODE', 'STORAGE_MODE', 'LOCAL_STORAGE_DIR', 'AUTO_MAP_PROVIDER',
   'RENDER_ENGINE', 'MAX_PHOTOS_PER_PROJECT', 'CAP_USER_DAILY_MAPS', 'PYTHONIOENCODING', 'INVITES', 'INVITE_ALLOWLIST', 'RAW_UPLOAD_ALLOWLIST',
-  'SIM_DEMO_CODE', 'SIM_GALLERY_DIR'];
+  'SIM_DEMO_CODE', 'SIM_GALLERY_DIR', 'E2E_MAP_HOLD'];
 requireCleanChildren('e2e', envs, {
   python: [], build: ['RULER_ENV_DIR'], privacy: [], engine: ENGINE_NAMES, preview: ['RULER_ENV_DIR', 'RULER_CLOUD_PORT'],
-  playwright: ['RULER_E2E_URL', 'RULER_E2E_PHOTO', 'RULER_E2E_SMALL', 'RULER_E2E_UNFINISHED', 'RULER_E2E_CAP', 'RULER_E2E_USERS', 'RULER_E2E_CLOCK_PIN',
+  playwright: ['RULER_E2E_URL', 'RULER_E2E_PHOTO', 'RULER_E2E_SMALL', 'RULER_E2E_UNFINISHED', 'RULER_E2E_SLOW', 'RULER_E2E_HOLD', 'RULER_E2E_CAP', 'RULER_E2E_USERS', 'RULER_E2E_CLOCK_PIN',
     'RULER_E2E_CLOCK_REAL', 'RULER_E2E_SHOTS', 'RULER_E2E_SIM_CODE'],
 });
 
@@ -158,6 +164,7 @@ assert img.shape[:2] == (1200, 1800), img.shape
 cv2.imwrite(${JSON.stringify(photo)}, img)
 cv2.imwrite(${JSON.stringify(smallPhoto)}, cv2.resize(img, (1000, 667)))
 cv2.imwrite(${JSON.stringify(unfinishedPhoto)}, cv2.resize(img, (1700, 1133)))
+cv2.imwrite(${JSON.stringify(slowPhoto)}, cv2.resize(img, (1650, 1100)))
 # T-073: the simulator's fallback gallery, drawn kitchen only: before + two colours
 import json, os, numpy as np
 k = os.path.join(${JSON.stringify(simGallery)}, "demo", "k1")
