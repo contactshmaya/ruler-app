@@ -1,5 +1,5 @@
-"""T-085: the post-map plinth step (cloud/plinths.py) in the auto-map job. Off with the app pack; on (pack override)
-it adds plinth parts to the agent's map and nothing else, keeps the map valid, is idempotent, costs $0 (the job's spend
+"""T-085: the post-map plinth step (cloud/plinths.py) in the auto-map job. On with the app pack (flag on 2026-12-25,
+after the owner's eye and Vera passed r2); off (pack override) it leaves the agent's map; on it adds plinth parts to the agent's map and nothing else, keeps the map valid, is idempotent, costs $0 (the job's spend
 is the agent's only), and keeps the agent's map whenever the step fails. Synthetic kitchen only."""
 import copy
 import os
@@ -16,6 +16,7 @@ from tests.test_cloud_api import ApiCase  # noqa: E402
 from tests.test_engine_sync_t029 import kitchen_map, kitchen_with_handles  # noqa: E402
 
 ON = {"plinth_rule": {"enabled": True}}
+OFF = {"plinth_rule": {"enabled": False}}
 
 
 def agent_map(img):
@@ -42,8 +43,18 @@ class TestPlinthStep(unittest.TestCase):
         self.img = kitchen_with_handles()
         self.m = validate_map(agent_map(self.img))
 
-    def test_off_with_the_app_pack(self):
+    def test_on_with_the_app_pack(self):
+        """Deliberate intent change (T-085 flag on, 2026-12-25, after the owner's eye and Vera passed r2 de13e98):
+        the app pack turns the step on and it adds the plinth. Not a loosening - test_off_when_the_pack_turns_it_off
+        proves the step can still be turned off."""
         st = PlinthStep()
+        self.assertTrue(st.ready)
+        new, info = st.apply(self.m, self.img)
+        self.assertEqual(info["added"], ["PL1"])
+        self.assertTrue(only_plinths_changed(self.m, new))
+
+    def test_off_when_the_pack_turns_it_off(self):
+        st = PlinthStep(OFF)
         self.assertFalse(st.ready)
         self.assertEqual(st.apply(self.m, self.img), (self.m, {"added": [], "kept": "off"}))
 
@@ -126,9 +137,15 @@ class TestPlinthsInTheJob(ApiCase):
         self.assertAlmostEqual(row.actual_usd, 0.25)                     # the agent's call only: the step is $0
 
     def test_off_saves_the_agent_map(self):
-        j = self.job(PlinthStep())
+        j = self.job(PlinthStep(OFF))
         m = self.saved(j)
         self.assertEqual([f for f in m["fronts"] if is_plinth(f)], [])
+
+    def test_app_pack_job_saves_the_plinths(self):
+        """T-085 flag on: the job's default step (the app pack) adds the plinth to the saved map."""
+        j = self.job(PlinthStep())
+        m = self.saved(j)
+        self.assertEqual([f["id"] for f in m["fronts"] if is_plinth(f)], ["PL1"])
 
 
 class TestAgentPlinthsNotDoubled(unittest.TestCase):

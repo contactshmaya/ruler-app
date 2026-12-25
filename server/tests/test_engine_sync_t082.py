@@ -26,16 +26,22 @@ class TestPlinthSyncT082(unittest.TestCase):
         self.assertEqual(hashlib.sha256(data).hexdigest(), SOURCE_SHA)
         self.assertEqual(plinth.__version__, "T9l")   # T-085 sync (was T9k)
 
-    def test_pack_has_the_settings_rule_off(self):
+    def test_pack_has_the_settings_rule_on(self):
+        """Deliberate intent change (T-085 flag on, 2026-12-25, after the owner's eye and Vera passed r2 de13e98):
+        the app pack now has the rule ON. Not a loosening - the off case is still proved by test_off_leaves_the_map."""
         p = load_pack("kitchens")["plinth_rule"]
-        self.assertFalse(p["enabled"])
+        self.assertTrue(p["enabled"])
         for k in T9K_FLAGS:
             self.assertIs(p[k], True, k)
 
     def test_off_leaves_the_map(self):
+        """The rule can still be turned off: the pack's settings with enabled false add nothing, even on a map with
+        a base row (T-085 flag on: the pack itself is now on, so the off case is set here)."""
         img = kitchen_with_handles()
         m = kitchen_map(img)
-        new, rep = plinth.add_plinths(m, img, load_pack("kitchens")["plinth_rule"])
+        for f in m["fronts"]:
+            f["group"] = "B" if f["id"] in {"F5", "F6", "F7", "F8"} else "U"
+        new, rep = plinth.add_plinths(m, img, dict(load_pack("kitchens")["plinth_rule"], enabled=False))
         self.assertEqual(new, m)
 
     def test_on_with_the_pack_settings_adds_named_plinths(self):

@@ -75,13 +75,14 @@ class TestFlagsOffInTheApp(unittest.TestCase):
         self.assertEqual(p["straighten"]["rim_fill_pt"], 0.0)                     # T10b no white rim (0 = off)
         self.assertEqual(p["straighten"]["min_move_pt"], 0.0)                     # T10b min_move (0 = off)
         self.assertFalse(p["straighten"]["enabled"])                              # step 2 itself still off (T-023)
-        self.assertFalse(p["plinth_rule"]["enabled"])                             # T9e plinths
+        self.assertTrue(p["plinth_rule"]["enabled"])     # T-085 flag on 2026-12-25 (owner's eye + Vera, r2): deliberate
         self.assertFalse(plinth.DEFAULTS["enabled"])
 
     def test_plinth_rule_off_leaves_the_map(self):
         img = kitchen_with_handles()
         m = kitchen_map(img)
-        new, rep = plinth.add_plinths(m, img, load_pack("kitchens")["plinth_rule"])
+        # T-085 flag on: the pack is on now, so the off case is set here (the rule can still be turned off)
+        new, rep = plinth.add_plinths(m, img, dict(load_pack("kitchens")["plinth_rule"], enabled=False))
         self.assertEqual(new, m)
         self.assertEqual(rep["runs"], [])
 
