@@ -209,8 +209,6 @@ class TestDeadlineJob(ApiCase):
         TestTrace.assert_clean(self, tr)
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 # ---------------------------------------------------------------- T-094 r2: the unfinished flag persists
@@ -307,3 +305,7 @@ class TestUnfinishedFlagPersists(ApiCase):
 
 class TestUnfinishedFlagPersistsSupabase(TestUnfinishedFlagPersists):
     SUPABASE = True
+
+
+if __name__ == "__main__":
+    unittest.main()
