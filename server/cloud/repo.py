@@ -218,6 +218,9 @@ class Repo(Protocol):
     def auto_map_jobs(self, user_id: str, photo_id: str) -> list[Job]:
         """Every automatic-map job of this photo (any status), for the D-151 grace rule."""
         ...
+    def open_photo_jobs(self, user_id: str, kind: str, photo_id: str) -> list[Job]:
+        """T-102: this user's queued / running jobs of one kind for one photo (own rows only), oldest first."""
+        ...
     def latest_renders(self, user_id: str, photo_ids: list[str]) -> dict[str, Job]:
         """T-041b: this user's newest finished preview render per photo (photos without one are left out). Own rows
         only: another user's photo ids give nothing."""
@@ -397,6 +400,12 @@ class InMemoryRepo:
         with self._lock:
             return [copy.deepcopy(j) for j in self._jobs.values()
                     if j.user_id == user_id and j.kind == "auto_map" and j.photo_id == photo_id]
+
+    def open_photo_jobs(self, user_id, kind, photo_id):
+        with self._lock:
+            return sorted((copy.deepcopy(j) for j in self._jobs.values() if j.user_id == user_id and j.kind == kind
+                           and j.photo_id == photo_id and j.status in ("queued", "running")),
+                          key=lambda j: j.created_at)
 
     def latest_renders(self, user_id, photo_ids):
         want = set(photo_ids)

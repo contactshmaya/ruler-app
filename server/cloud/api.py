@@ -1061,6 +1061,17 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             raise ApiError("REQUEST_ID_REUSED")
         return j
 
+    def open_job(p: Profile, kind: str, photo_id: str, fingerprint: str | None = None) -> Job | None:
+        """T-102 (app-CLAUDE §5): the photo's open (queued / running) job of this kind – for a render, with the same
+        fingerprint – that a new request with ANOTHER request id gets back instead of a new job and reservation (a
+        second device, a new login). A job lost by a restart (maintenance's lost-job rule, `stale_after_s`) no longer
+        blocks: the existing timeout, no new one. Own rows only (the photo was already checked: else 404)."""
+        now = clock()
+        for j in repo.open_photo_jobs(p.user_id, kind, photo_id):
+            if (fingerprint is None or j.fingerprint == fingerprint) and not maintenance.is_lost(j, now):
+                return j
+        return None
+
     def started_job(p: Profile, ph: Photo, tz, now) -> bool:
         """D-151 – a STARTED job may finish past the user's daily map limit; a new job waits for the next day.
 
@@ -1098,7 +1109,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             raise ApiError("PROVIDER_CONSENT_REQUIRED")
         tz = user_tz(p)
         with submit_lock:
-            j = _existing(p, "auto_map", rid, ph.id)
+            j = _existing(p, "auto_map", rid, ph.id) or open_job(p, "auto_map", ph.id)   # T-102: one map per photo
             if j is not None:
                 response.status_code = 200
                 return _job_out(j, request)
@@ -1146,7 +1157,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
         color = body.color.upper()
         key = f"{ph.id}|{color}|{body.map_version}" + ("|glass" if body.paint_included_glass else "")
         with submit_lock:
-            j = _existing(p, "render", rid, key)
+            j = _existing(p, "render", rid, key) or open_job(p, "render", ph.id, key)   # T-102: same rule
             if j is not None:
                 response.status_code = 200
                 return _job_out(j, request)
@@ -1181,7 +1192,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
         color = body.color.upper()
         fp = f"straighten|{ph.id}|{color}|{body.map_version}" + ("|glass" if body.paint_included_glass else "")   # T-024: as the render route
         with submit_lock:
-            j = _existing(p, "render", rid, fp)
+            j = _existing(p, "render", rid, fp) or open_job(p, "render", ph.id, fp)     # T-102: same rule
             if j is not None:
                 response.status_code = 200
                 return _job_out(j, request)

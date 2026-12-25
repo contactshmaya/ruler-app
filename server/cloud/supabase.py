@@ -258,6 +258,12 @@ class SupabaseRepo:
         return [self._job(r) for r in self.c.select(
             "jobs", {"user_id": eq(user_id), "kind": eq("auto_map"), "photo_id": eq(photo_id)})]
 
+    def open_photo_jobs(self, user_id, kind, photo_id):
+        """T-102: one read, own rows: queued / running jobs of one kind for one photo, oldest first."""
+        return [self._job(r) for r in self.c.select("jobs", {
+            "user_id": eq(user_id), "kind": eq(kind), "photo_id": eq(photo_id), "status": "in.(queued,running)",
+            "order": "created_at.asc"})]
+
     def latest_renders(self, user_id, photo_ids):
         """T-041b: one read per call (a job has at most a few photos): this user's finished render jobs of these
         photos, newest first; the "align fronts" jobs are left out here (params mode), as in the memory repo."""

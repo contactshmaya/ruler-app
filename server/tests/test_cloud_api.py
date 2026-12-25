@@ -379,7 +379,9 @@ class TestAutoMapJobs(ApiCase):
         self.make(caps=(2, 10.0, 200.0), est=0.5)
         ph = self.photo()
         self.assertEqual(self.auto_map(ph["photo_id"]).status_code, 202)
+        self.drain()   # T-102: one open map per photo, so each map waits for the last
         self.assertEqual(self.auto_map(ph["photo_id"]).json()["maps_left_today"], 0)
+        self.drain()
         r = self.auto_map(ph["photo_id"])
         self.assertEqual(r.status_code, 429)
         body = r.json()
@@ -427,6 +429,7 @@ class TestAutoMapJobs(ApiCase):
             self.assertEqual(r.status_code, 202, r.content)
             self.assertEqual((r.json()["over_daily_limit"], r.json()["maps_left_today"]), (True, 0))
         # no second map of a photo past the limit; the job is capped at 8 photos (upload refused)
+        self.drain()                                     # T-102: while its first map is open it is handed back instead
         r = self.auto_map(photos[0])
         self.assertEqual((r.status_code, r.json()["reason"]), (429, "USER_DAILY"))
         r = self.a.post(f"/api/v1/projects/{started}/photos", content=jpeg(synthetic_kitchen()),
@@ -528,7 +531,8 @@ class TestAutoMapJobs(ApiCase):
         ph = self.photo()
         for _ in range(2):
             self.assertEqual(self.auto_map(ph["photo_id"]).status_code, 202)
-        self.drain()                                                           # $2.00 spent today
+            self.drain()   # T-102: one open map per photo, so each map waits for the last
+        # $2.00 spent today
         r = self.auto_map(ph["photo_id"])
         self.assertEqual((r.status_code, r.json()["reason"], r.json()["resets_at"]),
                          (429, "APP_DAILY", "2026-12-14T00:00:00+02:00"))

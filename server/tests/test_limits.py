@@ -294,8 +294,9 @@ class TestRates(LimitsCase):
     def test_render_per_minute_with_reset_and_text(self):
         self.make(rate_render=(2, 100))
         ph, _ = self.mapped_photo()
+        colours = iter(f"#1122{i:02X}" for i in range(99))   # T-102: an open identical render is handed back
         go = lambda c=None: (c or self.a).post("/api/v1/jobs/render", json={"photo_id": ph["photo_id"],  # noqa: E731
-                                                                             "request_id": rid(), "color": "#112233"})
+                                                                             "request_id": rid(), "color": next(colours)})
         self.assertEqual([go().status_code, go().status_code], [202, 202])
         r = go()
         self.assertEqual((r.status_code, r.json()["reason"], r.json()["params"]), (429, "RATE_RENDER", {"minutes": 1}))
@@ -356,9 +357,9 @@ class TestQueueCap(LimitsCase):
                 x.gate.set()
         super().tearDown()
 
-    def render(self, ph, c=None):
+    def render(self, ph, c=None, color="#112233"):
         return (c or self.a).post("/api/v1/jobs/render", json={"photo_id": ph["photo_id"], "request_id": rid(),
-                                                               "color": "#112233"})
+                                                               "color": color})
 
     def test_user_open_jobs_and_global_cap(self):
         self.make(renderer=BlockingRenderer(), provider=BlockingProvider(), user_open_jobs=2, job_queue_max=3)
@@ -369,8 +370,9 @@ class TestQueueCap(LimitsCase):
         pb = self.photo(self.b)
         self.provider.gate.clear()
         self.assertEqual(self.auto_map(pb["photo_id"], c=self.b).status_code, 202)          # B: 1 open
-        self.assertEqual([self.render(pa).status_code, self.render(pa).status_code], [202, 202])   # A: 2 open
-        r = self.render(pa)
+        # T-102: an open identical render is handed back, so A's open renders are of different colours
+        self.assertEqual([self.render(pa).status_code, self.render(pa, color="#445566").status_code], [202, 202])   # A: 2 open
+        r = self.render(pa, color="#778899")
         self.assertEqual((r.status_code, r.json()["reason"], r.json()["params"]), (429, "JOBS_BUSY", {"max": 2}))
         self.assertIn("2 maps or previews", r.json()["message"])
         # 3 open in the engine: B's next job is refused although B has only one; a paid map reserves nothing

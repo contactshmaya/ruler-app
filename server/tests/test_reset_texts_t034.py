@@ -87,7 +87,8 @@ class TestResetTextsApi(ApiCase):
         ph = self.photo()
         for _ in range(2):
             self.assertEqual(self.auto_map(ph["photo_id"]).status_code, 202)
-        self.drain()                                                           # $2.00 spent today
+            self.drain()   # T-102: one open map per photo, so each map waits for the last
+        # $2.00 spent today
         r = self.auto_map(ph["photo_id"])
         self.assertEqual((r.status_code, r.json()["reason"], r.json()["resets_at"]),
                          (429, "APP_DAILY", "2026-12-14T00:00:00+00:00"))

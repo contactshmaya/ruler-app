@@ -71,6 +71,16 @@ class Maintenance:
     def stale_after_s(self) -> float:
         return max(self.s.map_timeout_s, self.s.render_timeout_s) * (self.s.job_retries + 2) + 300.0
 
+    def is_lost(self, job, now: datetime) -> bool:
+        """The lost-job rule (module doc): made before this process started AND quiet for stale_after_s. T-102 uses
+        the same rule as the timeout after which an open job no longer blocks a new one for its photo."""
+        if job.status not in ("queued", "running") or job.id in self._requeued:
+            return False
+        last = job.started_at or job.created_at
+        if job.created_at is None or last is None or job.created_at >= self.started_at:
+            return False
+        return last < now - timedelta(seconds=self.stale_after_s)
+
     # -- one tick
     def run_once(self) -> MaintenanceReport | None:
         """One maintenance run. None = another run is still going (skipped)."""
@@ -107,13 +117,11 @@ class Maintenance:
             self._lock.release()
 
     def recover_jobs(self, now: datetime, rep: MaintenanceReport) -> None:
-        quiet_since = now - timedelta(seconds=self.stale_after_s)
         tries = self.s.job_retries + 1
         for job in self.repo.open_jobs_created_before(self.started_at):
             if job.id in self._requeued:
                 continue                                            # this process runs it now
-            last = job.started_at or job.created_at
-            if job.created_at is None or last is None or last >= quiet_since:
+            if not self.is_lost(job, now):
                 continue                                            # may still be alive on another (old) instance
             was = job.status
             if job.kind != "auto_map" and job.attempts < tries:
