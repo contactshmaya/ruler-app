@@ -80,14 +80,135 @@ an explicit skip (env-gated, with its reason and a printed count) is then propos
 - **Load-sensitive:** `test_face_blur_t039b`, `test_agent_frame_t074` (60 s worker wait) passed under load on the PC.
 - **Port and lock checks:** smoke / e2e need 8799 / 8811 / 8812 free on 127.0.0.1.
 
-## Results (fill in)
-Commit: `________`  Branch: `cloud/________`  Setup time: ____ s
+## Results (cloud trial, 2026-12-25)
+Commit: `4574ab4` (`t099-cloud-prep`; app code = `c2375f8`)  Branch: `cloud/T-099-trial`  Setup time: 24 s
+
+Machine: 4 vCPU (Intel Xeon @ 2.30 GHz), 15 GiB RAM, no swap, Ubuntu 24.04 (kernel 6.18), Python 3.13.18,
+Node v24.24.0 (npm 11.21.3), Playwright 1.65.1 with Chrome Headless Shell 159.0.8154.6 (rev 1255).
 
 | Suite | Pass | Fail | Skip | Minutes | vs expected / notes |
 |---|---|---|---|---|---|
-| server | | | | | 1292 OK |
-| check | | | | | 774 |
-| smoke | | | | | 37 |
-| e2e | | | 4 | | 147 + 4 skipped |
+| server | 1292 | 0 | 0 | 7.4 (443 s; unittest: 428.9 s) | 1292 OK: **same**. Golden hashes (`test_engine_sync_t029`) match on Linux. |
+| check | 774 | 0 | 0 | 0.13 (8 s) | 774: **same**. Side effect: rewrote the tracked `web/src/NATIVE_MIGRATION_LOG.md` (see below). |
+| smoke | 37 | 0 | 0 | 0.17 (10 s) | 37: **same**. |
+| e2e | 135 | 2 | 4 | 4.7 (281 s) | 147 + 4 skipped expected: **differs**. 2 failed, 10 did not run (serial steps after the failures), 4 skipped (the expected RULER_E2E_SHOTS ones). 135 + 2 + 10 + 4 = 151. Exit code 1. |
 
-For each failure: test name, the assertion's numbers, and which watch-list item (if any) it matches.
+Total for the four suites: 742 s (12.4 min), run one at a time. Setup: 24 s (python venv 7 s, node + `npm ci` 5 s,
+Playwright browser 12 s) on the run that completed; pip had a warm cache from the first attempt (cold venv step: 12 s).
+
+### Failures (e2e, both the same step, watch-list item "Hebrew system font in Chromium" / fonts)
+1. `e2e/carpenter.e2e.ts:193` › carpenter day in a real browser **(he)** › step 6 (quote → ... → the PDF of the print
+   view), at line 323: `expect(has(s), "PDF text has «אומדן מקדמי – חידוש חזיתות מטבח»").toBe(true)` – expected `true`,
+   received `false`. It is the first string checked (`quote.estimate.titleCalc`). Page count and paper size (A4) passed.
+2. Same test **(en)**, line 323: `PDF text has «$2,080.00»` – expected `true`, received `false`. The four strings
+   before it (title, estimate label, total label, final-after line) were found; the total figure was not.
+3. Did not run (10): steps 6b, 6c, 6d, 6e and 7 of the same file, he and en (the file is serial; they follow step 6).
+
+Likely cause (partly checked, nothing changed): `e2e/pdf.ts` ends a text piece at every PDF text object, and on Linux
+the font fallback splits these strings into several text objects. A one-off check outside the repo with the same
+browser and `readPdf` printed `$` in an Arial 600 span followed by `2,080.00` and read back `"$\n2,080.00"`, while a
+plain `$2,080.00` read back whole: that is the en failure (`.shell .cur` in `quote.css` sets Arial for the currency
+sign; here Arial = Liberation Sans, the body font = another face). The he title was **not** reproduced in that check
+(with one fallback font it read back whole, in visual order); the same mechanism (Hebrew letters and the "–" coming
+from different fonts) is the likely cause but is not proven. A Hebrew-capable font is installed (`fonts-freefont-ttf`,
+DejaVu), so it is not a missing-font failure. No Segoe UI / Noto Sans Hebrew on the machine; `system-ui` = Inter for
+fontconfig.
+
+### Other findings
+- **Setup script changed** (`scripts/cloud-setup.sh`, 4 lines): the image has Node 22 on PATH and Node 24 at
+  `/opt/node24/bin`; nvm is at `/opt/nvm` with no `NVM_DIR` and no Node 24 in it. First run stopped with "Node 24 is
+  needed, found v22.24.0". The script now puts `/opt/node24/bin` first on PATH when the PATH node is not 24. The suite
+  commands need the same (`export PATH=/opt/node24/bin:$PATH`), since the script cannot change the caller's PATH.
+- **Network:** the Default cloud environment blocked `cdn.playwright.dev` (HTTP 403 from the proxy), so the pinned
+  browser could not be downloaded; the image's own Chromium is rev 1243, not the pinned 1255. The owner approved a new
+  personal environment `autorep` that allows `cdn.playwright.dev`; the download then worked. The ffmpeg download first
+  tried `playwright.download.prss.microsoft.com` (blocked, 403) and fell back to the CDN; setup still ended OK.
+  `--with-deps` (apt) ran as root: every library and font was already installed.
+- **`npm run check` dirties the tree:** it regenerated `web/src/NATIVE_MIGRATION_LOG.md` with 6 rows in another order
+  (Linux sorts `ui/draw.ts`, `ui/i18n.ts`, `ui/quote/common.tsx` ... after the capitalised names; the committed file has
+  the Windows order). The check still passed. The file was restored with `git checkout`, not committed.
+- The container was restarted once between the server suite and the rest (results and files survived); the server suite
+  ran before the restart, the setup re-run and the three web suites after it.
+
+## Rerun (T-103), 2026-12-25
+Commit: `80a0291` (`t103-linux-parity`: OS-free NATIVE_MIGRATION_LOG order, PDF reader joins one baseline)
+Branch: `cloud/T-103-rerun`  Environment: `autorep`  Setup time: 24 s (python venv 9 s, node + `npm ci` 4 s,
+Playwright browser 11 s; the ffmpeg download again fell back from `playwright.download.prss.microsoft.com`, blocked,
+to `cdn.playwright.dev`). Same machine type and tool versions as the first trial (4 vCPU, 15 GiB, Python 3.13.18,
+Node v24.24.0, Playwright 1.65.1, Chrome Headless Shell 159.0.8154.6 rev 1255). Nothing was changed or fixed.
+
+Expected (dev PC, this code): server about 1332 OK, check 817, smoke 37, e2e 159 passed + 4 skipped + 0 failed.
+
+| Suite | Pass | Fail | Skip | Minutes | vs expected / notes |
+|---|---|---|---|---|---|
+| server | 1332 | 0 | 0 | 5.0 (300 s; unittest: 292.0 s) | 1332 OK: **same**. |
+| check | 817 | 0 | 0 | 0.12 (7 s) | 817: **same**. `git status --short` after it: **clean** (only the two staged trial files; `NATIVE_MIGRATION_LOG.md` not rewritten). |
+| smoke | 37 | 0 | 0 | 0.08 (5 s) | 37: **same**. |
+| e2e | 142 | 3 | 4 | 4.1 (247 s) | 159 + 4 skipped + 0 failed expected: **differs**. 3 failed, 14 did not run (serial steps after the failures), 4 skipped (the expected RULER_E2E_SHOTS ones). 142 + 3 + 14 + 4 = 163. Exit code 1. |
+
+Total for the four suites: 559 s (9.3 min), run one at a time; with setup 583 s (9.7 min).
+
+An extra, second whole run of `npm run e2e` (259 s, same commit, nothing changed between) was made only to see which
+failures repeat: 147 passed, 2 failed (the two carpenter ones), 10 did not run, 4 skipped. The table above is the
+first run.
+
+### Comparison with the first trial (`4574ab4`)
+| | First trial | Rerun |
+|---|---|---|
+| server | 1292 OK, 443 s | 1332 OK, 300 s |
+| check | 774, tree dirty (`NATIVE_MIGRATION_LOG.md` reordered) | 817, **tree clean: fixed** |
+| smoke | 37 | 37 |
+| e2e | 135 passed, 2 failed, 10 did not run, 4 skipped | 142 passed, 3 failed, 14 did not run, 4 skipped (second run: 147 / 2 / 10 / 4) |
+| carpenter step 6 (he) | missed the first string, the title | title and the 3 strings after it found; misses the 5th, the total `₪2,206.60` |
+| carpenter step 6 (en) | missed the 5th string, `$2,080.00` | still misses `$2,080.00`, for another reason (below) |
+
+The T-103 reader change does what it was made for (the he title, split across fallback fonts, now reads whole; `$`
+and the figure are now one text object). Step 6 still fails on Linux in both languages because of a second cause the
+first trial did not see: the digits themselves.
+
+### Failures
+1. `e2e/carpenter.e2e.ts:193` › carpenter day in a real browser **(he)** › step 6, at line 327:
+   `expect(has(s), "PDF text has «₪2,206.60»").toBe(true)` – expected `true`, received `false`. Both runs.
+2. Same test **(en)**, line 327: `PDF text has «$2,080.00»` – expected `true`, received `false`. Both runs.
+3. `e2e/kitchen.e2e.ts:111` › one kitchen from 3 photos **(he)** › step 3 (link a front seen in photos 1 and 2), at
+   line 154: `expect(<number of localStorage keys with ".kitchen.">).toBe(0)` – expected `0`, received `1`. First run
+   only; passed in the second run.
+4. Did not run (14): steps 6b, 6c, 6d, 6e and 7 of `carpenter.e2e.ts`, he and en (10), and the 4 steps of
+   `kitchen.e2e.ts` (he) after step 3.
+
+### Text objects logged by step 6 (the figure objects; the full `[pdf he]` / `[pdf en]` lines hold only words otherwise)
+Every figure on the page reads back as Private Use Area characters, not digits. Code points, x, y, size:
+
+| Lang | Row | Text as read (code points) | Decoded | x, y, size |
+|---|---|---|---|---|
+| en | line item | `E073 E093 E071 E079 E071 E094 E071 E071` | 2,080.00 | 531.7, 689.3, 10.5 |
+| en | **total** | `0024 E073 E093 E071 E079 E071 E094 E071 E071` | $2,080.00 | 502.2, 642.0, 15.0 |
+| en | payments | `E077 E073 E075 E094 E071 E071` / `E079 E074 E073 E094 E071 E071` / `E077 E073 E075 E094 E071 E071` | 624.00 / 832.00 / 624.00 | 541.4, 542.3 / 507.0 / 471.8, 10.5 |
+| he | line item, before tax | `E072 E093 E079 E078 E071 E094 E071 E071` | 1,870.00 | 34.3, 739.2 and 697.2, 10.5 |
+| he | tax 18% | `E074 E074 E077 E094 E077 E071` | 336.60 | 34.3, 661.9, 10.5 |
+| he | **total** | `20AA E073 E093 E073 E071 E077 E094 E077 E071` | ₪2,206.60 | 34.3, 622.2, 15.0 |
+| he | payments | `E077 E077 E072 E094 E07A E079` / `E079 E079 E073 E094 E077 E075` / `E077 E077 E072 E094 E07A E079` | 661.98 / 882.64 / 661.98 | 34.3, 547.9 / 512.7 / 477.4, 10.5 |
+
+The mapping is fixed: U+E071..U+E07A = digits 0..9, U+E093 = `,`, U+E094 = `.`. The currency sign is now in the same
+object as the figure (the T-103 join works); only the digits are unreadable. Digits elsewhere on the page that are
+not in a tabular-figure element read normally (`25.12.2026`, `12/25/2026`, `8`, `18%`, `30%`).
+
+### Likely causes
+- **Carpenter step 6 (cause checked, outside the repo, nothing changed):** the figure elements use
+  `font-variant-numeric: tabular-nums` (`quote.css` `.estv`, `shell.css` `.num`), and the body font is
+  `system-ui`, which on this machine is **Inter** (`fc-match system-ui` = Inter; no Segoe UI). Inter's tabular digits
+  are separate glyphs that the font itself maps to Private Use Area code points, so Chromium's PDF text for them is
+  U+E071… instead of `0`…`9`. A one-off page printed with the same browser and read with `e2e/pdf.ts`:
+  `system-ui` plain → `2,080.00`; `system-ui` + `tabular-nums` → `E073 E093 E071 E079 E071 E094 E071 E071`;
+  Liberation Sans + `tabular-nums` → `2,080.00`; DejaVu Sans + `tabular-nums` → `2,080.00`. So it depends on the
+  machine's system font, not on the reader's line joining, and it is deterministic here. It also means a PDF printed
+  on such a machine would have figures that cannot be searched or copied as numbers; on the PC (Segoe UI) it does not
+  happen. The first trial's note that `2,080.00` read back whole came from a check without `tabular-nums`.
+- **Kitchen step 3 (likely, not proven):** line 154 reads `localStorage` once, right after a poll that waits for the
+  engine to hold the edit; the device copy is removed by the browser only after it has handled the sync reply, so
+  the single read can come first. Intermittent: failed in 1 of 2 runs here, with one key left. A timing race in the
+  test or in the order of sync and cleanup; which of the two was not examined.
+
+### Other findings
+- No container restart this time. No paid call, no key, no `.env`; nothing installed beyond the setup script.
+- `scripts/cloud-setup.sh` is unchanged from the first trial's branch.

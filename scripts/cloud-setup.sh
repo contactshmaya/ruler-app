@@ -64,6 +64,10 @@ step_end
 # ---------------------------------------------------------------- 2. Node 24 + npm ci
 step_start "node $NODE_WANT + npm ci"
 node_major() { node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo none; }
+# T-099 trial: the Claude cloud image ships Node 24 at /opt/node24/bin but puts Node 22 on PATH (no NVM_DIR set).
+if [ "$(node_major)" != "$NODE_WANT" ] && [ -x "/opt/node$NODE_WANT/bin/node" ]; then
+  export PATH="/opt/node$NODE_WANT/bin:$PATH"
+fi
 if [ "$(node_major)" != "$NODE_WANT" ] && [ -s "${NVM_DIR:-$HOME/.nvm}/nvm.sh" ]; then
   # shellcheck disable=SC1091
   . "${NVM_DIR:-$HOME/.nvm}/nvm.sh"
