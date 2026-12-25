@@ -55,6 +55,33 @@ RULER_MID_KEEP = 0.0
 # little (web010: ~2k px after the T-091 grain seed). Now they keep the engine's own drawing. False = Yuval's.
 RULER_PB_EXTRAS_OWN = True
 
+# RULER-APP (T-093): the grain on each front is measured and fitted on that front alone. Yuval's: one grain strength
+# for the whole page (the photo's noise over all fronts' insides) and one gain after the JPEG (fitted over all fronts
+# together), so moving one door or adding a plinth changed every front's grain (synthetic door move: up to 14 levels
+# on the other fronts). Now each front's strength is the photo's own noise inside that front, and its gain is fitted
+# on that front's own pixels (fronts under PB_GRAIN_MIN_PX inside px: the photo's whole-page noise, the median gain).
+# False = Yuval's behaviour.
+RULER_PB_GRAIN_PER_FRONT = True
+PB_GRAIN_MIN_PX = 500
+
+
+def _mad(v):
+    return float(1.4826 * np.median(np.abs(v - np.median(v)))) if v.size else 0.0
+
+
+def _sig_by_label(gray, lbl, mask, ids):
+    """{label: the photo-noise sigma (K.noise_sigma) over mask & label} for labels with >= PB_GRAIN_MIN_PX px"""
+    hp = gray - cv2.GaussianBlur(gray, (0, 0), 1.2)
+    act = cv2.GaussianBlur(np.abs(cv2.Laplacian(cv2.GaussianBlur(gray, (0, 0), 2.0), cv2.CV_32F)), (0, 0), 3)
+    out = {}
+    for i in ids:
+        mk = mask & (lbl == i)
+        if mk.sum() < PB_GRAIN_MIN_PX:
+            continue
+        thr = np.percentile(act[mk], 40)
+        out[i] = _mad(hp[mk & (act <= thr)])
+    return out
+
 
 def _extras_mask(spec, shape, work_w):
     """the map's plinths / strips at the page size (bool)"""
@@ -284,7 +311,21 @@ def _photo(before, eng, spec, work_w, force_eng, skip, mode, P, R):
     hp = yb - cv2.GaussianBlur(yb, (0, 0), 1.0)                 # the photo's own grain
     inner = edge > 4
     sg = float(1.4826 * np.median(np.abs(hp[inner] - np.median(hp[inner])))) if inner.sum() > 500 else 0.0
-    if sg > 0:                                                 # beside structure it is not grain: synthetic, same strength
+    if RULER_PB_GRAIN_PER_FRONT:                               # RULER-APP (T-093): each front's own noise
+        sg_all = _mad(hp[::3, ::3].ravel())                    # the whole page (no map in it): small fronts
+        sgm = np.full((H, W), sg_all, np.float32)
+        for i in _boxes(lbl0):
+            mk = inner & (lbl0 == i)
+            if mk.sum() >= PB_GRAIN_MIN_PX:
+                sgm[lbl == i] = _mad(hp[mk])
+        sg = sg_all if sg_all > 0 else sg
+    if RULER_PB_GRAIN_PER_FRONT and sg > 0:
+        bad = cv2.dilate((np.abs(hp) > 3.0 * sgm).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+        rs = np.random.RandomState(zlib.crc32(np.ascontiguousarray(before[::61, ::59]).tobytes()) % (2 ** 31))
+        syn = cv2.GaussianBlur(rs.standard_normal((H, W)).astype(np.float32), (0, 0), 0.55)
+        syn *= sgm / max(float(syn.std()), 1e-6)
+        grain = np.where(bad, syn, hp).astype(np.float32)
+    elif sg > 0:                                               # beside structure it is not grain: synthetic, same strength
         bad = cv2.dilate((np.abs(hp) > 3.0 * sg).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
         rs = np.random.RandomState(zlib.crc32(np.ascontiguousarray(before[::61, ::59]).tobytes()) % (2 ** 31))
         syn = cv2.GaussianBlur(rs.standard_normal((H, W)).astype(np.float32), (0, 0), 0.55)
@@ -294,7 +335,7 @@ def _photo(before, eng, spec, work_w, force_eng, skip, mode, P, R):
         grain = np.zeros_like(hp)
     rs2 = np.random.RandomState(12345)                         # + a wider grain (survives the JPEG), same strength
     syn2 = cv2.GaussianBlur(rs2.standard_normal((H, W)).astype(np.float32), (0, 0), 0.9)
-    syn2 *= sg / max(float(syn2.std()), 1e-6)
+    syn2 *= (sgm if RULER_PB_GRAIN_PER_FRONT else sg) / max(float(syn2.std()), 1e-6)
     glayer0 = (0.6 * grain + 0.8 * syn2).astype(np.float32)
     mid = robust_mid(d0, kp, P["mid_win"])
     a_ = np.zeros((H, W), np.float32)                          # 0 = the photo stays, 1 = smoothed
@@ -498,8 +539,10 @@ def grooves(S, plan, sc, P, R_, rep=None):
 
 
 # ------------------------------------------------------------------ the grain, in a closed loop after the JPEG
-def grain_fit(base, before, glayer, w, codec, P):
+def grain_fit(base, before, glayer, w, codec, P, lbl=None):
     """after the JPEG the noise on the fronts = the noise that was on them in the "before" (the same pixels)"""
+    if RULER_PB_GRAIN_PER_FRONT and lbl is not None:
+        return _grain_fit_per_front(base, before, glayer, w, codec, P, lbl)
     inner = cv2.erode(w.astype(np.uint8), np.ones((11, 11), np.uint8)) > 0
     if inner.sum() < 500:
         return base, dict(g=0.0)
@@ -528,6 +571,53 @@ def grain_fit(base, before, glayer, w, codec, P):
         g = float(np.clip(g * np.clip(sb / max(s1, 1e-6), 0.78, 1.30), 0.05, 8.0))
     _, r, s1, g = best
     return r, dict(g=round(g, 2), before=round(sb, 2), after=round(s1, 2), steps=it + 1)
+
+
+def _grain_fit_per_front(base, before, glayer, w, codec, P, lbl):
+    """RULER-APP (T-093): grain_fit with one gain per front, each fitted on that front's own pixels (the JPEG runs over
+    the whole page, once per step, as before). A front too small to measure gets the measured fronts' median gain."""
+    inner = cv2.erode(w.astype(np.uint8), np.ones((11, 11), np.uint8)) > 0
+    if inner.sum() < 500:
+        return base, dict(g=0.0)
+    gray = lambda x: cv2.cvtColor(codec(x), cv2.COLOR_BGR2GRAY).astype(np.float32)
+    ids = sorted(int(i) for i in np.unique(lbl[w]) if i > 0)
+    sb = _sig_by_label(gray(before), lbl, inner, ids)
+    s0 = _sig_by_label(gray(base), lbl, inner, ids)
+    lb = _lin(base)
+    small = [i for i in ids if i not in sb or i not in s0]                 # too small to measure
+    gains = {}
+    todo = [i for i in ids if i in sb and i in s0 and sb[i] > s0[i] * 1.08]
+    g = {i: 1.0 for i in todo}
+    best = {i: (1e9, 0.0) for i in todo}
+
+    def comp(gd):
+        gm = np.zeros(lbl.shape, np.float32)
+        for i, v in gd.items():
+            gm[lbl == i] = v
+        o = base.copy()
+        m = w & (gm > 0)
+        o[m] = _srgb(lb + gm[:, :, None] * glayer[:, :, None])[m]
+        return o
+    active, it = set(todo), 0
+    for it in range(int(P["grain_steps"]) if todo else 0):
+        s1 = _sig_by_label(gray(comp(g)), lbl, inner, sorted(active))
+        for i in sorted(active):
+            e = abs(np.log(max(s1.get(i, 0.0), 1e-6) / max(sb[i], 1e-6)))
+            if e < best[i][0]:
+                best[i] = (e, g[i])
+            if e <= P["grain_tol"] or (s1.get(i, 0.0) < sb[i] and g[i] >= 8.0):
+                active.discard(i)
+            else:
+                g[i] = float(np.clip(g[i] * np.clip(sb[i] / max(s1.get(i, 0.0), 1e-6), 0.78, 1.30), 0.05, 8.0))
+        if not active:
+            break
+    gains.update({i: best[i][1] for i in todo})
+    fit = [v for v in gains.values() if v > 0]
+    gains.update({i: float(np.median(fit)) if fit else 0.0 for i in small})   # small: the fronts' median
+    if not any(v > 0 for v in gains.values()):
+        return base, dict(g=0.0, fronts=0)
+    return comp(gains), dict(g=round(float(np.median([v for v in gains.values() if v > 0])), 2), fronts=len(todo),
+                             steps=it + 1)
 
 
 # ------------------------------------------------------------------ the entry point export_web calls
@@ -679,7 +769,7 @@ def page(X, eng, before, spec, work_w, code, quality, force_eng=None, plan=None,
         mix = _srgb(_lin(res) * a3 + _lin(eng) * (1 - a3))
         res = np.where(w[:, :, None], mix, res)
     codec = lambda x: X._decode(X._encode(x, quality))
-    res, g = grain_fit(res, before, glayer, w, codec, P)
+    res, g = grain_fit(res, before, glayer, w, codec, P, S["lbl"])
     if rep is not None:
         rep["photo"].update(grain=g, color_s=round(time.time() - t0 - t_photo, 2), **grep)
     return res
