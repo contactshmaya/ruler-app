@@ -63,6 +63,7 @@ RULER_PB_EXTRAS_OWN = True
 # False = Yuval's behaviour.
 RULER_PB_GRAIN_PER_FRONT = True
 PB_GRAIN_MIN_PX = 500
+PB_GRAIN_FLOOR = 0.5         # a front's grain is never below this x the page's (a lit front beside grainy ones)
 
 
 def _mad(v):
@@ -317,7 +318,7 @@ def _photo(before, eng, spec, work_w, force_eng, skip, mode, P, R):
         for i in _boxes(lbl0):
             mk = inner & (lbl0 == i)
             if mk.sum() >= PB_GRAIN_MIN_PX:
-                sgm[lbl == i] = _mad(hp[mk])
+                sgm[lbl == i] = max(_mad(hp[mk]), PB_GRAIN_FLOOR * sg_all)
         sg = sg_all if sg_all > 0 else sg
     if RULER_PB_GRAIN_PER_FRONT and sg > 0:
         bad = cv2.dilate((np.abs(hp) > 3.0 * sgm).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
@@ -576,19 +577,20 @@ def grain_fit(base, before, glayer, w, codec, P, lbl=None):
 def _grain_fit_per_front(base, before, glayer, w, codec, P, lbl):
     """RULER-APP (T-093): grain_fit with one gain per front, each fitted on that front's own pixels (the JPEG runs over
     the whole page, once per step, as before). A front too small to measure gets the measured fronts' median gain."""
-    inner = cv2.erode(w.astype(np.uint8), np.ones((11, 11), np.uint8)) > 0
+    inner = K._inner_by_label(np.where(w, lbl, 0))                      # each front eroded on its own
     if inner.sum() < 500:
         return base, dict(g=0.0)
     gray = lambda x: cv2.cvtColor(codec(x), cv2.COLOR_BGR2GRAY).astype(np.float32)
     ids = sorted(int(i) for i in np.unique(lbl[w]) if i > 0)
     sb = _sig_by_label(gray(before), lbl, inner, ids)
+    sb_page = K.noise_sigma(gray(before), np.ones(lbl.shape, bool))     # the whole page: no map in it
+    sb = {i: max(v, PB_GRAIN_FLOOR * sb_page) for i, v in sb.items()}   # the floor
     s0 = _sig_by_label(gray(base), lbl, inner, ids)
     lb = _lin(base)
     small = [i for i in ids if i not in sb or i not in s0]                 # too small to measure
     gains = {}
-    todo = [i for i in ids if i in sb and i in s0 and sb[i] > s0[i] * 1.08]
+    todo = [i for i in ids if i in sb and i in s0]
     g = {i: 1.0 for i in todo}
-    best = {i: (1e9, 0.0) for i in todo}
 
     def comp(gd):
         gm = np.zeros(lbl.shape, np.float32)
@@ -598,20 +600,20 @@ def _grain_fit_per_front(base, before, glayer, w, codec, P, lbl):
         m = w & (gm > 0)
         o[m] = _srgb(lb + gm[:, :, None] * glayer[:, :, None])[m]
         return o
-    active, it = set(todo), 0
-    for it in range(int(P["grain_steps"]) if todo else 0):
-        s1 = _sig_by_label(gray(comp(g)), lbl, inner, sorted(active))
-        for i in sorted(active):
-            e = abs(np.log(max(s1.get(i, 0.0), 1e-6) / max(sb[i], 1e-6)))
-            if e < best[i][0]:
-                best[i] = (e, g[i])
-            if e <= P["grain_tol"] or (s1.get(i, 0.0) < sb[i] and g[i] >= 8.0):
-                active.discard(i)
-            else:
-                g[i] = float(np.clip(g[i] * np.clip(sb[i] / max(s1.get(i, 0.0), 1e-6), 0.78, 1.30), 0.05, 8.0))
-        if not active:
-            break
-    gains.update({i: best[i][1] for i in todo})
+    # continuous in the measurements (no stop / skip thresholds that flip when a neighbour changes): noise adds in
+    # quadrature, so the gain that brings s0 to sb is sqrt(sb^2 - s0^2) / (the grain's own sigma at gain 1), from one
+    # probe at gain 1 and refined by two fixed steps; a front already as grainy as its photo gets none
+    it = 0
+    for it in range(3 if todo else 0):
+        s1 = _sig_by_label(gray(comp(g)), lbl, inner, todo)
+        for i in todo:
+            need = max(sb[i] ** 2 - s0[i] ** 2, 0.0)
+            have = max(s1.get(i, 0.0) ** 2 - s0[i] ** 2, 1e-6)
+            if it == 0:
+                g[i] = float(np.clip(g[i] * np.sqrt(need / have), 0.0, 8.0))
+            elif g[i] > 0:
+                g[i] = float(np.clip(g[i] * np.clip(np.sqrt(need / have), 0.78, 1.30), 0.0, 8.0))
+    gains.update({i: g[i] for i in todo})
     fit = [v for v in gains.values() if v > 0]
     gains.update({i: float(np.median(fit)) if fit else 0.0 for i in small})   # small: the fronts' median
     if not any(v > 0 for v in gains.values()):
