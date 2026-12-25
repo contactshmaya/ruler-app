@@ -36,7 +36,8 @@ export default function Shell() {
   const [justIn, setJustIn] = useState(false);   // the email login just finished in this visit: first-login setup
 
   const measuring = useMeasurerLock();
-  useEffect(() => onRoute(setRoute), []);
+  // the route drawn first is handed in: a change between the first draw and this subscription still reaches the screen
+  useEffect(() => onRoute(setRoute, route), []);   // eslint-disable-line react-hooks/exhaustive-deps
   // measurer mode (D-131, D-146) is a device lock per login: a route change never ends it, it only re-reads the
   // device store (another tab may have turned it on). Only the carpenter's code (EndMeasuring) or the login's end does.
   useEffect(() => { syncMeasurer(); }, [route]);

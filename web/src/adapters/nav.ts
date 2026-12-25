@@ -9,9 +9,13 @@ export function go(r: Route) {
   if (window.location.hash !== h) window.location.hash = h;
 }
 
-export function onRoute(cb: (r: Route) => void): () => void {
+/** Route changes from now on. `shown` is the route the caller drew with: a screen reads the route when it first draws
+ *  and subscribes a moment later (after the draw), so a change in between (a quick tap, back, a link set while the app
+ *  starts) is handed over at once instead of being lost, and the screen never stays on a route the address left. */
+export function onRoute(cb: (r: Route) => void, shown: Route): () => void {
   const f = () => cb(currentRoute());
   window.addEventListener('hashchange', f);
+  if (routeHash(currentRoute()) !== routeHash(shown)) f();
   return () => window.removeEventListener('hashchange', f);
 }
 
