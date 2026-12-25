@@ -3,13 +3,21 @@
 The first run of ruler-app's four suites in a Claude cloud session (Anthropic machine: Ubuntu, 4 vCPU, 16 GB).
 The CTO starts it. Goal: the same counts as on the dev PC, or a list of what differs and why. $0: no paid call, no key.
 
+## Where the cloud works (D-261)
+- The cloud works in a **separate private copy**, `autorep` (github.com/contactshmaya/autorep), not in ruler-app.
+  Cloud sessions can reach only that repository.
+- The CTO seeds it: ruler-app `c2375f8` as autorep's `main`, plus `t099-cloud-prep` after Vera's light check. Nobody
+  pushes to autorep until Gil's gate package is applied.
+- The cloud clones autorep and works on `cloud/<card>` branches there. We fetch those branches back to the dev PC for
+  review; only reviewed work goes into ruler-app, through the normal release.
+
 ## Rules
 - Work lands on a `cloud/<card>` branch (e.g. `cloud/T-099-trial`), **never on `main`** (nor `api-v1`). No force push,
   no tag or branch delete.
-- Vera reviews the branch on the dev PC before anything is stacked or merged.
-- The committed deny-rules file (`.claude/settings.json`, T-099 item 1) is **pending separately**. Until it is on
-  `main`, this brief is the only guard: our local gatekeeper does not run in the cloud, and the GitHub proxy does not
-  limit which branch a push updates.
+- Vera reviews the fetched branch on the dev PC before anything is stacked into ruler-app.
+- No deny-rules file is committed (T-099 item 1 dropped: it would also bind local sessions). In the cloud, this brief is
+  the guard, and the separate copy limits the damage: our local gatekeeper does not run there, and the GitHub proxy does
+  not limit which branch a push updates.
 - Never relax a test, threshold or timeout to make Linux pass (CLAUDE.md §0). A failure is reported with its numbers.
 - No `.env`, no key, no photo: every suite uses synthetic images (`server/make_synthetic.py`) and fake providers.
 
