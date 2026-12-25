@@ -89,7 +89,7 @@ for (const lang of LANGS) {
       await shots('1_start');
     });
 
-    test('2. after 30 s the leave line; after about 2 min the calmer line (the leave line stays)', async () => {
+    test('2. after 30 s the leave line; after about 2 min the calmer line; past 5 min "longer than usual" (the leave line stays)', async () => {
       await page.clock.fastForward(35_000);
       await expect(leave()).toBeVisible();
       await expect(leave()).toHaveText(exact(t('shell.processing.wait.leave')));
@@ -104,6 +104,13 @@ for (const lang of LANGS) {
       await expect(leave()).toBeVisible();
       await expect(card()).toHaveAttribute('data-stage', 'mapping');
       await shots('2_two_min');
+      await page.clock.fastForward(180_000);                   // past 5 min: "longer than usual" (owner's eye r1)
+      await expect(wait()).toHaveAttribute('data-map-wait', 'late');
+      await expect(wait()).toContainText(t('shell.processing.wait.late'));
+      await expect(elapsed()).toHaveText(/5:\d\d/);
+      await expect(leave()).toBeVisible();
+      await expect(card()).toHaveAttribute('data-stage', 'mapping');
+      await shots('5_late');
     });
 
     test('3. leave: the tab is closed while the map runs; the engine finishes alone; back, the map is there (one map)', async () => {
