@@ -880,6 +880,7 @@ class _Pl:
         self.u = (self.T1 - self.T0) / max(self.L, 1e-9)
         self.s = [0.0, self.L]
         self.s_map = [0.0, self.L]                       # the run's own ends (before the photo walk)
+        self.s_line = [0.0, self.L]                      # T9m: the ends a merge draws its line through
         self.hm = hm
         self.mu_p = np.array(r.get("lab_plinth") or [np.nan] * 3, float)
         self.mu_f = np.array(r.get("lab_floor") or [np.nan] * 3, float)
@@ -1131,6 +1132,10 @@ def _walk(lab, parts, pl, side, W, H, c):
         ext = {"action": "extended", "px": round(abs(last - s_end), 1), "bridged": bridged}
         if local is not None:
             ext["local_colour"] = True
+            # the merge of two runs draws its line through the walked ends; it keeps the T9l end here, so a walk
+            # that went on round a corner along the other plinth's band does not tilt that line (hp08: the
+            # corner joint moved 7 px off the seam)
+            ext["_s_line"] = float(_walk(lab, parts, pl, side, W, H, dict(c, end_local_colour=False))[0])
         return last, ext
     if local is not None:
         look = local.run_wide                        # the inward trim keeps the run's own colours (T9l)
@@ -2283,6 +2288,7 @@ def finish_t9e(spec, accepted, lab, W, H, c):
     for pl in pls:
         for side in (0, 1):
             pl.s[side], pl.ends[side] = _walk(lab, parts, pl, side, W, H, c)
+            pl.s_line[side] = pl.ends[side].pop("_s_line", pl.s[side])     # T9m: the T9l end, for the merge line
             if c["vertical_ends"]:
                 ft = _front_trim(lab, pl, side, W, H, c)
                 if ft is not None:
@@ -2314,14 +2320,17 @@ def finish_t9e(spec, accepted, lab, W, H, c):
                     and abs((fb - fa) @ nrm) <= 2 * tol and _plinth_under_appliance(lab, parts, a, gap, W, H, c)
                 if ahead and (gap <= c["end_step_px"] * 2 or bridge) and abs((sb - ea) @ nrm) <= tol \
                         and abs((fb - fa) @ nrm) <= 2 * tol:
-                    pts_t = np.array([a.top(a.s[0]), a.top(a.s[1]), b.top(b.s[0]), b.top(b.s[1])])
-                    pts_f = np.array([a.floor(a.s[0]), a.floor(a.s[1]), b.floor(b.s[0]), b.floor(b.s[1])])
+                    la, lb = a.s_line, b.s_line                  # T9m: the walk the run's colours support
+                    pts_t = np.array([a.top(la[0]), a.top(la[1]), b.top(lb[0]), b.top(lb[1])])
+                    pts_f = np.array([a.floor(la[0]), a.floor(la[1]), b.floor(lb[0]), b.floor(lb[1])])
                     r = dict(a.r)
                     r["parts"] = a.r["parts"] + b.r["parts"]
                     r["top"] = [pts_t[0].tolist(), pts_t[3].tolist()]
                     r["floor"] = [pts_f[0].tolist(), pts_f[3].tolist()]
                     m = _Pl(r, (a.hm + b.hm) / 2)
                     m.ends = [a.ends[0], b.ends[1]]
+                    if la != a.s or lb != b.s:                  # T9m: the line as T9l; the ends where the walks went
+                        m.s = [float((a.top(a.s[0]) - m.T0) @ m.u), float((b.top(b.s[1]) - m.T0) @ m.u)]
                     m.merged = getattr(a, "merged", [a.r.get("id_run", "")]) + [b.r.get("id_run", "")]
                     pls = [x for x in pls if x is not a and x is not b] + [m]
                     merged = True
