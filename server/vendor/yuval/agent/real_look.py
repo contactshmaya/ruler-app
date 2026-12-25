@@ -236,7 +236,11 @@ RULER_LOOK_GRAIN_PER_FRONT = True
 LOOK_GRAIN_MIN_PX = 500
 
 
-def _inner_by_label(lbl, k=11):
+LOOK_GRAIN_MARGIN = 33       # px: a front's grain is measured this far (k x k) inside its own edge - past the JPEG's
+                             # 16 px reach (8 px blocks, half-size colour), so a part painted next to it never changes it
+
+
+def _inner_by_label(lbl, k=LOOK_GRAIN_MARGIN):
     """RULER-APP (T-093): pixels whose k x k neighbourhood is all the same front (each front eroded on its own, so a
     neighbour - or a plinth painted under it - never changes where a front is measured)"""
     out = np.zeros(lbl.shape, bool)
