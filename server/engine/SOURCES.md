@@ -97,6 +97,20 @@ open bay the plinth follows the photo's band - continues in one pass, or stops a
 | `../packs/kitchens/rules.json` | `plinth_rule` of `Ruler/packs/kitchens/rules.json` (pack T9l, `0ec1d5a`) | – (only this block) | the T9l settings copied (`ajar_nearest`, `end_colour_trim`, `end_seam`, `open_bay_band`) with `_doc_t9l`; **`enabled` stays false** |
 | `../tests/test_plinth_t9l_t085.py` | `Ruler/tests/test_plinth_t9l.py` (`0ec1d5a`) | – | imports only: `from tools import quads` -> `from engine.quads import quads`; the harness comment |
 
+## T-104 (2026-12-25): plinth sync T9n (own_hob_low W1: to the corner, top below the fronts; D-266)
+
+Copied 2026-12-25 from the Ruler engine repo, branch `t104-plinth-corner`, commit `a813052` (base T9m r3 `22dd676`;
+the change was made in Ruler first, no app-only divergence). T9n: under an end side panel standing on the run's line,
+when the photo walk found plinth under it, the plinth runs to the panel's outer side (`panel_corner`); a plinth top
+end more than 1 px inside a front / panel standing on it moves down onto that bottom line (`top_below_parts`).
+`engine/map_post.py` is unchanged.
+
+| File here | Source | Source SHA-256 at copy | Changes in this copy |
+|---|---|---|---|
+| `plinth.py` | `Ruler/engine/plinth.py` (T9n, `a813052`; replaces the T9m r3 copy) | `992a527c3d9cdfbdbded695b9cdc95e095e2512c60be974fb5463a32780c7b90` | none (copy SHA-256 = source, LF; `tests/test_engine_sync_t082.py` pins it, version T9n, source tag `plinth_rule T9n`) |
+| `../packs/kitchens/rules.json` | `plinth_rule` of `Ruler/packs/kitchens/rules.json` (pack T9n, `a813052`) | – (only this block) | `panel_corner`, `top_below_parts` (true) with `_doc_t9n` |
+| `../tests/test_plinth_t9n_t104.py` | `Ruler/tests/test_plinth_t9n.py` (`a813052`) | – | imports only: `from tools import quads` -> `from engine.quads import quads`; the harness comment |
+
 ## T-097 (2026-12-25): plinth sync T9m (own_hob_low: open bay, end panel)
 
 Copied 2026-12-25 from the Ruler engine repo, branch `t097-open-bay-plinth`, commits `880c36e` + r2 `5fe3c31` + r3 `22dd676` (base T9l `0ec1d5a`;
