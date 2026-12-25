@@ -13,10 +13,11 @@ from engine import plinth  # noqa: E402
 from engine.rulepack import load_pack  # noqa: E402
 from tests.test_engine_sync_t029 import kitchen_map, kitchen_with_handles  # noqa: E402
 
-SOURCE_SHA = "a49f1a59c9b1fca10520be6affcfcedadaf5ed739f0db6d6a6bb13ae8913419d"   # Ruler 0ec1d5a:engine/plinth.py (LF; T-085 sync, was 36d5bda f43b4b8a...)
+SOURCE_SHA = "57b9fe0e60a49087281de2311cfbc7bd4d0a31fffc358b7e8624ea0950a88d00"   # Ruler 880c36e:engine/plinth.py (LF; T-097 sync T9m, was 0ec1d5a a49f1a59..., 36d5bda f43b4b8a...)
 T9K_FLAGS = ("end_rules", "occlusion_trim", "seam_gap_keep", "tall_by_neighbour", "ajar_door_ends", "reach_object",
              "wall_line", "corner_top", "corner_bay",
-             "ajar_nearest", "end_colour_trim", "end_seam", "open_bay_band")   # + T9l (T-085 sync)
+             "ajar_nearest", "end_colour_trim", "end_seam", "open_bay_band",   # + T9l (T-085 sync)
+             "end_local_colour", "line_bay")                                  # + T9m (T-097 sync)
 
 
 class TestPlinthSyncT082(unittest.TestCase):
@@ -24,7 +25,7 @@ class TestPlinthSyncT082(unittest.TestCase):
         with open(plinth.__file__, "rb") as f:
             data = f.read().replace(b"\r\n", b"\n")
         self.assertEqual(hashlib.sha256(data).hexdigest(), SOURCE_SHA)
-        self.assertEqual(plinth.__version__, "T9l")   # T-085 sync (was T9k)
+        self.assertEqual(plinth.__version__, "T9m")   # T-097 sync (was T9l, T9k)
 
     def test_pack_has_the_settings_rule_on(self):
         """Deliberate intent change (T-085 flag on, 2026-12-25, after the owner's eye and Vera passed r2 de13e98):
@@ -52,7 +53,7 @@ class TestPlinthSyncT082(unittest.TestCase):
         new, rep = plinth.add_plinths(m, img, dict(load_pack("kitchens")["plinth_rule"], enabled=True))
         added = [f for f in new["fronts"] if f.get("type") == "plinth"]
         self.assertEqual([f["id"] for f in added], ["PL1"])
-        self.assertEqual(added[0]["source"], "plinth_rule T9l")   # T-085 sync (was T9k)
+        self.assertEqual(added[0]["source"], "plinth_rule T9m")   # T-097 sync (was T9l, T9k)
         for s in added[0]["sides"]:
             self.assertRegex(s, r"^PL\d+_[tblr]$")
             self.assertIn(s, new["lines"])

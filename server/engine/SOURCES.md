@@ -96,3 +96,16 @@ open bay the plinth follows the photo's band - continues in one pass, or stops a
 | `plinth.py` | `Ruler/engine/plinth.py` (T9l, `0ec1d5a`; replaces the T9k copy) | `a49f1a59c9b1fca10520be6affcfcedadaf5ed739f0db6d6a6bb13ae8913419d` | none (copy SHA-256 = source; `tests/test_engine_sync_t082.py` now pins this one, version T9l, source tag `plinth_rule T9l`) |
 | `../packs/kitchens/rules.json` | `plinth_rule` of `Ruler/packs/kitchens/rules.json` (pack T9l, `0ec1d5a`) | – (only this block) | the T9l settings copied (`ajar_nearest`, `end_colour_trim`, `end_seam`, `open_bay_band`) with `_doc_t9l`; **`enabled` stays false** |
 | `../tests/test_plinth_t9l_t085.py` | `Ruler/tests/test_plinth_t9l.py` (`0ec1d5a`) | – | imports only: `from tools import quads` -> `from engine.quads import quads`; the harness comment |
+
+## T-097 (2026-12-25): plinth sync T9m (own_hob_low: open bay, end panel)
+
+Copied 2026-12-25 from the Ruler engine repo, branch `t097-open-bay-plinth`, commit `880c36e` (base T9l `0ec1d5a`;
+the change was made in Ruler first, no app-only divergence). T9m: the outward end walk judges by the colours at
+that end (`end_local_colour`), and two plinths on one straight line with an open bay between them meet in one joint
+(`line_bay`). `engine/map_post.py` is unchanged.
+
+| File here | Source | Source SHA-256 at copy | Changes in this copy |
+|---|---|---|---|
+| `plinth.py` | `Ruler/engine/plinth.py` (T9m, `880c36e`; replaces the T9l copy) | `57b9fe0e60a49087281de2311cfbc7bd4d0a31fffc358b7e8624ea0950a88d00` | none (copy SHA-256 = source, LF; `tests/test_engine_sync_t082.py` now pins this one, version T9m, source tag `plinth_rule T9m`) |
+| `../packs/kitchens/rules.json` | `plinth_rule` of `Ruler/packs/kitchens/rules.json` (pack T9m, `880c36e`) | – (only this block) | `end_local_colour`, `line_bay` (true) with `_doc_t9m`; `_doc_app` notes T-097 |
+| `../tests/test_plinth_t9m_t097.py` | `Ruler/tests/test_plinth_t9m.py` (`880c36e`) | – | imports only: `from tools import quads` -> `from engine.quads import quads`; the harness comment |

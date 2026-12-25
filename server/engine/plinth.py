@@ -1,4 +1,4 @@
-__version__ = "T9l"
+__version__ = "T9m"
 """Plinth rule (D-173 rule 4, owner 2026-12-19 "Yes, start plinths"): add the plinth (toe-kick) strips to a map.
 
 A deterministic post-step on a finished map (agent or hand), $0, pure numpy / OpenCV, no network. It never moves,
@@ -83,6 +83,16 @@ DEFAULTS = {
     "tilt_share": 0.8, "mid_share": 0.25,                         # angle: ends apart by <= tilt_share x height
     "end_step_px": 2.0, "end_min_contrast": 8.0, "end_de": 15.0,  # ends: plinth vs floor colour (Lab dE)
     "end_reach": 0.15, "end_gap_steps": 2, "end_trim": 0.25,      # x column height out / in
+    "end_local_colour": False,         # T9m (T-097): the outward walk judges by the colours at this end (the plinth just
+                                       # inside it, followed step by step, and the floor directly under the band), not by
+                                       # the run's medians - the light can change along a run. Engine default off; the
+                                       # kitchens pack turns it on
+    "end_local_len": 0.15,             # x column height of band just inside the end for the starting reference
+    "end_local_keep": 8,               # accepted steps that make the followed reference (median)
+    "end_local_floor_px": (4, 6, 8, 10),   # px under the floor line where the floor under the band is read
+    "line_bay": False,                 # T9m (T-097): two plinths on one straight line with an open bay between them meet
+                                       # in one joint when the band across the gap is plinth (corner_bay_reach /
+                                       # corner_bay_share, the corner bay rule's limits). Engine default off; pack on
     "corner_reach": 0.5, "corner_in_share": 0.5,                  # corner meeting point within reach of both ends
     "corner_max_lean_deg": 35.0,       # T9e only: the corner seam (top crossing -> floor crossing) stands roughly
                                        # upright and is 0.4-2.5 x the plinth height long
@@ -957,6 +967,68 @@ def _stopper(parts, pl, s, bridge=True):
     return None
 
 
+class _LocalLook:
+    """T9m (T-097, own_hob_low): the outward walk's test with the colours at this end instead of the run's medians.
+    The light can change steadily along a run (own_hob_low: the plinth band goes from L 40 to L 88 along PL1 and the
+    bay past it), so the run's median plinth colour can sit > end_de from the plinth at the far end. Reference: the
+    band just inside the end (end_local_len x column height), then the last end_local_keep accepted steps (it follows
+    the light as the walk goes on). Floor: the floor directly under the band at the same step. 'plinth' needs dE to
+    the reference <= end_de, nearer the reference than the floor under it, and the floor seam (as T9l); 'floor': the
+    band nearer the floor under it, within max(end_de, half the local contrast). end_de, the seam, end_reach and
+    end_gap_steps are unchanged."""
+
+    def __init__(self, lab, pl, side, seam, run_wide, ref, floor_at, lim_f, keep, W, H, c):
+        self.lab, self.pl, self.seam, self.run_wide, self.W, self.H, self.c = lab, pl, seam, run_wide, W, H, c
+        self.hist, self.keep, self.floor_at, self.lim_f = [ref], keep, floor_at, lim_f
+
+    def __call__(self, s):
+        col = _band_colour(self.lab, self.pl, s, self.W, self.H, self.c)
+        fl = self.floor_at(s)
+        if col is None or fl is None:
+            return None
+        ref = np.median(np.array(self.hist[-self.keep:]), 0)
+        dp, df = np.linalg.norm(col - ref), np.linalg.norm(col - fl)
+        if dp < df and dp <= self.c["end_de"] and self.seam(s):
+            self.hist.append(col)
+            return "plinth"
+        if df < dp and df <= self.lim_f:
+            return "floor"
+        return "other"
+
+
+def _local_look(lab, pl, side, seam, run_wide, W, H, c):
+    """The T9m look for one end, or None (too little band inside the end, or plinth and floor too close there)."""
+    sgn = -1.0 if side == 0 else 1.0
+    s_end = pl.s[side]
+    step = c["end_step_px"]
+    L = pl.s[1] - pl.s[0]
+    span = min(c["end_local_len"] * pl.hm, 0.5 * L)
+    if span < 4 * step:
+        return None
+    nrm = np.array([-pl.u[1], pl.u[0]])
+    if nrm @ (pl.floor(s_end) - pl.top(s_end)) < 0:
+        nrm = -nrm                                   # towards the floor
+
+    def floor_at(s):
+        f = pl.floor(s)
+        pts = np.array([f + k * nrm for k in c["end_local_floor_px"]])
+        if not _inside(pts, W, H, c["border_px"]).all():
+            return None
+        return np.median(_sample_lab(lab, pts[None])[0], 0)
+
+    ins = [s_end - sgn * x for x in np.arange(step, span + step / 2, step)]
+    bs = [b for b in (_band_colour(lab, pl, float(x), W, H, c) for x in ins) if b is not None]
+    fs = [f for f in (floor_at(float(x)) for x in ins) if f is not None]
+    if len(bs) < 3 or len(fs) < 3:
+        return None
+    ref, flo = np.median(np.array(bs), 0), np.median(np.array(fs), 0)
+    contrast = float(np.linalg.norm(ref - flo))
+    if not contrast >= c["end_min_contrast"]:
+        return None
+    return _LocalLook(lab, pl, side, seam, run_wide, ref, floor_at, max(c["end_de"], 0.5 * contrast),
+                      c["end_local_keep"], W, H, c)
+
+
 def _walk(lab, parts, pl, side, W, H, c):
     """Find one end (side 0 = start, 1 = end) from the photo: extend outward while the band keeps the plinth's colour
     (through panels and built-in appliances), trim inward while it shows floor (owner points 4, 5: reach the corner,
@@ -991,6 +1063,10 @@ def _walk(lab, parts, pl, side, W, H, c):
             return "floor"
         return "other"
 
+    local = _local_look(lab, pl, side, seam, look, W, H, c) if c.get("end_local_colour") else None
+    if local is not None:
+        look = local                                 # T9m: the outward walk judges by the colours at this end
+
     # outward: while the band keeps the plinth's colour (or passes behind a built-in appliance)
     reach = c["end_reach"] * pl.hm
     last, miss, bridged, s, free_from = s_end, 0, [], s_end, s_end
@@ -1014,7 +1090,12 @@ def _walk(lab, parts, pl, side, W, H, c):
             if miss > c["end_gap_steps"]:
                 break
     if abs(last - s_end) > 2 * step:
-        return last, {"action": "extended", "px": round(abs(last - s_end), 1), "bridged": bridged}
+        ext = {"action": "extended", "px": round(abs(last - s_end), 1), "bridged": bridged}
+        if local is not None:
+            ext["local_colour"] = True
+        return last, ext
+    if local is not None:
+        look = local.run_wide                        # the inward trim keeps the run's own colours (T9l)
     # inward: trim only where the band clearly shows FLOOR (the plinth ends before the cabinet end); the photo frame,
     # a dark corner or an object is no reason to trim
     lim = c["end_trim"] * pl.hm
@@ -2063,6 +2144,98 @@ def _ajar_door_ends(pls, parts, ajar, lab, W, H, c):
             pl.fixed_end[side] = line
 
 
+def _line_bay(pls, parts, verts, lab, W, H, c):
+    """T9m (T-097, own_hob_low PL1 / PL2): two plinths on one straight line with an open bay between them (no map
+    part on the band there, so neither run covers it and the corner bay rule never meets them - their lines do not
+    cross). The band across the gap is the plinth (nearer one of the two plinths' own colours at the gap than the floor
+    directly under it, and within end_de of it) on >= corner_bay_share of the samples, within corner_bay_reach x column height: the first plinth
+    goes on to the second one's walked end and they meet in one vertical joint there (each keeps its own lines).
+    Same-line tests as the merge (join_deg, join_tol); no seam test (the far-fitted floor line drifts off the photo's
+    seam across a long gap, as in _bay_to_corner)."""
+    step = c["end_step_px"]
+    for a in pls:
+        for b in pls:
+            if a is b or a.corner[1] is not None or b.corner[0] is not None:
+                continue
+            if np.degrees(np.arccos(np.clip(abs(a.u @ b.u), -1, 1))) > c["join_deg"]:
+                continue
+            if not (np.isfinite(a.mu_p).all() and np.isfinite(b.mu_p).all()):
+                continue
+            # a trim by the floor's colour is no end (end rules, rule 4): the gap starts at that end's map side
+            a1 = a.s_map[1] if a.ends[1].get("action") == "trimmed" else a.s[1]
+            b0 = b.s_map[0] if b.ends[0].get("action") == "trimmed" else b.s[0]
+            ea, sb = a.top(a1), b.top(b0)
+            gap = float((sb - ea) @ a.u)
+            nrm = np.array([-a.u[1], a.u[0]])
+            tol = max(c["join_tol_min_px"], c["join_tol_frac"] * a.hm)
+            if not (2 * step < gap <= c["corner_bay_reach"] * a.hm) or abs((sb - ea) @ nrm) > tol \
+                    or abs((b.floor(b0) - a.floor(a1)) @ nrm) > 2 * tol:
+                continue
+            if nrm @ (a.floor(a1) - a.top(a1)) < 0:
+                nrm = -nrm                           # towards the floor
+            span_a = min(c["end_local_len"] * a.hm, 0.5 * (a1 - a.s[0]))
+            span_b = min(c["end_local_len"] * b.hm, 0.5 * (b.s[1] - b0))
+            ra = [x for x in (_band_colour(lab, a, float(a1 - k), W, H, c)
+                              for k in np.arange(step, span_a + step / 2, step)) if x is not None]
+            rb = [x for x in (_band_colour(lab, b, float(b0 + k), W, H, c)
+                              for k in np.arange(step, span_b + step / 2, step)) if x is not None]
+            if len(ra) < 3 or len(rb) < 3:
+                continue
+            refs = (np.median(np.array(ra), 0), np.median(np.array(rb), 0))
+            s_b = float((sb - a.T0) @ a.u)
+            ss = np.arange(a1 + step, s_b - step / 2, step)
+            if len(ss) < 3:
+                continue
+            good, n_, ok = 0, 0, True
+            for x in ss:
+                st = _stopper(parts, a, float(x), True)
+                if st is not None:
+                    ok = False                       # a map part stands on the band: not an open bay
+                    break
+                col = _band_colour(lab, a, float(x), W, H, c)
+                f = a.floor(float(x))
+                pts = np.array([f + k * nrm for k in c["end_local_floor_px"]])
+                if col is None or not _inside(pts, W, H, c["border_px"]).all():
+                    ok = False
+                    break
+                fl = np.median(_sample_lab(lab, pts[None])[0], 0)
+                n_ += 1
+                dp = min(np.linalg.norm(col - r) for r in refs)
+                good += dp <= c["end_de"] and dp < np.linalg.norm(col - fl)
+            if not ok or good < c["corner_bay_share"] * n_:
+                continue
+            # the joint: a dark seam across the band between the second plinth's walked end and its map end (+-
+            # end_local_len / 3 x column height; the boards' joint, as end_seam: >= end_de darker than both sides
+            # 4-12 px away, the deepest), else that end
+            w = c["end_local_len"] / 3 * b.hm
+            lo, hi = min(b0, b.s_map[0]) - w, max(b0, b.s_map[0]) + w     # its walk may have passed a thin joint
+            xs = np.arange(lo - 12, hi + 12.5, 1.0)          # +- 12 px for the seam test's sides
+            Ls = [_band_colour(lab, b, float(x), W, H, c) for x in xs]
+            seam_x, best = None, 0.0
+            for i in range(12, len(xs) - 12):
+                if any(Ls[j] is None for j in range(i - 12, i + 13)):
+                    continue
+                li = float(Ls[i][0])
+                k = min(max(float(Ls[j][0]) for j in range(i - 12, i - 3)),
+                        max(float(Ls[j][0]) for j in range(i + 4, i + 13))) - li
+                if k >= c["end_de"] and k > best:
+                    seam_x, best = float(xs[i]), k
+            if seam_x is not None:
+                b0, sb = seam_x, b.top(seam_x)
+            p, d, snapped = _vertical_line(verts, sb, b, b0, 0.0 if seam_x is not None
+                                           else c["snap_photo"] * _ph(b, b0), c)
+            s_a = _s_on_top(a, p, d)
+            s_b2 = _s_on_top(b, p, d)
+            if s_a is None or s_b2 is None:
+                continue
+            joint = (p, d, p.copy())
+            info = {"action": "line_bay", "px": round(gap, 1), "share": round(good / n_, 2),
+                    "joint": "seam" if seam_x is not None else ("cabinet line" if snapped else "end")}
+            a.s[1], b.s[0] = float(s_a), float(s_b2)
+            a.corner[1], b.corner[0] = joint, joint
+            a.ends[1], b.ends[0] = dict(info, to="next"), dict(info, to="previous")
+
+
 def finish_t9e(spec, accepted, lab, W, H, c):
     """Ends (photo), merges across built-in appliances, corners. accepted: list of (search report, hm)."""
     Q = _quads(spec)
@@ -2119,6 +2292,8 @@ def finish_t9e(spec, accepted, lab, W, H, c):
                 break
     if c["vertical_ends"]:
         verts = _verticals(spec, Q, c)
+        if c.get("line_bay"):
+            _line_bay(pls, parts, verts, lab, W, H, c)
         if c.get("ajar_door_ends"):
             _ajar_door_ends(pls, parts, {f["id"] for f in spec["fronts"] if f.get("state") == "ajar"}, lab, W, H, c)
         _corners_t9f(pls, verts, c, parts, lab, W, H)
