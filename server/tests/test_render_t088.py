@@ -109,5 +109,39 @@ class TestPlinthKeepAndAuto(unittest.TestCase):
         self.assertLess(float(np.hypot(lp[1], lp[2])), 4.0, lp)  # neutral black, not the blue paint
 
 
+class TestBlackKickNeverCrushed(unittest.TestCase):
+    """T-088 r3b (owner's eye r3, N1): a guard, no look change. Under the r3 shade rule (cap 0.5, floor 0.35) a black
+    kick in deep shade must still read as black, never crushed: L* >= 3 (r3 on the real kitchens: 3.4-4.6; Yuval's
+    crush ~1). The darkest case the rule allows: a kick much darker in the photo than the T-084 one (here ~0.02 x the
+    fronts, below any real kitchen seen), so the shade floor (0.35) applies, and a light ramp 0.6 -> 1.0."""
+
+    @classmethod
+    def setUpClass(cls):
+        img, m = plinth_case()
+        x0, y0, x1, y1 = PLINTH
+        ramp = np.linspace(0.6, 1.0, x1 - x0, dtype=np.float32)[None, :, None]
+        img[y0:y1, x0:x1] = np.clip(np.full((y1 - y0, x1 - x0, 3), (14, 22, 30), np.float32) * ramp, 0, 255).astype(np.uint8)
+        next(f for f in m["fronts"] if f["id"] == "K1")["plinth"] = "black"
+        cls.img = img
+        cls.out, cls.mask, _ = YuvalRenderEngine().render(img, m, PAINT)
+
+    def test_zero_bleed(self):
+        assert_no_bleed(self.img, self.out, self.mask)
+
+    def test_precondition_deep_shade(self):
+        x0, y0, x1, y1 = PLINTH
+        fr = self.img[352:518, 112:288].reshape(-1, 3)
+        self.assertLess(_Y(_band(self.img).reshape(-1, 3)) / _Y(fr), 0.03)
+
+    def test_black_kick_at_least_L3_everywhere(self):
+        pl = _band(self.out)
+        self.assertTrue(np.any(pl != _band(self.img), axis=2).mean() > 0.9)       # it was recoloured
+        w = pl.shape[1]
+        for part in (pl, pl[:, :w // 5]):                                           # the whole kick and its darkest end
+            lab = _lab(part.reshape(-1, 3))
+            self.assertGreaterEqual(float(lab[0]), 3.0, lab)
+            self.assertLess(float(np.hypot(lab[1], lab[2])), 4.0, lab)             # still a neutral black
+
+
 if __name__ == "__main__":
     unittest.main()
