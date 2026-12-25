@@ -1217,6 +1217,37 @@ RULER_PLINTH_MATERIAL = 0.13
 RULER_GRAIN_PER_ELEMENT = True
 
 
+# RULER-APP (T-092, own_075418 N2): a plinth whose top line sits a few px up into the door above took the door's lit
+# bottom rows into its light sample, and the blur carried them into the plinth's top rows: a 2-3 px light band under
+# the joint. Pixels in the plinth's top PLINTH_TOP_BAND px that are much brighter than the plinth below (more than
+# PLINTH_TOP_BRIGHT x its median) are left out of the sample; the plinth's own light fills them. A plinth whose top
+# meets the door (no bright rows) is unchanged. False = Yuval's behaviour.
+RULER_PLINTH_TOP_BAND = True
+PLINTH_TOP_BAND = 4.0
+PLINTH_TOP_BRIGHT = 1.6
+
+
+def _plinth_top_sample(Yw, core, poly, x0, y0):
+    """core without the plinth's bright top rows (see RULER_PLINTH_TOP_BAND)."""
+    q = np.asarray(poly, float)
+    n = len(q)
+    k = min(range(n), key=lambda i: q[i][1] + q[(i + 1) % n][1])           # the top edge: the highest of the sides
+    p0, p1 = q[k] - (x0, y0), q[(k + 1) % n] - (x0, y0)
+    d = p1 - p0
+    ln = float(np.hypot(*d))
+    if ln < 1e-6:
+        return core
+    yy, xx = np.mgrid[0:core.shape[0], 0:core.shape[1]].astype(np.float32)
+    dist = np.abs((xx - p0[0]) * d[1] - (yy - p0[1]) * d[0]) / ln
+    band = core & (dist <= PLINTH_TOP_BAND)
+    rest = core & ~band
+    if rest.sum() < 4 or not band.any():
+        return core
+    lim = PLINTH_TOP_BRIGHT * float(np.median(Yw[rest]))
+    out = core & ~(band & (Yw > lim))
+    return out if out.sum() >= 4 else core
+
+
 def _photo_key(img):
     h = hashlib.blake2b(digest_size=8)
     h.update(repr(img.shape).encode())
@@ -1345,7 +1376,10 @@ def _prepare_extras(img, spec, extras, recs, cfg, Y, lin, occ, RHO, light, info,
             # run's exposure, next to an upper door the uppers' (smooth: no step inside one surface)
             rho_px, g = _near_rho(recs, RHO, (x0, y0, x1, y1), img.shape, g0)
             rho = float(np.exp(np.median(np.log(rho_px[core]))))
-        E, med = _luma_E(Y[y0:y1, x0:x1], core, a, sm, rho_px)
+        core_e = core                                         # RULER-APP (T-092): the sample without bright top rows
+        if RULER_PLINTH_TOP_BAND and mode is not None:
+            core_e = _plinth_top_sample(Y[y0:y1, x0:x1], core, e["poly"], x0, y0)
+        E, med = _luma_E(Y[y0:y1, x0:x1], core_e, a, sm, rho_px)
         shade_rep = None
         if RULER_PLINTH_OWN_SHADE and mode is not None and "reflectance" not in e:   # RULER-APP (T-084 F2)
             rho_own = _plinth_own_rho(recs, g, med)
@@ -1357,7 +1391,7 @@ def _prepare_extras(img, spec, extras, recs, cfg, Y, lin, occ, RHO, light, info,
                 shade_rep = dict(r=round(r_ph, 3), s=round(s_, 3))
             if rho_own is not None:
                 rho_px = rho = rho_own
-                E, med = _luma_E(Y[y0:y1, x0:x1], core, a, sm, rho_own)
+                E, med = _luma_E(Y[y0:y1, x0:x1], core_e, a, sm, rho_own)
         rec = dict(id=e.get("id", "x%d" % i), type=e["type"], kind=e.get("kind"), win=(x0, y0, x1, y1), a=a, E=E,
                    rho=rho, g=g, Elevel=float(med / max(rho, 1e-3)), mode=mode)
         if mode is not None:
