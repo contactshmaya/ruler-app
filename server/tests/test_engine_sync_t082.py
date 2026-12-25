@@ -13,7 +13,7 @@ from engine import plinth  # noqa: E402
 from engine.rulepack import load_pack  # noqa: E402
 from tests.test_engine_sync_t029 import kitchen_map, kitchen_with_handles  # noqa: E402
 
-SOURCE_SHA = "57b9fe0e60a49087281de2311cfbc7bd4d0a31fffc358b7e8624ea0950a88d00"   # Ruler 880c36e:engine/plinth.py (LF; T-097 sync T9m, was 0ec1d5a a49f1a59..., 36d5bda f43b4b8a...)
+SOURCE_SHA = "6147281e3a38b66442d667beb7d9ca861a5d7dc20bcc1eb5f481f18829067d51"   # Ruler 5fe3c31:engine/plinth.py (LF; T-097 sync T9m r2, 880c36e 57b9fe0e..., was 0ec1d5a a49f1a59..., 36d5bda f43b4b8a...)
 T9K_FLAGS = ("end_rules", "occlusion_trim", "seam_gap_keep", "tall_by_neighbour", "ajar_door_ends", "reach_object",
              "wall_line", "corner_top", "corner_bay",
              "ajar_nearest", "end_colour_trim", "end_seam", "open_bay_band",   # + T9l (T-085 sync)

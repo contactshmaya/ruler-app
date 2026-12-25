@@ -87,7 +87,7 @@ DEFAULTS = {
                                        # inside it, followed step by step, and the floor directly under the band), not by
                                        # the run's medians - the light can change along a run. Engine default off; the
                                        # kitchens pack turns it on
-    "end_local_len": 0.15,             # x column height of band just inside the end for the starting reference
+    "end_local_len": 0.15,             # x column height: the least run end the local look needs; the band window at each end for line_bay
     "end_local_keep": 8,               # accepted steps that make the followed reference (median)
     "end_local_floor_px": (4, 6, 8, 10),   # px under the floor line where the floor under the band is read
     "line_bay": False,                 # T9m (T-097): two plinths on one straight line with an open bay between them meet
@@ -971,8 +971,8 @@ class _LocalLook:
     """T9m (T-097, own_hob_low): the outward walk's test with the colours at this end instead of the run's medians.
     The light can change steadily along a run (own_hob_low: the plinth band goes from L 40 to L 88 along PL1 and the
     bay past it), so the run's median plinth colour can sit > end_de from the plinth at the far end. Reference: the
-    band just inside the end (end_local_len x column height), then the last end_local_keep accepted steps (it follows
-    the light as the walk goes on). Floor: the floor directly under the band at the same step. 'plinth' needs dE to
+    nearest stretch inside the end that the run's own colours call plinth, followed step by step to the end and on
+    (median of the last end_local_keep accepted steps). Floor: the floor directly under the band at the same step. 'plinth' needs dE to
     the reference <= end_de, nearer the reference than the floor under it, and the floor seam (as T9l); 'floor': the
     band nearer the floor under it, within max(end_de, half the local contrast). end_de, the seam, end_reach and
     end_gap_steps are unchanged."""
@@ -980,6 +980,19 @@ class _LocalLook:
     def __init__(self, lab, pl, side, seam, run_wide, ref, floor_at, lim_f, keep, W, H, c):
         self.lab, self.pl, self.seam, self.run_wide, self.W, self.H, self.c = lab, pl, seam, run_wide, W, H, c
         self.hist, self.keep, self.floor_at, self.lim_f = [ref], keep, floor_at, lim_f
+
+    def follow(self, s):
+        """One step inside the run: the band within end_de of the followed colour and nearer it than the floor."""
+        col = _band_colour(self.lab, self.pl, s, self.W, self.H, self.c)
+        fl = self.floor_at(s)
+        if col is None or fl is None:
+            return False
+        ref = np.median(np.array(self.hist[-self.keep:]), 0)
+        dp = np.linalg.norm(col - ref)
+        if dp <= self.c["end_de"] and dp < np.linalg.norm(col - fl):
+            self.hist.append(col)
+            return True
+        return False
 
     def __call__(self, s):
         col = _band_colour(self.lab, self.pl, s, self.W, self.H, self.c)
@@ -1016,17 +1029,42 @@ def _local_look(lab, pl, side, seam, run_wide, W, H, c):
             return None
         return np.median(_sample_lab(lab, pts[None])[0], 0)
 
-    ins = [s_end - sgn * x for x in np.arange(step, span + step / 2, step)]
-    bs = [b for b in (_band_colour(lab, pl, float(x), W, H, c) for x in ins) if b is not None]
-    fs = [f for f in (floor_at(float(x)) for x in ins) if f is not None]
+    # the start: the stretch nearest the end that the run's own colours still call plinth (3 steps in a row, within
+    # half the run) - so the reference is the plinth, never an object in front of the end (hp15 old: a dress)
+    ks = np.arange(0.0, 0.5 * L, step)
+    run, s_ok = [], None
+    for k in ks:
+        x = float(s_end - sgn * k)
+        if run_wide(x) == "plinth":
+            run.append(x)
+            if len(run) == 3:
+                s_ok = run[0]
+                break
+        else:
+            run = []
+    if s_ok is None:
+        return None
+    bs = [b for b in (_band_colour(lab, pl, x, W, H, c) for x in run) if b is not None]
+    fs = [f for f in (floor_at(x) for x in run) if f is not None]
     if len(bs) < 3 or len(fs) < 3:
         return None
     ref, flo = np.median(np.array(bs), 0), np.median(np.array(fs), 0)
     contrast = float(np.linalg.norm(ref - flo))
     if not contrast >= c["end_min_contrast"]:
         return None
-    return _LocalLook(lab, pl, side, seam, run_wide, ref, floor_at, max(c["end_de"], 0.5 * contrast),
-                      c["end_local_keep"], W, H, c)
+    lk = _LocalLook(lab, pl, side, seam, run_wide, ref, floor_at, max(c["end_de"], 0.5 * contrast),
+                    c["end_local_keep"], W, H, c)
+    # follow the plinth from there to the end (under the run's own fronts: colour only, no seam test); a break
+    # (more than end_gap_steps steps off the followed colour) -> no local look, T9l behaviour
+    miss = 0
+    for x in np.arange(s_ok, s_end, sgn * step)[1:]:
+        if lk.follow(float(x)):
+            miss = 0
+        else:
+            miss += 1
+            if miss > c["end_gap_steps"]:
+                return None
+    return lk
 
 
 def _walk(lab, parts, pl, side, W, H, c):

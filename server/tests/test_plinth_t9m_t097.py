@@ -79,6 +79,21 @@ class T9mTest(unittest.TestCase):
         self.assertLess(x9m, 428, rep["plinths"][0]["ends"][1])
 
 
+    def test_does_not_follow_an_object_in_front_of_the_end(self):   # bench hp15 old: a dress in front of the end
+        """The run's end lies on an object standing in front of the plinth (its own colour, its own edges down to the
+        floor). The local reference starts from plinth the run's own colours confirm and follows it to the end; it
+        breaks on the object, so T9m keeps the T9l end there. A guard only: this synthetic picture does not reproduce
+        the bench case (hp15 old, +15 px over the dress on 880c36e), which the 44-map comparison checks."""
+        img = _picture(light=False)
+        rng = np.random.default_rng(4)
+        obj = np.clip(rng.normal(55, 3, (420, 120)), 0, 255).astype(np.uint8)   # a dark object down to the floor
+        for k in range(3):
+            img[200:420, 370:490, k] = obj[200:420]
+        x9l, rep9l = self._end(img, T9L)
+        x9m, rep9m = self._end(img, T9M)
+        self.assertLessEqual(x9m, x9l + 2.0, (rep9l["plinths"][0]["ends"][1], rep9m["plinths"][0]["ends"][1]))
+
+
 def _two_runs():
     lines = {"T": [[0, 100], [700, 100]], "BOT": [[0, 300], [700, 300]], "V60": [[60, 50], [60, 400]],
              "V260": [[260, 50], [260, 400]], "V420": [[420, 50], [420, 400]], "V640": [[640, 50], [640, 400]]}
