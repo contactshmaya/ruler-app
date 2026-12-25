@@ -2883,7 +2883,7 @@
             "description": "Gateway Timeout"
           }
         },
-        "summary": "Start an automatic map for a photo (paid: spend guard D-11; 429 = limit, with reason + reset)",
+        "summary": "Start an automatic map for a photo (paid: spend guard D-11; 429 = limit, with reason + reset). A map the agent did not finish (T-094) is done with result.finished false and result.reason 'deadline' or 'turns': the app says it needs checking",
         "tags": [
           "jobs"
         ]

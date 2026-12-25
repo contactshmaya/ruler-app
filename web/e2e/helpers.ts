@@ -19,7 +19,7 @@ export const DEVICE_TZ: Record<'he' | 'en', string> = { he: 'Asia/Jerusalem', en
 export const PHOTO_W = 1800;                  // the synthetic kitchen (scripts/e2e.mjs checks its size)
 export const PHOTO_H = 1200;
 export const CAP = Number(process.env.RULER_E2E_CAP ?? '5');
-export const USERS = JSON.parse(process.env.RULER_E2E_USERS ?? '{}') as Record<Lang, { carpenter: string; noUpload: string; second: string; multi: string; kitchen: string; openings: string; phone: string; feedback: string; hint: string; scale: string; session: string; offline: string; zoom: string }>;
+export const USERS = JSON.parse(process.env.RULER_E2E_USERS ?? '{}') as Record<Lang, { carpenter: string; noUpload: string; second: string; multi: string; kitchen: string; openings: string; phone: string; feedback: string; hint: string; scale: string; session: string; offline: string; zoom: string; unfinished: string }>;
 export const BASE = process.env.RULER_E2E_URL!;
 /** T-062: the run's pinned clock (scripts/e2e.mjs): it started at CLOCK_PIN (12:00 Israel time) at the real moment
  * CLOCK_REAL and runs on from there, for the engine (scripts/e2e_engine.py) and every browser (pinClock), so a run never

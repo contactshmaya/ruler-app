@@ -58,11 +58,13 @@ class NotConfigured(RuntimeError):
 
 
 class ProviderError(RuntimeError):
-    """The paid service failed. `cost_usd` = what it charged anyway (often 0)."""
+    """The paid service failed. `cost_usd` = what it charged anyway (often 0). `trace` (T-094): the per-turn trace of
+    the run so far (ids, timings, token counts, tool names only), or None."""
 
-    def __init__(self, what: str, cost_usd: float = 0.0):
+    def __init__(self, what: str, cost_usd: float = 0.0, trace: list | None = None):
         super().__init__(what)
         self.cost_usd = cost_usd
+        self.trace = trace
 
 
 class ConsentMissing(ProviderError):

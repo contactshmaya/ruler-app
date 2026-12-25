@@ -8,9 +8,9 @@ import { useStore } from 'zustand';
 import { Check, ChevronRight, Eye, PenLine, RotateCcw } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import { defaultPhoto } from '../../core/photoPick';
-import { MAP_CONSENT_VERSION, photosNeedingConsent, photoStage, type Stage } from '../../core/shell';
+import { MAP_CONSENT_VERSION, mapUnfinished, photosNeedingConsent, photoStage, type Stage } from '../../core/shell';
 import { client, shellStore } from './deps';
-import { EngineImage, ReasonBanner, Stepper, TopBar } from './parts';
+import { EngineImage, ReasonBanner, Stepper, TopBar, UnfinishedMapNote } from './parts';
 
 const CHIP: Record<Stage, string> = { uploaded: '', queued: 'chip-info', mapping: 'chip-info', mapped: 'chip-ok', failed: 'chip-err' };
 
@@ -88,15 +88,17 @@ export default function Processing({ job }: { job: string }) {
             const st = stages[i]!;
             const j = s.jobs[ph.photo_id];
             const err = st === 'failed' ? j?.error : null;
+            const unfinished = st === 'mapped' ? mapUnfinished(j) : null;     // T-094: kept, but needs checking
             return (
               <article key={ph.photo_id} className="card job" data-stage={st}>
                 <div className="thumb"><EngineImage path={client.photoImagePath(ph.photo_id)} alt={t('shell.photo', { n: i + 1 })} /></div>
                 <div className="vstack" style={{ gap: 6 }}>
                   <strong>{t('shell.photo', { n: i + 1 })}</strong>
-                  <span className={`chip ${CHIP[st]}`} style={{ alignSelf: 'flex-start' }}>
-                    {st === 'mapped' ? <Check size={16} /> : st === 'queued' || st === 'mapping' ? <span className="spin" /> : null}
-                    {t(`shell.stage.${st}`)}
+                  <span className={`chip ${unfinished ? 'chip-warn' : CHIP[st]}`} style={{ alignSelf: 'flex-start' }}>
+                    {st === 'mapped' && !unfinished ? <Check size={16} /> : st === 'queued' || st === 'mapping' ? <span className="spin" /> : null}
+                    {unfinished ? t('shell.unfinished.chip') : t(`shell.stage.${st}`)}
                   </span>
+                  {unfinished && <UnfinishedMapNote why={unfinished} />}
                   {err && <ReasonBanner r={{ reason: err.reason, resetsAt: err.resets_at, params: err.params }} />}
                 </div>
                 <div className="acts">

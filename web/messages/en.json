@@ -575,6 +575,12 @@
       "mapped": "Mapped",
       "failed": "Not mapped"
     },
+    "unfinished": {
+      "chip": "Needs checking",
+      "title": "This map is not finished",
+      "deadline": "The automatic map ran out of time before it finished. Some fronts may be missing or out of place. Open the map and check every front before you use it.",
+      "turns": "The automatic map stopped before it finished. Some fronts may be missing or out of place. Open the map and check every front before you use it."
+    },
     "preview": {
       "colour": "Color",
       "running": "Making the preview…",

@@ -194,6 +194,7 @@ class JobRunner:
             self._settle(job.ledger_id, 0.0, False)
             raise JobFailed(ApiError("BLUR_FAILED"))
         except ProviderError as e:
+            self._keep_trace(job, e.trace)
             self._settle(job.ledger_id, e.cost_usd, False)
             raise JobFailed(ApiError("PROVIDER_DOWN"))
         except NotConfigured:
@@ -202,6 +203,8 @@ class JobRunner:
         except Exception:
             self._settle(job.ledger_id, est, False)
             raise
+        info = res.info if isinstance(res.info, dict) else {}
+        self._keep_trace(job, info.get("trace"))
         self._settle(job.ledger_id, res.cost_usd, True)
         try:
             doc = validate_map(res.map)
@@ -212,7 +215,17 @@ class JobRunner:
         out = {"map_version": v.version, "fronts": len(doc["fronts"])}
         if pinfo["added"]:
             out["plinths_added"] = len(pinfo["added"])
+        if info.get("finished") is False:          # T-094: a map the agent did not finish (deadline / turns)
+            out["finished"] = False
+            out["reason"] = info.get("reason") if info.get("reason") in ("deadline", "turns") else "unfinished"
         return out
+
+    @staticmethod
+    def _keep_trace(job: Job, trace) -> None:
+        """T-094: the run's per-turn trace (ids, timings, token counts, tool names only) is kept on the job row as
+        `params.agent_trace` (saved with the job, deleted with it; never in the API's job answer)."""
+        if isinstance(trace, list) and trace:
+            job.params = {**(job.params or {}), "agent_trace": trace}
 
     def _render(self, job: Job) -> dict:
         photo, img = self._photo(job)

@@ -29,6 +29,13 @@ or `ProviderError.cost_usd` after it, on every path. Inside one map this module 
   event and closed as soon as the provider's deadline (MAP_TIMEOUT_S − 5 s) passes, so no turn runs on unseen
   after the job's own timeout.
 - A model refusal, a reply cut at max_tokens or a run without a checked map → ProviderError (job PROVIDER_DOWN).
+- T-094: a stop at the hard deadline AFTER the agent stored a checked map (check_map OK, `ws.map`) returns that map
+  with info `finished: False, reason: "deadline"`, at the same spend the stop counted (the cut turn at its worst
+  case); without a checked map it is still ProviderError "agent stopped: deadline". Every other stop is unchanged.
+  A run that used all its turns with a checked map is returned as before, now with `reason: "turns"`.
+- T-094 trace: `MapResult.info["trace"]` / `ProviderError.trace` = one entry per request attempt: turn index,
+  attempt, start and length in seconds, outcome code, usd, token counts, stop reason, tool names (known names only)
+  and the API message id (`msg_…` shape only). Never image bytes, prompt / tool / model text, maps or file names.
 `turn_guard` (optional, development only): an object with `before(est_usd)` / `after(usd)` called around every
 turn – the dev check script passes the gatekeeper budget guard here (D-93).
 
@@ -54,6 +61,7 @@ logs name the variable, never its value, and never carry the API's error text, t
 """
 import json
 import logging
+import re
 import time
 
 from . import privacy_blur
@@ -72,6 +80,11 @@ MAX_OUTPUT_TOKENS = 12_000           # cap on the agent's 32,000 (T7 max per tur
 IMAGE_TOKENS = 5_000                 # ≥ the agent's 4,784-token image limit
 BLOCK_TOKENS = 50                    # framing per content block / message (generous)
 RETRY_STATUS = (408, 429, 500, 502, 503, 504, 529)
+# T-094 per-turn trace: only these names / codes are written as they are; anything else becomes "other"
+TRACE_TOOLS = ("view", "segments", "profile", "check_map", "finish")
+TRACE_STOPS = ("end_turn", "tool_use", "max_tokens", "refusal", "stop_sequence", "pause_turn")
+TRACE_MAX = 120                      # entries per map (45 turns x a retry each fits)
+_MSG_ID = re.compile(r"^msg_[A-Za-z0-9_]{1,64}$")
 
 
 class AgentStop(Exception):
@@ -144,6 +157,35 @@ class _Meter:
         self.deadline = self.t0 + float(timeout_s)
         self.spent, self.turns, self.retries = 0.0, 0, 0
         self.prev_prompt, self.prev_out, self.prev_n = None, 0, 0     # exact tokens of the last answered turn
+        # T-094: one entry per request attempt. Timings use the wall clock (time.monotonic), not `clock`, so the
+        # trace never changes the deadline maths. Ids, timings, token counts and tool names only (app-CLAUDE §3).
+        self.trace, self._w0 = [], time.monotonic()
+
+    def note(self, *, turn, attempt, t, outcome, usd, msg=None) -> None:
+        """Add one trace entry. `msg` (an answered reply) adds its token counts, stop reason, tool names and id."""
+        if len(self.trace) >= TRACE_MAX:
+            return
+        now = time.monotonic()
+        e = {"turn": int(turn), "attempt": int(attempt), "t_s": round(t - self._w0, 2), "s": round(now - t, 2),
+             "outcome": outcome if re.fullmatch(r"[a-z_]{1,24}", str(outcome)) else "other", "usd": round(usd, 6)}
+        if msg is not None:
+            try:
+                u = msg.usage
+                e.update({"in": int(u.input_tokens), "out": int(u.output_tokens),
+                          "cache_write": int(getattr(u, "cache_creation_input_tokens", 0) or 0),
+                          "cache_read": int(getattr(u, "cache_read_input_tokens", 0) or 0)})
+            except Exception:                                         # noqa: BLE001 – no usage: counts left out
+                pass
+            stop = getattr(msg, "stop_reason", None)
+            e["stop"] = stop if stop in TRACE_STOPS else "other"
+            content = getattr(msg, "content", None)
+            if isinstance(content, list):
+                e["tools"] = [(n if n in TRACE_TOOLS else "other") for b in content
+                              if getattr(b, "type", None) == "tool_use" for n in [getattr(b, "name", None)]]
+            mid = getattr(msg, "id", None)
+            if isinstance(mid, str) and _MSG_ID.match(mid):
+                e["msg_id"] = mid
+        self.trace.append(e)
 
     def remaining(self) -> float:
         return self.deadline - self.clock()
@@ -208,25 +250,42 @@ class _Turn:
     def __enter__(self):
         m = self.m
         worst = m.worst_case(self.kw)
+        turn = m.turns
         for attempt in range(m.turn_retries + 1):
-            left = m.gate(worst, self.min_turn_s)
+            t = time.monotonic()
+            note = lambda outcome, usd=0.0, msg=None: m.note(turn=turn, attempt=attempt, t=t,  # noqa: E731
+                                                             outcome=outcome, usd=usd, msg=msg)
+            try:
+                left = m.gate(worst, self.min_turn_s)
+            except AgentStop as e:                                    # not sent: map_cap / deadline, $0
+                note(e.what)
+                raise
+            except Exception:                                         # noqa: BLE001 – the dev guard said no, $0
+                note("guard_stop")
+                raise
             try:
                 msg = self._read(left)
-            except AgentStop:
+            except AgentStop as e:
                 m.charge(worst)                                       # stopped mid-reply: assume the worst
+                note(e.what, worst)
                 raise
             except Exception as e:                                    # noqa: BLE001
                 kind = "charged" if self.accepted else _classify(e)
                 if kind == "relay_budget":                            # the relay's budget stop: $0, no retry
+                    note("relay_budget")
                     raise AgentStop("relay_budget") from None
                 if kind == "charged":
                     m.charge(worst)                                   # accepted, then failed: fail closed
+                    note("turn_failed", worst)
                     raise AgentStop("turn_failed") from None
                 if kind == "retry" and attempt < m.turn_retries:
+                    note("retry")
                     m.retries += 1
                     m.sleep(min(2.0 * (attempt + 1), max(0.0, m.remaining() - self.min_turn_s)))
                     continue
-                raise AgentStop("api_unavailable" if kind == "retry" else "api_error") from None
+                what = "api_unavailable" if kind == "retry" else "api_error"
+                note(what)
+                raise AgentStop(what) from None
             break
         try:
             usd = m.cost(msg.usage)
@@ -236,16 +295,17 @@ class _Turn:
             out = int(u.output_tokens)
         except Exception:                                             # noqa: BLE001 – no usage: assume the worst
             m.charge(worst)
+            note("malformed_reply", worst)
             raise AgentStop("malformed_reply") from None
         m.charge(usd)
         m.turns += 1
         m.prev_prompt, m.prev_out, m.prev_n = prompt, out, len(self.kw.get("messages") or [])
-        if getattr(msg, "stop_reason", None) == "refusal":
-            raise AgentStop("refusal")
-        if getattr(msg, "stop_reason", None) == "max_tokens":
-            raise AgentStop("max_tokens")
-        if not isinstance(getattr(msg, "content", None), list):
-            raise AgentStop("malformed_reply")
+        stop = getattr(msg, "stop_reason", None)
+        what = ("refusal" if stop == "refusal" else "max_tokens" if stop == "max_tokens"
+                else None if isinstance(getattr(msg, "content", None), list) else "malformed_reply")
+        note(what or "ok", usd, msg)
+        if what:
+            raise AgentStop(what)
         self.msg = msg
         return self
 
@@ -354,25 +414,48 @@ class AgentMapProvider:
         except Exception as e:                                        # noqa: BLE001
             raise ProviderError(f"client: {type(e).__name__}", 0.0) from None
         del key
+
+        def fail(what):                                               # spend so far + the trace (T-094)
+            return ProviderError(what, round(meter.spent, 6), list(meter.trace))
+
+        ws_out = {}
+        reason = None
         try:
+            # T-094: the agent's own text log (`log=`) carries tool inputs and model text, so it stays dropped; the
+            # trace kept instead is built from the guarded turns (meter.trace: ids, timings, tokens, tool names).
             spec, rep = A.run_agent(sent_bgr, _GuardedClient(client, meter, self.min_turn_s), self.max_turns,
-                                    log=lambda _s: None, model=model, verify=self.verify, effort=self.effort)
+                                    log=lambda _s: None, model=model, verify=self.verify, effort=self.effort,
+                                    ws_out=ws_out)
         except AgentStop as e:
-            self._log("stopped", meter, e.what)
-            raise ProviderError(f"agent stopped: {e.what}", round(meter.spent, 6)) from None
+            ws = ws_out.get("ws")
+            kept = getattr(ws, "map", None) if e.what == "deadline" else None
+            if kept is None:
+                self._log("stopped", meter, e.what)
+                raise fail(f"agent stopped: {e.what}") from None
+            # T-094: the hard deadline came after a checked map: return that map, marked unfinished. Spend is what
+            # the meter counted (the cut turn at its worst case), exactly as the stop settled before.
+            spec, reason = kept, "deadline"
+            tok = {"in": 0, "out": 0, "cache_write": 0, "cache_read": 0}
+            for t in meter.trace:
+                for k in tok:
+                    tok[k] += int(t.get(k, 0))
+            rep = {"finished": False, "tool_calls": sum(len(t.get("tools", ())) for t in meter.trace),
+                   "tokens": tok, "cost_usd": None, "notes": ""}
         except Exception as e:                                        # noqa: BLE001 – the guard's BudgetStop too
             self._log("error", meter, type(e).__name__)
-            raise ProviderError(f"agent error: {type(e).__name__}", round(meter.spent, 6)) from None
+            raise fail(f"agent error: {type(e).__name__}") from None
         if spec is None:
             self._log("no_map", meter, "no checked map")
-            raise ProviderError("agent stopped: no_map", round(meter.spent, 6))
+            raise fail("agent stopped: no_map")
+        if reason is None and not rep.get("finished"):
+            reason = "turns"                                          # max_turns reached with a checked map
         if frame is not None:
             try:
                 spec = scale_map_back(spec, frame)
             except Exception:                                         # noqa: BLE001 – a field we cannot place (or
                 # any other error here): never a map in the wrong frame, and the job settles what was really spent
                 self._log("error", meter, "map_frame")
-                raise ProviderError("agent error: map_frame", round(meter.spent, 6)) from None
+                raise fail("agent error: map_frame") from None
         cfg = spec.get("config")
         if isinstance(cfg, dict) and cfg.get("light_box"):
             try:                                                      # as agent.main did: light colour for the renderer
@@ -381,13 +464,13 @@ class AgentMapProvider:
             except Exception:                                         # noqa: BLE001 – optional
                 pass
         info = {"model": model, "turns": meter.turns, "tool_calls": rep.get("tool_calls"),
-                "finished": bool(rep.get("finished")), "retries": meter.retries, "tokens": rep.get("tokens"),
-                "seconds": round(meter.clock() - meter.t0, 1), "agent_cost_usd": rep.get("cost_usd"),
-                "notes": rep.get("notes", "")}
+                "finished": bool(rep.get("finished")), "reason": reason, "retries": meter.retries,
+                "tokens": rep.get("tokens"), "seconds": round(meter.clock() - meter.t0, 1),
+                "agent_cost_usd": rep.get("cost_usd"), "notes": rep.get("notes", ""), "trace": list(meter.trace)}
         if frame is not None:
             info["sent_size"] = [int(sent_bgr.shape[1]), int(sent_bgr.shape[0])]
             info["sent_scale"] = [round(frame[0], 6), round(frame[1], 6)]
-        self._log("done", meter, "finished" if info["finished"] else "unfinished")
+        self._log("done", meter, "finished" if info["finished"] else f"unfinished: {reason}")
         return MapResult(spec, round(meter.spent, 6), info)
 
     @staticmethod

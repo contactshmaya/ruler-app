@@ -10,7 +10,7 @@ import { sendOnce } from '../../core/feedback';
 import { go } from '../../adapters/nav';
 import type { QuoteStep } from '../../core/quoteFlow';
 import { formatTime } from '../../core/dates';
-import { PHOTO_MAX, reasonText, type ReasonClock, type ReasonLike } from '../../core/shell';
+import { PHOTO_MAX, reasonText, type ReasonClock, type ReasonLike, type Unfinished } from '../../core/shell';
 import { setLang, type Lang } from '../i18n';
 import { useMeasurerLock } from '../quote/measurer';
 import { client, shellStore } from './deps';
@@ -126,6 +126,21 @@ export function ReasonBanner({ r, extra, children }: { r: ReasonLike; extra?: Re
       <div className="banner-text vstack" style={{ gap: 8 }}>
         <span>{t(rt.key, rt.params)}</span>
         {children}
+      </div>
+    </div>
+  );
+}
+
+/** T-094: the automatic map came back unfinished (the agent ran out of time or stopped early): the map is kept, and
+ * the carpenter is told plainly that it needs checking before it is used. */
+export function UnfinishedMapNote({ why }: { why: Unfinished }) {
+  const { t } = useTranslation();
+  return (
+    <div className="banner banner-warn" role="status" data-map-unfinished={why}>
+      <AlertTriangle size={20} />
+      <div className="banner-text vstack" style={{ gap: 4 }}>
+        <strong>{t('shell.unfinished.title')}</strong>
+        <span>{t(`shell.unfinished.${why}`)}</span>
       </div>
     </div>
   );

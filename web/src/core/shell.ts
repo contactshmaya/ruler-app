@@ -173,6 +173,15 @@ export function photoStage(hasMap: boolean, job: Job | undefined): Stage {
   return job.status === 'running' ? 'mapping' : 'queued';
 }
 
+/** T-094: an automatic map the agent did not finish (job result `finished: false`): 'deadline' = it ran out of time,
+ * 'turns' = it stopped early for another reason. The map is there but needs checking. Else null. */
+export type Unfinished = 'deadline' | 'turns';
+export function mapUnfinished(job: Job | undefined): Unfinished | null {
+  const r = job?.kind === 'auto_map' && job.status === 'done' ? job.result : null;
+  if (!r || r.finished !== false) return null;
+  return r.reason === 'deadline' ? 'deadline' : 'turns';
+}
+
 /** A job that still runs on the server. */
 export const jobOpen = (j: Job | undefined) => !!j && (j.status === 'queued' || j.status === 'running');
 

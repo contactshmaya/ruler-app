@@ -213,7 +213,9 @@ class TestAgentProvider(unittest.TestCase):
         self.assertGreater(fc.calls, 1)
 
     def test_deadline_stops_before_next_turn(self):
-        p, fc = provider(good_script(self.img), timeout_s=30, min_turn_s=10, clock=Tick(step=12))
+        # T-094: turn 1 checks no map (a deadline after a checked map returns it unfinished: test_deadline_map_t094)
+        script = [msg(tool("view", {"x0": 0, "y0": 0, "x1": 300, "y1": 300, "show_map": False}))] + good_script(self.img)
+        p, fc = provider(script, timeout_s=30, min_turn_s=10, clock=Tick(step=12))
         e = self.fails(p, "deadline")
         self.assertEqual(fc.calls, 1)
         self.assertAlmostEqual(e.cost_usd, turn_cost())

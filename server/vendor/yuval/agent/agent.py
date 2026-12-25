@@ -293,10 +293,12 @@ def light_from_box(img, boxes, max_dev=0.15):
     return (c / (c @ Y)).round(3).tolist()
 
 
-def run_agent(img, client, max_turns=45, log=print, model=MODEL, effort=None, verify=True, hint=None):
+def run_agent(img, client, max_turns=45, log=print, model=MODEL, effort=None, verify=True, hint=None, ws_out=None):
     model = SHORT.get(model, model)
     PRICE = PRICES.get(model, PRICES[MODEL])
     ws = Workspace(img)
+    if ws_out is not None:             # RULER-APP T-094: the caller can still read ws.map (the last checked map)
+        ws_out["ws"] = ws              # when the client stops the run (e.g. the hard deadline)
     system = SYSTEM if verify else SYSTEM.replace('(finish is refused until you did)', '(recommended)')
     H, W = img.shape[:2]
     first = [{"type": "text", "text": f"Map all cabinet fronts in this kitchen photo ({W}x{H} px)."},

@@ -1061,7 +1061,9 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
         return started and used < s.max_photos_per_project
 
     @app.post("/api/v1/jobs/auto-map", response_model=JobOut, status_code=202, responses=ERRORS, tags=["jobs"],
-              summary="Start an automatic map for a photo (paid: spend guard D-11; 429 = limit, with reason + reset)")
+              summary="Start an automatic map for a photo (paid: spend guard D-11; 429 = limit, with reason + reset). "
+                      "A map the agent did not finish (T-094) is done with result.finished false and result.reason "
+                      "'deadline' or 'turns': the app says it needs checking")
     def submit_auto_map(request: Request, response: Response, body: AutoMapIn, p: Profile = Depends(current_user)):
         rid = _uuid_or("REQUEST_ID_INVALID", body.request_id)
         ph = own_photo(p, body.photo_id)                   # someone else's / no photo: 404 first (cross-user test)
