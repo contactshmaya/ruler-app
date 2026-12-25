@@ -3105,7 +3105,14 @@ def _uniform(prep, paint, gloss):
     return scale, dict(passes=it + 1, worst_before=round(worst0, 2), worst_after=round(worst, 2))
 
 
-def flatten_light(lin, weights, k=0.5, sigma=40.0):
+# RULER-APP (T-093): flatten_light measures the slow light on the fronts' own pixels only (alpha > 0.98, no handle).
+# Yuval's: weighted by the fronts' soft alpha, so the edge pixels - part front, part whatever lies under them (a
+# plinth, a strip) - carried that part into the light field, and changing a plinth moved the fronts above it by
+# ~1 level up to ~60 px away. The gain is still applied with the soft alpha. False = Yuval's behaviour.
+RULER_FLATTEN_OWN = True
+
+
+def flatten_light(lin, weights, k=0.5, sigma=40.0, field_weights=None):
     """14.11 (יובל: "הגוונים צריכים להיות זהים ויפים"): the slow light along a run (a window on one side, a shadow
     under the worktop on the other) is real, but on new fronts it reads as "this door is another colour".  Inside
     every group (U / B) the low-frequency colour (each channel, linear light, a Gaussian of `sigma` px, normalised
@@ -3121,8 +3128,10 @@ def flatten_light(lin, weights, k=0.5, sigma=40.0):
         x0, x1 = max(xs.min() - pad, 0), min(xs.max() + pad + 1, lin.shape[1])
         ww = w[y0:y1, x0:x1].astype(np.float32)
         reg = lin[y0:y1, x0:x1]
-        den = cv2.GaussianBlur(ww, (0, 0), sigma)
-        lf = cv2.GaussianBlur(reg * ww[..., None], (0, 0), sigma) / np.maximum(den, 1e-4)[..., None]
+        fw = ww if field_weights is None or field_weights.get(g) is None else \
+            field_weights[g][y0:y1, x0:x1].astype(np.float32)          # RULER-APP (T-093)
+        den = cv2.GaussianBlur(fw, (0, 0), sigma)
+        lf = cv2.GaussianBlur(reg * fw[..., None], (0, 0), sigma) / np.maximum(den, 1e-4)[..., None]
         inside = ww > 0.5
         if inside.sum() < 500:
             continue
@@ -3187,7 +3196,7 @@ def _group_even(prep, out, flatten=True):
     k = float(cfg.get("light_flatten", 0.25)) if flatten else 1.0
     if k < 1.0:
         H, W = out.shape[:2]
-        wg = {}
+        wg, wf = {}, {}
         for r in prep["recs"]:
             if r.get("virt") or r.get("side") or r.get("a") is None:
                 continue
@@ -3197,7 +3206,11 @@ def _group_even(prep, out, flatten=True):
                 w = w * (1 - r["alpha_h"])
             m = wg.setdefault(r["g"], np.zeros((H, W), np.float32))
             m[y0:y1, x0:x1] = np.maximum(m[y0:y1, x0:x1], w)
-        flatten_light(out, wg, k, float(cfg.get("light_flatten_sigma", 0.02)) * W)
+            if RULER_FLATTEN_OWN:                                     # RULER-APP (T-093): the field from own px only
+                own = (r["a"] > 0.98) & ((r["alpha_h"] < 0.05) if r.get("alpha_h") is not None else True)
+                mo = wf.setdefault(r["g"], np.zeros((H, W), np.float32))
+                mo[y0:y1, x0:x1] = np.maximum(mo[y0:y1, x0:x1], own.astype(np.float32))
+        flatten_light(out, wg, k, float(cfg.get("light_flatten_sigma", 0.02)) * W, wf if RULER_FLATTEN_OWN else None)
     return moved
 
 
