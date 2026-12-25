@@ -226,10 +226,100 @@ def noise_sigma(gray, mask):
     return float(1.4826 * np.median(np.abs(hp[mm] - np.median(hp[mm]))))
 
 
-def add_grain(out, ref, m, P, seed=7, codec=None):
+# RULER-APP (T-093): the v8 path's grain (add_grain, when photo_base is not used) is fitted per front. Yuval's: the
+# target from the photo's noise in a ring around ALL painted pixels and one amplitude fitted over all fronts, so adding
+# a plinth or moving a door re-grained every front (hp15: 69k px > 1 level on fronts the change did not touch). Now
+# the target is the photo's noise over the whole page (no map in it) and each front gets its own amplitude, fitted on
+# its own pixels; small fronts and painted px outside the fronts (joints, plinths) get the fronts' median amplitude.
+# False = Yuval's behaviour.
+RULER_LOOK_GRAIN_PER_FRONT = True
+LOOK_GRAIN_MIN_PX = 500
+
+
+def _inner_by_label(lbl, k=11):
+    """RULER-APP (T-093): pixels whose k x k neighbourhood is all the same front (each front eroded on its own, so a
+    neighbour - or a plinth painted under it - never changes where a front is measured)"""
+    out = np.zeros(lbl.shape, bool)
+    ker = np.ones((k, k), np.uint8)
+    ys, xs = np.nonzero(lbl > 0)
+    if not len(ys):
+        return out
+    for i in np.unique(lbl[ys, xs]):
+        yy, xx = np.nonzero(lbl == i)
+        y0, y1, x0, x1 = max(yy.min() - k, 0), yy.max() + k + 1, max(xx.min() - k, 0), xx.max() + k + 1
+        win = (lbl[y0:y1, x0:x1] == i).astype(np.uint8)
+        out[y0:y1, x0:x1] |= cv2.erode(win, ker, borderValue=0) > 0
+    return out
+
+
+def _sigmas(gray, lbl, mask, ids):
+    """{label: noise_sigma over mask & label} (one high-pass / activity pass for all labels)"""
+    hp = gray - cv2.GaussianBlur(gray, (0, 0), 1.2)
+    act = cv2.GaussianBlur(np.abs(cv2.Laplacian(cv2.GaussianBlur(gray, (0, 0), 2.0), cv2.CV_32F)), (0, 0), 3)
+    out = {}
+    for i in ids:
+        mk = mask & (lbl == i)
+        if mk.sum() < LOOK_GRAIN_MIN_PX:
+            continue
+        mm = mk & (act <= np.percentile(act[mk], 40))
+        out[i] = float(1.4826 * np.median(np.abs(hp[mm] - np.median(hp[mm]))))
+    return out
+
+
+def _add_grain_per_front(out, ref, m, P, seed, codec, lbl):
+    inner = _inner_by_label(lbl) & m
+    if inner.sum() < 500:
+        return out, dict(added=0.0)
+    gray = lambda x: cv2.cvtColor(x, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    dec = codec if codec is not None else (lambda x: x)
+    s_ref = noise_sigma(gray(dec(ref)), np.ones(m.shape, bool))          # the whole page: no map in it
+    target = P["grain_match"] * s_ref
+    rep = dict(photo=round(s_ref, 2), added=0.0, per_front=True)
+    if target < 0.08:
+        return out, rep
+    ids = sorted(int(i) for i in np.unique(lbl[inner]) if i > 0)
+    s0 = _sigmas(gray(dec(out)), lbl, inner, ids)
+    todo = sorted(s0)
+    H, W = out.shape[:2]
+    rs = np.random.RandomState(seed)
+    n = cv2.GaussianBlur(rs.standard_normal((H, W)).astype(np.float32), (0, 0), P["grain_corr"])
+    n /= max(float(n.std()), 1e-4)
+    amp = {i: float(np.clip(1.1 * target, 0.4, P["grain_max"])) for i in todo}
+
+    def comp(ad, rest):
+        am = np.where(lbl > 0, 0.0, rest).astype(np.float32)          # painted px outside the fronts: rest
+        for i in ids:
+            if i in ad:
+                am[lbl == i] = ad[i]
+            elif i not in s0:
+                am[lbl == i] = rest                                    # too small to measure
+        res = np.clip(out.astype(np.float32) + am[:, :, None] * n[:, :, None] + 0.5, 0, 255).astype(np.uint8)
+        o = out.copy()
+        o[m] = res[m]
+        return o
+    # continuous in the measurements (no band / skip thresholds that flip when a neighbour changes): noise adds in
+    # quadrature - one probe, then two fixed refining steps; a front already as grainy as the target gets none
+    it = 0
+    for it in range(3):
+        s1 = _sigmas(gray(dec(comp(amp, 0.0))), lbl, inner, todo)
+        for i in todo:
+            need = max(target ** 2 - s0[i] ** 2, 0.0)
+            have = max(s1.get(i, 0.0) ** 2 - s0[i] ** 2, 1e-6)
+            if it == 0:
+                amp[i] = float(np.clip(amp[i] * np.sqrt(need / have), 0.0, P["grain_max"]))
+            elif amp[i] > 0:
+                amp[i] = float(np.clip(amp[i] * np.clip(np.sqrt(need / have), 0.78, 1.30), 0.0, P["grain_max"]))
+    rest = float(np.median(list(amp.values())))
+    rep.update(added=round(rest, 2), fronts=len(todo), steps=it + 1)
+    return comp(amp, rest), rep
+
+
+def add_grain(out, ref, m, P, seed=7, codec=None, lbl=None):
     """גרעין על החזיתות בגודל הדף (out, sRGB uint8), כך שאחרי קידוד ה-JPEG הרעש עליהן = grain_match x הרעש של
     הצילום ref סביבן.  codec(img) -> התמונה אחרי קידוד ופענוח (לולאה סגורה: JPEG באיכות 80 מוחק גרעין עדין,
     ולכן מודדים אחרי הקידוד ומגבירים עד היעד, 4 צעדים לכל היותר).  אותו seed לכל הגוונים של אותו צילום."""
+    if RULER_LOOK_GRAIN_PER_FRONT and lbl is not None:                   # RULER-APP (T-093)
+        return _add_grain_per_front(out, ref, m, P, seed, codec, lbl)
     mu = m.astype(np.uint8)
     ring = (cv2.dilate(mu, np.ones((121, 121), np.uint8)) > 0) & ~(cv2.dilate(mu, np.ones((17, 17), np.uint8)) > 0)
     inner = cv2.erode(mu, np.ones((11, 11), np.uint8)) > 0
@@ -585,7 +675,10 @@ def page(X, after, before, spec, work_w, quality, P=None, rep=None):
     if P.get("grain"):
         seed = zlib.crc32(np.ascontiguousarray(before[::61, ::59]).tobytes()) % (2 ** 31)
         codec = lambda x: X._decode(X._encode(x, quality))
-        a, g = add_grain(a, before, m, P, seed, codec)
+        gl = None
+        if RULER_LOOK_GRAIN_PER_FRONT:                                    # RULER-APP (T-093): the fronts' own labels
+            gl = np.where(m, page_labels(spec, a.shape, work_w)[0], 0)
+        a, g = add_grain(a, before, m, P, seed, codec, gl)
         if rep is not None:
             rep["grain"] = g
     return a

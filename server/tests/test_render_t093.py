@@ -20,6 +20,7 @@ from tests.test_yuval_render import inner, synthetic_map  # noqa: E402
 if YUVAL_AGENT not in sys.path:
     sys.path.insert(0, YUVAL_AGENT)
 import photo_base as PB  # noqa: E402
+import real_look as RL  # noqa: E402
 
 OTHERS = ("U1", "U2", "B1", "B2", "B3")
 
@@ -86,6 +87,65 @@ class TestGrainFitPerFront(unittest.TestCase):
             self.assertFalse(np.array_equal(self.fitted(180), self.fitted(40)))    # one gain for both: front 1 moves
         finally:
             PB.RULER_PB_GRAIN_PER_FRONT = old
+
+
+class TestAddGrainPerFront(unittest.TestCase):
+    """real_look.add_grain (the v8 path) in process: front 1's grain does not depend on front 2's size"""
+    @staticmethod
+    def grained(w2):
+        rng = np.random.default_rng(5)
+        H, W = 300, 600
+        ref = np.clip(128 + rng.normal(0, 3.0, (H, W, 1)).repeat(3, 2), 0, 255).astype(np.uint8)
+        out = ref.copy()
+        lbl = np.zeros((H, W), np.int32)
+        lbl[60:240, 60:240] = 1
+        lbl[60:240, 260:260 + w2] = 2
+        m = lbl > 0
+        out[m] = 90                                                   # the new fronts: flat, no grain yet
+        res, _ = RL.add_grain(out, ref, m, dict(RL.R10), 11, None, lbl)
+        return res[70:230, 70:230]
+
+    def test_front1_unchanged_by_front2(self):
+        self.assertTrue(np.array_equal(self.grained(300), self.grained(60)))
+
+    def test_switch_off_is_yuvals(self):
+        old = RL.RULER_LOOK_GRAIN_PER_FRONT
+        RL.RULER_LOOK_GRAIN_PER_FRONT = False
+        try:
+            self.assertFalse(np.array_equal(self.grained(300), self.grained(60)))   # one ring, one amplitude
+        finally:
+            RL.RULER_LOOK_GRAIN_PER_FRONT = old
+
+
+class TestGrainFloor(unittest.TestCase):
+    """photo_base: a front whose photo is almost noise-free, beside grainy ones, still gets >= ~half the page grain"""
+    @staticmethod
+    def front1_grain():
+        rng = np.random.default_rng(9)
+        H, W = 300, 600
+        before = np.clip(128 + rng.normal(0, 6.0, (H, W, 1)).repeat(3, 2), 0, 255).astype(np.float32)
+        before[100:200, 100:200] = 128 + rng.normal(0, 0.3, (100, 100, 1))    # the lit, calm front
+        before = np.clip(before, 0, 255).astype(np.uint8)
+        lbl = np.zeros((H, W), np.int32)
+        lbl[100:200, 100:200] = 1
+        lbl[50:250, 300:550] = 2
+        w = lbl > 0
+        base = np.full((H, W, 3), 90, np.uint8)
+        glayer = rng.normal(0, 0.004, (H, W)).astype(np.float32)
+        out, _ = PB.grain_fit(base, before, glayer, w, lambda x: x, dict(PB.V3), lbl)
+        g = out[110:190, 110:190, 1].astype(np.float32)
+        return float((g - g.mean()).std())
+
+    def test_floor_half_the_page(self):
+        self.assertGreater(self.front1_grain(), 0.35 * 6.0)            # ~x0.5 of the page (measured 0.42)
+
+    def test_without_floor_glassy(self):
+        old = PB.PB_GRAIN_FLOOR
+        PB.PB_GRAIN_FLOOR = 0.0
+        try:
+            self.assertLess(self.front1_grain(), 0.2 * 6.0)              # its own photo: glassy (0.12)
+        finally:
+            PB.PB_GRAIN_FLOOR = old
 
 
 if __name__ == "__main__":
