@@ -890,6 +890,33 @@ def child_failure_text(payload) -> str:
     return " ".join(parts)
 
 
+# T-101: waits between the tries of opening the answer file (5 tries, 1.0 s of waiting at most). Under load on Windows
+# the open was denied (PermissionError 13) right after the child swapped the file into place, likely a scanner holding
+# the new file for a moment. Only PermissionError is retried; a missing or corrupt answer fails at once.
+_ANSWER_OPEN_WAITS = (0.1, 0.2, 0.3, 0.4)
+
+
+def _read_answer(ans: str, pid: int):
+    """Opens and unpickles the child's answer, retrying a denied open a bounded number of times. Each retry is logged
+    with the child pid, the try number and the elapsed ms only (never the path or the bytes)."""
+    tries = len(_ANSWER_OPEN_WAITS) + 1
+    t0 = time.monotonic()
+    for n in range(1, tries + 1):
+        try:
+            fh = open(ans, "rb")
+        except PermissionError as e:
+            ms = int((time.monotonic() - t0) * 1000)
+            if n == tries:
+                log.error("render answer open denied: pid %s, gave up after %d tries, %d ms", pid, tries, ms)
+                raise RenderChildFailed(f"render answer could not be opened (PermissionError after {tries} tries, "
+                                        f"{ms} ms)") from e
+            log.warning("render answer open denied: pid %s, try %d of %d, %d ms, retry", pid, n, tries, ms)
+            time.sleep(_ANSWER_OPEN_WAITS[n - 1])
+            continue
+        with fh:
+            return pickle.load(fh)
+
+
 def _run_child(target, args, deadline: float, extra_env: dict | None = None) -> dict:
     """Runs target(args) in its own process (python -I, allow-listed environment), so a render that runs past its
     time can be stopped (and the lock freed) and the render never sees the server's keys."""
@@ -914,8 +941,7 @@ def _run_child(target, args, deadline: float, extra_env: dict | None = None) -> 
                 if time.monotonic() >= deadline:
                     raise RenderTimeout("render timed out")
                 time.sleep(0.05)
-            with open(ans, "rb") as fh:
-                status, payload = pickle.load(fh)
+            status, payload = _read_answer(ans, p.pid)
             if status != "ok":
                 text = child_failure_text(payload)
                 log.error("render process failed: %s", text)
