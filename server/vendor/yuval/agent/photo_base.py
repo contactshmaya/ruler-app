@@ -64,6 +64,9 @@ RULER_PB_EXTRAS_OWN = True
 RULER_PB_GRAIN_PER_FRONT = True
 PB_GRAIN_MIN_PX = 500
 PB_GRAIN_FLOOR = 0.5         # a front's grain is never below this x the page's (a lit front beside grainy ones)
+PB_GRAIN_CAP = 1.5           # ... and never above this x the page's (a noisy old door beside calm ones)
+PB_GAIN_CAP = 2.0            # the fitted gain at most this: a faint grain layer that the JPEG wipes is not blown up
+                             # (its photo texture would come up with it - erez2 U4 at gain 4.9)
 
 
 def _mad(v):
@@ -318,7 +321,7 @@ def _photo(before, eng, spec, work_w, force_eng, skip, mode, P, R):
         for i in _boxes(lbl0):
             mk = inner & (lbl0 == i)
             if mk.sum() >= PB_GRAIN_MIN_PX:
-                sgm[lbl == i] = max(_mad(hp[mk]), PB_GRAIN_FLOOR * sg_all)
+                sgm[lbl == i] = float(np.clip(_mad(hp[mk]), PB_GRAIN_FLOOR * sg_all, PB_GRAIN_CAP * sg_all))
         sg = sg_all if sg_all > 0 else sg
     if RULER_PB_GRAIN_PER_FRONT and sg > 0:
         bad = cv2.dilate((np.abs(hp) > 3.0 * sgm).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
@@ -584,7 +587,7 @@ def _grain_fit_per_front(base, before, glayer, w, codec, P, lbl):
     ids = sorted(int(i) for i in np.unique(lbl[w]) if i > 0)
     sb = _sig_by_label(gray(before), lbl, inner, ids)
     sb_page = K.noise_sigma(gray(before), np.ones(lbl.shape, bool))     # the whole page: no map in it
-    sb = {i: max(v, PB_GRAIN_FLOOR * sb_page) for i, v in sb.items()}   # the floor
+    sb = {i: float(np.clip(v, PB_GRAIN_FLOOR * sb_page, PB_GRAIN_CAP * sb_page)) for i, v in sb.items()}   # floor, cap
     s0 = _sig_by_label(gray(base), lbl, inner, ids)
     lb = _lin(base)
     small = [i for i in ids if i not in sb or i not in s0]                 # too small to measure
@@ -610,9 +613,9 @@ def _grain_fit_per_front(base, before, glayer, w, codec, P, lbl):
             need = max(sb[i] ** 2 - s0[i] ** 2, 0.0)
             have = max(s1.get(i, 0.0) ** 2 - s0[i] ** 2, 1e-6)
             if it == 0:
-                g[i] = float(np.clip(g[i] * np.sqrt(need / have), 0.0, 8.0))
+                g[i] = float(np.clip(g[i] * np.sqrt(need / have), 0.0, PB_GAIN_CAP))
             elif g[i] > 0:
-                g[i] = float(np.clip(g[i] * np.clip(np.sqrt(need / have), 0.78, 1.30), 0.0, 8.0))
+                g[i] = float(np.clip(g[i] * np.clip(np.sqrt(need / have), 0.78, 1.30), 0.0, PB_GAIN_CAP))
     gains.update({i: g[i] for i in todo})
     fit = [v for v in gains.values() if v > 0]
     gains.update({i: float(np.median(fit)) if fit else 0.0 for i in small})   # small: the fronts' median

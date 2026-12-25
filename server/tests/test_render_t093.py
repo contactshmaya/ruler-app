@@ -148,5 +148,51 @@ class TestGrainFloor(unittest.TestCase):
             PB.PB_GRAIN_FLOOR = old
 
 
+class TestGrainCap(unittest.TestCase):
+    """photo_base: a front whose old door was very noisy, beside calm ones, gets at most ~1.5x the page grain; a faint
+    grain layer is not blown up past PB_GAIN_CAP"""
+    @staticmethod
+    def run_fit(f1_sigma=4.0, f1_layer=0.004):
+        rng = np.random.default_rng(13)
+        H, W = 300, 600
+        before = np.clip(128 + rng.normal(0, 4.0, (H, W, 1)).repeat(3, 2), 0, 255).astype(np.float32)
+        before[100:200, 100:200] = 128 + rng.normal(0, f1_sigma, (100, 100, 1))
+        before = np.clip(before, 0, 255).astype(np.uint8)
+        lbl = np.zeros((H, W), np.int32)
+        lbl[100:200, 100:200] = 1
+        lbl[50:250, 300:550] = 2
+        w = lbl > 0
+        base = np.full((H, W, 3), 90, np.uint8)
+        glayer = rng.normal(0, 0.004, (H, W)).astype(np.float32)
+        glayer[100:200, 100:200] *= f1_layer / 0.004
+        out, _ = PB.grain_fit(base, before, glayer, w, lambda x: x, dict(PB.V3), lbl)
+        g = out[110:190, 110:190, 1].astype(np.float32)
+        return float((g - g.mean()).std())
+
+    def _off(self, name, value):
+        old = getattr(PB, name)
+        setattr(PB, name, value)
+        try:
+            return self.run_fit(*self.args)
+        finally:
+            setattr(PB, name, old)
+
+    def test_noisy_front_capped(self):
+        self.args = (20.0, 0.004)                                      # the old door: 5x the page's noise
+        self.assertLess(self.run_fit(*self.args), 1.7 * 4.0)
+        old = PB.PB_GAIN_CAP
+        PB.PB_GAIN_CAP = 8.0                                           # Yuval's gain limit: the strength cap alone
+        try:
+            self.assertLess(self.run_fit(*self.args), 1.7 * 4.0)
+            self.assertGreater(self._off("PB_GRAIN_CAP", 99.0), 2.5 * 4.0)   # without it: its own 20 (14.9)
+        finally:
+            PB.PB_GAIN_CAP = old
+
+    def test_faint_layer_gain_capped(self):
+        self.args = (4.0, 0.0003)                                      # a grain layer the fit would need x13 on
+        self.assertLess(self.run_fit(*self.args), 0.5)                    # 0.23
+        self.assertGreater(self._off("PB_GAIN_CAP", 8.0), 0.8)          # Yuval's limit 8: x4.6 (1.06)
+
+
 if __name__ == "__main__":
     unittest.main()
