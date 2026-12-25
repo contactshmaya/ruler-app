@@ -1061,16 +1061,25 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             raise ApiError("REQUEST_ID_REUSED")
         return j
 
-    def open_job(p: Profile, kind: str, photo_id: str, fingerprint: str | None = None) -> Job | None:
-        """T-102 (app-CLAUDE §5): the photo's open (queued / running) job of this kind – for a render, with the same
-        fingerprint – that a new request with ANOTHER request id gets back instead of a new job and reservation (a
-        second device, a new login). A job lost by a restart (maintenance's lost-job rule, `stale_after_s`) no longer
-        blocks: the existing timeout, no new one. Own rows only (the photo was already checked: else 404)."""
+    def open_job(p: Profile, kind: str, photo_id: str, same=None) -> Job | None:
+        """T-102 (app-CLAUDE §5): the photo's open (queued / running) job of this kind – for a render, one that makes
+        the same image (`same`, see same_render) – that a new request with ANOTHER request id gets back instead of a
+        new job and reservation (a second device, a new login). A job lost by a restart (maintenance's lost-job rule,
+        `stale_after_s`) no longer blocks: the existing timeout, no new one. Own rows only (the photo was already
+        checked: else 404)."""
         now = clock()
         for j in repo.open_photo_jobs(p.user_id, kind, photo_id):
-            if (fingerprint is None or j.fingerprint == fingerprint) and not maintenance.is_lost(j, now):
+            if (same is None or same(j)) and not maintenance.is_lost(j, now):
                 return j
         return None
+
+    def same_render(color: str, version: int, glass: bool, mode: str | None):
+        """T-102 r2 (Vera): an open render makes the same image only for the same colour, glass, mode AND the map
+        version the server resolved for this request – never the request's own map_version, which the app's preview
+        leaves out (else a render of an older map would be handed back after another device saved a new one)."""
+        return lambda j: ((j.params or {}).get("color") == color and int((j.params or {}).get("map_version") or 0) == version
+                          and bool((j.params or {}).get("paint_included_glass")) == glass
+                          and (j.params or {}).get("mode") == mode)
 
     def started_job(p: Profile, ph: Photo, tz, now) -> bool:
         """D-151 – a STARTED job may finish past the user's daily map limit; a new job waits for the next day.
@@ -1157,7 +1166,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
         color = body.color.upper()
         key = f"{ph.id}|{color}|{body.map_version}" + ("|glass" if body.paint_included_glass else "")
         with submit_lock:
-            j = _existing(p, "render", rid, key) or open_job(p, "render", ph.id, key)   # T-102: same rule
+            j = _existing(p, "render", rid, key)
             if j is not None:
                 response.status_code = 200
                 return _job_out(j, request)
@@ -1166,6 +1175,10 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             mv = repo.get_map(p.user_id, ph.id, body.map_version) if body.map_version else repo.latest_map(p.user_id, ph.id)
             if mv is None:
                 raise ApiError("NOT_FOUND")
+            j = open_job(p, "render", ph.id, same_render(color, mv.version, bool(body.paint_included_glass), None))
+            if j is not None:                               # T-102: the same image is already being made
+                response.status_code = 200
+                return _job_out(j, request)
             check_queue(p.user_id)                          # T-030 item 6
             job = Job(new_id(), p.user_id, "render", rid, key, ph.id,
                       {"color": color, "map_version": mv.version, **({"paint_included_glass": True} if body.paint_included_glass else {})},
@@ -1192,7 +1205,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
         color = body.color.upper()
         fp = f"straighten|{ph.id}|{color}|{body.map_version}" + ("|glass" if body.paint_included_glass else "")   # T-024: as the render route
         with submit_lock:
-            j = _existing(p, "render", rid, fp) or open_job(p, "render", ph.id, fp)     # T-102: same rule
+            j = _existing(p, "render", rid, fp)
             if j is not None:
                 response.status_code = 200
                 return _job_out(j, request)
@@ -1204,6 +1217,10 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             m = mv.map or {}
             if not (m.get("owner_checked") or m.get("carpenter_checked")):   # D-177: owner- or carpenter-checked only
                 raise ApiError("MAP_NOT_CHECKED")
+            j = open_job(p, "render", ph.id, same_render(color, mv.version, bool(body.paint_included_glass), "straighten"))
+            if j is not None:                               # T-102: as the render route
+                response.status_code = 200
+                return _job_out(j, request)
             check_queue(p.user_id)                          # T-030 item 6
             job = Job(new_id(), p.user_id, "render", rid, fp, ph.id,
                       {"color": color, "map_version": mv.version, "mode": "straighten",

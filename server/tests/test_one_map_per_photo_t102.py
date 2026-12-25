@@ -187,6 +187,62 @@ class OneMapCase(ApiCase):
         r4 = self.a.post("/api/v1/jobs/render", json=body("#112233"))            # finished → a new render may run
         self.assertEqual(r4.status_code, 202, r4.content)
 
+    def _save_map(self, ph, **extra):
+        """Another device saves the map: a new version (same fronts, optional extra fields)."""
+        cur = self.a.get(f"/api/v1/photos/{ph}/map").json()
+        r = self.a.put(f"/api/v1/photos/{ph}/map", json={"map": {**cur["map"], **extra}, "base_version": cur["version"]})
+        self.assertEqual(r.status_code, 200, r.content)
+        return cur["version"], r.json()["version"]
+
+    def test_render_of_an_older_map_is_not_handed_back(self):
+        """T-102 r2 (Vera's probe, failed on b301135: 200, the same job, map_version 1). The app's preview sends no
+        map_version: after another device saved map v2, the same colour must render v2, not get the open v1 render."""
+        self.held_r = HeldRenderer()
+        self.make(provider=self.held, renderer=self.held_r, est=0.5)
+        self.held.go.set()
+        ph = self.photo()["photo_id"]
+        self.auto_map(ph)
+        self.drain()
+        body = lambda: {"photo_id": ph, "request_id": rid(), "color": "#112233"}      # noqa: E731 – as the app: no version
+        r1 = self.a.post("/api/v1/jobs/render", json=body())
+        self.assertEqual(r1.status_code, 202, r1.content)
+        v_old, v_new = self._save_map(ph)
+        r2 = self.a.post("/api/v1/jobs/render", json=body())
+        self.assertEqual(r2.status_code, 202, r2.content)
+        self.assertNotEqual(r2.json()["job_id"], r1.json()["job_id"])
+        r3 = self.a.post("/api/v1/jobs/render", json=body())                       # v2's render is open: handed back
+        self.assertEqual((r3.status_code, r3.json()["job_id"]), (200, r2.json()["job_id"]))
+        self.held_r.go.set()
+        self.drain()
+        got = lambda r: self.a.get(f"/api/v1/jobs/{r.json()['job_id']}").json()["result"]["map_version"]  # noqa: E731
+        self.assertEqual((v_old, v_new, got(r1), got(r2)), (1, 2, 1, 2))
+        self.assertEqual(self.held_r.calls, 2)
+
+    def test_straighten_of_an_older_map_is_not_handed_back(self):
+        """The same on the "align fronts" route (it allows no map_version too)."""
+        self.held_r = HeldRenderer()
+        self.make(provider=self.held, renderer=self.held_r, est=0.5, straighten_preview="stub")
+        self.held.go.set()
+        ph = self.photo()["photo_id"]
+        self.auto_map(ph)
+        self.drain()
+        self._save_map(ph, owner_checked="2026-12-19T10:00:00Z")                       # v2, checked (D-177)
+        body = lambda: {"photo_id": ph, "request_id": rid(), "color": "#112233"}      # noqa: E731
+        r1 = self.a.post("/api/v1/jobs/straighten", json=body())
+        self.assertEqual(r1.status_code, 202, r1.content)
+        r1b = self.a.post("/api/v1/jobs/straighten", json=body())                  # same map version: handed back
+        self.assertEqual((r1b.status_code, r1b.json()["job_id"]), (200, r1.json()["job_id"]))
+        r0 = self.a.post("/api/v1/jobs/render", json=body())                       # a plain preview is its own job
+        self.assertEqual(r0.status_code, 202, r0.content)
+        _, v3 = self._save_map(ph)                                                   # v3, still checked
+        r2 = self.a.post("/api/v1/jobs/straighten", json=body())
+        self.assertEqual(r2.status_code, 202, r2.content)
+        self.assertNotEqual(r2.json()["job_id"], r1.json()["job_id"])
+        self.held_r.go.set()
+        self.drain()
+        got = lambda r: self.a.get(f"/api/v1/jobs/{r.json()['job_id']}").json()["result"]["map_version"]  # noqa: E731
+        self.assertEqual((got(r1), got(r2), v3), (2, 3, 3))
+
 
 class OneMapSupabase(OneMapCase):
     """The same rules through the Supabase adapters (tests/fake_supabase.py)."""
