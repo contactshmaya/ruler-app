@@ -1178,6 +1178,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             j = open_job(p, "render", ph.id, same_render(color, mv.version, bool(body.paint_included_glass), None))
             if j is not None:                               # T-102: the same image is already being made
                 response.status_code = 200
+                app.state.rate.refund(p.user_id, "render")   # T-107: handed back, nothing started: no token
                 return _job_out(j, request)
             check_queue(p.user_id)                          # T-030 item 6
             job = Job(new_id(), p.user_id, "render", rid, key, ph.id,
@@ -1220,6 +1221,7 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             j = open_job(p, "render", ph.id, same_render(color, mv.version, bool(body.paint_included_glass), "straighten"))
             if j is not None:                               # T-102: as the render route
                 response.status_code = 200
+                app.state.rate.refund(p.user_id, "straighten")   # T-107: as the render route
                 return _job_out(j, request)
             check_queue(p.user_id)                          # T-030 item 6
             job = Job(new_id(), p.user_id, "render", rid, fp, ph.id,

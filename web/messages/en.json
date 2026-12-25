@@ -570,7 +570,7 @@
       "wait": {
         "elapsed": "Time so far: {{time}}",
         "start": "Most photos take under 2 minutes. Kitchens with many cabinets can take up to 5.",
-        "long": "Probably many cabinets in this photo… Still working, this can take up to 5 minutes.",
+        "long": "Probably many cabinets in this photo. Still working, this can take up to 5 minutes.",
         "late": "This one is taking longer than usual. Still working. If it stops, you can mark this photo by hand.",
         "leave": "You can leave this screen. Mapping keeps going and the map is here when you come back."
       }

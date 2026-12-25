@@ -187,6 +187,46 @@ class OneMapCase(ApiCase):
         r4 = self.a.post("/api/v1/jobs/render", json=body("#112233"))            # finished → a new render may run
         self.assertEqual(r4.status_code, 202, r4.content)
 
+    def test_handed_back_render_uses_no_rate_token(self):
+        """T-107 (Vera's T-102 note): a render handed back (an open job, same fingerprint) starts nothing, so it spends
+        no render rate token; a new, different render still counts. Limit 2 a minute: r1 + r3 fill it, r4 is refused."""
+        self.held_r = HeldRenderer()
+        self.make(provider=self.held, renderer=self.held_r, est=0.5, rate_render=(2, 100))
+        self.held.go.set()
+        ph = self.photo()["photo_id"]
+        self.auto_map(ph)
+        self.drain()
+        body = lambda c: {"photo_id": ph, "request_id": rid(), "color": c}      # noqa: E731
+        r1 = self.a.post("/api/v1/jobs/render", json=body("#112233"))
+        self.assertEqual(r1.status_code, 202, r1.content)
+        r2 = self.a.post("/api/v1/jobs/render", json=body("#112233"))                # handed back while r1 runs
+        self.assertEqual((r2.status_code, r2.json()["job_id"]), (200, r1.json()["job_id"]))
+        self.assertEqual(len(self.app.state.rate._hits[(self.A, "render")]), 1)    # one use, not two
+        r3 = self.a.post("/api/v1/jobs/render", json=body("#445566"))                # new render: counts (2nd use)
+        self.assertEqual(r3.status_code, 202, r3.content)
+        r4 = self.a.post("/api/v1/jobs/render", json=body("#778899"))
+        self.assertEqual((r4.status_code, r4.json()["reason"]), (429, "RATE_RENDER"))
+
+    def test_handed_back_straighten_uses_no_rate_token(self):
+        """The same on the "align fronts" route."""
+        self.held_r = HeldRenderer()
+        self.make(provider=self.held, renderer=self.held_r, est=0.5, straighten_preview="stub", rate_straighten=(2, 100))
+        self.held.go.set()
+        ph = self.photo()["photo_id"]
+        self.auto_map(ph)
+        self.drain()
+        self._save_map(ph, owner_checked="2026-12-19T10:00:00Z")                       # checked (D-177)
+        body = lambda c: {"photo_id": ph, "request_id": rid(), "color": c}      # noqa: E731
+        r1 = self.a.post("/api/v1/jobs/straighten", json=body("#112233"))
+        self.assertEqual(r1.status_code, 202, r1.content)
+        r1b = self.a.post("/api/v1/jobs/straighten", json=body("#112233"))
+        self.assertEqual((r1b.status_code, r1b.json()["job_id"]), (200, r1.json()["job_id"]))
+        self.assertEqual(len(self.app.state.rate._hits[(self.A, "straighten")]), 1)
+        r2 = self.a.post("/api/v1/jobs/straighten", json=body("#445566"))
+        self.assertEqual(r2.status_code, 202, r2.content)
+        r3 = self.a.post("/api/v1/jobs/straighten", json=body("#778899"))
+        self.assertEqual((r3.status_code, r3.json()["reason"]), (429, "RATE_STRAIGHTEN"))
+
     def _save_map(self, ph, **extra):
         """Another device saves the map: a new version (same fronts, optional extra fields)."""
         cur = self.a.get(f"/api/v1/photos/{ph}/map").json()

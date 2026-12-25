@@ -68,6 +68,14 @@ class RateLimiter:
                 q.popleft()
             return None
 
+    def refund(self, user_id: str, action: str) -> None:
+        """Give back the user's latest hit of an action (T-107: a request that started nothing, e.g. a render handed
+        back to its open job, spends no token)."""
+        with self._lock:
+            q = self._hits.get((user_id, action))
+            if q:
+                q.pop()
+
 
 class InFlight:
     """At most `limit` at once per key."""
