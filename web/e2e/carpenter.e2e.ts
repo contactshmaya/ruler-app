@@ -7,7 +7,7 @@
 //  NOT_INVITED keep the quote whole; another login on the device sees none of it; the same account sees it again   7 delete account → login screen says it was deleted
 import { join } from 'node:path';
 import { expect, test, type BrowserContext, type Locator, type Page } from '@playwright/test';
-import { readPdf } from './pdf';
+import { pdfHas, readPdf } from './pdf';
 import {
   BASE, CAP, corners, COUNTRY, cspGuard, DEVICE_TZ, emailLogin, engine, exact, firstLoginSetup, fitScale, fitToScreen, knownUser, LANGS,
   LOCALE, msg, openLogin, PHOTO, PIN, typePin, USERS, watchCsp, pinClock, WRONG_PIN, type MapJson,
@@ -318,9 +318,13 @@ for (const lang of LANGS) {
         expect(Math.abs(p.height - paper.height)).toBeLessThan(1.5);
       }
       // the quote's text and figures, labelled estimate (Chromium writes Hebrew runs in visual order: checked either way)
-      const has = (s: string) => pdf.text.includes(s) || pdf.text.includes([...s].reverse().join(''));
-      for (const s of [t('quote.estimate.titleCalc'), t('quote.est'), t('quote.estimate.total'), t('quote.estimate.finalAfter'),
-        total, BUSINESS[lang], MATERIAL[lang], jobName]) expect(has(s), `PDF text has «${s}»`).toBe(true);
+      // (T-103: text objects on one baseline are read as one line, so a font fallback can't cut a string apart)
+      const has = (s: string) => pdfHas(pdf, s);
+      const wanted = [t('quote.estimate.titleCalc'), t('quote.est'), t('quote.estimate.total'), t('quote.estimate.finalAfter'),
+        total, BUSINESS[lang], MATERIAL[lang], jobName];
+      // on a miss, the text objects as read (text, place, size) go to the e2e log, so another machine's PDF can be seen
+      if (!wanted.every(has)) console.log(`[pdf ${lang}] text objects:`, JSON.stringify(pdf.pages.map((p) => p.objects)));
+      for (const s of wanted) expect(has(s), `PDF text has «${s}»`).toBe(true);
       // only the page: no app bars, buttons or anything of the login
       for (const s of [t('feedback.button'), t('lang.other'), t('shell.steps.quote'), t('quote.estimate.back'), email, user]) {
         expect(has(s), `PDF text has no «${s}»`).toBe(false);

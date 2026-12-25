@@ -2,7 +2,7 @@
 // Writes src/NATIVE_MIGRATION_LOG.md from the tags (never hand-edit that file). Exit 1 on a violation.
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { renderLog } from './native-log.mjs';
+import { renderLog, sortPaths } from './native-log.mjs';
 
 const root = new URL('../src/', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
 const BROWSER = /\b(window|document|localStorage|sessionStorage|navigator|indexedDB|fetch|ResizeObserver|requestAnimationFrame|devicePixelRatio|new Image\(|HTMLCanvasElement|CanvasRenderingContext2D|setPointerCapture|getBoundingClientRect)\b/;
@@ -18,8 +18,10 @@ const files = [];
 
 const errors = [];
 const rows = [];
-for (const f of files) {
-  const rel = relative(root, f).replaceAll('\\', '/');
+// Fixed order on every OS (T-103): readdirSync order differs between NTFS and Linux, so sort the relative paths.
+const byRel = new Map(files.map((f) => [relative(root, f).replaceAll('\\', '/'), f]));
+for (const rel of sortPaths([...byRel.keys()])) {
+  const f = byRel.get(rel);
   const src = readFileSync(f, 'utf8');
   const code = src.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
   const uses = BROWSER.test(code);

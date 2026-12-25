@@ -5,7 +5,9 @@
 import { inflateSync } from 'node:zlib';
 
 interface Obj { dict: string; data: Buffer | null }
-export interface PdfPage { width: number; height: number; text: string }
+/** One BT … ET text object: its text, where its first glyph sits (page space) and its font size there. */
+export interface PdfTextObject { text: string; x: number; y: number; size: number }
+export interface PdfPage { width: number; height: number; text: string; objects: PdfTextObject[] }
 export interface Pdf { bytes: Buffer; pages: PdfPage[]; text: string }
 
 function objects(b: Buffer): Map<number, Obj> {
@@ -65,10 +67,90 @@ function cmap(text: string): Map<string, string> {
   return map;
 }
 
+type Font = { width: number; map: Map<string, string> };
+type M = [number, number, number, number, number, number];
+const mul = (a: M, b: M): M => [a[0] * b[0] + a[1] * b[2], a[0] * b[1] + a[1] * b[3], a[2] * b[0] + a[3] * b[2],
+  a[2] * b[1] + a[3] * b[3], a[4] * b[0] + a[5] * b[2] + b[4], a[4] * b[1] + a[5] * b[3] + b[5]];
+
+/** The text objects of one content stream, in stream order. Tracks q/Q/cm and Tm/Td/TD/T* so each object knows where
+ * its first glyph is; within one object the shown strings are joined as before (no separator). */
+function textObjects(s: string, names: Map<string, number>, fontOf: (n: number) => Font): PdfTextObject[] {
+  const out: PdfTextObject[] = [];
+  const stack: M[] = [];
+  let ctm: M = [1, 0, 0, 1, 0, 0];
+  let tlm: M = [1, 0, 0, 1, 0, 0];
+  let lead = 0, size = 0;
+  let font: Font | null = null;
+  let cur: PdfTextObject | null = null;
+  const nums: number[] = [];
+  const show = (hex: string) => {
+    if (!cur || !font) return;
+    let t = '';
+    const h = hex.toUpperCase();
+    for (let i = 0; i + font.width <= h.length; i += font.width) t += font.map.get(h.slice(i, i + font.width)) ?? '';
+    if (!t) return;
+    if (!cur.text) {   // the object's place = where its first glyph is drawn
+      const m = mul(tlm, ctm);
+      cur.x = m[4]; cur.y = m[5]; cur.size = Math.abs(size) * Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2]));
+    }
+    cur.text += t;
+  };
+  const move = (tx: number, ty: number) => { tlm = mul([1, 0, 0, 1, tx, ty], tlm); };
+  // tokens: dicts / arrays brackets, hex strings, (literal) strings (skipped), names, numbers, operators
+  const re = /<<|>>|<([0-9A-Fa-f\s]*)>|\((?:\\.|[^\\)])*\)|\/([^\s/<>[\]()]+)|([-+]?(?:\d+\.?\d*|\.\d+))|([A-Za-z'"*]+)|[[\]]/g;
+  let lastName = '';
+  for (const m of s.matchAll(re)) {
+    if (m[1] !== undefined) { show(m[1].replace(/\s/g, '')); continue; }
+    if (m[2] !== undefined) { lastName = m[2]; continue; }
+    if (m[3] !== undefined) { nums.push(Number(m[3])); continue; }
+    const op = m[4];
+    if (op === undefined) continue;
+    const a = nums.splice(0);
+    switch (op) {
+      case 'q': stack.push(ctm); break;
+      case 'Q': ctm = stack.pop() ?? [1, 0, 0, 1, 0, 0]; break;
+      case 'cm': if (a.length >= 6) ctm = mul(a.slice(-6) as M, ctm); break;
+      case 'BT': tlm = [1, 0, 0, 1, 0, 0]; cur = { text: '', x: 0, y: 0, size: 0 }; break;
+      case 'ET': if (cur?.text) out.push(cur); cur = null; break;
+      case 'Tf': { const fn = names.get(lastName); font = fn !== undefined ? fontOf(fn) : null; size = a.at(-1) ?? 0; break; }
+      case 'Tm': if (a.length >= 6) tlm = a.slice(-6) as M; break;
+      case 'Td': if (a.length >= 2) move(a.at(-2)!, a.at(-1)!); break;
+      case 'TD': if (a.length >= 2) { lead = -a.at(-1)!; move(a.at(-2)!, a.at(-1)!); } break;
+      case 'TL': lead = a.at(-1) ?? 0; break;
+      case 'T*': case "'": case '"': move(0, -lead); break;
+      default: break;
+    }
+  }
+  if (cur?.text) out.push(cur);
+  return out;
+}
+
+/** T-103: page text with one line per baseline. Consecutive text objects whose baselines are within 0.3 × the smaller
+ * font size are one line, joined left to right with no separator; any other change of line is a newline. Chromium
+ * starts a new text object at every font change, so a font fallback (Linux: "$" in one face, "2,080.00" in another;
+ * Hebrew words in one face, spaces and "–" in another) no longer cuts a string apart. Nothing else is joined: text on
+ * another line stays on its own line. */
+export function joinLines(objects: PdfTextObject[]): string {
+  const lines: PdfTextObject[][] = [];
+  for (const o of objects) {
+    const line = lines.at(-1);
+    const prev = line?.at(-1);
+    if (line && prev && Math.abs(o.y - prev.y) <= 0.3 * Math.min(o.size, prev.size)) line.push(o);
+    else lines.push([o]);
+  }
+  return lines.map((l) => [...l].sort((p, q) => p.x - q.x).map((o) => o.text).join('') + '\n').join('');
+}
+
+/** The quote check (T-032 step 6): the PDF text holds `s` as written, or reversed (Chromium writes Hebrew runs in
+ * visual order). Exact match only: no case folding, no space or digit loosening. */
+export function pdfHas(pdf: Pdf, s: string): boolean {
+  return pdf.text.includes(s) || pdf.text.includes([...s].reverse().join(''));
+}
+
 export function readPdf(bytes: Buffer): Pdf {
   if (bytes.subarray(0, 5).toString('latin1') !== '%PDF-') throw new Error('not a PDF');
   const objs = objects(bytes);
-  const fonts = new Map<number, { width: number; map: Map<string, string> }>();
+  const fonts = new Map<number, Font>();
   const fontOf = (n: number) => {
     if (!fonts.has(n)) {
       const d = objs.get(n)?.dict ?? '';
@@ -93,20 +175,12 @@ export function readPdf(bytes: Buffer): Pdf {
     const fontDict = fontDictN !== null ? objs.get(fontDictN)!.dict : res.match(/\/Font\s*<<([\s\S]*?)>>/)?.[1] ?? '';
     const names = new Map([...fontDict.matchAll(/\/([^\s/<>[\]]+)\s+(\d+)\s+0\s+R/g)].map((x) => [x[1]!, Number(x[2])]));
     const contents = d.match(/\/Contents\s*(\[[^\]]*\]|\d+\s+0\s+R)/)?.[1] ?? '';
-    let text = '';
+    const texts: PdfTextObject[] = [];
     for (const c of contents.matchAll(/(\d+)\s+0\s+R/g)) {
-      const s = objs.get(Number(c[1]))?.data?.toString('latin1') ?? '';
-      let font: { width: number; map: Map<string, string> } | null = null;
-      for (const tok of s.matchAll(/\/([^\s/<>[\]()]+)\s+[-\d.]+\s+Tf|<([0-9A-Fa-f]*)>|\b(ET)\b/g)) {
-        if (tok[1] !== undefined) { const fn = names.get(tok[1]); font = fn !== undefined ? fontOf(fn) : null; }
-        else if (tok[3]) text += '\n';
-        else if (font && tok[2] !== undefined) {
-          const hex = tok[2].toUpperCase();
-          for (let i = 0; i + font.width <= hex.length; i += font.width) text += font.map.get(hex.slice(i, i + font.width)) ?? '';
-        }
-      }
+      texts.push(...textObjects(objs.get(Number(c[1]))?.data?.toString('latin1') ?? '', names, fontOf));
     }
-    pages.push({ width: Number(mb[3]) - Number(mb[1]), height: Number(mb[4]) - Number(mb[2]), text });
+    const text = joinLines(texts);
+    pages.push({ width: Number(mb[3]) - Number(mb[1]), height: Number(mb[4]) - Number(mb[2]), text, objects: texts });
   }
   if (!pages.length) throw new Error('no pages');
   return { bytes, pages, text: pages.map((p) => p.text).join('\n') };
