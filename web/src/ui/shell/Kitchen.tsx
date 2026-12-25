@@ -228,7 +228,8 @@ export default function Kitchen({ job }: { job: string }) {
       <TopBar title={st.title || t('shell.kitchen.title')} screen="kitchen" context={{ job }} onBack={() => go({ name: 'processing', job })} />
       <Stepper job={job} on="kitchen" photos={photos.length} openPhoto={openPhoto} />
       <div className="content">
-        <div className="wrap kitchen">
+        {/* T-108: the sync state for tests (Q6: "saved" only once the device copy is gone), no text */}
+        <div className="wrap kitchen" data-k-save={mine ? st.kitchenSave : 'idle'}>
           {mine && st.kitchenError && (
             <ReasonBanner r={{ reason: st.kitchenError }}>
               {/* Q6: the edit is kept on this device; "Try again" sends it, "Reload" takes the engine's (after a conflict) */}

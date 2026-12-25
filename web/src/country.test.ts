@@ -133,6 +133,8 @@ describe('printed quote and the tax-rate field (T-019 r3)', () => {
       expect(print).toContain(`html body .shell ${c}`);
     expect(print).toMatch(/html body \.shell \.card,[^{]*\{ break-inside: avoid; page-break-inside: avoid; \}/);
     expect(print).toMatch(/html body \.shell \.sigpad \.hint \{ display: none; \}/);
+    // T-108: printed figures in the font's normal digits (Inter's tabular digits reach the PDF as Private Use Area)
+    expect(print).toMatch(/html body \.shell \.quote-screen \* \{ font-variant-numeric: normal; \}/);
     const est = src('./ui/quote/Estimate.tsx');
     expect(est).toMatch(/className="card elev-link no-print"/);                   // the screen-only link
     expect(est).toMatch(/btn-block no-print"[^>]*onClick=\{sign\}/);             // the sign button; the pad itself prints

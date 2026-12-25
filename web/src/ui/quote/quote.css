@@ -284,6 +284,10 @@
   /* the signature area prints as a box to sign on paper: the pad's frame and line, without the finger hint */
   html body .shell .sigpad { border-style: solid; }
   html body .shell .sigpad .hint { display: none; }
+  /* T-108: the printed figures use the font's normal digits. Where system-ui is Inter (Linux), Chromium writes Inter's
+     tabular digits into the PDF as Private Use Area characters, so the customer could not search or copy a figure.
+     The amounts are end-aligned in their cells, so the columns still line up. (0,2,2) beats every screen tabular rule. */
+  html body .shell .quote-screen * { font-variant-numeric: normal; }
 }
 
 /* the currency sign at label size: a readable glyph and size (owner's eye 12-17, the UI font's shekel sign is tiny there) */

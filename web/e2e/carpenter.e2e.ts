@@ -308,6 +308,14 @@ for (const lang of LANGS) {
       await expect(page.locator('.topbar')).toBeHidden();
       await expect(page.locator('.actionbar')).toBeHidden();
       await expect(totalRow).toBeVisible();
+      // T-108: owner's-eye shot of the print view (only with RULER_E2E_SHOTS; synthetic kitchen only)
+      if (SHOTS) await page.screenshot({ path: join(SHOTS, `print_quote_${lang}.png`), fullPage: true });
+      // T-108: nothing printed uses tabular digits. Where system-ui is Inter (Linux), Chromium writes Inter's tabular
+      // digit glyphs into the PDF as Private Use Area characters: the customer's figures could not be searched or copied
+      const tnum = await page.evaluate(() => [...document.querySelectorAll('.shell *')]
+        .filter((el) => el.getClientRects().length > 0 && getComputedStyle(el).fontVariantNumeric.includes('tabular-nums'))
+        .map((el) => `${el.tagName.toLowerCase()}.${el.className}`));
+      expect(tnum, 'printed elements with tabular-nums').toEqual([]);
       const pdf = readPdf(await page.pdf({ preferCSSPageSize: true, printBackground: true }));
       await page.emulateMedia({ media: 'screen' });
       // pages on the quote's paper: A4 for an Israeli quote, Letter for a US one (T-019)

@@ -150,7 +150,10 @@ for (const lang of LANGS) {
       await shot('d', size);
       await size.locator('[data-k-size-best]').click();
       await expect.poll(async () => (await kitchen()).doc!.fronts.find((f) => f.gid === perPhoto)!.quote_from ?? null).toBe(null);
-      // Q6: the edit was saved on the device first and, once synced, nothing is left waiting there
+      // Q6: the edit was saved on the device first and, once synced, nothing is left waiting there. T-108: the engine
+      // has the edit before the app has its answer, so the check waits for the app to report the sync done (the copy
+      // goes before that report), not for the engine's state
+      await expect(page.locator('[data-k-save]')).toHaveAttribute('data-k-save', 'saved');
       expect(await page.evaluate(() => Object.keys(localStorage).filter((k) => k.includes('.kitchen.')).length)).toBe(0);
     });
 

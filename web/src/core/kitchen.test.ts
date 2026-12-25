@@ -322,6 +322,24 @@ describe('the Kitchen route and the quote store', () => {
     expect(device.size).toBe(0);                          // synced: no device copy left
   });
 
+  it('T-108: the save is reported "saved" only once the device copy is gone (the kitchen screen\'s data-k-save follows it)', async () => {
+    let open!: () => void;
+    const gate = new Promise<void>((r) => { open = r; });
+    const { store, device } = setup({ putGate: gate });
+    await store.getState().openJob('j1', TEXTS);
+    const seen: [string, number][] = [];
+    const off = store.subscribe((s) => seen.push([s.kitchenSave, device.size]));
+    const run = store.getState().saveKitchen(store.getState().kitchen!);
+    expect(store.getState().kitchenSave).toBe('saving');            // at once, before the engine answers
+    await new Promise((r) => setTimeout(r, 0));
+    expect([store.getState().kitchenSave, device.size]).toEqual(['saving', 1]);   // on the device while the PUT runs
+    open();
+    await run;
+    off();
+    expect(store.getState().kitchenSave).toBe('saved');
+    expect(seen.filter(([state]) => state === 'saved').every(([, copies]) => copies === 0)).toBe(true);
+  });
+
   it('Q6: a failed sync keeps the device copy and the reason; the next open uses it and syncs it', async () => {
     const { store, device } = setup({ putFails: 'ENGINE_DOWN' });
     await store.getState().openJob('j1', TEXTS);
