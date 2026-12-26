@@ -1012,7 +1012,20 @@
       "pdf": "PDF",
       "back": "חזרה",
       "totalSimple": "סה״כ הצעת המחיר",
-      "notIncludedSimple": "לא כלול בהצעת המחיר"
+      "notIncludedSimple": "לא כלול בהצעת המחיר",
+      "paperOr": "או על נייר",
+      "paperBtn": "הדפסה לחתימה ביד",
+      "paperHint": "כדאי למלא קודם את השם המלא של הלקוח למעלה, כדי שיודפס בדף. אחרי שהלקוח חותם על הדף המודפס, מסמנים זאת כאן.",
+      "paperMark": "סימון: נחתם על נייר",
+      "paperDay": "התאריך על הדף החתום",
+      "paperSave": "שמירה: נחתם על נייר",
+      "paperCancel": "ביטול",
+      "paperMissingTitle": "כדי לשמור, חסר:",
+      "missingPaperDay": "התאריך על הדף (היום או לפני כן)",
+      "paperName": "שם הלקוח",
+      "paperSignature": "חתימה",
+      "paperDate": "תאריך",
+      "signedPaper": "נחתם על נייר · {{at}}"
     },
     "measure": {
       "signed": "האומדן נחתם · {{at}}",

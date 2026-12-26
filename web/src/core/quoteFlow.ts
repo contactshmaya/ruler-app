@@ -149,7 +149,15 @@ export interface Signed {
   /** T-020: the units the customer signed in (sizes) and the unit of `area`; missing = signed before T-020: m². */
   units?: Units;
   areaUnit?: AreaUnit;
+  /** T-116 (D-268 point 4): how the customer signed – on the screen (the pad) or by hand on the printed estimate, which
+   * the carpenter then marks here. Missing = signed on the screen before T-116. Either way the quote counts as signed. */
+  method?: SignMethod;
+  /** T-116: paper only – the day written on the signed paper (YYYY-MM-DD, as the carpenter typed it). */
+  paperDay?: string;
+  /** T-116: paper only – when the carpenter marked it signed on paper (ISO time). */
+  markedAt?: string;
 }
+export type SignMethod = 'screen' | 'paper';
 
 export interface JobQuote {
   kind?: QuoteKind;              // undefined = the settings' default
@@ -679,8 +687,43 @@ export function signSnapshot(kind: QuoteKind, view: CustomerView, calc: QuoteRes
     at: at.toISOString(), name: name.trim(), kind, strokes, beforeTax: view.beforeTax, total: view.total,
     package: calc?.ok ? calc.internal.package : null, area,
     ...(units ? { units, areaUnit: areaUnitOf(units) } : {}),
+    method: 'screen',
   };
 }
+/** T-116 (D-268 point 4): the customer signed the printed estimate by hand and the carpenter marks it here. The same
+ * snapshot as a screen signature (price, area, units), with no strokes, `method: 'paper'`, the day on the paper
+ * (`paperDay`, YYYY-MM-DD) and the moment it was marked. `at` = noon of that day on this device's clock, so every date
+ * shown from it is the paper's day. Null when the name or the day is not usable (paperMissing). */
+export function paperSnapshot(kind: QuoteKind, view: CustomerView, calc: QuoteResult | null, area: number | null,
+  name: string, paperDay: string, now: Date, units?: Units): Signed | null {
+  const at = dayAtNoon(paperDay);
+  if (!at || paperMissing(name, paperDay, now).length) return null;
+  return { ...signSnapshot(kind, view, calc, area, name, [], at, units), method: 'paper', paperDay, markedAt: now.toISOString() };
+}
+/** How a signed copy was signed (a copy from before T-116 has no mark: it was signed on the screen). */
+export const signMethod = (s: Signed): SignMethod => (s.method === 'paper' ? 'paper' : 'screen');
+/** A YYYY-MM-DD day as noon of that day on this device's clock; null for anything else or a day that does not exist. */
+export function dayAtNoon(day: string): Date | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!m) return null;
+  const y = Number(m[1]), mo = Number(m[2]) - 1, d = Number(m[3]);
+  const at = new Date(y, mo, d, 12);
+  return at.getFullYear() === y && at.getMonth() === mo && at.getDate() === d ? at : null;
+}
+/** A date as YYYY-MM-DD on this device's clock (the paper form's first value: today). */
+export const dayOf = (d: Date): string =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+/** T-116: what the carpenter still has to give before "signed on paper" can be saved: the customer's name and the day
+ * on the paper (a real day, not after today). */
+export type PaperStep = 'name' | 'date';
+export function paperMissing(name: string, paperDay: string, now: Date): PaperStep[] {
+  const out: PaperStep[] = [];
+  if (!name.trim().length) out.push('name');
+  if (!dayAtNoon(paperDay) || paperDay > dayOf(now)) out.push('date');
+  return out;
+}
+/** The day a signed copy shows: the paper's day for a paper signature, else the day it was signed on the screen. */
+export const signedDay = (s: Signed): Date => (signMethod(s) === 'paper' && s.paperDay && dayAtNoon(s.paperDay)) || new Date(s.at);
 /** A signed area in another unit (a copy signed before T-020 holds m²). */
 export const areaInUnit = (area: number, from: AreaUnit, to: AreaUnit): number =>
   (from === to ? area : from === 'm2' ? area * FT2_PER_M2 : area / FT2_PER_M2);

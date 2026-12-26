@@ -9,7 +9,7 @@ import type { Units } from '../../core/numbers';
 import {
   copyToIdentical, identicalGroups, isMeasured, kindOf, openingCounts, sheetFronts, variance, type JobFront, type JobQuote, type Measure as M,
   type PhotoMap, type QuoteSettings,
-  quoteCountry, quoteUnits, ORDER_MM, outOfOrderRange, sideOutOfRange,
+  quoteCountry, quoteUnits, ORDER_MM, outOfOrderRange, sideOutOfRange, signedDay, signMethod,
 } from '../../core/quoteFlow';
 import { ActionBar, FrontName, InchField, labelText, NumField, OpeningsWarn, quoteWord, useFmt, useSizes, withHead } from './common';
 
@@ -60,7 +60,7 @@ export default function Measure({ job, s, q, fronts, maps, photoNo, update, meas
     <>
       <div className="content">
         <div className="banner banner-ok" style={{ marginBlockEnd: 'var(--s-4)' }}><CircleCheck size={20} />
-          <div className="banner-text"><b>{t(quoteWord('quote.measure.signed', qk), { at: f.date(q.signed.at) })}</b>
+          <div className="banner-text"><b>{t(quoteWord('quote.measure.signed', qk), { at: signMethod(q.signed) === 'paper' ? f.day(signedDay(q.signed)) : f.date(q.signed.at) })}</b>
             {q.measuredAt && <span> · {t('quote.measure.finished', { at: f.date(q.measuredAt) })}</span>}</div></div>
         {/* T-020 r3 (Vera 8): a typed size the order sheet cannot take is named here, in the quote's units; the sheet is
             not asked for until it is fixed (core orderSheetAsk) */}

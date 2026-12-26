@@ -113,11 +113,12 @@ const users = {                           // the engine: invite only, fresh ids 
   // zoom: T-053 (pinch-zoom / pan on the scale photo and the preview; the preview button waits for the picture)
   // unfinished: T-094 (an automatic map that came back unfinished: the processing screen's "needs checking" notice)
   // waiting: T-095 (a map that takes long: elapsed time, the calmer line, leave the screen and come back)
-  he: { carpenter: randomUUID(), noUpload: randomUUID(), second: randomUUID(), multi: randomUUID(), kitchen: randomUUID(), openings: randomUUID(), phone: randomUUID(), feedback: randomUUID(), hint: randomUUID(), scale: randomUUID(), session: randomUUID(), offline: randomUUID(), zoom: randomUUID(), unfinished: randomUUID(), waiting: randomUUID() },
-  en: { carpenter: randomUUID(), noUpload: randomUUID(), second: randomUUID(), multi: randomUUID(), kitchen: randomUUID(), openings: randomUUID(), phone: randomUUID(), feedback: randomUUID(), hint: randomUUID(), scale: randomUUID(), session: randomUUID(), offline: randomUUID(), zoom: randomUUID(), unfinished: randomUUID(), waiting: randomUUID() },
+  // paper: T-116 (the estimate printed to sign by hand, then marked signed on paper: measuring opens as after a screen signature)
+  he: { carpenter: randomUUID(), noUpload: randomUUID(), second: randomUUID(), multi: randomUUID(), kitchen: randomUUID(), openings: randomUUID(), phone: randomUUID(), feedback: randomUUID(), hint: randomUUID(), scale: randomUUID(), session: randomUUID(), offline: randomUUID(), zoom: randomUUID(), unfinished: randomUUID(), waiting: randomUUID(), paper: randomUUID() },
+  en: { carpenter: randomUUID(), noUpload: randomUUID(), second: randomUUID(), multi: randomUUID(), kitchen: randomUUID(), openings: randomUUID(), phone: randomUUID(), feedback: randomUUID(), hint: randomUUID(), scale: randomUUID(), session: randomUUID(), offline: randomUUID(), zoom: randomUUID(), unfinished: randomUUID(), waiting: randomUUID(), paper: randomUUID() },
 };
-const invited = [users.he.carpenter, users.he.noUpload, users.he.second, users.he.multi, users.he.kitchen, users.he.openings, users.he.phone, users.he.feedback, users.he.hint, users.he.scale, users.he.session, users.he.offline, users.he.zoom, users.he.unfinished, users.he.waiting,
-  users.en.carpenter, users.en.noUpload, users.en.second, users.en.multi, users.en.kitchen, users.en.openings, users.en.phone, users.en.feedback, users.en.hint, users.en.scale, users.en.session, users.en.offline, users.en.zoom, users.en.unfinished, users.en.waiting];
+const invited = [users.he.carpenter, users.he.noUpload, users.he.second, users.he.multi, users.he.kitchen, users.he.openings, users.he.phone, users.he.feedback, users.he.hint, users.he.scale, users.he.session, users.he.offline, users.he.zoom, users.he.unfinished, users.he.waiting, users.he.paper,
+  users.en.carpenter, users.en.noUpload, users.en.second, users.en.multi, users.en.kitchen, users.en.openings, users.en.phone, users.en.feedback, users.en.hint, users.en.scale, users.en.session, users.en.offline, users.en.zoom, users.en.unfinished, users.en.waiting, users.en.paper];
 const appUrl = `http://127.0.0.1:${appPort}`;
 // T-073: the simulator's demo access code for this run only: a fake random value (never the owner's), and a synthetic
 // fallback gallery (drawn kitchen only) in the temp folder
@@ -132,7 +133,7 @@ const envs = {
     LOCAL_STORAGE_DIR: join(tmp, 'storage'), AUTO_MAP_PROVIDER: 'fake', RENDER_ENGINE: 'fake',
     MAX_PHOTOS_PER_PROJECT: '8', CAP_USER_DAILY_MAPS: cap, PYTHONIOENCODING: 'utf-8',
     SIM_DEMO_CODE: simCode, SIM_GALLERY_DIR: simGallery,
-    INVITES: 'list', INVITE_ALLOWLIST: invited.join(','), RAW_UPLOAD_ALLOWLIST: `${users.he.carpenter},${users.en.carpenter},${users.he.multi},${users.en.multi},${users.he.kitchen},${users.en.kitchen},${users.he.openings},${users.en.openings},${users.he.phone},${users.en.phone},${users.he.hint},${users.en.hint},${users.he.scale},${users.en.scale},${users.he.zoom},${users.en.zoom},${users.he.unfinished},${users.en.unfinished},${users.he.waiting},${users.en.waiting}`,
+    INVITES: 'list', INVITE_ALLOWLIST: invited.join(','), RAW_UPLOAD_ALLOWLIST: `${users.he.carpenter},${users.en.carpenter},${users.he.multi},${users.en.multi},${users.he.kitchen},${users.en.kitchen},${users.he.openings},${users.en.openings},${users.he.phone},${users.en.phone},${users.he.hint},${users.en.hint},${users.he.scale},${users.en.scale},${users.he.zoom},${users.en.zoom},${users.he.unfinished},${users.en.unfinished},${users.he.waiting},${users.en.waiting},${users.he.paper},${users.en.paper}`,
     E2E_MAP_HOLD: holdFile,
   }, from),
   preview: (from) => childEnv({ RULER_ENV_DIR: envDir, RULER_CLOUD_PORT: String(enginePort) }, from),

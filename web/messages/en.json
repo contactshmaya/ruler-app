@@ -1012,7 +1012,20 @@
       "pdf": "PDF",
       "back": "Back",
       "totalSimple": "Estimate total",
-      "notIncludedSimple": "Not included in the estimate"
+      "notIncludedSimple": "Not included in the estimate",
+      "paperOr": "Or on paper",
+      "paperBtn": "Print to sign by hand",
+      "paperHint": "Type the customer's full name above first, so it is printed on the page. After the customer signs the printed page, mark it here.",
+      "paperMark": "Mark as signed on paper",
+      "paperDay": "Date on the signed paper",
+      "paperSave": "Save: signed on paper",
+      "paperCancel": "Cancel",
+      "paperMissingTitle": "To save, still needed:",
+      "missingPaperDay": "the date on the paper (today or earlier)",
+      "paperName": "Customer name",
+      "paperSignature": "Signature",
+      "paperDate": "Date",
+      "signedPaper": "Signed on paper · {{at}}"
     },
     "measure": {
       "signed": "The estimate was signed · {{at}}",

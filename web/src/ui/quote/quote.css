@@ -175,6 +175,17 @@
 .shell .sigpad .line { position: absolute; inset-inline: 24px; inset-block-end: 44px; border-block-end: 1.5px solid var(--c-text-3); }
 .shell .sigpad .hint { position: absolute; inset-inline-start: 24px; inset-block-end: 14px; font-size: var(--fs-cap); color: var(--c-text-3); }
 .shell .sig-done { width: 100%; height: 120px; border-radius: var(--r-sm); background: var(--c-surface-2); }
+/* T-116 (D-268 point 4): "or on paper" under the screen signature: print to sign by hand, then mark it signed on paper */
+.shell .paper-sign { gap: var(--s-2); padding-block-start: var(--s-3); border-block-start: 1px solid var(--c-border); }
+.shell .paper-sign h4 { margin: 0; font-size: var(--fs-label); color: var(--c-text-2); }
+.shell .paper-sign p { margin: 0; font-size: var(--fs-cap); }
+.shell .paper-form { gap: var(--s-2); }
+/* the sign-by-hand lines exist only on the printed page of "Print to sign by hand" (the print rules below) */
+.shell .paper-print { display: none; }
+.shell .paper-print .paper-line { display: flex; align-items: flex-end; gap: var(--s-2); margin-block-start: var(--s-6); }
+.shell .paper-print .paper-line > span:first-child { flex: 0 0 auto; min-width: 7em; font-weight: 600; }
+.shell .paper-print .paper-fill { flex: 1 1 auto; min-height: 1.4em; border-block-end: 1.5px solid #1B1A18; padding-inline: var(--s-2); }
+.shell .paper-print .paper-sig .paper-fill { min-height: 3.5em; }
 .shell .terms:empty { display: none; }
 
 /* measurer sheet */
@@ -284,6 +295,11 @@
   /* the signature area prints as a box to sign on paper: the pad's frame and line, without the finger hint */
   html body .shell .sigpad { border-style: solid; }
   html body .shell .sigpad .hint { display: none; }
+  /* T-116: "Print to sign by hand": the page carries the customer's name, a signature line and the date instead of the
+     screen's name box, pad and tick */
+  html body .shell [data-paper-print] .paper-print { display: block; break-inside: avoid; page-break-inside: avoid; }
+  html body .shell [data-paper-print] .field, html body .shell [data-paper-print] .sigpad,
+  html body .shell [data-paper-print] .check { display: none; }
   /* T-108: the printed figures use the font's normal digits. Where system-ui is Inter (Linux), Chromium writes Inter's
      tabular digits into the PDF as Private Use Area characters, so the customer could not search or copy a figure.
      The amounts are end-aligned in their cells, so the columns still line up. (0,2,2) beats every screen tabular rule. */
