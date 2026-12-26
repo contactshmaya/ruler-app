@@ -37,9 +37,12 @@ button, .no-select { user-select: none; -webkit-user-select: none; }
 /* T-121 (D-276 a): the first tap on a colour / model swatch flashes the fronts it will paint, in the design base's
  * selection amber (ds.css --c-select #F5B800; the sim has no .shell, hence the fallback), then the choice applies.
  * Reduced motion: a still amber outline for the same time instead. Duration = core/tapFlash FLASH_MS. */
-.tap-flash { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
-.tap-flash polygon { fill: var(--c-select, #F5B800); fill-opacity: 0; stroke: var(--c-select, #F5B800); stroke-width: 3; stroke-linejoin: round;
+.tap-flash { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; mix-blend-mode: normal; isolation: isolate; }
+/* T-121 r1 (owner's eye: muddy olive / two ambers): the app amber on top of the paint, never mixed into it – a solid
+ * amber outline the whole time and a light amber fill (peak 35 %) that pulses once, so the front stays visible and
+ * Before and After flash the same amber outline. */
+.tap-flash polygon { fill: var(--c-select, #F5B800); fill-opacity: 0; stroke: var(--c-select, #F5B800); stroke-opacity: 1; stroke-width: 4; stroke-linejoin: round;
   animation: tap-flash 500ms ease-in-out both; }
 .tap-flash.still polygon { animation: none; fill-opacity: 0; stroke-width: 4; }
-@keyframes tap-flash { 0% { fill-opacity: 0; stroke-opacity: 0; } 30%, 70% { fill-opacity: .5; stroke-opacity: 1; } 100% { fill-opacity: 0; stroke-opacity: 0; } }
+@keyframes tap-flash { 0% { fill-opacity: 0; } 30%, 70% { fill-opacity: .35; } 100% { fill-opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .tap-flash polygon { animation: none; fill-opacity: 0; stroke-width: 4; } }

@@ -56,6 +56,17 @@ describe('the flash look: design base amber, reduced motion respected', () => {
     expect(css).toMatch(/\.tap-flash polygon \{[^}]*var\(--c-select, #F5B800\)/);
     expect(css).toMatch(/animation: tap-flash 500ms/);
   });
+  it('owner\'s eye r1: one amber on top, not mixed – solid outline throughout, light fill (30–40 %) so the front shows', () => {
+    const rule = /\.tap-flash polygon \{([^}]*)\}/.exec(css)![1]!;
+    expect(rule).toMatch(/stroke: var\(--c-select, #F5B800\)/);
+    expect(rule).toMatch(/stroke-opacity: 1;/);
+    expect(css).toMatch(/\.tap-flash \{[^}]*mix-blend-mode: normal;/);
+    const kf = /@keyframes tap-flash \{([\s\S]*?)\}\s*\}/.exec(css)![1]!;
+    expect(kf).not.toMatch(/stroke-opacity/);                                   // the outline never fades
+    const fills = [...kf.matchAll(/fill-opacity: ([\d.]+)/g)].map((m) => Number(m[1]));
+    expect(Math.max(...fills)).toBeGreaterThanOrEqual(0.3);
+    expect(Math.max(...fills)).toBeLessThanOrEqual(0.4);
+  });
   it('prefers-reduced-motion: no animation, an outline', () => {
     expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\) \{ \.tap-flash polygon \{ animation: none;/);
     expect(css).toMatch(/\.tap-flash\.still polygon \{ animation: none;/);
