@@ -134,7 +134,13 @@ for (const lang of LANGS) {
       await expect(page.getByTestId('summary-note')).toBeVisible();
       await shot(page, `carpenter-quote-scale-bar-${lang}-1366x1024`);
       // the scale set: the loaded price screen and the bar show the same number, with no note
-      await page.locator('svg.scale-svg polygon[data-front]').first().click({ force: true });
+      await expect(page.getByText(t('quote.scale.none'))).toBeVisible();
+      await expect(page.locator('svg.scale-svg image')).toBeAttached();
+      // the photo may still be laying out: tap the front again until it is chosen
+      await expect(async () => {
+        await page.locator('svg.scale-svg polygon[data-front]').first().click({ force: true });
+        await expect(page.getByText(t('quote.scale.none'))).toHaveCount(0, { timeout: 2_000 });
+      }).toPass({ timeout: 20_000 });
       const width = page.locator('aside [data-scale-step="1"] .field input').first();
       await width.fill(WIDTH[lang]);
       await width.press('Tab');
