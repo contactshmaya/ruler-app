@@ -10,7 +10,7 @@ import { cloudHttp } from '../../adapters/cloudHttp';
 import { fetchImageUrl, releaseImageUrl } from '../../adapters/authImage';
 import { toWorkImage } from '../../adapters/photo';
 import { newId, sleep } from '../../adapters/storage';
-import { markNoIndex, setPageTitle, shareOrSave, simCode, simVisitor, watermarked } from '../../adapters/sim';
+import { markNoIndex, setPageTitle, shareOrSave, simCode, simPass, simVisitor, watermarked } from '../../adapters/sim';
 import { EngineError } from '../../core/cloud';
 import { reasonText } from '../../core/shell';
 import {
@@ -143,7 +143,8 @@ export default function SimApp({ maker }: { maker: string }) {
   const langRef = useRef(lang);
   langRef.current = lang;
   const client = useMemo(() => createSimClient({ http: cloudHttp, root: appConfig().engineRoot, maker,
-    code: () => codeRef.current, visitor: simVisitor, lang: () => langRef.current }), [maker]);
+    code: () => codeRef.current, pass: { get: () => simPass.get(maker), set: (p: string) => simPass.set(maker, p) },
+    visitor: simVisitor, lang: () => langRef.current }), [maker]);
 
   const [screen, setScreen] = useState<Screen>(code ? 'landing' : 'code');
   const [cfg, setCfg] = useState<SimConfig | null>(null);
@@ -190,6 +191,7 @@ export default function SimApp({ maker }: { maker: string }) {
       const r = reasonOf(e);
       if (r.reason === 'SIM_CODE' || r.reason === 'SIM_CODE_LOCKED' || r.reason === 'SIM_CODE_PAUSED' || r.reason === 'SIM_OFF') {
         simCode.clear(maker);
+        simPass.clear(maker);
         setCode(null);
         setCodeError(r.text);
         setScreen('code');

@@ -162,6 +162,92 @@ class RealIpKeyTest(Base):
         self.assertEqual(self.req(headers={"X-Real-IP": "2a01:4f8:1:3::1"}).status_code, 200)
 
 
+class PassTest(Base):
+    """T-119 r2: a visitor who passed the code keeps going through a pause (leads included); passes cannot be made up."""
+
+    def setUp(self):
+        super().setUp()
+        self.wall = 1_800_000_000.0
+        self.sim.gate._wall = lambda: self.wall
+
+    def visitor_client(self, code=None, sim_pass=None, maker_visitor=None):
+        h = {"Accept-Language": "en", "X-Sim-Visitor": maker_visitor or str(uuid.uuid4())}
+        if code is not None:
+            h["X-Sim-Code"] = code
+        if sim_pass is not None:
+            h["X-Sim-Pass"] = sim_pass
+        return Client(self.app, h, client=PROXY)
+
+    def get_pass(self, maker="demo"):
+        r = self.visitor_client(self.code).get(f"/api/v1/sim/{maker}")
+        self.assertEqual(r.status_code, 200, r.content)
+        p = r.json()["sim_pass"]
+        self.assertTrue(p.startswith(f"{maker}."), p)
+        self.assertNotIn(self.code, p)
+        return p
+
+    def pause(self):
+        self.wrong(SIM.GLOBAL_MAX_FAILS)
+        self.assertEqual(self.req().json()["reason"], "SIM_CODE_PAUSED")
+
+    def lead(self, c):
+        body = {"request_id": str(uuid.uuid4()), "first_name": "Synthname", "contact": "synthetic@example.test",
+                "region": "centre", "privacy_consent": True, "photo_ids": [], "model_code": "Q205",
+                "colour_code": "P236", "lang": "he"}
+        return c.post("/api/v1/sim/demo/leads", json=body)
+
+    def test_a_pass_keeps_working_through_a_pause_leads_included(self):
+        p = self.get_pass()
+        self.pause()
+        c = self.visitor_client(sim_pass=p)
+        r = c.get("/api/v1/sim/demo")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertIsNone(r.json()["sim_pass"])              # a pass never makes a new pass
+        self.assertEqual(self.lead(c).status_code, 201)
+        self.assertEqual(self.visitor_client(code=self.code, sim_pass=p).get("/api/v1/sim/demo").status_code, 200)
+
+    def test_expired_forged_other_maker_and_old_code_passes_fail(self):
+        p = self.get_pass()
+        other = self.get_pass("formex")
+        maker, exp, sig = p.split(".")
+        later = int(exp) + 10
+        bad = {
+            "expired": None,
+            "forged signature": f"{maker}.{exp}.{'0' * 32}",
+            "moved expiry": f"{maker}.{later}.{sig}",
+            "other maker": other,
+            "other maker name, same signature": f"formex.{exp}.{sig}",
+            "junk": "x", "empty": "", "too long": "a" * 300, "four parts": p + ".x",
+        }
+        self.pause()
+        for name, value in bad.items():
+            if name == "expired":
+                self.wall += SIM.PASS_S
+                value = p
+            r = self.visitor_client(sim_pass=value).get("/api/v1/sim/demo")
+            self.assertEqual(r.json()["reason"], "SIM_CODE_PAUSED", name)     # ignored: the code check runs (paused)
+            if name == "expired":
+                self.wall -= SIM.PASS_S
+        # a pass made under another code (the code was changed) is void
+        self.sim.gate.__init__(fake_code(), lambda: self.t, lambda: self.wall)
+        self.assertEqual(self.visitor_client(sim_pass=p).get("/api/v1/sim/demo").json()["reason"], "SIM_CODE")
+
+    def test_a_pass_never_skips_the_first_code_check(self):
+        for code in (None, "wrong-code-x", ""):
+            r = self.visitor_client(code=code).get("/api/v1/sim/demo")
+            self.assertEqual(r.status_code, 403, code)
+            self.assertNotIn("sim_pass", r.json())
+        self.assertEqual(self.visitor_client(sim_pass="demo.1800007200." + "a" * 32).get("/api/v1/sim/demo").status_code, 403)
+
+    def test_the_pass_is_issued_for_two_hours_only(self):
+        p = self.get_pass()
+        self.assertEqual(int(p.split(".")[1]), int(self.wall) + SIM.PASS_S)
+        self.wall += SIM.PASS_S - 1
+        self.assertEqual(self.visitor_client(sim_pass=p).get("/api/v1/sim/demo").status_code, 200)
+        self.wall += 1
+        self.assertEqual(self.visitor_client(sim_pass=p).get("/api/v1/sim/demo").status_code, 403)
+
+
 class LockKeyTest(unittest.TestCase):
     def test_keys(self):
         k = SIM.lock_key

@@ -14,6 +14,7 @@ export interface SimConfig {
   id: string; name: SimName; tagline?: SimName | null; theme: SimTheme; logo?: string | null;
   models: SimModel[]; colours: SimColour[]; lead_colour: string; left?: SimLeft | null;
   services: { auto_map: boolean; render: boolean; capped: boolean }; gallery: boolean;
+  sim_pass?: string | null;           // T-119: only after the right code; sent as X-Sim-Pass, keeps working through a pause
 }
 export interface SimPhoto { photo_id: string; width: number; height: number; photos_left: number }
 export interface SimJob {
@@ -40,6 +41,7 @@ export interface SimClientOptions {
   root: string;                       // the engine API v1 root, e.g. '/cloud/api/v1'
   maker: string;
   code: () => string | null;          // the demo access code the visitor typed (adapters keep it for the session)
+  pass?: { get(): string | null; set(p: string): void };   // T-119: the engine's code pass (adapters keep it for the session)
   visitor: () => string;              // the device's random visitor id
   lang: () => SimLang;
 }
@@ -67,6 +69,8 @@ export function createSimClient(o: SimClientOptions): SimClient {
     const h: Record<string, string> = { 'X-Sim-Visitor': o.visitor(), 'Accept-Language': o.lang() };
     const c = o.code();
     if (c) h['X-Sim-Code'] = c;
+    const p = o.pass?.get();
+    if (p) h['X-Sim-Pass'] = p;
     return h;
   }
   async function call<T>(path: string, init: CloudHttpInit = {}): Promise<T> {
@@ -88,7 +92,11 @@ export function createSimClient(o: SimClientOptions): SimClient {
   const json = (method: string, data: unknown): CloudHttpInit =>
     ({ method, body: JSON.stringify(data), headers: { 'Content-Type': 'application/json' } });
   return {
-    config: () => call(''),
+    config: async () => {
+      const c = await call<SimConfig>('');
+      if (c.sim_pass) o.pass?.set(c.sim_pass);
+      return c;
+    },
     upload: (bytes, requestId) => call(`/photos?request_id=${enc(requestId)}&provider_consent=true`,
       { method: 'POST', body: bytes, headers: { 'Content-Type': 'image/jpeg' } }),
     startMap: (photoId, requestId) => call('/maps', json('POST', { photo_id: photoId, request_id: requestId })),

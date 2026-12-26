@@ -1,4 +1,4 @@
-// @NATIVE_MIGRATION storage: sessionStorage for the simulator's demo access code (this visit only) and localStorage for the visitor's random id; native: SecureStore (code) + AsyncStorage (id).
+// @NATIVE_MIGRATION storage: sessionStorage for the simulator's demo access code and the engine's code pass (this visit only) and localStorage for the visitor's random id; native: SecureStore (code, pass) + AsyncStorage (id).
 // @NATIVE_MIGRATION navigation: a <meta name="robots" content="noindex"> added to document.head on the simulator page; native: not needed (no web index).
 // @NATIVE_MIGRATION share: canvas JPEG of the render with the maker's watermark, then navigator.share (files) or a download link; native: react-native-view-shot + expo-sharing.
 // T-073: browser parts of the maker-site simulator (/s/<maker>). The code never goes to localStorage, logs or URLs.
@@ -15,6 +15,24 @@ export const simCode = {
   },
   clear(maker: string): void {
     try { sessionStorage.removeItem(codeKey(maker)); } catch { /* blocked: nothing kept */ }
+  },
+};
+
+const passKey = (maker: string) => `ruler.sim.pass.${maker}`;
+const memoryPass: Record<string, string> = {};
+
+/** T-119: the engine's code pass for this maker (this visit only; a reload during a pause keeps working). */
+export const simPass = {
+  get(maker: string): string | null {
+    try { return sessionStorage.getItem(passKey(maker)) ?? memoryPass[maker] ?? null; } catch { return memoryPass[maker] ?? null; }
+  },
+  set(maker: string, p: string): void {
+    memoryPass[maker] = p;
+    try { sessionStorage.setItem(passKey(maker), p); } catch { /* blocked: kept in memory for this page */ }
+  },
+  clear(maker: string): void {
+    delete memoryPass[maker];
+    try { sessionStorage.removeItem(passKey(maker)); } catch { /* blocked: nothing kept */ }
   },
 };
 

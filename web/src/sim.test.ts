@@ -36,6 +36,19 @@ describe('simulator client', () => {
     expect(c.jobImagePath('j1')).toBe('/cloud/api/v1/sim/demo/jobs/j1/image');
   });
 
+  it('T-119: keeps the pass from the config answer and sends it on later calls', async () => {
+    const { http, calls } = fakeHttp([{ status: 200, body: { ...cfg, sim_pass: 'demo.1800007200.abc' } }, { status: 200, body: {} }]);
+    let kept: string | null = null;
+    const c = createSimClient({ http, root: '/r', maker: 'demo', code: () => FAKE_CODE, visitor: () => 'v', lang: () => 'he',
+      pass: { get: () => kept, set: (p) => { kept = p; } } });
+    await c.config();
+    expect(calls[0]!.init?.headers?.['X-Sim-Pass']).toBeUndefined();
+    expect(kept).toBe('demo.1800007200.abc');
+    await c.job('j1');
+    expect(calls[1]!.init?.headers).toMatchObject({ 'X-Sim-Pass': 'demo.1800007200.abc', 'X-Sim-Code': FAKE_CODE });
+    expect(c.headers()['X-Sim-Pass']).toBe('demo.1800007200.abc');
+  });
+
   it('the upload carries the provider notice tap; no code = no header', async () => {
     const { http, calls } = fakeHttp([{ status: 201, body: {} }]);
     const c = createSimClient({ http, root: '/r', maker: 'demo', code: () => null, visitor: () => 'v', lang: () => 'en' });

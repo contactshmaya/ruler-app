@@ -16,7 +16,7 @@
 | `adapters/pagezoom.ts` | zoom: window wheel / Safari gesture events (block browser page zoom outside the photo, D-80); native: not needed (no page zoom in a native app) |
 | `adapters/photo.ts` | photo: File input + createImageBitmap (EXIF orientation, decode straight to the work size) + canvas JPEG re-encode to the ≤ 2016 px work image; native: expo-image-picker + expo-image-manipulator. |
 | `adapters/quoteStore.ts` | storage: localStorage + crypto.subtle (SHA-256 of the price-screen code) for quote settings, job quotes, the kitchen's unsynced copy (T-042) and the code; native: the engine routes below with SecureStore for the code. |
-| `adapters/sim.ts` | storage: sessionStorage for the simulator's demo access code (this visit only) and localStorage for the visitor's random id; native: SecureStore (code) + AsyncStorage (id). |
+| `adapters/sim.ts` | storage: sessionStorage for the simulator's demo access code and the engine's code pass (this visit only) and localStorage for the visitor's random id; native: SecureStore (code, pass) + AsyncStorage (id). |
 | `adapters/sim.ts` | navigation: a <meta name="robots" content="noindex"> added to document.head on the simulator page; native: not needed (no web index). |
 | `adapters/sim.ts` | share: canvas JPEG of the render with the maker's watermark, then navigator.share (files) or a download link; native: react-native-view-shot + expo-sharing. |
 | `adapters/storage.ts` | storage: localStorage for small device values (request ids, feedback outbox, quote saves that report a full or blocked storage); native: AsyncStorage / MMKV. |

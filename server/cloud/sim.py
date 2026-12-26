@@ -12,6 +12,12 @@ access code:
   SIM_LOCK_KEY: `off` (default: global cap only) | `x-real-ip` (Railway documents X-Real-IP as the client's address;
   it is trusted only once a live read shows the edge overwrites a visitor-sent value). Exactly one X-Real-IP holding
   one address, else no per-visitor key (the global cap still counts the try). IPv6 keys on the /64.
+- T-119 r2: a visitor who passed the code keeps going through a pause: the config answer (GET …/sim/{maker}, only when
+  the request carried the right code) holds `sim_pass`, "<maker>.<expiry unix s>.<HMAC-SHA256, 32 hex>", valid
+  PASS_S for that maker only. Later requests send it as `X-Sim-Pass`, checked instead of the code (so a pause does not
+  stop them, leads included). Signed with a key derived from SIM_DEMO_CODE (HMAC(code, "ruler-sim-pass-v1")): no new
+  secret, and a new code ends every pass. A pass is never issued from a pass (it ends PASS_S after the code was typed);
+  a bad, expired or other-maker pass is ignored and the code check runs as usual.
   T-109's X-Forwarded-For key is gone: live, its rightmost hop changed per connection (T-119 probe), and uvicorn's
   `request.client.host` is the proxy (or, with FORWARDED_ALLOW_IPS="*", a visitor-chosen value), so neither is used.
 - Every sim answer carries `X-Robots-Tag: noindex, nofollow` and `Cache-Control: no-store` (middleware in api.py).
@@ -74,6 +80,7 @@ CODE_LOCK_S = 600.0
 GLOBAL_MAX_FAILS = 30            # T-119: wrong codes from everyone together within GLOBAL_WINDOW_S → pause the demo
 GLOBAL_WINDOW_S = 600.0
 GLOBAL_PAUSE_S = 600.0
+PASS_S = 2 * 3600                # T-119 r2: a code pass lasts this long from the right code
 LOCK_KEYS = ("off", "x-real-ip")
 KEEP_S = 6 * 3600.0              # a visitor's photos, maps and renders stay in memory this long
 MAX_PHOTOS_HELD = 400            # all visitors together (memory bound); the oldest go first
@@ -225,9 +232,10 @@ def lock_key(mode: str, real_ip: list[str]) -> str | None:
 class CodeGate:
     """Constant-time code check; a global cap on wrong codes (T-119) and, with a key, a per-visitor lock (module doc)."""
 
-    def __init__(self, code: str | None, now=time.monotonic):
+    def __init__(self, code: str | None, now=time.monotonic, wall=time.time):
         self._code = code.encode() if code else None
-        self._now = now
+        self._now, self._wall = now, wall
+        self._pass_key = hmac.new(self._code, b"ruler-sim-pass-v1", "sha256").digest() if self._code else None
         self._fails: dict[str, list[float]] = {}
         self._all: list[float] = []                   # every wrong code's time, all visitors (within GLOBAL_WINDOW_S)
         self._paused_until = 0.0
@@ -236,6 +244,25 @@ class CodeGate:
     @property
     def on(self) -> bool:
         return self._code is not None
+
+    def _sign(self, maker: str, exp: int) -> str:
+        return hmac.new(self._pass_key, f"v1|{maker}|{exp}".encode(), "sha256").hexdigest()[:32]
+
+    def issue_pass(self, maker: str) -> str:
+        """T-119 r2: a pass for this maker, PASS_S from now (call only after the right code)."""
+        exp = int(self._wall()) + PASS_S
+        return f"{maker}.{exp}.{self._sign(maker, exp)}"
+
+    def pass_ok(self, given: str | None, maker: str) -> bool:
+        if self._pass_key is None or not given or len(given) > 200:
+            return False
+        parts = given.split(".")
+        if len(parts) != 3 or parts[0] != maker or not parts[1].isdigit():
+            return False
+        exp, now = int(parts[1]), self._wall()
+        if not now < exp <= now + PASS_S + 60:
+            return False
+        return hmac.compare_digest(parts[2].encode("ascii", "replace"), self._sign(maker, exp).encode())
 
     def reset(self) -> None:
         """Forget every wrong code and end a pause (tests that send many wrong codes on purpose)."""
@@ -521,6 +548,9 @@ class SimConfig(BaseModel):
     left: SimLeft | None = Field(None, description="This visitor's photos and previews left today (with X-Sim-Visitor)")
     services: SimServices
     gallery: bool = Field(description="A pre-rendered example gallery is available")
+    sim_pass: str | None = Field(None, description="T-119: only when this request carried the right code: send it as "
+                                 "X-Sim-Pass on later sim requests instead of the code (2 h, this maker only); it keeps "
+                                 "working while too many wrong codes pause the code check")
 
 
 class SimPhotoOut(BaseModel):
@@ -704,9 +734,14 @@ def _rid(s: str) -> str:
 def add_sim_routes(app: FastAPI, sim: Sim, errors: dict, login_ok_key: str) -> None:
     """The /api/v1/sim routes (tag "sim")."""
 
-    def gate(request: Request, maker: str, x_sim_code: str | None = Header(None)) -> dict:
-        client = lock_key(sim.s.sim_lock_key, request.headers.getlist("x-real-ip"))
-        sim.gate.check(x_sim_code, client)
+    def gate(request: Request, maker: str, x_sim_code: str | None = Header(None),
+             x_sim_pass: str | None = Header(None)) -> dict:
+        if sim.gate.on and sim.gate.pass_ok(x_sim_pass, maker):
+            request.scope["ruler.sim.by_code"] = False   # T-119 r2: a valid pass, checked instead of the code
+        else:
+            client = lock_key(sim.s.sim_lock_key, request.headers.getlist("x-real-ip"))
+            sim.gate.check(x_sim_code, client)
+            request.scope["ruler.sim.by_code"] = True
         m = sim.makers.get(maker)
         if m is None:
             raise ApiError("NOT_FOUND")
@@ -719,11 +754,12 @@ def add_sim_routes(app: FastAPI, sim: Sim, errors: dict, login_ok_key: str) -> N
 
     @app.get("/api/v1/sim/{maker}", response_model=SimConfig, responses=errors, tags=["sim"],
              summary="T-073: the maker's simulator settings (catalogue codes, theme; never prices). X-Sim-Code required")
-    def sim_config(m: dict = Depends(gate), x_sim_visitor: str | None = Header(None)):
+    def sim_config(request: Request, m: dict = Depends(gate), x_sim_visitor: str | None = Header(None)):
         left = sim.left(m, sim.user_of(m["id"], x_sim_visitor)) if x_sim_visitor else None
         has_gallery = bool(sim.gallery_dir and (sim.gallery_dir / m["id"] / "manifest.json").is_file())
         return SimConfig(**{k: v for k, v in public_maker(m).items() if k in SimConfig.model_fields},
                          left=left, gallery=has_gallery,
+                         sim_pass=sim.gate.issue_pass(m["id"]) if request.scope.get("ruler.sim.by_code") else None,
                          services=SimServices(auto_map=bool(sim.map_provider.ready), render=bool(sim.render_engine.ready),
                                               capped=sim.spend.capped(float(sim.s.auto_map_est_usd))))
 

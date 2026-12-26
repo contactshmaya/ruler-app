@@ -2004,6 +2004,18 @@
           "services": {
             "$ref": "#/components/schemas/SimServices"
           },
+          "sim_pass": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "T-119: only when this request carried the right code: send it as X-Sim-Pass on later sim requests instead of the code (2 h, this maker only); it keeps working while too many wrong codes pause the code check",
+            "title": "Sim Pass"
+          },
           "tagline": {
             "anyOf": [
               {
@@ -8859,6 +8871,22 @@
               ],
               "title": "X-Sim-Code"
             }
+          },
+          {
+            "in": "header",
+            "name": "x-sim-pass",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Sim-Pass"
+            }
           }
         ],
         "responses": {
@@ -9046,6 +9074,22 @@
               ],
               "title": "X-Sim-Code"
             }
+          },
+          {
+            "in": "header",
+            "name": "x-sim-pass",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Sim-Pass"
+            }
           }
         ],
         "responses": {
@@ -9219,6 +9263,22 @@
                 }
               ],
               "title": "X-Sim-Code"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-sim-pass",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Sim-Pass"
             }
           }
         ],
@@ -9416,6 +9476,22 @@
               ],
               "title": "X-Sim-Code"
             }
+          },
+          {
+            "in": "header",
+            "name": "x-sim-pass",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Sim-Pass"
+            }
           }
         ],
         "responses": {
@@ -9598,6 +9674,22 @@
                 }
               ],
               "title": "X-Sim-Code"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-sim-pass",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Sim-Pass"
             }
           },
           {
@@ -9805,6 +9897,22 @@
           },
           {
             "in": "header",
+            "name": "x-sim-pass",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Sim-Pass"
+            }
+          },
+          {
+            "in": "header",
             "name": "x-sim-visitor",
             "required": false,
             "schema": {
@@ -9991,6 +10099,22 @@
                 }
               ],
               "title": "X-Sim-Code"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-sim-pass",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Sim-Pass"
             }
           },
           {
@@ -10195,6 +10319,22 @@
                 }
               ],
               "title": "X-Sim-Code"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-sim-pass",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Sim-Pass"
             }
           },
           {
@@ -10426,6 +10566,22 @@
           },
           {
             "in": "header",
+            "name": "x-sim-pass",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Sim-Pass"
+            }
+          },
+          {
+            "in": "header",
             "name": "x-sim-visitor",
             "required": false,
             "schema": {
@@ -10652,6 +10808,22 @@
           },
           {
             "in": "header",
+            "name": "x-sim-pass",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Sim-Pass"
+            }
+          },
+          {
+            "in": "header",
             "name": "x-sim-visitor",
             "required": false,
             "schema": {
@@ -10838,6 +11010,22 @@
                 }
               ],
               "title": "X-Sim-Code"
+            }
+          },
+          {
+            "in": "header",
+            "name": "x-sim-pass",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Sim-Pass"
             }
           },
           {
