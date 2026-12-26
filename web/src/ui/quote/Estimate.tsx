@@ -30,7 +30,7 @@ import { Exclusions } from './Simple';
 export default function Estimate({ job, title, s, q, kind, fronts, maps, photos, latest = {}, update }:
   { job: string; title: string; s: QuoteSettings; q: JobQuote; kind: QuoteKind; fronts: JobFront[]; maps: PhotoMap[]; photos: string[];
     latest?: Record<string, LatestRender | null | undefined>; update: (f: (q: JobQuote) => JobQuote) => Promise<void> }) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const qc = quoteCountry(q);   // T-019: the quote's own locale – its dates and its printed paper
   const f = useFmt(qc);
   const cur = quoteCurrency(q);   // T-018: the currency the quote was made in, not the account's current one
@@ -86,8 +86,8 @@ export default function Estimate({ job, title, s, q, kind, fronts, maps, photos,
   return (
     <>
       {/* the printed estimate (its PDF) on the quote's own paper: Letter for a US quote, A4 for an Israeli one (T-019) */}
-      {/* T-116 r2 (owner's eye 1): page numbers in the footer of every printed page ("Page 1 of 2") */}
-      <style>{`@page { size: ${localeFor(qc).paper === 'letter' ? 'letter' : 'A4'}; margin: 14mm 12mm 16mm; ${pageFooter(t('quote.estimate.pageOf', { n: PAGE_N, total: PAGE_T }), i18n.dir())} }`}</style>
+      {/* T-116 r2 (owner's eye 1): the page numbers ("1 / 2") are in quote.css, so this hashed text (CSP) stays as it is */}
+      <style>{`@page { size: ${localeFor(qc).paper === 'letter' ? 'letter' : 'A4'}; }`}</style>
       <div className="content">
         <div className="qgrid doc">
           <div className="vstack" style={{ gap: 'var(--s-4)' }}>
@@ -260,15 +260,6 @@ const MISSING_KEY: Record<SignStep, string> = {
 function payNoteText(t: (k: string, o?: Record<string, unknown>) => string, n: NonNullable<ReturnType<typeof paymentsTaxNote>>, tax: string): string {
   const key = `quote.estimate.payments${n.note === 'incl' ? 'Incl' : 'Before'}${n.kind === 'sales' ? 'Tax' : 'Vat'}`;
   return t(key, { tax });
-}
-/** T-116 r2 (owner's eye 1): the printed footer "Page 1 of 2" as a CSS page-margin box. The message's two numbers are
- * marked by these stand-ins and become the print counters; the words are quoted CSS strings. */
-const PAGE_N = '\u0001n\u0001', PAGE_T = '\u0001t\u0001';
-export function pageFooter(text: string, dir: string): string {
-  const q = (s: string) => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/[\r\n]/g, ' ')}"`;
-  const parts = text.split(/(\u0001[nt]\u0001)/).filter((p) => p !== '')
-    .map((p) => (p === PAGE_N ? 'counter(page)' : p === PAGE_T ? 'counter(pages)' : q(p)));
-  return `@bottom-center { content: ${parts.join(' ')}; font-size: 9pt; color: #57534e; direction: ${dir === 'rtl' ? 'rtl' : 'ltr'}; }`;
 }
 /** T-116: the text of each thing still missing before "signed on paper" can be saved. */
 const PAPER_KEY: Record<PaperStep, string> = { name: 'quote.estimate.missingName', date: 'quote.estimate.missingPaperDay' };

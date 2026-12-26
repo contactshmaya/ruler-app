@@ -150,7 +150,7 @@ for (const lang of LANGS) {
       await page.emulateMedia({ media: 'screen' });
       const has = (s: string) => pdfHas(pdf, s);
       const wanted = [t('quote.estimate.paperName'), t('quote.estimate.paperSignature'), t('quote.estimate.paperDate'), CUSTOMER, total,
-        t('quote.estimate.titleCalc'), t('quote.estimate.pageOf', { n: 1, total: pdf.pages.length })];
+        t('quote.estimate.titleCalc'), `1 / ${pdf.pages.length}`];
       if (!wanted.every(has)) console.log(`[pdf ${lang}] text objects:`, JSON.stringify(pdf.pages.map((p) => p.objects)));
       for (const s of wanted) expect(has(s), `PDF text has «${s}»`).toBe(true);
       // (the pad's hint has the same word as the printed «Signature» label: the pad itself is checked hidden above)

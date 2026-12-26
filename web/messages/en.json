@@ -1028,7 +1028,6 @@
       "signedPaper": "Signed on paper · {{at}}",
       "paperRef": "Preliminary estimate – {{job}} · {{date}} · Total {{total}}",
       "paperRefSimple": "Price quote – {{job}} · {{date}} · Total {{total}}",
-      "pageOf": "Page {{n}} of {{total}}",
       "paymentsInclTax": "(including tax)",
       "paymentsInclVat": "(including {{tax}})",
       "paymentsBeforeTax": "(before tax)",

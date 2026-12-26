@@ -281,6 +281,11 @@
 /* the estimate as PDF through the print sheet: only the page itself. T-019 r3: the selectors start at html body so
    they beat the screen rules whatever order the style sheets load in (shell.css loaded after this file used to win and
    the app bar, the language button and Feedback printed: mixed languages on a customer page) */
+/* T-116 r2 (owner's eye 1): page numbers on every printed page, "1 / 2" in the bottom margin. Here and not in the
+   estimate's own <style>: that text is allowed by its hash (CSP), and a static sheet has no message text, so the footer
+   carries numbers only */
+@page { margin: 14mm 12mm 16mm; @bottom-center { content: counter(page) " / " counter(pages); font-size: 9pt; color: #57534e; } }
+
 @media print {
   /* the app's screen frame (100dvh, overflow hidden, flex columns) would clip the page after the first sheet: in print
      it flows, so a long estimate goes on to page 2 */

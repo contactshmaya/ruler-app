@@ -1028,7 +1028,6 @@
       "signedPaper": "נחתם על נייר · {{at}}",
       "paperRef": "אומדן מקדמי – {{job}} · {{date}} · סה״כ {{total}}",
       "paperRefSimple": "הצעת מחיר – {{job}} · {{date}} · סה״כ {{total}}",
-      "pageOf": "עמוד {{n}} מתוך {{total}}",
       "paymentsInclTax": "(כולל מס)",
       "paymentsInclVat": "(כולל {{tax}})",
       "paymentsBeforeTax": "(לפני מס)",

@@ -108,14 +108,11 @@ describe('T-116: print to sign by hand, then signed on paper (whole page)', () =
     expect(html).toMatch(/<span class="pay-note" data-pay-note="before"> \(before tax\)<\/span>/);
   });
 
-  it('r2 (owner 1): the page footer is "Page n of N" from the messages, as print counters', async () => {
-    const { pageFooter } = await import('./ui/quote/Estimate');
-    expect(pageFooter('Page \u0001n\u0001 of \u0001t\u0001', 'ltr')).toBe('@bottom-center { content: "Page " counter(page) " of " counter(pages); font-size: 9pt; color: #57534e; direction: ltr; }');
-    expect(pageFooter('עמוד \u0001n\u0001 מתוך \u0001t\u0001', 'rtl')).toContain('content: "עמוד " counter(page) " מתוך " counter(pages); ');
-    expect(pageFooter('a"b\\ \u0001n\u0001', 'ltr')).toContain('content: "a\\"b\\\\ " counter(page);');
+  it('r2 (owner 1): every printed page has its number in the bottom margin, from a static sheet (the hashed <style> is unchanged)', () => {
+    const css = readFileSync(new URL('./ui/quote/quote.css', import.meta.url), 'utf8');
+    expect(css).toMatch(/@page \{ margin: 14mm 12mm 16mm; @bottom-center \{ content: counter\(page\) " \/ " counter\(pages\);/);
     const est = readFileSync(new URL('./ui/quote/Estimate.tsx', import.meta.url), 'utf8');
-    expect(est).toMatch(/pageFooter\(t\('quote\.estimate\.pageOf', \{ n: PAGE_N, total: PAGE_T \}\), i18n\.dir\(\)\)/);
-    for (const m of [en, he]) expect(m.quote.estimate.pageOf).toMatch(/\{\{n\}\}.*\{\{total\}\}/);
+    expect(est).toContain("<style>{`@page { size: ${localeFor(qc).paper === 'letter' ? 'letter' : 'A4'}; }`}</style>");
   });
 
   it('r2 (owner 2, 3): no empty preview box and no ticked boxes on paper', () => {
