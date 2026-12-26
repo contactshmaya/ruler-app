@@ -384,7 +384,8 @@ class Settings:
             sim_daily_usd=r.num("SIM_DAILY_USD", 5.0),
             sim_photos_per_day=r.num("SIM_PHOTOS_PER_DAY", 3, int),
             sim_renders_per_day=r.num("SIM_RENDERS_PER_DAY", 10, int),
-            sim_leads=r.choice("SIM_LEADS", ("memory", "supabase"), "memory"),
+            # T-109 r2: leads go to Supabase by default only in production (memory elsewhere); SIM_LEADS still wins
+            sim_leads=r.choice("SIM_LEADS", ("memory", "supabase"), "supabase" if ruler_env == "production" else "memory"),
             sim_gallery_dir=r.get("SIM_GALLERY_DIR", ""),
         )
         if r.problems:
@@ -500,7 +501,9 @@ class Settings:
         if self.sim_daily_usd < 0 or self.sim_photos_per_day < 0 or self.sim_renders_per_day < 0:
             bad("SIM_DAILY_USD / SIM_PHOTOS_PER_DAY / SIM_RENDERS_PER_DAY must be 0 or more")
         if self.sim_leads == "supabase" and not (self.supabase_url and self.supabase_secret_key):
-            bad("SIM_LEADS=supabase needs SUPABASE_URL and SUPABASE_SECRET_KEY")
+            missing = [n for n, v in (("SUPABASE_URL", self.supabase_url), ("SUPABASE_SECRET_KEY", self.supabase_secret_key))
+                       if not v]
+            bad("SIM_LEADS=supabase (the default when RULER_ENV=production) needs " + " and ".join(missing))
         if self.env == "production" and not self.maintenance_interval_s:
             bad("MAINTENANCE_INTERVAL_S=0 is not allowed when RULER_ENV=production (retention and the "
                 "stale-reservation sweep run in the engine)")

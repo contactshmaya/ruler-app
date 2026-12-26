@@ -3,8 +3,8 @@
 Behind Railway every request reaches uvicorn from the proxy's own (non-public) address, so a lock keyed on
 `request.client.host` was one lock for all visitors; with FORWARDED_ALLOW_IPS="*" uvicorn puts the visitor-chosen
 leftmost X-Forwarded-For entry there instead. The lock now keys on the rightmost public hop of the raw header, which
-Railway's edge appends: a value the visitor sends sits left of it. The Dockerfile keeps the non-secret settings
-(FORWARDED_ALLOW_IPS at uvicorn's safe default, SIM_LEADS=supabase) in the repo.
+Railway's edge appends: a value the visitor sends sits left of it. The Dockerfile keeps FORWARDED_ALLOW_IPS at
+uvicorn's safe default; SIM_LEADS defaults in code (supabase in production only, r2), never in the image.
 
 Addresses are synthetic. $0. Run from server/:  .venv/Scripts/python -m unittest tests.test_sim_lockout_t109 -v
 """
@@ -16,6 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from cloud import sim as SIM  # noqa: E402
+from cloud.config import ConfigError, Settings  # noqa: E402
 from tests.asgi_client import Client  # noqa: E402
 from tests.test_sim_t073 import SimCase  # noqa: E402
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware  # noqa: E402
@@ -114,9 +115,46 @@ class DockerfileSettingsTest(unittest.TestCase):
     def test_non_secret_settings_are_in_the_image_with_safe_values(self):
         env, text = self.env()
         self.assertEqual(env.get("FORWARDED_ALLOW_IPS"), "127.0.0.1,::1")
-        self.assertEqual(env.get("SIM_LEADS"), "supabase")
+        self.assertNotIn("SIM_LEADS", env)                      # r2: the code decides by RULER_ENV, not the image
         self.assertNotIn("SIM_DEMO_CODE", env)                  # a secret: Railway only
         self.assertIn("--proxy-headers", text)
+
+
+class SimLeadsDefaultTest(unittest.TestCase):
+    """T-109 r2: SIM_LEADS defaults to supabase only in production; an explicit value still wins."""
+    KEY = "sb_secret_TEST_ONLY_k3Wm-7_r"                      # fake, test only
+    PROD = {"RULER_ENV": "production", "AUTH_MODE": "supabase", "SUPABASE_URL": "https://x.supabase.test",
+            "SUPABASE_SECRET_KEY": KEY, "DATA_MODE": "supabase", "SPEND_MODE": "supabase", "STORAGE_MODE": "supabase",
+            "APP_TZ": "UTC", "DEFAULT_USER_TZ": "UTC", "CORS_ORIGINS": "https://app.example.test"}
+
+    def test_production_defaults_to_supabase(self):
+        self.assertEqual(Settings.from_env(dict(self.PROD)).sim_leads, "supabase")
+
+    def test_other_envs_default_to_memory(self):
+        for env in ("development", "test", "staging"):
+            e = {"RULER_ENV": env, "APP_TZ": "UTC", "DEFAULT_USER_TZ": "UTC"}
+            if env == "staging":
+                e = {**self.PROD, "RULER_ENV": "staging"}
+            self.assertEqual(Settings.from_env(e).sim_leads, "memory", env)
+
+    def test_an_explicit_value_wins(self):
+        self.assertEqual(Settings.from_env({**self.PROD, "SIM_LEADS": "memory"}).sim_leads, "memory")
+        e = {"RULER_ENV": "test", "SIM_LEADS": "supabase", "SUPABASE_URL": "https://x.supabase.test",
+             "SUPABASE_SECRET_KEY": self.KEY}
+        self.assertEqual(Settings.from_env(e).sim_leads, "supabase")
+
+    def test_production_without_supabase_settings_fails_at_start_naming_the_variable_not_its_value(self):
+        for missing, kept in (("SUPABASE_SECRET_KEY", "SUPABASE_URL"), ("SUPABASE_URL", "SUPABASE_SECRET_KEY")):
+            env = {k: v for k, v in self.PROD.items() if k != missing}
+            for startup in (False, True):
+                with self.assertRaises(ConfigError) as e:
+                    Settings.from_env(env, startup=startup)
+                msg = str(e.exception)
+                line = [x for x in msg.replace(": ", " | ", 1).split(" | ") if "SIM_LEADS" in x]
+                self.assertTrue(line and missing in line[0], msg)
+                self.assertNotIn(kept, line[0], msg)
+                self.assertNotIn(self.KEY, msg)
+                self.assertNotIn("x.supabase.test", msg)
 
 
 if __name__ == "__main__":
