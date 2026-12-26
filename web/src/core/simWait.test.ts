@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import he from '../../messages/he.json';
 import en from '../../messages/en.json';
 import { WAIT_LATE_S, WAIT_LONG_S } from './mappingWait';
-import { dividerFraction, SIM_STAGES, simShowsExamples, simStepKey, simWait, simWaitLineKey, type SimStage } from './simWait';
+import { dividerFraction, SIM_STAGES, SIM_TIMEOUT_S, simLines, simShowsExamples, simStepKey, simThresholds, simWait, simWaitLineKey, type SimStage } from './simWait';
 
 const T0 = Date.parse('2026-12-26T10:00:00Z');
 const get = (m: object, key: string): unknown => key.split('.').reduce<unknown>((o, k) => (o as Record<string, unknown> | undefined)?.[k], m);
@@ -21,22 +21,46 @@ describe('simWait', () => {
   it('a start time ahead of the device clock reads 0:00, never negative', () => {
     expect(simWait('paint', T0 + 5_000, T0)!.clock).toBe('0:00');
   });
-  it('same thresholds as the carpenter app (T-095): start under 2 min, long from 2 min, late from 5 min', () => {
+  it('upload (no client timeout): the carpenter app\'s thresholds (T-095): start under 2 min, long from 2 min, late from 5 min', () => {
     expect(WAIT_LONG_S).toBe(120);
     expect(WAIT_LATE_S).toBe(300);
+    expect(SIM_TIMEOUT_S.upload).toBeNull();
+    expect(simWait('upload', T0, T0)!.line).toBe('start');
+    expect(simWait('upload', T0, T0 + 45_000)!.line).toBe('start');           // no "you can leave" line in the simulator
+    expect(simWait('upload', T0, T0 + 119_999)!.line).toBe('start');
+    expect(simWait('upload', T0, T0 + 120_000)!.line).toBe('long');
+    expect(simWait('upload', T0, T0 + 299_999)!.line).toBe('long');
+    expect(simWait('upload', T0, T0 + 300_000)!.line).toBe('late');
+  });
+  it('T-115 r2 item 6: map and paint lines follow their own client timeout (the slow line at half of it); no late line', () => {
+    expect(SIM_TIMEOUT_S).toEqual({ upload: null, map: 240, paint: 120 });   // the client's waitJob limits, unchanged
+    expect(simThresholds('map')).toEqual({ long: 120, late: null });
+    expect(simThresholds('paint')).toEqual({ long: 60, late: null });
+    expect(simWait('paint', T0, T0 + 59_999)!.line).toBe('start');
+    expect(simWait('paint', T0, T0 + 60_000)!.line).toBe('long');
+    expect(simWait('paint', T0, T0 + 400_000)!.line).toBe('long');           // never 'late'
+    expect(simWait('map', T0, T0 + 119_999)!.line).toBe('start');
+    expect(simWait('map', T0, T0 + 120_000)!.line).toBe('long');
+    expect(simWait('map', T0, T0 + 400_000)!.line).toBe('long');
+    expect(simLines('map')).toEqual(['start', 'long']);
+    expect(simLines('paint')).toEqual(['start', 'long']);
+    expect(simLines('upload')).toEqual(['start', 'long', 'late']);
+  });
+  it('T-115 r2 item 6: every wait line starts below its stage\'s client timeout (a line the visitor could never see is a bug)', () => {
     for (const stage of SIM_STAGES) {
-      expect(simWait(stage, T0, T0)!.line).toBe('start');
-      expect(simWait(stage, T0, T0 + 45_000)!.line).toBe('start');           // no "you can leave" line in the simulator
-      expect(simWait(stage, T0, T0 + 119_999)!.line).toBe('start');
-      expect(simWait(stage, T0, T0 + 120_000)!.line).toBe('long');
-      expect(simWait(stage, T0, T0 + 299_999)!.line).toBe('long');
-      expect(simWait(stage, T0, T0 + 300_000)!.line).toBe('late');
+      const limit = SIM_TIMEOUT_S[stage];
+      if (limit === null) continue;
+      const t = simThresholds(stage);
+      for (const line of simLines(stage)) {
+        const from = line === 'start' ? 0 : line === 'long' ? t.long : t.late!;
+        expect(from, `${stage}.${line}`).toBeLessThan(limit);
+      }
     }
   });
   it('the map reuses the carpenter app\'s start line; its long and late lines are the simulator\'s (owner\'s eye r1: no "mapping", no "mark by hand")', () => {
     expect(simWaitLineKey('map', 'start')).toBe('shell.processing.wait.start');
     expect(simWaitLineKey('map', 'long')).toBe('sim.wait.map.long');
-    expect(simWaitLineKey('map', 'late')).toBe('sim.wait.map.late');
+
     expect(simWaitLineKey('upload', 'start')).toBe('sim.wait.upload.start');
     expect(simWaitLineKey('paint', 'long')).toBe('sim.wait.paint.long');
     expect(simWait('map', T0, T0)!.elapsedKey).toBe('shell.processing.wait.elapsed');
@@ -44,7 +68,7 @@ describe('simWait', () => {
   it('every line exists in he and en, has no percentage, and the time line takes the clock', () => {
     for (const m of [he, en]) {
       for (const stage of SIM_STAGES as readonly SimStage[]) {
-        for (const line of ['start', 'long', 'late'] as const) {
+        for (const line of simLines(stage)) {
           for (const photos of [1, 2, 3]) {
             const s = get(m, simWaitLineKey(stage, line, photos));
             expect(typeof s, `${simWaitLineKey(stage, line, photos)}`).toBe('string');
@@ -54,8 +78,9 @@ describe('simWait', () => {
         for (const photos of [1, 3]) expect(typeof get(m, simStepKey(stage, photos))).toBe('string');
       }
       expect(get(m, 'shell.processing.wait.elapsed') as string).toContain('{{time}}');
-      expect(get(m, 'sim.wait.map.late') as string).not.toMatch(/hand|ידני/);
-      for (const line of ['long', 'late']) expect(get(m, `sim.wait.map.${line}`) as string, line).not.toMatch(/mapping|המיפוי/i);
+      expect(get(m, 'sim.wait.map.long') as string).not.toMatch(/mapping|המיפוי|hand|ידני/i);
+      expect(get(m, 'sim.wait.map.late'), 'unreachable before the 240 s timeout: removed').toBeUndefined();
+      expect(get(m, 'sim.wait.paint.late'), 'unreachable before the 120 s timeout: removed').toBeUndefined();
     }
     expect(he.sim.wait.map.long).toContain('עדיין מזהים את החזיתות');
     expect(en.sim.wait.map.long).toContain('Still finding the fronts');

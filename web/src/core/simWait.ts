@@ -1,6 +1,6 @@
 // T-115: the maker simulator's "still working" display while photos upload, map and paint (no DOM; ui/ only renders it).
-// Same thresholds as the carpenter app (T-095, core/mappingWait.ts): the start line under 2 min, a calmer line from
-// 2 min, "longer than usual" from 5 min. No "you can leave this screen" line: the simulator keeps its photos in the
+// Thresholds (T-115 r2): the upload keeps the carpenter app's (T-095, core/mappingWait.ts: calmer line from 2 min,
+// "longer than usual" from 5 min); map and paint follow their own client timeout (simThresholds). No "you can leave this screen" line: the simulator keeps its photos in the
 // page only, so leaving loses them. The time counts on the device from when the stage began (the sim's jobs carry no
 // engine start time). No percentage: the engine gives no progress.
 import { clockText, WAIT_LATE_S, WAIT_LONG_S } from './mappingWait';
@@ -8,6 +8,23 @@ import { clockText, WAIT_LATE_S, WAIT_LONG_S } from './mappingWait';
 export type SimStage = 'upload' | 'map' | 'paint';
 export const SIM_STAGES: readonly SimStage[] = ['upload', 'map', 'paint'];
 export type SimWaitLine = 'start' | 'long' | 'late';
+
+/** T-115 r2 (item 6, Vera): the client's own limit per stage, in seconds (SimApp's waitJob calls use these, values
+ * unchanged: changing them is the CTO's call). The upload has none (a plain request). */
+export const SIM_TIMEOUT_S: Record<SimStage, number | null> = { upload: null, map: 240, paint: 120 };
+
+/** When the calmer "long" line (and the examples line) and the "late" line begin, per stage. With a client timeout the
+ * long line starts at half of it and there is no late line (it could never show before the client gives up). Without
+ * one (upload) the carpenter app's thresholds (T-095: 2 min, 5 min). */
+export function simThresholds(stage: SimStage): { long: number; late: number | null } {
+  const limit = SIM_TIMEOUT_S[stage];
+  return limit === null ? { long: WAIT_LONG_S, late: WAIT_LATE_S } : { long: limit / 2, late: null };
+}
+
+/** The lines a stage can show, in order. */
+export function simLines(stage: SimStage): SimWaitLine[] {
+  return simThresholds(stage).late === null ? ['start', 'long'] : ['start', 'long', 'late'];
+}
 
 export interface SimWait { stage: SimStage; sec: number; clock: string; line: SimWaitLine; lineKey: string; elapsedKey: string }
 
@@ -31,15 +48,16 @@ export function simShowsExamples(w: SimWait | null): boolean {
   return !!w && w.line !== 'start';
 }
 
-export function simWaitLine(sec: number): SimWaitLine {
-  return sec >= WAIT_LATE_S ? 'late' : sec >= WAIT_LONG_S ? 'long' : 'start';
+export function simWaitLine(sec: number, stage: SimStage = 'upload'): SimWaitLine {
+  const t = simThresholds(stage);
+  return t.late !== null && sec >= t.late ? 'late' : sec >= t.long ? 'long' : 'start';
 }
 
 /** The wait of a stage that began at `startMs` (device ms), or null when nothing is waiting. */
 export function simWait(stage: SimStage, startMs: number | null, nowMs: number, photos = 2): SimWait | null {
   if (startMs === null || !Number.isFinite(startMs)) return null;
   const sec = Math.max(0, Math.floor((nowMs - startMs) / 1000));
-  const line = simWaitLine(sec);
+  const line = simWaitLine(sec, stage);
   return { stage, sec, clock: clockText(sec), line, lineKey: simWaitLineKey(stage, line, photos), elapsedKey: 'shell.processing.wait.elapsed' };
 }
 

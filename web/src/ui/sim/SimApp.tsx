@@ -18,7 +18,7 @@ import {
   watermarkLines, shareFileName, type LeadDraft, type LeadField, type SimColour, type SimConfig, type SimGallery,
   type SimLang, type SimModel, type SimProfile,
 } from '../../core/sim';
-import { simShowsExamples, simStepKey, simWait, type SimStage } from '../../core/simWait';
+import { SIM_TIMEOUT_S, simShowsExamples, simStepKey, simWait, type SimStage } from '../../core/simWait';
 import { setLang } from '../i18n';
 import { BeforeAfter } from './BeforeAfter';
 
@@ -212,7 +212,7 @@ export default function SimApp({ maker }: { maker: string }) {
     setPaintAt(Date.now());
     setMessage(null);
     try {
-      const j = await waitJob(client, await client.render(photoId, colourCode, modelCode, newId()), sleep, Date.now, 120_000, 700);
+      const j = await waitJob(client, await client.render(photoId, colourCode, modelCode, newId()), sleep, Date.now, SIM_TIMEOUT_S.paint! * 1000, 700);
       const u = keepUrl(await fetchImageUrl(client.jobImagePath(j.job_id), client.headers()));
       setRenders((r) => ({ ...r, [key]: u }));
     } catch (e) {
@@ -227,7 +227,7 @@ export default function SimApp({ maker }: { maker: string }) {
     setMapAt((m) => ({ ...m, [photoId]: Date.now() }));
     const p = (async () => {
       try {
-        const j = await waitJob(client, await client.startMap(photoId, requestId), sleep, Date.now);
+        const j = await waitJob(client, await client.startMap(photoId, requestId), sleep, Date.now, SIM_TIMEOUT_S.map! * 1000);
         setPhotos((ps) => ps.map((x) => (x.photoId === photoId ? { ...x, mapped: true, fronts: j.fronts ?? 0 } : x)));
       } catch (e) {
         const r = reasonOf(e);

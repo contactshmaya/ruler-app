@@ -1168,8 +1168,8 @@
     "wait": {
       "upload": { "start": "Sending your photos. On a slow connection this can take a minute or two.", "long": "The connection seems slow. Still sending, please keep this page open.", "late": "This is taking much longer than usual. Still sending. If it stops, check the connection and try again." },
       "upload1": { "start": "Sending your photo. On a slow connection this can take a minute or two.", "long": "The connection seems slow. Still sending, please keep this page open.", "late": "This is taking much longer than usual. Still sending. If it stops, check the connection and try again." },
-      "map": { "long": "Probably many cabinets in this photo. Still finding the fronts, this can take up to 5 minutes.", "late": "This one is taking longer than usual. Still finding the fronts, please keep this page open." },
-      "paint": { "start": "Painting usually takes about a minute.", "long": "Still painting. This one is taking longer.", "late": "This is taking much longer than usual. Still painting." }
+      "map": { "long": "Probably many cabinets in this photo. Still finding the fronts, this can take up to 5 minutes." },
+      "paint": { "start": "Painting usually takes about a minute.", "long": "Still painting. This one is taking longer." }
     },
     "working": {
       "title": "Preparing your preview",
