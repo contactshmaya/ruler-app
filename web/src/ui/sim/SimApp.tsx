@@ -1,4 +1,5 @@
 // @NATIVE_MIGRATION photo: <input type="file" multiple> for the kitchen photos and URL.createObjectURL thumbnails; native: expo-image-picker.
+// @NATIVE_MIGRATION navigation: requestAnimationFrame + ResizeObserver + getBoundingClientRect + scrollLeft keep the selected chip of a sideways colour / model strip in view (T-109); native: FlatList.scrollToIndex / ScrollView.scrollTo on layout.
 // T-073: the maker-site simulator (/s/<maker>): landing → photos → automatic map (no editor, no numbers) → the
 // kitchen in the maker's models and colours with before / after, save or share with the maker's watermark → "send
 // to a carpenter" (stored only). Hebrew RTL first, phone first. Never any price. Every text from messages/{he,en}.json.
@@ -88,10 +89,34 @@ function BeforeAfter({ before, after, label, beforeText, afterText, busy, rtl }:
 function Strip<T extends { code: string; name: { he: string; en: string } }>(p: {
   title: string; items: T[]; selected: string | null; lang: SimLang; onPick: (code: string) => void; swatch: (x: T) => React.ReactNode; testId: string;
 }) {
+  // T-109: on a phone the strip scrolls sideways; keep the selected chip fully in view, with a margin, on open, after a
+  // change and when the strip changes size (swatch pictures or fonts loaded, screen turned). Relative scrolling only,
+  // so RTL works the same (the scrollLeft sign differs between browsers in RTL; a delta does not).
+  const row = useRef<HTMLDivElement>(null);
+  const n = p.items.length;
+  useEffect(() => {
+    let raf = 0;
+    const show = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        const box = row.current;
+        const el = box?.querySelector<HTMLElement>('[aria-pressed="true"]');
+        if (!box || !el) return;
+        const r = el.getBoundingClientRect(), b = box.getBoundingClientRect(), pad = 12;
+        if (r.width + 2 * pad > b.width) return;
+        if (r.left < b.left + pad) box.scrollLeft -= b.left + pad - r.left;
+        else if (r.right > b.right - pad) box.scrollLeft += r.right - (b.right - pad);
+      });
+    };
+    show();
+    const ro = new ResizeObserver(show);
+    if (row.current) for (const x of [row.current, ...row.current.children]) ro.observe(x);
+    return () => { cancelAnimationFrame(raf); ro.disconnect(); };
+  }, [p.selected, p.lang, n]);
   return (
     <section className="min-w-0">
       <h2 className="mb-1 text-sm font-semibold opacity-80">{p.title}</h2>
-      <div className="flex gap-2 overflow-x-auto pb-1" data-testid={p.testId}>
+      <div ref={row} className="flex gap-2 overflow-x-auto pb-1" data-testid={p.testId}>
         {p.items.map((x) => (
           <button key={x.code} type="button" onClick={() => p.onPick(x.code)} aria-pressed={p.selected === x.code}
             className={`flex min-h-14 shrink-0 items-center gap-2 rounded-xl border-2 bg-white px-3 py-1 text-start ${p.selected === x.code

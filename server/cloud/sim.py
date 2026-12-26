@@ -6,6 +6,14 @@ access code:
   it is never in code, logs or tests (tests use a fake value of their own). Compared in constant time.
 - The app sends the code in the `X-Sim-Code` header. A wrong code → 403 SIM_CODE; MAX_CODE_FAILS wrong codes from one
   client address within CODE_LOCK_S → 429 SIM_CODE_LOCKED for CODE_LOCK_S.
+- T-109: "one client address" is the visitor's (`client_key`), read from the raw X-Forwarded-For header in our own
+  code, never from `request.client.host`: with uvicorn's default FORWARDED_ALLOW_IPS that is the hosting proxy's
+  address (one lock for everyone), and with FORWARDED_ALLOW_IPS="*" uvicorn 0.54 puts the LEFTMOST X-Forwarded-For
+  entry there, which the visitor chooses (a new fake value per try dodged the lock; T-109 card). The key is the
+  rightmost PUBLIC hop: Railway's edge appends the address it saw, so a visitor's own values sit left of it; inner
+  proxy hops are non-public and skipped. No header (local runs) → the peer. X-Real-IP and Forwarded are never read.
+  IPv6 keys on the /64. Needs no list of proxy addresses. The engine must only be reachable through that proxy (on
+  Railway it is: the container has no public port of its own).
 - Every sim answer carries `X-Robots-Tag: noindex, nofollow` and `Cache-Control: no-store` (middleware in api.py).
 
 No login: a visitor is the random id the app keeps on the device (`X-Sim-Visitor`, a UUID), turned into a per-maker
@@ -27,6 +35,7 @@ Logs: ids, maker and timings only – never names, contacts, image bytes or the 
 No prices anywhere: a maker config with any key that names a price is refused when it is loaded.
 """
 import hmac
+import ipaddress
 import json
 import logging
 import re
@@ -194,6 +203,41 @@ def public_maker(m: dict) -> dict:
 
 
 # ---------------------------------------------------------------- gate, limits, memory stores
+def _hop_ip(s: str):
+    """One X-Forwarded-For / peer entry → ip_address (port and IPv6 brackets dropped; v4-mapped v6 → v4), else None."""
+    s = (s or "").strip()
+    if s.startswith("["):
+        s = s[1:s.find("]")] if "]" in s else ""
+    elif s.count(":") == 1:
+        s = s.split(":", 1)[0]
+    try:
+        a = ipaddress.ip_address(s)
+    except ValueError:
+        return None
+    if a.version == 6 and a.ipv4_mapped is not None:
+        a = a.ipv4_mapped
+    return a
+
+
+def _ip_key(a) -> str:
+    if a.version == 4:
+        return f"ip4:{a}"
+    return f"ip6:{ipaddress.ip_network(f'{a}/64', strict=False)}"
+
+
+def client_key(peer: str | None, forwarded_for: list[str]) -> str:
+    """T-109: the lock-out key of a request: the visitor's address, never one the visitor can choose (module doc)."""
+    hops = [h for line in forwarded_for for h in line.split(",")]
+    for h in reversed(hops):
+        a = _hop_ip(h)
+        if a is None:                                # junk where a proxy should have written: trust no hop
+            break
+        if a.is_global:
+            return _ip_key(a)
+    p = _hop_ip(peer or "")
+    return _ip_key(p) if p is not None else f"peer:{peer or '-'}"
+
+
 class CodeGate:
     """Constant-time code check; too many wrong codes from one client address → locked for CODE_LOCK_S."""
 
@@ -657,7 +701,7 @@ def add_sim_routes(app: FastAPI, sim: Sim, errors: dict, login_ok_key: str) -> N
     """The /api/v1/sim routes (tag "sim")."""
 
     def gate(request: Request, maker: str, x_sim_code: str | None = Header(None)) -> dict:
-        client = request.client.host if request.client else "-"
+        client = client_key(request.client.host if request.client else None, request.headers.getlist("x-forwarded-for"))
         sim.gate.check(x_sim_code, client)
         m = sim.makers.get(maker)
         if m is None:

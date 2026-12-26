@@ -13,8 +13,8 @@ class Resp:
 
 
 class Client:
-    def __init__(self, app, headers=None):
-        self.app, self.headers = app, dict(headers or {})
+    def __init__(self, app, headers=None, client=("127.0.0.1", 1)):
+        self.app, self.headers, self.peer = app, dict(headers or {}), client
 
     def request(self, method, path, *, json=None, content=None, params=None, headers=None):
         hdrs = {**self.headers, **(headers or {})}
@@ -27,7 +27,7 @@ class Client:
         query = urlencode({k: (str(v).lower() if isinstance(v, bool) else v) for k, v in (params or {}).items()})
         scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": method,
                  "scheme": "http", "path": path, "raw_path": path.encode(), "query_string": query.encode(),
-                 "root_path": "", "server": ("test", 80), "client": ("127.0.0.1", 1),
+                 "root_path": "", "server": ("test", 80), "client": self.peer,
                  "headers": [(k.lower().encode(), str(v).encode()) for k, v in hdrs.items()]}
         out = {"status": None, "headers": {}, "body": b""}
         sent = False

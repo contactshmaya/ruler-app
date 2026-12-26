@@ -9,6 +9,12 @@ FROM python:3.13.1-slim-bookworm
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 \
     LOCAL_STORAGE_DIR=/data/cloud-storage
+# T-109, owner's rule 2026-12-26: settings that are not secrets live here, not in Railway variables (a Railway variable
+# of the same name still overrides). FORWARDED_ALLOW_IPS = uvicorn's own safe default: trust proxy headers from this
+# container only. Never "*": uvicorn then takes the visitor-chosen leftmost X-Forwarded-For entry as the client. The sim
+# lock-out reads the rightmost public hop itself (cloud/sim.py client_key), so it needs no proxy address list.
+# SIM_LEADS=supabase: demo leads kept in public.sim_leads (needs SUPABASE_URL + SUPABASE_SECRET_KEY, refused otherwise).
+ENV FORWARDED_ALLOW_IPS=127.0.0.1,::1 SIM_LEADS=supabase
 
 # OS time-zone database (Israel day for the app caps, each user's own midnight for the daily map quota)
 RUN apt-get update && apt-get install -y --no-install-recommends tzdata && rm -rf /var/lib/apt/lists/*

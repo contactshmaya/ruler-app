@@ -227,6 +227,68 @@ for (const maker of ['demo', 'formex']) {
   });
 }
 
+// T-109 (T-073 phone note): at 390 the colour strip scrolls sideways; the selected chip is brought fully into view on
+// open (Formex opens on AC09, near the strip's end) and after a change (a tap on a chip cut at the strip's edge).
+// Hebrew (RTL) and English. Owner's-eye shots in RULER_E2E_SHOTS/T-109 (synthetic kitchen only).
+async function chipShot(page: Page, lang: Lang, name: string) {
+  if (!SHOTS) return;
+  const dir = join(SHOTS, 'T-109');
+  mkdirSync(dir, { recursive: true });
+  await page.screenshot({ path: join(dir, `chip-${lang}-390-${name}.png`), fullPage: false });
+}
+
+/** How far the chip sticks out of its strip's visible box (0 = fully in view), and the middle of its visible part. */
+async function chipOut(page: Page, strip: string, name: RegExp) {
+  const chip = page.getByTestId(strip).getByRole('button', { name });
+  return chip.evaluate((el) => {
+    const r = el.getBoundingClientRect(), s = el.parentElement!.getBoundingClientRect();
+    const l = Math.max(r.left, s.left), rt = Math.min(r.right, s.right);
+    return { out: Math.max(0, s.left - r.left) + Math.max(0, r.right - s.right), x: (l + rt) / 2, y: r.top + r.height / 2 };
+  });
+}
+
+for (const lang of LANGS) {
+  test(`simulator selected colour chip in view at 390 ${lang}`, async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true });
+    const page = await context.newPage();
+    await pinClock(page);
+    await enter(page, lang, false, 'formex');
+    await page.getByTestId('sim-start').click();
+    await page.getByTestId('sim-file').setInputFiles(PHOTO);
+    await page.getByTestId('sim-agree').click();
+    await expect(page.getByTestId('sim-save')).toBeEnabled({ timeout: 60_000 });
+    const strip = page.getByTestId('sim-colours');
+    await expect(strip.getByRole('button', { name: /AC09/ })).toHaveAttribute('aria-pressed', 'true');
+    await page.getByTestId('sim-colours').scrollIntoViewIfNeeded();     // the page scrolls down to the strip only
+    await page.waitForTimeout(400);
+    await chipShot(page, lang, '1-open');
+    expect((await chipOut(page, 'sim-colours', /AC09/)).out).toBeLessThanOrEqual(1);
+    // swipe the strip so another chip sits half cut at an edge (as a visitor leaves it), then tap its visible part
+    const code = await strip.evaluate((box) => {
+      for (const el of [...box.querySelectorAll<HTMLElement>('button[aria-pressed="false"]')]) {
+        for (const edge of ['end', 'start'] as const) {
+          const r = el.getBoundingClientRect(), s = box.getBoundingClientRect();
+          box.scrollLeft += edge === 'end' ? r.right - s.right - r.width / 2 : r.left - s.left + r.width / 2;
+          const q = el.getBoundingClientRect();
+          if ((q.left < s.left - 8 && q.right > s.left + 16) || (q.right > s.right + 8 && q.left < s.right - 16)) {
+            return (el.textContent ?? '').match(/AC\d\d/)?.[0] ?? '';
+          }
+        }
+      }
+      return '';
+    });
+    expect(code).not.toBe('');
+    const before = await chipOut(page, 'sim-colours', new RegExp(code));
+    expect(before.out).toBeGreaterThan(1);
+    await page.mouse.click(before.x, before.y);
+    await expect(strip.getByRole('button', { name: new RegExp(code) })).toHaveAttribute('aria-pressed', 'true');
+    await page.waitForTimeout(400);
+    await chipShot(page, lang, `2-after-tap-${code}`);
+    expect((await chipOut(page, 'sim-colours', new RegExp(code))).out).toBeLessThanOrEqual(1);
+    await context.close();
+  });
+}
+
 async function formexShot(page: Page, lang: Lang, w: number, h: number, name: string) {
   if (!SHOTS) return;
   const dir = join(SHOTS, 'T-073', 'formex');
