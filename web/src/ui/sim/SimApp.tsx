@@ -5,6 +5,7 @@
 // to a carpenter" (stored only). Hebrew RTL first, phone first. Never any price. Every text from messages/{he,en}.json.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Expand } from 'lucide-react';
 import { appConfig } from '../../adapters/config';
 import { cloudHttp } from '../../adapters/cloudHttp';
 import { fetchImageUrl, releaseImageUrl } from '../../adapters/authImage';
@@ -18,7 +19,9 @@ import {
   watermarkLines, shareFileName, type LeadDraft, type LeadField, type SimColour, type SimConfig, type SimGallery,
   type SimLang, type SimModel, type SimProfile,
 } from '../../core/sim';
+import { simWait, type SimStage, type SimWait } from '../../core/simWait';
 import { setLang } from '../i18n';
+import { SimFull } from './SimFull';
 
 type Screen = 'code' | 'landing' | 'upload' | 'working' | 'result' | 'lead' | 'sent' | 'gallery' | 'contact';
 interface Picked { id: string; file: File; thumb: string }
@@ -62,8 +65,10 @@ function Btn(p: { onClick?: () => void; children: React.ReactNode; kind?: 'main'
 /** Before / after. `pos` = how much of the picture, from the reading start, shows "before". Left-to-right: before on
  * the left, after covers the right part. Hebrew (owner's eye F5): before on the right, after on the left, and the range
  * fills from the right. The picture itself is never mirrored. */
-function BeforeAfter({ before, after, label, beforeText, afterText, busy, rtl }: { before: string; after: string | null; label: string; beforeText: string; afterText: string; busy?: string | null; rtl: boolean }) {
+function BeforeAfter({ before, after, label, beforeText, afterText, busy, wait, rtl }: { before: string; after: string | null; label: string; beforeText: string; afterText: string; busy?: string | null; wait?: SimWait | null; rtl: boolean }) {
+  const { t } = useTranslation();
   const [pos, setPos] = useState(50);
+  const [full, setFull] = useState(false);   // T-115: full screen with pinch-zoom (SimFull), same slider position
   return (
     <div dir={rtl ? 'rtl' : 'ltr'} className="relative mx-auto w-full select-none" data-testid="sim-before-after">
       <div className="relative w-full overflow-hidden rounded-xl bg-black/5">
@@ -75,13 +80,26 @@ function BeforeAfter({ before, after, label, beforeText, afterText, busy, rtl }:
         {after && <div className="pointer-events-none absolute inset-y-0 w-0.5 bg-white shadow" data-testid="sim-divider" style={rtl ? { right: `${pos}%` } : { left: `${pos}%` }} />}
         <span className="absolute start-2 top-2 rounded bg-black/55 px-2 py-0.5 text-xs text-white" data-testid="sim-before-label">{beforeText}</span>
         {after && <span className="absolute end-2 top-2 rounded bg-black/55 px-2 py-0.5 text-xs text-white" data-testid="sim-after-label">{afterText}</span>}
-        {busy && <div className="absolute inset-x-0 bottom-0 bg-black/55 py-2 text-center text-sm text-white" role="status">{busy}</div>}
+        {busy && (
+          <div className="absolute inset-x-0 bottom-0 flex flex-col gap-0.5 bg-black/60 px-3 py-2 text-center text-sm text-white" role="status" data-testid="sim-busy">
+            <span>{busy}{wait && <> <span className="tabular-nums" data-testid="sim-busy-elapsed">{t(wait.elapsedKey, { time: wait.clock })}</span></>}</span>
+            {wait && <span className="text-xs opacity-90" data-testid="sim-busy-line" data-phase={wait.line}>{t(wait.lineKey)}</span>}
+          </div>
+        )}
       </div>
-      {after && (
-        <input type="range" min={0} max={100} value={pos} aria-label={label} data-testid="sim-slider"
-          onChange={(e) => setPos(Number(e.target.value))}
-          className="mt-1 h-11 w-full accent-[var(--sim-primary)]" />
-      )}
+      <div className="mt-1 flex items-center gap-2">
+        {after
+          ? <input type="range" min={0} max={100} value={pos} aria-label={label} data-testid="sim-slider"
+            onChange={(e) => setPos(Number(e.target.value))}
+            className="h-11 min-w-0 flex-1 accent-[var(--sim-primary)]" />
+          : <span className="flex-1" />}
+        <button type="button" onClick={() => setFull(true)} aria-label={t('sim.result.full')} title={t('sim.result.full')} data-testid="sim-full-open"
+          className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1 rounded-lg border border-[var(--sim-primary)] px-2 text-sm font-medium text-[var(--sim-primary)]">
+          <Expand size={20} aria-hidden="true" /><span className="hidden sm:inline">{t('sim.result.full')}</span>
+        </button>
+      </div>
+      {full && <SimFull before={before} after={after} rtl={rtl} pos={pos} setPos={setPos} beforeText={beforeText} afterText={afterText}
+        label={label} onClose={() => setFull(false)} />}
     </div>
   );
 }
@@ -159,7 +177,14 @@ export default function SimApp({ maker }: { maker: string }) {
   const [colour, setColour] = useState<string | null>(null);
   const [renders, setRenders] = useState<Record<string, string>>({});
   const [painting, setPainting] = useState(false);
-  const [stage, setStage] = useState<'upload' | 'map' | 'paint'>('upload');
+  const [stage, setStageOnly] = useState<SimStage>('upload');
+  // T-115: the "still working" clock: when the working screen's stage began, when each photo's map and the current
+  // paint began (device time), and a 1 s tick while anything waits (core/simWait.ts)
+  const [stageAt, setStageAt] = useState<number | null>(null);
+  const setStage = (s: SimStage) => { setStageOnly(s); setStageAt(Date.now()); };
+  const [paintAt, setPaintAt] = useState<number | null>(null);
+  const [mapAt, setMapAt] = useState<Record<string, number>>({});
+  const [now, setNow] = useState(() => Date.now());
   const [slow, setSlow] = useState(false);
   const [saved, setSaved] = useState(false);
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
@@ -228,6 +253,7 @@ export default function SimApp({ maker }: { maker: string }) {
     const key = renderKey(photoId, colourCode);
     if (renders[key]) return;
     setPainting(true);
+    setPaintAt(Date.now());
     setMessage(null);
     try {
       const j = await waitJob(client, await client.render(photoId, colourCode, modelCode, newId()), sleep, Date.now, 120_000, 700);
@@ -242,6 +268,7 @@ export default function SimApp({ maker }: { maker: string }) {
   }, [client, renders]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   const mapOne = useCallback((photoId: string, requestId: string) => {
+    setMapAt((m) => ({ ...m, [photoId]: Date.now() }));
     const p = (async () => {
       try {
         const j = await waitJob(client, await client.startMap(photoId, requestId), sleep, Date.now);
@@ -295,6 +322,14 @@ export default function SimApp({ maker }: { maker: string }) {
 
   const current = photos[active];
   const renderUrl = current && colour ? renders[renderKey(current.photoId, colour)] ?? null : null;
+  const mappingNow = screen === 'result' && !!current && !current.mapped && !current.error;
+  const ticking = screen === 'working' || mappingNow || (screen === 'result' && painting);
+  useEffect(() => {
+    if (!ticking) return;
+    setNow(Date.now());
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [ticking]);
 
   useEffect(() => {
     if (screen !== 'result' || !current || !current.mapped || !colour || !model || renderUrl || painting) return;
@@ -454,6 +489,15 @@ export default function SimApp({ maker }: { maker: string }) {
             </li>
           ))}
         </ol>
+        {(() => {
+          const w = simWait(stage, stage === 'paint' ? paintAt ?? stageAt : stageAt, now);
+          return w && (
+            <div className="flex flex-col gap-1 rounded-xl bg-white/70 px-4 py-3" data-testid="sim-wait" data-stage={w.stage} data-phase={w.line}>
+              <span className="text-lg font-semibold tabular-nums" data-testid="sim-elapsed">{t(w.elapsedKey, { time: w.clock })}</span>
+              <span className="text-sm" data-testid="sim-wait-line">{t(w.lineKey)}</span>
+            </div>
+          );
+        })()}
         {slow && cfg.gallery && (
           <div className="flex flex-col gap-2"><p className="text-sm">{t('sim.working.slow')}</p>
             <Btn kind="plain" onClick={openGallery}>{t('sim.landing.examples')}</Btn></div>
@@ -461,7 +505,8 @@ export default function SimApp({ maker }: { maker: string }) {
       </div>
     );
   } else if (screen === 'result' && current) {
-    const busy = !current.mapped && !current.error ? t('sim.result.mapping') : painting ? t('sim.result.painting') : null;
+    const busy = mappingNow ? t('sim.result.mapping') : painting ? t('sim.result.painting') : null;
+    const busyWait = mappingNow ? simWait('map', mapAt[current.photoId] ?? null, now) : painting ? simWait('paint', paintAt, now) : null;
     body = (
       <div className="flex flex-col gap-3 px-4 pt-2 pb-6 pland:flex-row pland:items-start big:mx-auto big:max-w-5xl">
         <div className="min-w-0 pland:w-[58%] pland:shrink-0">
@@ -476,7 +521,7 @@ export default function SimApp({ maker }: { maker: string }) {
             </div>
           )}
           {current.before && <BeforeAfter rtl={lang === 'he'} before={current.before} after={renderUrl} label={t('sim.result.slider')}
-            beforeText={t('sim.result.before')} afterText={t('sim.result.after')} busy={busy} />}
+            beforeText={t('sim.result.before')} afterText={t('sim.result.after')} busy={busy} wait={busyWait} />}
           {current.error && <p role="alert" className="mt-2 text-sm text-red-800">{reasonOf(new EngineError(current.error, 0)).text}</p>}
         </div>
         <div className="flex min-w-0 flex-col gap-3 pland:flex-1">

@@ -45,4 +45,5 @@
 | `ui/shell/Shell.tsx` | navigation: document "visibilitychange" re-checks the login when the app comes to the front (T-056); native: AppState "active". |
 | `ui/sim/SimApp.tsx` | photo: <input type="file" multiple> for the kitchen photos and URL.createObjectURL thumbnails; native: expo-image-picker. |
 | `ui/sim/SimApp.tsx` | navigation: requestAnimationFrame + ResizeObserver + getBoundingClientRect + scrollLeft keep the selected chip of a sideways colour / model strip in view (T-109); native: FlatList.scrollToIndex / ScrollView.scrollTo on layout. |
+| `ui/sim/SimFull.tsx` | gesture: a fixed full-screen layer with Pointer Events (pointer capture, getBoundingClientRect, ResizeObserver) feeding the zoom maths in core/zoom.ts through ui/zoom.tsx, Escape key to close; native: a Modal with react-native-gesture-handler Pinch + Pan feeding the same core functions. |
 | `ui/zoom.tsx` | gesture: Pointer Events ids + positions fed to the zoom maths in core/zoom.ts (pinch, pan, + / − / fit); native: react-native-gesture-handler Pinch + Pan gestures feeding the same core functions. |

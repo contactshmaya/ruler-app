@@ -1165,6 +1165,11 @@
       "agree": "Agree and continue",
       "back": "Back"
     },
+    "wait": {
+      "upload": { "start": "Sending your photos. On a slow connection this can take a minute or two.", "long": "The connection seems slow. Still sending, please keep this page open.", "late": "This is taking much longer than usual. Still sending. If it stops, check the connection and try again." },
+      "map": { "late": "This one is taking longer than usual. Still working, please keep this page open." },
+      "paint": { "start": "Painting usually takes about a minute.", "long": "Still painting. This one is taking longer.", "late": "This is taking much longer than usual. Still painting." }
+    },
     "working": {
       "title": "Preparing your preview",
       "upload": "Uploading the photo",
@@ -1184,7 +1189,10 @@
       "painting": "Painting…",
       "saved": "Picture saved",
       "mapping": "Finding the fronts…",
-      "newPhoto": "New photo"
+      "newPhoto": "New photo",
+      "full": "Full screen",
+      "close": "Close full screen",
+      "fullTitle": "Before and after, full screen"
     },
     "lead": {
       "title": "Send to a carpenter",
