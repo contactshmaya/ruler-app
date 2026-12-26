@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import he from '../../messages/he.json';
 import en from '../../messages/en.json';
 import { WAIT_LATE_S, WAIT_LONG_S } from './mappingWait';
-import { dividerFraction, SIM_STAGES, SIM_TIMEOUT_S, simLines, simShowsExamples, simStepDetailKey, simStepKey, simThresholds, simWait, simWaitLineKey, type SimStage } from './simWait';
+import { dividerFraction, SIM_STAGES, SIM_TIMEOUT_S, simLineParams, simLines, simShowsExamples, simStepDetailKey, simStepKey, simThresholds, simWait, simWaitLineKey, type SimStage } from './simWait';
 
 const T0 = Date.parse('2026-12-26T10:00:00Z');
 const get = (m: object, key: string): unknown => key.split('.').reduce<unknown>((o, k) => (o as Record<string, unknown> | undefined)?.[k], m);
@@ -58,7 +58,7 @@ describe('simWait', () => {
     }
   });
   it('the map reuses the carpenter app\'s start line; its long and late lines are the simulator\'s (owner\'s eye r1: no "mapping", no "mark by hand")', () => {
-    expect(simWaitLineKey('map', 'start')).toBe('shell.processing.wait.start');
+    expect(simWaitLineKey('map', 'start')).toBe('sim.wait.map.start');
     expect(simWaitLineKey('map', 'long')).toBe('sim.wait.map.long');
 
     expect(simWaitLineKey('upload', 'start')).toBe('sim.wait.upload.start');
@@ -145,5 +145,36 @@ describe('T-115 D-276 d: one fixed line under the current step', () => {
     expect(en.sim.working.detail).toEqual({ upload: 'Getting the photo ready to send', uploadMany: 'Getting the photos ready to send',
       map: 'Looking for the cabinet doors, drawers and panels', paint: 'Painting only the fronts, not the walls or counter' });
     for (const m of [he, en]) for (const s of Object.values(m.sim.working.detail)) expect(s).not.toMatch(/done|finished|הסתיים|מוכן|אור|צל|משטח|light|shadow/i);
+  });
+});
+
+describe('T-115 r4 (Vera): no wait line promises longer than its stage\'s client timeout', () => {
+  const minutesIn = (text: string, params: Record<string, number>): number[] => {
+    const filled = text.replace(/\{\{(\w+)\}\}/g, (_, k: string) => String(params[k] ?? NaN));
+    return [...filled.matchAll(/(\d+)\s*(?:minutes?|דקות|דקה)/g), ...filled.matchAll(/(?:up to|עד)\s*(\d+)/g)].map((x) => Number(x[1]));
+  };
+  it('the map lines take their minute count from the map timeout (240 s → 4), never a fixed number', () => {
+    expect(simLineParams('map')).toEqual({ minutes: SIM_TIMEOUT_S.map! / 60 });
+    expect(simLineParams('map').minutes).toBe(4);
+    expect(simWait('map', T0, T0)!.lineParams).toEqual({ minutes: 4 });
+    for (const m of [he, en]) for (const line of simLines('map')) {
+      const s = get(m, simWaitLineKey('map', line)) as string;
+      expect(s, line).toContain('{{minutes}}');
+      expect(s, line).not.toMatch(/\b5\b/);
+    }
+  });
+  it('every minute count in a timed stage\'s lines (he + en) is at most that stage\'s timeout in minutes', () => {
+    for (const stage of SIM_STAGES) {
+      const limit = SIM_TIMEOUT_S[stage];
+      if (limit === null) continue;
+      for (const m of [he, en]) for (const line of simLines(stage)) for (const photos of [1, 3]) {
+        const key = simWaitLineKey(stage, line, photos);
+        for (const n of minutesIn(get(m, key) as string, simLineParams(stage))) expect(n, `${key}: ${n} min`).toBeLessThanOrEqual(limit / 60);
+      }
+    }
+  });
+  it('the carpenter app\'s own line is unchanged (T-095)', () => {
+    expect(en.shell.processing.wait.start).toBe('Most photos take under 2 minutes. Kitchens with many cabinets can take up to 5.');
+    expect(he.shell.processing.wait.start).toBe('רוב התמונות מוכנות תוך פחות מ-2 דקות. מטבח עם הרבה ארונות יכול לקחת עד 5 דקות.');
   });
 });

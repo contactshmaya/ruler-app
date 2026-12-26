@@ -29,7 +29,7 @@ export function BeforeAfter({ before, after, label, beforeText, afterText, busy,
         {busy && (
           <div className="absolute inset-x-0 bottom-0 flex flex-col gap-0.5 bg-black/60 px-3 py-2 text-center text-sm text-white" role="status" data-testid="sim-busy">
             <span>{busy}{wait && <> <span className="tabular-nums" data-testid="sim-busy-elapsed">{t(wait.elapsedKey, { time: wait.clock })}</span></>}</span>
-            {wait && <span className="text-xs opacity-90" data-testid="sim-busy-line" data-phase={wait.line}>{t(wait.lineKey)}</span>}
+            {wait && <span className="text-xs opacity-90" data-testid="sim-busy-line" data-phase={wait.line}>{t(wait.lineKey, wait.lineParams)}</span>}
           </div>
         )}
       </div>

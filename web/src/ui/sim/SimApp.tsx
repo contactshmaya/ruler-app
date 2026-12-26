@@ -450,7 +450,7 @@ export default function SimApp({ maker }: { maker: string }) {
         {w && (
           <div className="flex flex-col gap-1 rounded-xl bg-white/70 px-4 py-3" data-testid="sim-wait" data-stage={w.stage} data-phase={w.line}>
             <span className="text-lg font-semibold tabular-nums" data-testid="sim-elapsed">{t(w.elapsedKey, { time: w.clock })}</span>
-            <span className="text-sm" data-testid="sim-wait-line">{t(w.lineKey)}</span>
+            <span className="text-sm" data-testid="sim-wait-line">{t(w.lineKey, w.lineParams)}</span>
           </div>
         )}
         {simShowsExamples(w) && cfg.gallery && (

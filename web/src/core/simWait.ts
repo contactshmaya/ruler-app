@@ -21,18 +21,24 @@ export function simThresholds(stage: SimStage): { long: number; late: number | n
   return limit === null ? { long: WAIT_LONG_S, late: WAIT_LATE_S } : { long: limit / 2, late: null };
 }
 
+/** T-115 r4 (Vera): the minute count a stage's lines may promise ("up to {{minutes}} minutes") comes from that stage's
+ * client timeout (map 240 s → 4), so no line promises longer than the client waits. Stages without a limit: none. */
+export function simLineParams(stage: SimStage): Record<string, number> {
+  const limit = SIM_TIMEOUT_S[stage];
+  return limit === null ? {} : { minutes: Math.floor(limit / 60) };
+}
+
 /** The lines a stage can show, in order. */
 export function simLines(stage: SimStage): SimWaitLine[] {
   return simThresholds(stage).late === null ? ['start', 'long'] : ['start', 'long', 'late'];
 }
 
-export interface SimWait { stage: SimStage; sec: number; clock: string; line: SimWaitLine; lineKey: string; elapsedKey: string }
+export interface SimWait { stage: SimStage; sec: number; clock: string; line: SimWaitLine; lineKey: string; lineParams: Record<string, number>; elapsedKey: string }
 
-/** The message key under the time. The map reuses the carpenter app's start line (same engine, same times); its long
- * and late lines are the simulator's own (owner's eye T-115 r1: a homeowner's words, "still finding the fronts", not
+/** The message key under the time. Every map and paint line is the simulator's own (T-115 r4: the carpenter app's
+ * start line promises 5 minutes, the sim gives up at 4); the map lines (owner's eye T-115 r1: a homeowner's words, "still finding the fronts", not
  * "mapping"; and a homeowner cannot mark a photo by hand). The upload line is singular for one photo, plural for more. */
 export function simWaitLineKey(stage: SimStage, line: SimWaitLine, photos = 2): string {
-  if (stage === 'map' && line === 'start') return 'shell.processing.wait.start';
   if (stage === 'upload' && photos === 1) return `sim.wait.upload1.${line}`;
   return `sim.wait.${stage}.${line}`;
 }
@@ -66,7 +72,8 @@ export function simWait(stage: SimStage, startMs: number | null, nowMs: number, 
   if (startMs === null || !Number.isFinite(startMs)) return null;
   const sec = Math.max(0, Math.floor((nowMs - startMs) / 1000));
   const line = simWaitLine(sec, stage);
-  return { stage, sec, clock: clockText(sec), line, lineKey: simWaitLineKey(stage, line, photos), elapsedKey: 'shell.processing.wait.elapsed' };
+  return { stage, sec, clock: clockText(sec), line, lineKey: simWaitLineKey(stage, line, photos), lineParams: simLineParams(stage),
+    elapsedKey: 'shell.processing.wait.elapsed' };
 }
 
 /** Full-screen before / after: where the divider stands, as a fraction of the picture's width from its left edge.

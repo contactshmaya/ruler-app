@@ -100,13 +100,13 @@ for (const lang of LANGS) {
       up.release();
       await expect(wait).toHaveAttribute('data-stage', 'map');
       await expect.poll(() => map.seen()).toBe(1);
-      await expect(page.getByTestId('sim-wait-line')).toHaveText(msg(lang, 'shell.processing.wait.start'));
+      await expect(page.getByTestId('sim-wait-line')).toHaveText(msg(lang, 'sim.wait.map.start', { minutes: 4 }));
       expect(await seconds(page, 'sim-elapsed', lang)).toBeLessThanOrEqual(realSince(tMap));
       await expect(page.getByTestId('sim-slow')).toHaveCount(0);                 // owner's eye r1 fix 1: not carried over
       await expect(page.getByTestId('sim-step-detail')).toHaveText(msg(lang, 'sim.working.detail.map'));
       await shot(page, lang, w, h, '3_map');
       await page.clock.fastForward(125_000);
-      await expect(page.getByTestId('sim-wait-line')).toHaveText(msg(lang, 'sim.wait.map.long'));
+      await expect(page.getByTestId('sim-wait-line')).toHaveText(msg(lang, 'sim.wait.map.long', { minutes: 4 }));
       await expect(page.getByTestId('sim-wait-line')).not.toHaveText(msg(lang, 'shell.processing.wait.leave'));
       await shot(page, lang, w, h, '4_map_long');
 
