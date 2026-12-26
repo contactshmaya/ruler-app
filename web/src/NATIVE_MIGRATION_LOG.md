@@ -12,6 +12,7 @@
 | `adapters/image.ts` | photo: decodes the work image with the browser's Image element; native: expo-image / Skia image loader. |
 | `adapters/image.ts` | photo: reads the work image's pixels through a 2D canvas (keep-from-photo fill); native: Skia readPixels. |
 | `adapters/locale.ts` | locale: navigator.languages (the browser's preferred languages) seeds the first-sign-in country; native: expo-localization getLocales() (regionCode + languageCode). |
+| `adapters/motion.ts` | motion: window.matchMedia('(prefers-reduced-motion: reduce)') tells whether to flash or show a still outline (T-121); native: AccessibilityInfo.isReduceMotionEnabled(). |
 | `adapters/nav.ts` | navigation: window.location.hash + hashchange for the app's screens, history.replaceState for the production /app entry; native: React Navigation stack. |
 | `adapters/pagezoom.ts` | zoom: window wheel / Safari gesture events (block browser page zoom outside the photo, D-80); native: not needed (no page zoom in a native app) |
 | `adapters/photo.ts` | photo: File input + createImageBitmap (EXIF orientation, decode straight to the work size) + canvas JPEG re-encode to the ≤ 2016 px work image; native: expo-image-picker + expo-image-manipulator. |

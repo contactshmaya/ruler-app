@@ -18,6 +18,10 @@ import { isTap } from '../../core/scalePoints';
 import type { Pt } from '../../core/schema';
 import { clipInset, isDoubleTap, type Frame } from '../../core/zoom';
 import { useZoom, ZoomButtons } from '../zoom';
+import { parseMap } from '../../core/schema';
+import { migrateMap } from '../../core/classes';
+import { paintTargets } from '../../core/tapFlash';
+import { FlashOverlay, useTapFlash } from '../tapFlash';
 
 // neutral swatches only (no supplier catalogue colours without permission) – same set as the editor's preview
 const SWATCHES: readonly (readonly [string, string])[] = [['#4F7A6A', 'green'], ['#2F3E4E', 'navy'], ['#E8E4DA', 'cream'],
@@ -34,6 +38,21 @@ export default function Preview({ job, photo }: { job: string; photo: string }) 
   const { t } = useTranslation();
   const s = useStore(shellStore);
   const [color, setColor] = useState(SWATCHES[0]![0]);
+  // T-121: a colour tap first flashes the fronts the render paints (quoted + "paint, don't quote"; never "client keeps
+  // it" or a part that is not a front), read from the photo's latest map ($0), then the colour is chosen
+  const flash = useTapFlash();
+  const [targets, setTargets] = useState<Pt[][]>([]);
+  const mapVersion = s.maps[photo];
+  useEffect(() => {
+    let on = true;
+    setTargets([]);
+    if (mapVersion == null) return;
+    client.getMap(photo).then((mv) => {
+      const r = mv?.map ? parseMap(mv.map) : null;
+      if (on) setTargets(r?.ok ? paintTargets(migrateMap(r.map).map) : []);
+    }).catch(() => { /* no flash; the colour still applies */ });
+    return () => { on = false; };
+  }, [photo, mapVersion]);
   useEffect(() => {
     void shellStore.getState().loadHealth();
     // T-041: always (re)read the job's maps, so a photo mapped by hand since shows as mapped; the same job keeps its
@@ -110,12 +129,18 @@ export default function Preview({ job, photo }: { job: string; photo: string }) 
   const stage = useRef<HTMLDivElement>(null);
   const [imgEl, setImgEl] = useState<HTMLImageElement | null>(null);
   const [ibox, setIbox] = useState<{ w: number; h: number } | null>(null);
+  const [ipos, setIpos] = useState<{ x: number; y: number; nw: number; nh: number } | null>(null);   // T-121: the flash's place
   useEffect(() => {
-    if (!imgEl) { setIbox(null); return; }
-    const ro = new ResizeObserver(() => { const w = imgEl.offsetWidth, h = imgEl.offsetHeight; setIbox(w && h ? { w, h } : null); });
+    if (!imgEl) { setIbox(null); setIpos(null); return; }
+    const ro = new ResizeObserver(() => {
+      const w = imgEl.offsetWidth, h = imgEl.offsetHeight;
+      setIbox(w && h ? { w, h } : null);
+      setIpos({ x: imgEl.offsetLeft, y: imgEl.offsetTop, nw: imgEl.naturalWidth, nh: imgEl.naturalHeight });
+    });
     ro.observe(imgEl);
+    if (stage.current) ro.observe(stage.current);
     return () => ro.disconnect();
-  }, [imgEl]);
+  }, [imgEl, loadedUrl]);
   // T-067 (owner's eye, T-065 N1): on a sideways phone the picture's height comes from the real room under the bars
   // (core previewFitHeight; shell.css uses it there), so the whole picture and its zoom buttons show on the first view.
   // Measured in the page that scrolls (.shell); the stage's top does not follow the picture's height (no loop).
@@ -207,6 +232,12 @@ export default function Preview({ job, photo }: { job: string; photo: string }) 
               style={zv && ibox ? { transform: `translate(${zv.tx}px, ${zv.ty}px) scale(${zv.scale})`,
                 // T-053 r3 (N1): zoomed, the picture stays inside its own box, clear of the label band above it
                 clipPath: `inset(${clipInset(zv, ibox.w, ibox.h).map((n) => `${n}px`).join(' ')})` } : undefined} />}
+            {flash.flashing && ibox && ipos && (
+              <FlashOverlay key={flash.flashing} quads={targets} width={ipos.nw} height={ipos.nh} still={flash.still}
+                style={{ inset: 'auto', left: ipos.x, top: ipos.y, width: ibox.w, height: ibox.h, transformOrigin: '0 0',
+                  ...(zv ? { transform: `translate(${zv.tx}px, ${zv.ty}px) scale(${zv.scale})`,
+                    clipPath: `inset(${clipInset(zv, ibox.w, ibox.h).map((n) => `${n}px`).join(' ')})` } : {}) }} />
+            )}
             {!base.url && !base.failed && <span className="spin" style={{ color: '#fff' }} />}
             {render.url && <span className="chip chip-est tag" data-label="preview">{t('label.preview')}</span>}
             {sv.toggle && key && (
@@ -223,7 +254,7 @@ export default function Preview({ job, photo }: { job: string; photo: string }) 
             <div className="swatches" role="group" aria-label={t('shell.preview.colour')}>
               {SWATCHES.map(([c, name]) => (
                 <button key={c} type="button" className="swatch" style={{ background: c }} aria-label={t(`swatch.${name}`)} aria-pressed={color === c}
-                  onClick={() => setColor(c)} />
+                  data-swatch={name} onClick={() => flash.tap(c, color, targets.length, () => setColor(c))} />
               ))}
             </div>
             <span className="spacer" />

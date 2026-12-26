@@ -26,6 +26,8 @@ import { displayIds } from '../core/frontIds';
 import { KIND_TINT } from './draw';
 import { blockPageZoom } from '../adapters/pagezoom';
 import EditorCanvas from './EditorCanvas';
+import { useTapFlash } from './tapFlash';
+import { paintTargetIds } from '../core/tapFlash';
 import SetDialog from './SetDialog';
 import { setLang, type Lang } from './i18n';
 
@@ -85,6 +87,7 @@ export function EditorScreen({ api, store, edition, onBack, title, extra, lean =
   const feat = featuresOf(edition);
   const { t, i18n } = useTranslation();
   const s = useStore(store);
+  const flash = useTapFlash();   // T-121: a colour swatch tap flashes the fronts the preview colour paints, then applies
   const [fit, setFit] = useState(0);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [fbBusy, setFbBusy] = useState(false);
@@ -293,7 +296,8 @@ export function EditorScreen({ api, store, edition, onBack, title, extra, lean =
         {/* ---- photo + view bar ---- */}
         <main className="relative flex min-w-0 flex-1 flex-col pport:min-h-0 ntab:min-h-0">
           <div className="relative min-h-0 flex-1">
-            <EditorCanvas store={store} photoUrl={photoUrl} fitSignal={fit} idOf={idOf} review={lean ? { fitFronts: true } : undefined} />
+            <EditorCanvas store={store} photoUrl={photoUrl} fitSignal={fit} idOf={idOf} review={lean ? { fitFronts: true } : undefined}
+              flash={flash.flashing ? { key: flash.flashing, still: flash.still } : null} />
             {!s.kitchen && <p className="absolute inset-0 flex items-center justify-center text-slate-400">{t('hint.pick')}</p>}
             <div data-ed-overlay="badge" className="pointer-events-none absolute start-2 top-2 rounded bg-black/60 px-2 py-1 text-xs phone:max-w-[calc(50%-0.75rem)]">
               {t('label.preview')}{s.inspect !== null ? ` · ${t('view.inspecting', { id: s.selectedFront ? idOf(s.selectedFront) : '' })}` : ''}
@@ -328,7 +332,8 @@ export function EditorScreen({ api, store, edition, onBack, title, extra, lean =
               {s.preview ? <Eye size={16} /> : <EyeOff size={16} />}
             </Btn>}
             {!lean && s.preview && SWATCHES.map(([c, name]) => (
-              <button key={c} type="button" aria-label={t(`swatch.${name}`)} onClick={() => s.set({ previewColor: c })}
+              <button key={c} type="button" aria-label={t(`swatch.${name}`)} aria-pressed={s.previewColor === c} data-swatch={name}
+                onClick={() => flash.tap(c, s.previewColor, paintTargetIds(s.map).length, () => store.getState().set({ previewColor: c }))}
                 className={`h-11 w-11 rounded-lg border-2 ${s.previewColor === c ? 'border-amber-400' : 'border-slate-600'}`}
                 style={{ background: c }} />
             ))}

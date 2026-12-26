@@ -5,11 +5,15 @@ import { useTranslation } from 'react-i18next';
 import { Expand } from 'lucide-react';
 import type { SimWait } from '../../core/simWait';
 import { SimFull } from './SimFull';
+import { FlashOverlay } from '../tapFlash';
+import type { Pt } from '../../core/schema';
 
 /** Before / after. `pos` = how much of the picture, from the reading start, shows "before". Left-to-right: before on
  * the left, after covers the right part. Hebrew (owner's eye F5): before on the right, after on the left, and the range
  * fills from the right. The picture itself is never mirrored. */
-export function BeforeAfter({ before, after, label, beforeText, afterText, busy, wait, rtl }: { before: string; after: string | null; label: string; beforeText: string; afterText: string; busy?: string | null; wait?: SimWait | null; rtl: boolean }) {
+export function BeforeAfter({ before, after, label, beforeText, afterText, busy, wait, rtl, flash }: { before: string; after: string | null; label: string; beforeText: string; afterText: string; busy?: string | null; wait?: SimWait | null; rtl: boolean;
+  /** T-121: the fronts a swatch tap will paint, flashed over the picture (image px) */
+  flash?: { quads: Pt[][]; width: number; height: number; still: boolean; key: string } | null }) {
   const { t } = useTranslation();
   const [pos, setPos] = useState(50);
   const [full, setFull] = useState(false);   // T-115: full screen with pinch-zoom (SimFull), same slider position
@@ -23,6 +27,7 @@ export function BeforeAfter({ before, after, label, beforeText, afterText, busy,
           <img src={after} alt={afterText} data-testid="sim-after" draggable={false}
             className="absolute inset-0 block h-full w-full object-contain" style={{ clipPath: rtl ? `inset(0 ${pos}% 0 0)` : `inset(0 0 0 ${pos}%)` }} />
         )}
+        {flash && <FlashOverlay key={flash.key} quads={flash.quads} width={flash.width} height={flash.height} still={flash.still} />}
         {after && <div className="pointer-events-none absolute inset-y-0 w-0.5 bg-white shadow" data-testid="sim-divider" style={rtl ? { right: `${pos}%` } : { left: `${pos}%` }} />}
         <span className="absolute start-2 top-2 rounded bg-black/55 px-2 py-0.5 text-xs text-white" data-testid="sim-before-label">{beforeText}</span>
         {after && <span className="absolute end-2 top-2 rounded bg-black/55 px-2 py-0.5 text-xs text-white" data-testid="sim-after-label">{afterText}</span>}

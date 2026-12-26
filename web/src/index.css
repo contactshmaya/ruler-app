@@ -34,3 +34,12 @@ button, .no-select { user-select: none; -webkit-user-select: none; }
 @utility ed-fade-y { mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent); }
 /* T-111: arrows that point "back" / "forward" turn round in Hebrew (the same rule as shell.css, for the local editor pages) */
 [dir="rtl"] .rtl-flip { transform: scaleX(-1); }
+/* T-121 (D-276 a): the first tap on a colour / model swatch flashes the fronts it will paint, in the design base's
+ * selection amber (ds.css --c-select #F5B800; the sim has no .shell, hence the fallback), then the choice applies.
+ * Reduced motion: a still amber outline for the same time instead. Duration = core/tapFlash FLASH_MS. */
+.tap-flash { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.tap-flash polygon { fill: var(--c-select, #F5B800); fill-opacity: 0; stroke: var(--c-select, #F5B800); stroke-width: 3; stroke-linejoin: round;
+  animation: tap-flash 500ms ease-in-out both; }
+.tap-flash.still polygon { animation: none; fill-opacity: 0; stroke-width: 4; }
+@keyframes tap-flash { 0% { fill-opacity: 0; stroke-opacity: 0; } 30%, 70% { fill-opacity: .5; stroke-opacity: 1; } 100% { fill-opacity: 0; stroke-opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .tap-flash polygon { animation: none; fill-opacity: 0; stroke-width: 4; } }

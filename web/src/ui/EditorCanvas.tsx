@@ -13,6 +13,8 @@ import type { MapSpec } from '../core/schema';
 import { loadImage, type LoadedImage } from '../adapters/image';
 import { pixelsFor } from './pixels';
 import { draw } from './draw';
+import { FlashOverlay } from './tapFlash';
+import { paintTargets } from '../core/tapFlash';
 import { movableFront } from '../core/ops';
 import { glassHintOpen, glassOn, kindKey } from '../core/glass';
 import { partsToCheck } from '../core/quote';
@@ -33,8 +35,10 @@ type Gesture =
  * image point; `mark` = one spot drawn on the photo (image px); `zoom` = a zoom step from a button ({ n: counter, f: factor }). */
 export interface CanvasReview { readOnly?: boolean; onTap?: (at: Pt) => void; mark?: Pt | null; zoom?: { n: number; f: number }; fitFronts?: boolean }
 
-export default function EditorCanvas({ store, photoUrl, fitSignal, idOf = (id) => id, review }:
-  { store: EditorStore; photoUrl: string | null; fitSignal: number; idOf?: (id: string) => string; review?: CanvasReview }) {
+/** T-121: `flash` = a colour swatch was tapped: the fronts the colour paints flash in the selection amber over the
+ * photo (screen px from the current view; `still` = reduced motion: an outline only). */
+export default function EditorCanvas({ store, photoUrl, fitSignal, idOf = (id) => id, review, flash }:
+  { store: EditorStore; photoUrl: string | null; fitSignal: number; idOf?: (id: string) => string; review?: CanvasReview; flash?: { key: string; still: boolean } | null }) {
   const readOnly = !!review?.readOnly;
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -325,6 +329,9 @@ export default function EditorCanvas({ store, photoUrl, fitSignal, idOf = (id) =
         onPointerCancel={(e) => { pointers.current.delete(e.pointerId); cancelDrag(); }}
         onWheel={onWheel}
       />
+      {flash && s.map && <FlashOverlay key={flash.key} still={flash.still} width={size.w} height={size.h}
+        quads={paintTargets(s.map).map((q) => q.map((p) => toScreen(view, p)))}
+        style={{ inset: 'auto', top: 0, insetInlineStart: 0, width: size.w, height: size.h }} />}
     </div>
   );
 }

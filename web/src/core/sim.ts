@@ -20,6 +20,8 @@ export interface SimPhoto { photo_id: string; width: number; height: number; pho
 export interface SimJob {
   job_id: string; kind: 'auto_map' | 'render'; status: 'queued' | 'running' | 'done' | 'failed'; photo_id: string;
   fronts?: number | null; colour_code?: string | null; model_code?: string | null;
+  /** T-121: a done auto map's painted fronts, one quad each (work image px); a swatch tap flashes them. */
+  outlines?: [number, number][][] | null;
   error?: { reason: string; resets_at?: string | null } | null; renders_left?: number | null;
 }
 export type SimRegion = 'north' | 'centre' | 'south';

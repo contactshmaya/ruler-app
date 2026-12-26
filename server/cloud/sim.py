@@ -592,6 +592,9 @@ class SimJobOut(BaseModel):
     status: Literal["queued", "running", "done", "failed"]
     photo_id: str
     fronts: int | None = Field(None, description="Auto map: painted fronts found (kept for the lead; the app shows no numbers)")
+    outlines: list[list[list[float]]] | None = Field(None, description="T-121: a finished auto map's painted fronts, one "
+                                                     "quad each ([top-left, top-right, bottom-right, bottom-left] in work "
+                                                     "image px), so a swatch tap can flash exactly the fronts it changes")
     colour_code: str | None = None
     model_code: str | None = None
     error: SimJobError | None = None
@@ -710,6 +713,7 @@ class Sim:
             err = SimJobError(reason=j.error.get("reason") or "SERVER_ERROR", resets_at=j.error.get("resets_at"))
         return SimJobOut(job_id=j.id, kind=j.kind, status=j.status, photo_id=j.photo_id,
                          fronts=r.get("fronts") if j.kind == "auto_map" else None,
+                         outlines=self.outlines_of(j.user_id, j.photo_id) if j.kind == "auto_map" and j.status == "done" else None,
                          colour_code=(j.params or {}).get("colour_code"), model_code=(j.params or {}).get("model_code"),
                          error=err, renders_left=renders_left)
 
@@ -729,6 +733,22 @@ class Sim:
             return 0
         from .providers import paints
         return sum(1 for f in (mv.map or {}).get("fronts", []) if paints(f))
+
+    def outlines_of(self, owner: str, photo_id: str) -> list[list[list[float]]]:
+        """T-121: the quads the render paints (the same `paints` rule as the render engine), rounded to 0.1 px."""
+        mv = self.repo.latest_map(owner, photo_id)
+        doc = (mv.map or {}) if mv is not None else {}
+        if not doc.get("fronts") or not doc.get("lines"):
+            return []
+        from .providers import paints
+        from engine.quads import quads
+        try:
+            qs = quads({"lines": doc["lines"], "fronts": [f for f in doc["fronts"] if paints(f)]})
+            return [[[round(float(x), 1), round(float(y), 1)] for x, y in q] for q in qs.values()
+                    if np.isfinite(np.asarray(q, dtype=float)).all()]
+        except Exception as e:                                       # noqa: BLE001 – a broken map flashes nothing
+            log.warning("sim outlines skipped %s", type(e).__name__)
+            return []
 
 
 def _rid(s: str) -> str:

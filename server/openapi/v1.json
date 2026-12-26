@@ -2186,6 +2186,27 @@
             ],
             "title": "Model Code"
           },
+          "outlines": {
+            "anyOf": [
+              {
+                "items": {
+                  "items": {
+                    "items": {
+                      "type": "number"
+                    },
+                    "type": "array"
+                  },
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "T-121: a finished auto map's painted fronts, one quad each ([top-left, top-right, bottom-right, bottom-left] in work image px), so a swatch tap can flash exactly the fronts it changes",
+            "title": "Outlines"
+          },
           "photo_id": {
             "title": "Photo Id",
             "type": "string"

@@ -21,10 +21,13 @@ import {
 import { SIM_TIMEOUT_S, simShowsExamples, simStepDetailKey, simStepKey, simWait, type SimStage } from '../../core/simWait';
 import { setLang } from '../i18n';
 import { BeforeAfter } from './BeforeAfter';
+import { useTapFlash } from '../tapFlash';
+import type { Pt } from '../../core/schema';
 
 type Screen = 'code' | 'landing' | 'upload' | 'working' | 'result' | 'lead' | 'sent' | 'gallery' | 'contact';
 interface Picked { id: string; file: File; thumb: string }
-interface SimPhotoState { photoId: string; before: string | null; mapped: boolean; fronts: number; error: string | null }
+// T-121: width / height (work image px) and the painted fronts' outlines, for the swatch tap flash
+interface SimPhotoState { photoId: string; before: string | null; mapped: boolean; fronts: number; error: string | null; width: number; height: number; outlines: Pt[][] }
 
 function useReason() {
   const { t } = useTranslation();
@@ -145,6 +148,7 @@ export default function SimApp({ maker }: { maker: string }) {
   const [saved, setSaved] = useState(false);
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const [swatchUrls, setSwatchUrls] = useState<Record<string, string>>({});
+  const flash = useTapFlash();   // T-121: first tap on a model / colour flashes the fronts it paints, then it applies
   const fileInput = useRef<HTMLInputElement>(null);
   const urls = useRef<string[]>([]);
   const mapJobs = useRef<Record<string, Promise<void>>>({});
@@ -228,7 +232,7 @@ export default function SimApp({ maker }: { maker: string }) {
     const p = (async () => {
       try {
         const j = await waitJob(client, await client.startMap(photoId, requestId), sleep, Date.now, SIM_TIMEOUT_S.map! * 1000);
-        setPhotos((ps) => ps.map((x) => (x.photoId === photoId ? { ...x, mapped: true, fronts: j.fronts ?? 0 } : x)));
+        setPhotos((ps) => ps.map((x) => (x.photoId === photoId ? { ...x, mapped: true, fronts: j.fronts ?? 0, outlines: (j.outlines ?? []) as Pt[][] } : x)));
       } catch (e) {
         const r = reasonOf(e);
         setPhotos((ps) => ps.map((x) => (x.photoId === photoId ? { ...x, error: r.reason } : x)));
@@ -252,7 +256,7 @@ export default function SimApp({ maker }: { maker: string }) {
         const work = await toWorkImage(p.file);
         const up = await client.upload(work.bytes, p.id);
         const before = keepUrl(await fetchImageUrl(client.photoImagePath(up.photo_id), client.headers()));
-        const st: SimPhotoState = { photoId: up.photo_id, before, mapped: false, fronts: 0, error: null };
+        const st: SimPhotoState = { photoId: up.photo_id, before, mapped: false, fronts: 0, error: null, width: up.width, height: up.height, outlines: [] };
         done.push(st);
         setPhotos([...done]);
         const m = mapOne(up.photo_id, newId());
@@ -476,13 +480,16 @@ export default function SimApp({ maker }: { maker: string }) {
             </div>
           )}
           {current.before && <BeforeAfter rtl={lang === 'he'} before={current.before} after={renderUrl} label={t('sim.result.slider')}
-            beforeText={t('sim.result.before')} afterText={t('sim.result.after')} busy={busy} wait={busyWait} />}
+            beforeText={t('sim.result.before')} afterText={t('sim.result.after')} busy={busy} wait={busyWait}
+            flash={flash.flashing && current.mapped ? { quads: current.outlines, width: current.width, height: current.height, still: flash.still, key: flash.flashing } : null} />}
           {current.error && <p role="alert" className="mt-2 text-sm text-red-800">{reasonOf(new EngineError(current.error, 0)).text}</p>}
         </div>
         <div className="flex min-w-0 flex-col gap-3 pland:flex-1">
-          <Strip title={t('sim.result.models')} items={cfg.models} selected={model} lang={lang} onPick={setModel} testId="sim-models"
+          <Strip title={t('sim.result.models')} items={cfg.models} selected={model} lang={lang} testId="sim-models"
+            onPick={(c) => flash.tap(`model:${c}`, model && `model:${model}`, current.mapped ? current.outlines.length : 0, () => setModel(c))}
             swatch={(m: SimModel) => <span className="text-[var(--sim-primary)]"><DoorIcon profile={m.profile} /></span>} />
-          <Strip title={t('sim.result.colours')} items={cfg.colours} selected={colour} lang={lang} onPick={setColour} testId="sim-colours"
+          <Strip title={t('sim.result.colours')} items={cfg.colours} selected={colour} lang={lang} testId="sim-colours"
+            onPick={(c) => flash.tap(`colour:${c}`, colour && `colour:${colour}`, current.mapped ? current.outlines.length : 0, () => setColour(c))}
             swatch={(c: SimColour) => <span className="h-8 w-8 shrink-0 rounded-full border border-black/15 bg-cover bg-center" style={chipStyle(c)} />} />
           {note}
           <div className="flex flex-wrap gap-2">
