@@ -26,6 +26,27 @@ async function shot(page: Page, name: string) {
   await page.screenshot({ path: join(dir, `${name}.png`), fullPage: false });
 }
 
+/** Hold the page clock (so the flash's apply timer waits) before a tap. */
+async function holdClock(page: Page) {
+  const now = await page.evaluate(() => Date.now());
+  await page.clock.pauseAt(new Date(now + 1000));
+}
+
+/** The review shot at the flash's brightest point: the CSS animation is frozen at 250 ms of its 500 ms for the shot,
+ * then runs on; the page clock goes on after it (the choice then applies). */
+async function midFlash(page: Page, name: string) {
+  const set = (run: boolean) => page.evaluate((r) => {
+    for (const a of document.getAnimations()) {
+      if ((a as CSSAnimation).animationName !== 'tap-flash') continue;
+      if (r) a.play(); else { a.pause(); a.currentTime = 250; }
+    }
+  }, run);
+  await set(false);
+  await shot(page, name);
+  await set(true);
+  await page.clock.resume();
+}
+
 async function enterSim(page: Page, lang: Lang) {
   await page.goto('/s/demo');
   await page.getByTestId('sim-code').fill(CODE);
@@ -59,16 +80,18 @@ for (const lang of LANGS) {
     const csp = cspGuard(page);
     await enterSim(page, lang);
     const n = await simResult(page);
-    const colour = page.getByTestId('sim-colours').getByRole('button').nth(3);
+    // the first colour not chosen yet (the maker's opening colour is chosen on arrival)
+    const pressed = await page.getByTestId('sim-colours').getByRole('button').evaluateAll((bs) => bs.map((x) => x.getAttribute('aria-pressed')));
+    const colour = page.getByTestId('sim-colours').getByRole('button').nth(pressed.indexOf('false'));
     await expect(colour).toHaveAttribute('aria-pressed', 'false');
+    await holdClock(page);
     await colour.click();
     const flash = page.getByTestId('sim-picture').getByTestId('tap-flash');
     await expect(flash).toBeVisible();
     await expect(flash.locator('polygon')).toHaveCount(n);              // exactly the fronts the render paints
     await expect(flash).not.toHaveAttribute('data-still', 'true');
     await expect(colour).toHaveAttribute('aria-pressed', 'false');       // not applied yet: the flash first
-    await page.waitForTimeout(200);                                     // the flash's brightest part (30–70 %)
-    await shot(page, `sim-${lang}-1366x1024-mid-flash`);
+    await midFlash(page, `sim-${lang}-1366x1024-mid-flash`);
     await expect(colour).toHaveAttribute('aria-pressed', 'true');
     await expect(flash).toHaveCount(0);
     // the model strip flashes the same fronts; a second tap during the flash applies at once
@@ -146,13 +169,13 @@ for (const lang of LANGS) {
     await page.getByRole('button', { name: exact(t('opt.preview')) }).click();
     const navy = page.getByRole('button', { name: exact(t('swatch.navy')) });
     await expect(navy).toHaveAttribute('aria-pressed', 'false');
+    await holdClock(page);
     await navy.click();
     const flash = page.getByTestId('tap-flash');
     await expect(flash).toBeVisible();
     await expect(flash.locator('polygon')).toHaveCount(want.length);
     await expect(navy).toHaveAttribute('aria-pressed', 'false');
-    await page.waitForTimeout(200);
-    await shot(page, `editor-${lang}-1366x1024-mid-flash`);
+    await midFlash(page, `editor-${lang}-1366x1024-mid-flash`);
     await expect(navy).toHaveAttribute('aria-pressed', 'true');
     await expect(flash).toHaveCount(0);
     expect(csp).toEqual([]);
