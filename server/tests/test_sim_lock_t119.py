@@ -8,6 +8,7 @@ Live (T-109 probe on 2be5067) fresh connections never locked and fake X-Forwarde
 
 Synthetic addresses, fake code. $0. Run from server/:  .venv/Scripts/python -m unittest tests.test_sim_lock_t119 -v
 """
+import re
 import sys
 import unittest
 import uuid
@@ -246,6 +247,35 @@ class PassTest(Base):
         self.assertEqual(self.visitor_client(sim_pass=p).get("/api/v1/sim/demo").status_code, 200)
         self.wall += 1
         self.assertEqual(self.visitor_client(sim_pass=p).get("/api/v1/sim/demo").status_code, 403)
+
+
+class CorsPreflightTest(Base):
+    """Vera (T-119 r2): live, the browser's pre-check refused X-Sim-Pass (400 "Disallowed CORS headers") right after the
+    right code. Every header the web simulator client sends must pass the pre-check."""
+    WEB = "https://app.example.test"
+
+    def setUp(self):
+        self.code = fake_code()
+        self.make(sim_demo_code=self.code, sim_daily_usd=10.0, cors_origins=(self.WEB,))
+
+    def preflight(self, headers):
+        return Client(self.app).request("OPTIONS", "/api/v1/sim/demo", headers={
+            "Origin": self.WEB, "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": headers})
+
+    def test_the_pass_header_passes_the_pre_check(self):
+        r = self.preflight("x-sim-pass")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertIn("x-sim-pass", r.headers.get("access-control-allow-headers", "").lower())
+
+    def test_every_header_the_web_sim_client_sends_passes(self):
+        src = (Path(__file__).resolve().parents[2] / "web" / "src" / "core" / "sim.ts").read_text(encoding="utf-8")
+        sent = set(re.findall(r"'((?:X-[A-Za-z-]+)|Accept-Language|Content-Type)'", src))
+        self.assertTrue({"X-Sim-Code", "X-Sim-Visitor", "X-Sim-Pass"} <= sent, sent)
+        r = self.preflight(", ".join(sorted(h.lower() for h in sent)))
+        self.assertEqual(r.status_code, 200, (sent, r.content))
+
+    def test_an_unknown_header_is_still_refused(self):
+        self.assertEqual(self.preflight("x-sim-pass, x-not-allowed").status_code, 400)
 
 
 class LockKeyTest(unittest.TestCase):

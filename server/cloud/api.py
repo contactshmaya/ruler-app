@@ -457,7 +457,8 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
         app.add_middleware(CORSMiddleware, allow_origins=list(s.cors_origins), allow_credentials=False,
                            allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
                            allow_headers=["Authorization", "Content-Type", "Accept-Language",
-                                          "X-Sim-Code", "X-Sim-Visitor"])   # T-073: the simulator's code + visitor id
+                                          "X-Sim-Code", "X-Sim-Visitor",   # T-073: the simulator's code + visitor id
+                                          "X-Sim-Pass"])                   # T-119: the simulator's code pass
 
     # -- errors (reason code + message in the caller's language)
     def _lang(request: Request) -> str:
