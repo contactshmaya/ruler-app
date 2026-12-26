@@ -1209,6 +1209,15 @@ RULER_PLINTH_DEFAULT = "front"
 RULER_PLINTH_SHADE = (0.35, 0.5)
 RULER_PLINTH_MATERIAL = 0.13
 
+# RULER-APP (T-113 b, owner's Formex demo: light wedges at the plinth's ends under the angled side runs, a graphite
+# plinth lighter than the fronts): a plinth is never lighter than the fronts above it; in doubt it sits in shade.
+# (1) The fronts above may face sideways (an angled run): the T-088 r2 rule skipped side fronts, so the plinth under
+# an angled run fell back to the T-084 F2 level (the fronts' own) and its photo light ramp carried one end up to
+# 2.5 x that (own_075318 PL3: E max 2.8 vs fronts 1.13). (2) No front above at all: the fronts' level x the upper
+# shade bound (RULER_PLINTH_SHADE[1]). (3) Every pixel's light stays <= the light level of the fronts above (the ramp
+# inside included). The shade limits and the material prior are unchanged. False = T-088 r3 behaviour.
+RULER_PLINTH_NEVER_LIGHTER = True
+
 
 # RULER-APP (T-091): the grain (the photo's own noise drawn on a new face) is seeded per element from the photo and
 # that element's own id and geometry, so adding, moving or removing one part never re-rolls the grain on the others
@@ -1278,7 +1287,7 @@ def _plinth_own_rho(recs, g, med):
     return float(np.clip(med / max(float(np.median(lv)), 1e-4), 0.01, 0.95))
 
 
-def _plinth_near(recs, Y, win, med):
+def _plinth_near(recs, Y, win, med, side_ok=False):
     """RULER-APP (T-088 r2): the painted fronts just above a plinth (their box overlaps it sideways and ends within
     3 plinth heights above its top): (r, level) = the plinth's photographed luminance over theirs (medians, linear) and
     their light level (median `Elevel`). None when no such front has a level."""
@@ -1287,7 +1296,7 @@ def _plinth_near(recs, Y, win, med):
     H, W = Y.shape[:2]
     sel = []
     for r in recs:
-        if r.get("side") or not r.get("Elevel"):
+        if (r.get("side") and not side_ok) or not r.get("Elevel"):   # T-113 b: side fronts with side_ok
             continue
         q = np.asarray(r["q"], float)
         qx0, qy0 = q.min(0)
@@ -1384,14 +1393,34 @@ def _prepare_extras(img, spec, extras, recs, cfg, Y, lin, occ, RHO, light, info,
         if RULER_PLINTH_OWN_SHADE and mode is not None and "reflectance" not in e:   # RULER-APP (T-084 F2)
             rho_own = _plinth_own_rho(recs, g, med)
             near = _plinth_near(recs, Y, (x0, y0, x1, y1), med) if RULER_PLINTH_SHADE is not None else None
+            why = None
+            if near is None and RULER_PLINTH_NEVER_LIGHTER and RULER_PLINTH_SHADE is not None:   # T-113 b
+                near = _plinth_near(recs, Y, (x0, y0, x1, y1), med, side_ok=True)
+                why = "side fronts"
+                if near is None:                                             # in doubt: in shade
+                    lv = [float(r["Elevel"]) for r in recs if r.get("Elevel")]
+                    if lv and med > 0:
+                        near = (RULER_PLINTH_MATERIAL * RULER_PLINTH_SHADE[1], float(np.median(lv)))
+                        why = "no front above"
+            lev_cap = None
             if near is not None:                                             # RULER-APP (T-088 r2)
                 r_ph, lev = near
                 s_ = float(np.clip(r_ph / RULER_PLINTH_MATERIAL, *RULER_PLINTH_SHADE))
                 rho_own = med / max(s_ * lev, 1e-6)
-                shade_rep = dict(r=round(r_ph, 3), s=round(s_, 3))
+                shade_rep = dict(r=round(r_ph, 3), s=round(s_, 3), **({"by": why} if why else {}))
+                lev_cap = lev
+                if RULER_PLINTH_NEVER_LIGHTER and why is None:              # T-113 b: side fronts above count too
+                    n2 = _plinth_near(recs, Y, (x0, y0, x1, y1), med, side_ok=True)
+                    if n2 is not None:
+                        lev_cap = min(lev_cap, n2[1])
             if rho_own is not None:
                 rho_px = rho = rho_own
                 E, med = _luma_E(Y[y0:y1, x0:x1], core_e, a, sm, rho_own)
+            if RULER_PLINTH_NEVER_LIGHTER and lev_cap is not None:          # T-113 b: never above the fronts' light
+                capped = int((E[core] > lev_cap).sum())
+                E = np.minimum(E, np.float32(lev_cap)).astype(np.float32)
+                if capped and shade_rep is not None:
+                    shade_rep["capped_px"] = capped
         rec = dict(id=e.get("id", "x%d" % i), type=e["type"], kind=e.get("kind"), win=(x0, y0, x1, y1), a=a, E=E,
                    rho=rho, g=g, Elevel=float(med / max(rho, 1e-3)), mode=mode)
         if mode is not None:
