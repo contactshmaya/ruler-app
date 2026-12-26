@@ -281,11 +281,11 @@
   .shell .quote-screen > .actionbar .btn { min-height: var(--t-min); }
 }
 /* T-122: the turn-sideways hint (upright phone only) sits in the flow above the preview picture, never over it.
- * The summary bar is --sumbar-h high (44 px target + 1 px line) plus the safe area. r2 (owner's eye): nothing tappable
- * may sit under it once scrolled to the end: the screen above it gets bottom padding of the bar's full height. Upright
- * phone: the bar is fixed to the bottom of the screen and the page (or the quote) pads its end by that height, the
- * quote's action bar sits just above it. Tablet: the bar is the last row under the scrolling content (it covers
- * nothing); the content still ends with the bar's height of room, so its last line never meets the bar's edge. */
+ * The summary bar is --sumbar-h high (44 px target + 1 px line) plus the safe area. Nothing tappable may ever sit under
+ * it (owner's eye r2 / r3). Tablet: the bar is the screen's last row, under the scrolling content (it covers nothing),
+ * and the content ends with the bar's height of room, so its last line never meets the bar's edge. Upright phone (r3):
+ * the bar is part of the page, after the content (the page scrolls as one, T-048 r2), never fixed or sticky, so it
+ * covers nothing in the first view or anywhere else; the quote's sticky action bar is unchanged. */
 .shell { --sumbar-h: 45px; --sumbar-room: calc(var(--sumbar-h) + env(safe-area-inset-bottom)); }
 .shell .turn-hint-row { margin-block-end: var(--s-2); }
 /* tablet ("big" in index.css; never a sideways phone, where the bar is hidden and the preview's fit maths reads this
@@ -293,8 +293,4 @@
 @media (min-width: 600px) and (min-height: 521px), (min-width: 600px) and (orientation: portrait), (min-width: 951px) {
   .shell:has(> .sumbar) > .content, .shell .quote-screen:has(> .sumbar) > .content { padding-block-end: calc(var(--s-4) + var(--sumbar-room)); }
 }
-@media (max-width: 599px) {
-  .shell .sumbar { position: fixed; inset-inline: 0; inset-block-end: 0; z-index: 3; }
-  .shell:has(> .sumbar), .shell .quote-screen:has(> .sumbar) { padding-block-end: var(--sumbar-room); }
-  .shell .quote-screen:has(> .sumbar) > .actionbar { inset-block-end: var(--sumbar-room); }
-}
+@media (max-width: 599px) { .shell .sumbar { position: static; } }

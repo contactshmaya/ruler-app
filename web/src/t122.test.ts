@@ -75,9 +75,10 @@ describe('summary count: the fronts the quote uses', () => {
   it('r2: nothing tappable under the bar: the screen ends with the bar\'s full height (safe area included)', () => {
     const css = readFileSync(new URL('./ui/shell/shell.css', import.meta.url), 'utf8') as string;
     expect(css).toMatch(/--sumbar-room: calc\(var\(--sumbar-h\) \+ env\(safe-area-inset-bottom\)\)/);
-    // upright phone: the bar is fixed and the page / the quote pads its end by the bar's room
-    expect(css).toMatch(/\.shell \.sumbar \{ position: fixed;/);
-    expect(css).toMatch(/\.shell:has\(> \.sumbar\), \.shell \.quote-screen:has\(> \.sumbar\) \{ padding-block-end: var\(--sumbar-room\); \}/);
+    // r3 upright phone: the bar is in the page flow after the content, never fixed or sticky (covers nothing, first view too)
+    const code = css.replace(/\/\*[\s\S]*?\*\//g, '');
+    expect(code).toMatch(/@media \(max-width: 599px\) \{ \.shell \.sumbar \{ position: static; \} \}/);
+    expect(code).not.toMatch(/\.sumbar[^{]*\{[^}]*position: (fixed|sticky)/);
     // tablet: the scrolling content ends with that room too
     expect(css).toMatch(/> \.content \{ padding-block-end: calc\(var\(--s-4\) \+ var\(--sumbar-room\)\); \}/);
   });

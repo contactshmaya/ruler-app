@@ -20,6 +20,19 @@ const SHOTS = process.env.RULER_E2E_SHOTS ?? '';
 const CODE = process.env.RULER_E2E_SIM_CODE!;
 const WIDTH: Record<Lang, string> = { he: '600', en: '24' };   // the scale front's real width (mm / inches)
 /** r2 (owner's eye): scrolled to the end, nothing of `what` lies under the bar. */
+/** r3 (owner's eye): the first view, not scrolled: no button of `what` overlaps the bar, and `whole` is fully on screen. */
+async function firstViewClear(page: Page, what: string, whole: string) {
+  await page.evaluate(() => { for (const s of ['.shell', '.shell .content']) { const e = document.querySelector(s); if (e) e.scrollTop = 0; } });
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(null)))));
+  const vh = page.viewportSize()!.height;
+  const bar = await page.locator('[data-summary-bar]').evaluate((e) => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; });
+  const boxes = await page.locator(what).evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return { top: r.top, bottom: r.bottom }; }));
+  expect(boxes.length, what).toBeGreaterThan(0);
+  for (const b of boxes) expect(b.bottom <= bar.top + 0.5 || b.top >= bar.bottom - 0.5, `${what} not under the bar in the first view`).toBe(true);
+  const w = (await page.locator(whole).boundingBox())!;
+  expect(w.y, `${whole} on screen`).toBeGreaterThanOrEqual(0);
+  expect(w.y + w.height, `${whole} whole in the first view`).toBeLessThanOrEqual(Math.min(vh, bar.top) + 0.5);
+}
 async function clearOfBar(page: Page, what: string) {
   await page.evaluate(() => { for (const s of ['.shell', '.shell .content']) { const e = document.querySelector(s); if (e) e.scrollTop = e.scrollHeight; } });
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(null)))));
@@ -181,6 +194,9 @@ for (const lang of LANGS) {
       const close = page.getByRole('button', { name: exact(t('turnHint.close')) });
       const cb = (await close.boundingBox())!;
       expect(Math.min(cb.width, cb.height)).toBeGreaterThanOrEqual(44);
+      // r3: the first view as the owner sees it: "Show the preview" whole and nothing under the bar (it is in the page flow)
+      await expect(page.locator('.content .card .btn-primary')).toBeVisible();
+      await firstViewClear(page, '.content button', '.content .card .btn-primary');
       await shot(page, `carpenter-preview-hint-${lang}-390x844`);
       await close.click();
       await expect(hint()).toHaveCount(0);
