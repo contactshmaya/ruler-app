@@ -620,7 +620,8 @@
     },
     "summary": {
       "label": "Quote summary",
-      "list": "See the list"
+      "list": "See the list",
+      "beforeScale": "before scale"
     },
     "overLimit": {
       "text": "You are now over today's photo limit. This kitchen can still be finished, but it stops at {{max}} photos.",

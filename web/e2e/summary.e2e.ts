@@ -12,12 +12,22 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import {
-  API, BASE, cspGuard, DEVICE_TZ, emailLogin, exact, firstLoginSetup, knownUser, LANGS, LOCALE, msg, openLogin, PHOTO, pinClock,
-  USERS, watchCsp, type Lang,
+  API, BASE, cspGuard, DEVICE_TZ, emailLogin, exact, firstLoginSetup, knownUser, LANGS, LOCALE, msg, openLogin, PHOTO, PIN, pinClock,
+  typePin, USERS, watchCsp, type Lang,
 } from './helpers';
 
 const SHOTS = process.env.RULER_E2E_SHOTS ?? '';
 const CODE = process.env.RULER_E2E_SIM_CODE!;
+const WIDTH: Record<Lang, string> = { he: '600', en: '24' };   // the scale front's real width (mm / inches)
+/** r2 (owner's eye): scrolled to the end, nothing of `what` lies under the bar. */
+async function clearOfBar(page: Page, what: string) {
+  await page.evaluate(() => { for (const s of ['.shell', '.shell .content']) { const e = document.querySelector(s); if (e) e.scrollTop = e.scrollHeight; } });
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(null)))));
+  const bar = (await page.locator('[data-summary-bar]').boundingBox())!;
+  const boxes = await page.locator(what).evaluateAll((els) => els.map((e) => e.getBoundingClientRect().bottom));
+  expect(boxes.length, what).toBeGreaterThan(0);
+  for (const bottom of boxes) expect(bottom, `${what} ends above the bar`).toBeLessThanOrEqual(bar.y + 0.5);
+}
 async function shot(page: Page, name: string) {
   if (!SHOTS) return;
   const dir = join(SHOTS, 'T-122');
@@ -84,6 +94,9 @@ for (const lang of LANGS) {
       await expect(bar()).toHaveAttribute('data-count', /^[1-9]\d*$/, { timeout: 30_000 });
       count = (await bar().getAttribute('data-count'))!;
       await expect(page.getByTestId('summary-count')).toHaveText(t('quote.price.inQuote', { n: Number(count) }));
+      // no scale yet: the map's count, said to be before the scale (the price screen cannot count it yet)
+      await expect(bar()).toHaveAttribute('data-before-scale', 'true');
+      await expect(page.getByTestId('summary-note')).toHaveText(`· ${t('shell.summary.beforeScale')}`);
       await expect(page.getByTestId('summary-open')).toContainText(t('shell.summary.list'));
       await expect(bar()).toHaveAttribute('aria-label', t('shell.summary.label'));
       await page.getByRole('button', { name: exact(t('shell.preview.make')) }).click();
@@ -100,6 +113,8 @@ for (const lang of LANGS) {
       expect(Math.min(Math.abs(img.height - 0.62 * vp.height), Math.abs(img.width - stage.width))).toBeLessThan(2);
       await expect(hint()).toHaveCount(0);
       await shot(page, `carpenter-preview-bar-${lang}-1366x1024`);
+      // r2: scrolled to the end, the swatch card (its buttons and the line under "Align fronts") ends above the bar
+      await clearOfBar(page, '.content .card, .content .card button, .content .card .muted');
     });
 
     test('3. the map screen shows the same bar (dark); a tap opens the quote with the bar; the estimate has none', async () => {
@@ -108,10 +123,35 @@ for (const lang of LANGS) {
       await expect(bar()).toHaveAttribute('data-count', count);
       await shot(page, `carpenter-map-bar-${lang}-1366x1024`);
       await page.getByTestId('summary-open').click();
-      await expect(page).toHaveURL(new RegExp(`#/jobs/${job}/quote/`));
-      await expect(bar()).toBeVisible();
+      // r2 (owner's eye): the shots wait for the loaded screen. A calculated quote opens on the scale step while the
+      // photo has no scale (the price screen is not reachable before one): the bar says "before scale"
+      await expect(page).toHaveURL(new RegExp(`#/jobs/${job}/quote/scale$`));
+      await expect(page.getByRole('heading', { name: exact(t('quote.scale.step1')) })).toBeVisible();
+      await expect(page.locator('svg.scale-svg polygon[data-front]').first()).toBeAttached();
+      await expect(page.locator('.spin')).toHaveCount(0);
       await expect(bar()).toHaveAttribute('data-count', count);
+      await expect(bar()).toHaveAttribute('data-before-scale', 'true');
+      await expect(page.getByTestId('summary-note')).toBeVisible();
+      await shot(page, `carpenter-quote-scale-bar-${lang}-1366x1024`);
+      // the scale set: the loaded price screen and the bar show the same number, with no note
+      await page.locator('svg.scale-svg polygon[data-front]').first().click({ force: true });
+      const width = page.locator('aside [data-scale-step="1"] .field input').first();
+      await width.fill(WIDTH[lang]);
+      await width.press('Tab');
+      await page.getByRole('button', { name: exact(t('quote.scale.next')) }).click();
+      await expect(page).toHaveURL(new RegExp(`#/jobs/${job}/quote/price$`));
+      await typePin(page, PIN);
+      await expect(page.getByRole('button', { name: exact(t('quote.price.showCustomer')) })).toBeEnabled();
+      const row = page.locator('[data-quote-list] .li.static .t').first();
+      await expect(row).toBeVisible();
+      await expect(page.locator('.spin')).toHaveCount(0);
+      await expect(bar()).not.toHaveAttribute('data-before-scale', 'true');
+      await expect(page.getByTestId('summary-note')).toHaveCount(0);
+      const shown = await row.innerText();
+      await expect(page.getByTestId('summary-count')).toHaveText(shown);
+      expect(shown).toBe(t('quote.price.inQuote', { n: Number(await bar().getAttribute('data-count')) }));
       await shot(page, `carpenter-quote-bar-${lang}-1366x1024`);
+      await clearOfBar(page, '.quote-screen > .content button, .quote-screen > .actionbar button');
       await at(`#/jobs/${job}/quote/estimate`);
       await expect(page).toHaveURL(/quote\/estimate/);
       await expect(page.locator('.quote-screen')).toBeVisible();
@@ -139,6 +179,9 @@ for (const lang of LANGS) {
       await expect(page.locator('.stage')).toBeVisible({ timeout: 30_000 });
       await expect(hint()).toHaveCount(0);
       await expect(bar()).toBeVisible();
+      // r2 (owner's eye): scrolled to the end, "Show the preview" and every other button of the card are clear of the bar
+      await expect(page.locator('.content .card .btn-primary')).toBeVisible();
+      await clearOfBar(page, '.content .card button');
       // sideways phone: no hint and no bar (the picture gets the room; the quote keeps two slim bars)
       await page.setViewportSize({ width: 844, height: 390 });
       await expect(bar()).toBeHidden();

@@ -1,5 +1,7 @@
 // T-122 (D-276 b, D-277): the carpenter's summary bar (map, preview, quote), the sim's model / colour chips (also on the
 // shared picture), picture first and the turn-sideways hint. Synthetic maps and configs only; static renders in he + en.
+// @ts-expect-error -- no Node types in this web project; vitest runs in Node (CSS imports are empty there)
+import { readFileSync } from 'node:fs';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
@@ -7,8 +9,8 @@ import he from '../messages/he.json';
 import en from '../messages/en.json';
 import type { MapSpec } from './core/schema';
 import type { KitchenDoc } from './core/kitchen';
-import type { PhotoMap } from './core/quoteFlow';
-import { phoneUpright, showTurnHint, summaryCount, summaryOnStep } from './core/summary';
+import type { JobQuote, PhotoMap } from './core/quoteFlow';
+import { phoneUpright, showTurnHint, summaryCount, summaryOnStep, summaryView } from './core/summary';
 import { watermarkChips, watermarkLines, type SimConfig } from './core/sim';
 
 const raw = import.meta.glob(['./ui/**/*.tsx', './adapters/orientation.ts'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
@@ -52,6 +54,32 @@ describe('summary count: the fronts the quote uses', () => {
     const doc: KitchenDoc = { v: 1, order: ['p1', 'p2'], pairs: [],
       fronts: [{ gid: 1, sightings: [{ photo: 'p1', front: 'B' }, { photo: 'p2', front: 'A' }] }] };
     expect(summaryCount(maps(), doc)).toBe(3);
+  });
+  it('r2: the bar shows the quote screen\'s own number, or the map\'s marked "before scale" (never two numbers unexplained)', () => {
+    const q = (scales: JobQuote['scales']) => ({ scales, units: 'mm' } as unknown as JobQuote);
+    const both = { p1: { frontId: 'A', widthMm: 600 }, p2: { frontId: 'A', widthMm: 600 } } as unknown as JobQuote['scales'];
+    // simple quote: the simple screen's count, no note
+    expect(summaryView(maps(), null, q({}), 'simple')).toEqual({ n: 4, beforeScale: false });
+    // calculated, nothing scaled: the price screen cannot count yet -> the map's count, said to be before the scale
+    expect(summaryView(maps(), null, q({}), 'calculated')).toEqual({ n: 4, beforeScale: true });
+    // calculated, one of two photos scaled: still before the scale (the price screen would count photo 1 only)
+    expect(summaryView(maps(), null, q({ p1: both.p1! } as JobQuote['scales']), 'calculated')).toEqual({ n: 4, beforeScale: true });
+    // calculated, all scaled: exactly the price screen's count (jobFronts, class quoted), kitchen fronts once
+    expect(summaryView(maps(), null, q(both), 'calculated')).toEqual({ n: 4, beforeScale: false });
+    const doc: KitchenDoc = { v: 1, order: ['p1', 'p2'], pairs: [],
+      fronts: [{ gid: 1, sightings: [{ photo: 'p1', front: 'B' }, { photo: 'p2', front: 'A' }] }] };
+    expect(summaryView(maps(), doc, q(both), 'calculated')).toEqual({ n: 3, beforeScale: false });
+    for (const m of [he, en]) expect(m.shell.summary.beforeScale.length).toBeGreaterThan(0);
+    expect(file('ui/shell/SummaryBar.tsx')).toMatch(/summaryView\(maps, kitchen, quote, kindOf\(settings, quote\)\)/);
+  });
+  it('r2: nothing tappable under the bar: the screen ends with the bar\'s full height (safe area included)', () => {
+    const css = readFileSync(new URL('./ui/shell/shell.css', import.meta.url), 'utf8') as string;
+    expect(css).toMatch(/--sumbar-room: calc\(var\(--sumbar-h\) \+ env\(safe-area-inset-bottom\)\)/);
+    // upright phone: the bar is fixed and the page / the quote pads its end by the bar's room
+    expect(css).toMatch(/\.shell \.sumbar \{ position: fixed;/);
+    expect(css).toMatch(/\.shell:has\(> \.sumbar\), \.shell \.quote-screen:has\(> \.sumbar\) \{ padding-block-end: var\(--sumbar-room\); \}/);
+    // tablet: the scrolling content ends with that room too
+    expect(css).toMatch(/> \.content \{ padding-block-end: calc\(var\(--s-4\) \+ var\(--sumbar-room\)\); \}/);
   });
   it('the bar is on every carpenter quote step, never on the customer estimate', () => {
     expect((['scale', 'price', 'measure', 'openings', 'elevation'] as const).every(summaryOnStep)).toBe(true);
