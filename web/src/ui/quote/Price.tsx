@@ -101,7 +101,7 @@ export default function Price({ job, s, q, fronts, maps, update }:
                     {m.name} · <span className="num">{f.rate(m.ratePerArea, ps.areaUnit, cur)}</span></button>
                 ))}
               </div>
-              <div className="list">
+              <div className="list" data-quote-list="">
                 <div className="li static"><span className="kind k-door">{t('quote.kindShort.door')}</span>
                   <div className="vstack" style={{ gap: 0 }}><span className="t">{t('quote.price.inQuote', { n: quoted.length })}</span>
                     <span className="s">{t('quote.price.detail', { doors: n('door'), drawers: n('drawer'), other: others })}</span></div>

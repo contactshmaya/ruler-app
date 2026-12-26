@@ -1,6 +1,6 @@
 // T-073 / T-115: the simulator's before / after (moved out of SimApp.tsx for a unit test). Owner's eye T-115 r1: the
 // full-screen button carries its word on the phone too, and a tap on the picture itself opens the full-screen view.
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Expand } from 'lucide-react';
 import type { SimWait } from '../../core/simWait';
@@ -11,15 +11,18 @@ import type { Pt } from '../../core/schema';
 /** Before / after. `pos` = how much of the picture, from the reading start, shows "before". Left-to-right: before on
  * the left, after covers the right part. Hebrew (owner's eye F5): before on the right, after on the left, and the range
  * fills from the right. The picture itself is never mirrored. */
-export function BeforeAfter({ before, after, label, beforeText, afterText, busy, wait, rtl, flash }: { before: string; after: string | null; label: string; beforeText: string; afterText: string; busy?: string | null; wait?: SimWait | null; rtl: boolean;
+/** T-122 (D-276 b): `chips` = the chosen model and colour, shown under the picture (the full-screen view stays picture only). */
+export function BeforeAfter({ before, after, label, beforeText, afterText, busy, wait, rtl, flash, chips }: { before: string; after: string | null; label: string; beforeText: string; afterText: string; busy?: string | null; wait?: SimWait | null; rtl: boolean; chips?: ReactNode;
   /** T-121: the fronts a swatch tap will paint, flashed over the picture (image px) */
   flash?: { quads: Pt[][]; width: number; height: number; still: boolean; key: string } | null }) {
   const { t } = useTranslation();
   const [pos, setPos] = useState(50);
   const [full, setFull] = useState(false);   // T-115: full screen with pinch-zoom (SimFull), same slider position
+  // T-122 picture first: on an upright phone the picture runs edge to edge (the page's side margins go to the picture,
+  // not the chrome); the slider, chips and buttons under it keep the margins
   return (
     <div dir={rtl ? 'rtl' : 'ltr'} className="relative mx-auto w-full select-none" data-testid="sim-before-after">
-      <div className="relative w-full cursor-zoom-in overflow-hidden rounded-xl bg-black/5" role="button" tabIndex={0} data-testid="sim-picture"
+      <div className="relative w-full cursor-zoom-in overflow-hidden rounded-xl bg-black/5 pport:-mx-4 pport:w-[calc(100%+2rem)] pport:max-w-none pport:rounded-none" role="button" tabIndex={0} data-testid="sim-picture"
         aria-label={t('sim.result.full')} onClick={() => setFull(true)}
         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setFull(true); } }}>
         <img src={before} alt={beforeText} className="block h-auto max-h-[58dvh] w-full object-contain pland:max-h-[70dvh]" draggable={false} />
@@ -49,6 +52,7 @@ export function BeforeAfter({ before, after, label, beforeText, afterText, busy,
           <Expand size={20} aria-hidden="true" /><span>{t('sim.result.full')}</span>
         </button>
       </div>
+      {chips}
       {full && <SimFull before={before} after={after} rtl={rtl} pos={pos} setPos={setPos} beforeText={beforeText} afterText={afterText}
         label={label} onClose={() => setFull(false)} />}
     </div>

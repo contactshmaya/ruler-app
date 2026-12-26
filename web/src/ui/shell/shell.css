@@ -280,3 +280,10 @@
   .shell .quote-screen:has(> .private-band) > .actionbar { grid-column: 2; }
   .shell .quote-screen > .actionbar .btn { min-height: var(--t-min); }
 }
+/* T-122: the turn-sideways hint (upright phone only) sits in the flow above the preview picture, never over it; the
+ * summary bar stays at the bottom of an upright phone's page, the quote's action bar just above it. */
+.shell .turn-hint-row { margin-block-end: var(--s-2); }
+@media (max-width: 599px) {
+  .shell .sumbar { position: sticky; inset-block-end: 0; z-index: 2; }
+  .shell .quote-screen:has(> .sumbar) > .actionbar { inset-block-end: calc(45px + env(safe-area-inset-bottom)); }
+}

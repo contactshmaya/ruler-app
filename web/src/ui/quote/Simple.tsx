@@ -59,7 +59,7 @@ export default function Simple({ job, s, q, fronts, maps, previewPhoto, update }
               ))}
               <div className="hstack"><button type="button" className="btn" onClick={() => setLines([...lines, { label: '', amount: 0 }])}>
                 <Plus size={18} />{t('quote.simple.addLine')}</button></div>
-              <div className="hstack"><span className="chip chip-est">{area !== null
+              <div className="hstack" data-quote-list=""><span className="chip chip-est">{area !== null
                 ? t('quote.simple.fromMapArea', { n: counts.quoted, area: f.area(area), unit: t(`quote.unit.${s.areaUnit}`) })
                 : t('quote.simple.fromMap', { n: counts.quoted })}</span></div>
             </section>

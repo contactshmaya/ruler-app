@@ -15,7 +15,7 @@ import { EngineError } from '../../core/cloud';
 import { reasonText } from '../../core/shell';
 import {
   createSimClient, headlineKey, inkOn, leadBody, leadProblems, renderKey, SIM_MAX_PHOTOS, SIM_REGIONS, waitJob, wantsContact,
-  watermarkLines, shareFileName, type LeadDraft, type LeadField, type SimColour, type SimConfig, type SimGallery,
+  watermarkChips, watermarkLines, shareFileName, type LeadDraft, type LeadField, type SimColour, type SimConfig, type SimGallery,
   type SimLang, type SimModel, type SimProfile,
 } from '../../core/sim';
 import { SIM_TIMEOUT_S, simShowsExamples, simStepDetailKey, simStepKey, simWait, type SimStage } from '../../core/simWait';
@@ -23,6 +23,7 @@ import { setLang } from '../i18n';
 import { BeforeAfter } from './BeforeAfter';
 import { useTapFlash } from '../tapFlash';
 import type { Pt } from '../../core/schema';
+import { TurnHint } from '../TurnHint';
 
 type Screen = 'code' | 'landing' | 'upload' | 'working' | 'result' | 'lead' | 'sent' | 'gallery' | 'contact';
 interface Picked { id: string; file: File; thumb: string }
@@ -107,6 +108,34 @@ function Strip<T extends { code: string; name: { he: string; en: string } }>(p: 
         ))}
       </div>
     </section>
+  );
+}
+
+/** T-122 (D-276 b): the chosen model and colour as two chips under the picture, so what the visitor picked is in view
+ * (and in a screenshot); the saved / shared picture carries the same names in its band (core watermarkLines). */
+export function ChosenChips({ model, colour, lang, swatch, label }:
+  { model?: SimModel; colour?: SimColour; lang: SimLang; swatch: (c: SimColour) => React.CSSProperties; label: { group: string; model: string; colour: string } }) {
+  if (!model && !colour) return null;
+  const pill = 'inline-flex min-h-9 max-w-full items-center gap-2 rounded-full border border-black/10 bg-white px-3 py-1 text-sm';
+  return (
+    <div className="mt-1 flex flex-wrap gap-2" role="group" aria-label={label.group} data-testid="sim-chips">
+      {model && (
+        <span className={pill} data-testid="sim-chip-model" data-code={model.code} title={label.model}>
+          <span className="text-[var(--sim-primary)]"><DoorIcon profile={model.profile} /></span>
+          <span className="sr-only">{label.model}: </span>
+          <span className="truncate font-medium">{model.name[lang]}</span>
+          <span dir="ltr" className="font-mono text-xs opacity-70">{model.code}</span>
+        </span>
+      )}
+      {colour && (
+        <span className={pill} data-testid="sim-chip-colour" data-code={colour.code} title={label.colour}>
+          <span className="h-5 w-5 shrink-0 rounded-full border border-black/15 bg-cover bg-center" style={swatch(colour)} aria-hidden="true" />
+          <span className="sr-only">{label.colour}: </span>
+          <span className="truncate font-medium">{colour.name[lang]}</span>
+          <span dir="ltr" className="font-mono text-xs opacity-70">{colour.code}</span>
+        </span>
+      )}
+    </div>
   );
 }
 
@@ -296,7 +325,7 @@ export default function SimApp({ maker }: { maker: string }) {
   const save = async () => {
     if (!cfg || !renderUrl) return;
     try {
-      const blob = await watermarked(renderUrl, { lines: watermarkLines(cfg, lang, model, colour), primary: cfg.theme.primary, ink: inkOn(cfg.theme.primary), rtl: lang === 'he' });
+      const blob = await watermarked(renderUrl, { lines: watermarkLines(cfg, lang, model, colour), chips: watermarkChips(cfg, lang, model, colour) || undefined, primary: cfg.theme.primary, ink: inkOn(cfg.theme.primary), rtl: lang === 'he' });
       const how = await shareOrSave(blob, shareFileName(cfg.id, model, colour), cfg.name[lang]);
       if (how !== 'cancelled') { setSaved(true); setTimeout(() => setSaved(false), 2500); }
     } catch { setMessage(t('reason.SERVER_ERROR')); }
@@ -479,9 +508,13 @@ export default function SimApp({ maker }: { maker: string }) {
               ))}
             </div>
           )}
+          {/* T-122 (D-277): upright phone only, closable, above the picture (never over it) */}
+          <TurnHint className="mb-2" />
           {current.before && <BeforeAfter rtl={lang === 'he'} before={current.before} after={renderUrl} label={t('sim.result.slider')}
             beforeText={t('sim.result.before')} afterText={t('sim.result.after')} busy={busy} wait={busyWait}
-            flash={flash.flashing && current.mapped ? { quads: current.outlines, width: current.width, height: current.height, still: flash.still, key: flash.flashing } : null} />}
+            flash={flash.flashing && current.mapped ? { quads: current.outlines, width: current.width, height: current.height, still: flash.still, key: flash.flashing } : null}
+            chips={<ChosenChips model={cfg.models.find((m) => m.code === model)} colour={colourOf(colour)} lang={lang} swatch={chipStyle}
+              label={{ group: t('sim.result.chosen'), model: t('sim.result.models'), colour: t('sim.result.colours') }} />} />}
           {current.error && <p role="alert" className="mt-2 text-sm text-red-800">{reasonOf(new EngineError(current.error, 0)).text}</p>}
         </div>
         <div className="flex min-w-0 flex-col gap-3 pland:flex-1">

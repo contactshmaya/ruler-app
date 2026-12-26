@@ -170,6 +170,13 @@ export function watermarkLines(cfg: SimConfig, lang: SimLang, modelCode: string 
   return [cfg.name[lang], codes];
 }
 
+/** T-122 (D-276 b): the chosen model and colour by name, the same two chips the result shows under the picture, for the
+ *  saved / shared picture's band ("" when nothing is chosen). Unknown codes are left out (the codes line has them). */
+export function watermarkChips(cfg: SimConfig, lang: SimLang, modelCode: string | null, colourCode: string | null): string {
+  const m = cfg.models.find((x) => x.code === modelCode), c = cfg.colours.find((x) => x.code === colourCode);
+  return [m?.name[lang], c?.name[lang]].filter((x): x is string => !!x).join(' · ');
+}
+
 export const shareFileName = (maker: string, modelCode: string | null, colourCode: string | null) =>
   `${maker}-${[modelCode, colourCode].filter(Boolean).join('-') || 'kitchen'}.jpg`;
 

@@ -73,7 +73,7 @@ export default function Measure({ job, s, q, fronts, maps, photoNo, update, meas
         )}
         <div className="qgrid">
           <section className="card tw">
-            <table className="table mtable">
+            <table className="table mtable" data-quote-list="">
               <thead><tr><th>{t('quote.measure.part')}</th><th>{t('quote.measure.fromPhoto')} <span className="chip chip-est sm">{t('quote.estSize')}</span></th>
                 <th>{withHead(t('quote.measure.realW'), head, t)}</th><th>{withHead(t('quote.measure.realH'), head, t)}</th><th>{t('quote.measure.note')}</th></tr></thead>
               <tbody>

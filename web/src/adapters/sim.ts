@@ -65,7 +65,8 @@ export function setPageTitle(title: string): void {
   document.title = title;
 }
 
-export interface Watermark { lines: [string, string]; primary: string; ink: string; rtl: boolean }
+/** `chips` (T-122): the chosen model and colour by name, a second row under the maker's name (none = one row as before). */
+export interface Watermark { lines: [string, string]; primary: string; ink: string; rtl: boolean; chips?: string }
 
 function loadBitmapFromUrl(url: string): Promise<HTMLImageElement> {
   return new Promise((res, rej) => {
@@ -86,9 +87,10 @@ export async function watermarked(url: string, w: Watermark): Promise<Blob> {
   if (!ctx) throw new Error('IMAGE');
   ctx.drawImage(img, 0, 0);
   const band = Math.max(36, Math.round(c.height * 0.07));
+  const extra = w.chips ? Math.round(band * 0.6) : 0;   // T-122: the chips row under the name row
   ctx.globalAlpha = 0.82;
   ctx.fillStyle = w.primary;
-  ctx.fillRect(0, c.height - band, c.width, band);
+  ctx.fillRect(0, c.height - band - extra, c.width, band + extra);
   ctx.globalAlpha = 1;
   ctx.fillStyle = w.ink;
   const pad = Math.round(band * 0.4);
@@ -96,11 +98,16 @@ export async function watermarked(url: string, w: Watermark): Promise<Blob> {
   ctx.direction = w.rtl ? 'rtl' : 'ltr';
   ctx.font = `600 ${Math.round(band * 0.42)}px system-ui, -apple-system, "Segoe UI", Arial, sans-serif`;
   ctx.textAlign = w.rtl ? 'right' : 'left';
-  ctx.fillText(w.lines[0], w.rtl ? c.width - pad : pad, c.height - band / 2);
+  const row1 = c.height - extra - band / 2;
+  ctx.fillText(w.lines[0], w.rtl ? c.width - pad : pad, row1);
+  if (w.chips) {
+    ctx.font = `500 ${Math.round(band * 0.36)}px system-ui, -apple-system, "Segoe UI", Arial, sans-serif`;
+    ctx.fillText(w.chips, w.rtl ? c.width - pad : pad, c.height - extra / 2 - Math.round(band * 0.1));
+  }
   ctx.direction = 'ltr';                                  // the codes are Latin: always left to right
   ctx.font = `500 ${Math.round(band * 0.36)}px ui-monospace, Menlo, Consolas, monospace`;
   ctx.textAlign = w.rtl ? 'left' : 'right';
-  ctx.fillText(w.lines[1], w.rtl ? pad : c.width - pad, c.height - band / 2);
+  ctx.fillText(w.lines[1], w.rtl ? pad : c.width - pad, row1);
   const blob = await new Promise<Blob | null>((r) => c.toBlob(r, 'image/jpeg', 0.9));
   c.width = 0; c.height = 0;
   if (!blob) throw new Error('IMAGE');

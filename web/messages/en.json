@@ -618,6 +618,10 @@
       "textNoTime": "Photos left for automatic maps today: {{n}}. After that you can still mark fronts by hand. The count starts again tomorrow.",
       "ok": "Got it"
     },
+    "summary": {
+      "label": "Quote summary",
+      "list": "See the list"
+    },
     "overLimit": {
       "text": "You are now over today's photo limit. This kitchen can still be finished, but it stops at {{max}} photos.",
       "ok": "Got it"
@@ -1216,7 +1220,8 @@
       "newPhoto": "New photo",
       "full": "Full screen",
       "close": "Close full screen",
-      "fullTitle": "Before and after, full screen"
+      "fullTitle": "Before and after, full screen",
+      "chosen": "Your choice"
     },
     "lead": {
       "title": "Send to a carpenter",
@@ -1307,5 +1312,9 @@
       "save": "The answer was not saved ({{reason}}). Press the button again; the other maps still work.",
       "load": "This map could not be opened. Go to the next map; the others still work."
     }
+  },
+  "turnHint": {
+    "text": "Turn the phone sideways for a bigger picture",
+    "close": "Close the hint"
   }
 }

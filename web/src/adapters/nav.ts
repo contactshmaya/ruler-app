@@ -1,4 +1,4 @@
-// @NATIVE_MIGRATION navigation: window.location.hash + hashchange for the app's screens, history.replaceState for the production /app entry; native: React Navigation stack.
+// @NATIVE_MIGRATION navigation: window.location.hash + hashchange for the app's screens, history.replaceState for the production /app entry, document.querySelector + scrollIntoView for the summary bar's "to the list" on the same screen (T-122); native: React Navigation stack + ScrollView.scrollTo.
 import { parseRoute, routeHash, type Route } from '../core/shell';
 import { entryFor, isShellPath, type Entry } from '../core/entry';
 
@@ -28,4 +28,13 @@ export function pageEntry(production: boolean): Entry {
   const e = entryFor({ production, pathname: window.location.pathname, hash: window.location.hash });
   if (e.redirect) window.history.replaceState(window.history.state, '', e.redirect);
   return e;
+}
+
+/** T-122: the summary bar's "to the list" when the list is on this screen: scroll the element marked
+ *  `data-quote-list` into view. False when there is none. */
+export function showQuoteList(): boolean {
+  const el = document.querySelector('[data-quote-list]');
+  if (!el) return false;
+  el.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  return true;
 }

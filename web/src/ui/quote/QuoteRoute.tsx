@@ -7,6 +7,8 @@ import { go } from '../../adapters/nav';
 import { defaultPhoto } from '../../core/photoPick';
 import { openingCounts, quoteChrome, quoteCountry, withQuoteUnits, type QuoteStep } from '../../core/quoteFlow';
 import { ReasonBanner, Stepper, TopBar } from '../shell/parts';
+import { SummaryBar } from '../shell/SummaryBar';
+import { summaryOnStep } from '../../core/summary';
 import { JobSaveBanner, QuoteFlow, quoteWord, retryJobSave, useJobQuote } from './common';
 import Elevation from './Elevation';
 import Estimate from './Estimate';
@@ -83,6 +85,8 @@ export default function QuoteRoute({ job, step: asked }: { job: string; step: Qu
       {!customer && !jq.error && jq.kitchenError && (
         <div className="wrap no-print"><ReasonBanner r={{ reason: jq.kitchenError }} /></div>)}
       {body}
+      {/* T-122: the quote's count and the list, on every carpenter step (not the customer's estimate) */}
+      {!customer && summaryOnStep(step) && <SummaryBar job={job} listStep={chrome.quoteStep} here={step === chrome.quoteStep} />}
     </div>
   );
 }

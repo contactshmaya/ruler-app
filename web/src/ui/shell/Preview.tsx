@@ -22,6 +22,8 @@ import { parseMap } from '../../core/schema';
 import { migrateMap } from '../../core/classes';
 import { paintTargets } from '../../core/tapFlash';
 import { FlashOverlay, useTapFlash } from '../tapFlash';
+import { TurnHint } from '../TurnHint';
+import { SummaryBar } from './SummaryBar';
 
 // neutral swatches only (no supplier catalogue colours without permission) – same set as the editor's preview
 const SWATCHES: readonly (readonly [string, string])[] = [['#4F7A6A', 'green'], ['#2F3E4E', 'navy'], ['#E8E4DA', 'cream'],
@@ -224,6 +226,8 @@ export default function Preview({ job, photo }: { job: string; photo: string }) 
           {rd && !rd.available && rd.reason && <ReasonBanner r={{ reason: rd.reason }} />}
           {pv?.error && <ReasonBanner r={pv.error} />}
           {sv.error && <ReasonBanner r={sv.error} />}
+          {/* T-122 (D-277): upright phone only, closable, in the flow above the picture (never over it) */}
+          <TurnHint className="turn-hint-row" />
           <div ref={stage} className={`stage zoomable${zm.zoomed ? ' zoomed' : ''}`} data-zoomed={zm.zoomed ? 'true' : undefined}
             data-preview-ms={stepMs ?? undefined} style={fitH ? ({ '--pv-h': `${fitH}px` } as CSSProperties) : undefined}
             onPointerDown={zDown} onPointerMove={zMove} onPointerUp={zUp} onPointerCancel={zCancel}>
@@ -279,6 +283,8 @@ export default function Preview({ job, photo }: { job: string; photo: string }) 
           </div>
         </div>
       </div>
+      {/* T-122: the quote's count and the way to the list, at the bottom edge (the picture keeps its room) */}
+      <SummaryBar job={job} load />
     </>
   );
 }

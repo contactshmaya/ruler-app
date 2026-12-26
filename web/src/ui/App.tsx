@@ -80,10 +80,12 @@ export interface EditorProps {
   lean?: boolean;
   /** A shorter title for the phone's one-row top bar (else the title is cut). */
   phoneTitle?: string;
+  /** T-122: a slim bar under the whole editor (cloud app: the quote's count and the way to the list). */
+  footer?: React.ReactNode;
 }
 
 /** The map editor (D-80) on any Api: the local server's kitchens or one photo of a cloud job. */
-export function EditorScreen({ api, store, edition, onBack, title, extra, lean = false, phoneTitle }: EditorProps) {
+export function EditorScreen({ api, store, edition, onBack, title, extra, lean = false, phoneTitle, footer }: EditorProps) {
   const feat = featuresOf(edition);
   const { t, i18n } = useTranslation();
   const s = useStore(store);
@@ -574,6 +576,7 @@ export function EditorScreen({ api, store, edition, onBack, title, extra, lean =
           )}
         </aside>
       </div>
+      {footer}
 
       {help && (
         <div className="absolute inset-0 flex items-center justify-center bg-black/60" onClick={() => setHelp(false)}>

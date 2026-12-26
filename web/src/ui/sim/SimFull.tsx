@@ -11,6 +11,7 @@ import { isTap } from '../../core/scalePoints';
 import { dividerFraction } from '../../core/simWait';
 import { isDoubleTap, ZOOM_MAX, type Frame } from '../../core/zoom';
 import { useZoom } from '../zoom';
+import { TurnHint } from '../TurnHint';
 
 export function SimFull(p: {
   before: string; after: string | null; rtl: boolean; pos: number; setPos: (n: number) => void;
@@ -82,6 +83,9 @@ export function SimFull(p: {
         <button type="button" onClick={p.onClose} aria-label={t('sim.result.close')} title={t('sim.result.close')} data-testid="sim-full-close"
           className="ms-auto inline-grid h-11 w-11 place-items-center rounded-lg bg-white/15"><X size={24} /></button>
       </div>
+      {/* T-122 (D-277): upright phone only, closable, a row of its own above the picture (never over it; upright, the
+          picture is as wide as the screen, so the row costs it no size) */}
+      <TurnHint dark className="px-2 pb-1" />
       <div ref={stage} dir="ltr" className="relative min-h-0 flex-1 overflow-hidden select-none" style={{ touchAction: 'none' }}
         data-testid="sim-full-stage" data-zoom={zm.level.toFixed(2)}
         onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel}>
