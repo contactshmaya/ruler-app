@@ -141,9 +141,9 @@ describe('T-115 D-276 d: one fixed line under the current step', () => {
   });
   it('the approved wording, he + en, present tense, never "done"', () => {
     expect(he.sim.working.detail).toEqual({ upload: 'מכינים את התמונה לשליחה', uploadMany: 'מכינים את התמונות לשליחה',
-      map: 'מחפשים דלתות, מגירות ופנלים', paint: 'צובעים רק את החזיתות, לא את הקירות והמשטח' });
+      map: 'מחפשים דלתות, מגירות ופנלים', paint: 'צובעים רק את החזיתות, לא את הקירות והשיש' });
     expect(en.sim.working.detail).toEqual({ upload: 'Getting the photo ready to send', uploadMany: 'Getting the photos ready to send',
       map: 'Looking for the cabinet doors, drawers and panels', paint: 'Painting only the fronts, not the walls or counter' });
-    for (const m of [he, en]) for (const s of Object.values(m.sim.working.detail)) expect(s).not.toMatch(/done|finished|הסתיים|מוכן|אור|צל|light|shadow/i);
+    for (const m of [he, en]) for (const s of Object.values(m.sim.working.detail)) expect(s).not.toMatch(/done|finished|הסתיים|מוכן|אור|צל|משטח|light|shadow/i);
   });
 });
