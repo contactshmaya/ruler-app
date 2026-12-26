@@ -259,6 +259,11 @@ def _engine_front(f: dict) -> dict:
         g.pop("leaf", None)
     if g.get("state") in ("ajar", "open") and "leaf" not in g:
         g.pop("state")                                    # an open door without a usable leaf: drawn as photographed
+    # T-113 point 1: a plinth's run id (a label, no geometry: it only lets the pieces of one split plinth share their
+    # light, render.RULER_PLINTH_RUN_LIGHT). Short strings on plinths only.
+    rn = f.get("run")
+    if f.get("type") == "plinth" and isinstance(rn, str) and 0 < len(rn) <= 64:
+        g["run"] = rn
     return g
 
 

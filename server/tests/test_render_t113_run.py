@@ -1,0 +1,109 @@
+"""T-113 follow-up (owner's verdict on the real render, points 6 and 1): (6) an old board joint across the plinth - a
+thin dark line in the photo - must not come out as a dark stripe in the new colour (`render.RULER_PLINTH_JOINT_FILL`);
+(1) the pieces of one plinth run (Ruler T9p r4 splits a plinth where the fronts' bottoms step; the pieces keep one
+"run" id) are lit as one plinth, so they do not differ (`render.RULER_PLINTH_RUN_LIGHT`; own_075318: the piece under W1
+rendered L 79 against 66). Separate plinths keep their own light. Synthetic kitchen only, $0.
+Tests 1 and 2 fail on 5f78d31 (T-113 b): joint dip 10 L, run step 4.9 L."""
+import copy
+import os
+import sys
+import unittest
+
+import cv2
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from cloud.providers import YUVAL_AGENT, YuvalRenderEngine  # noqa: E402
+from engine.qa import assert_no_bleed  # noqa: E402
+from tests.test_render_t084 import PLINTH, plinth_case  # noqa: E402
+
+if YUVAL_AGENT not in sys.path:
+    sys.path.insert(0, YUVAL_AGENT)
+import render as R  # noqa: E402
+
+GRAPHITE = "#5C5F66"
+X0, Y0, X1, Y1 = PLINTH
+
+
+def _L(bgr):
+    px = np.asarray(bgr, np.float32).reshape(-1, 1, 3) / 255.0
+    return cv2.cvtColor(px, cv2.COLOR_BGR2LAB).reshape(-1, 3)[:, 0]
+
+
+def _split(m, run_b="K1"):
+    """K1 split at x 501 (under B4's side) into K1 + K2; run_b: K2's run id."""
+    s = copy.deepcopy(m)
+    s["lines"]["KM"] = [[501, 0], [501, 900]]
+    k = next(f for f in s["fronts"] if f["id"] == "K1")
+    k["sides"], k["run"] = ["KT", "KM", "KB", "KL"], "K1"
+    s["fronts"].append({"id": "K2", "type": "plinth", "kind": "plinth", "run": run_b,
+                        "sides": ["KT", "KR", "KB", "KM"]})
+    return s
+
+
+def _halves(out):
+    band = out[Y0 + 6:Y1 - 6]
+    return float(np.median(_L(band[:, 420:495]))), float(np.median(_L(band[:, 510:600])))
+
+
+class TestJointNotAStripe(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.img, cls.map = plinth_case()
+        cls.img[Y0:Y1, 398:401] = (8, 12, 16)                       # an old board joint, 3 px, near black
+        cls.out, cls.mask, _ = YuvalRenderEngine().render(cls.img, cls.map, GRAPHITE)
+
+    def test_1_joint_takes_the_light_beside_it(self):
+        band = self.out[Y0 + 6:Y1 - 6]
+        col = np.array([np.median(_L(band[:, x])) for x in range(370, 430)])
+        side = float(np.median(np.r_[col[:15], col[-15:]]))
+        self.assertLess(side - float(col.min()), 2.0, (side, col.min()))
+
+    def test_zero_bleed(self):
+        assert_no_bleed(self.img, self.out, self.mask)
+
+
+class TestRunLitAsOne(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        img, m = plinth_case()
+        img[Y0:Y1, X0:X1] = (22, 36, 50)                            # a darker kick: its shade is not at the clip
+        cls.img = img
+        eng = YuvalRenderEngine()
+        cls.one = _halves(eng.render(img, m, GRAPHITE)[0])
+        cls.out, cls.mask, _ = eng.render(img, _split(m), GRAPHITE)
+        cls.runh = _halves(cls.out)
+        cls.sep = _halves(eng.render(img, _split(m, run_b="K2"), GRAPHITE)[0])
+
+    def test_2_pieces_of_one_run_do_not_differ(self):
+        self.assertLess(abs(self.runh[0] - self.runh[1]), 1.0, self.runh)
+        self.assertLess(max(abs(a - b) for a, b in zip(self.runh, self.one)), 1.0, (self.runh, self.one))
+
+    def test_separate_plinths_keep_their_own_light(self):
+        self.assertGreater(abs(self.sep[0] - self.sep[1]), 2.0, self.sep)     # unchanged behaviour (T-113 b)
+
+    def test_zero_bleed(self):
+        assert_no_bleed(self.img, self.out, self.mask)
+
+
+class TestEngineMapKeepsRun(unittest.TestCase):
+    def test_run_on_plinths_only(self):
+        from cloud.providers import engine_map
+        _, m = plinth_case()
+        s = _split(m)
+        next(f for f in s["fronts"] if f["id"] == "B1")["run"] = "X"
+        fr = {f["id"]: f for f in engine_map(s)["fronts"]}
+        self.assertEqual((fr["K1"].get("run"), fr["K2"].get("run")), ("K1", "K1"))
+        self.assertNotIn("run", fr["B1"])
+
+
+class TestSwitches(unittest.TestCase):
+    def test_on(self):
+        self.assertTrue(R.RULER_PLINTH_JOINT_FILL)
+        self.assertTrue(R.RULER_PLINTH_RUN_LIGHT)
+        self.assertTrue(R.RULER_PLINTH_NEVER_LIGHTER)
+
+
+if __name__ == "__main__":
+    unittest.main()

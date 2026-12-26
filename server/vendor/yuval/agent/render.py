@@ -1174,11 +1174,16 @@ def extra_mask(shape, spec):
     return m
 
 
-def _luma_E(Y, core, a, sm, rho):
+def _luma_E(Y, core, a, sm, rho, joint_px=0):
     """the light on a strip / plinth from the photo itself: its own luminance (3x3 median, then a normalised
-    blur inside the element), divided by the reflectance of the old finish"""
+    blur inside the element), divided by the reflectance of the old finish. joint_px > 0 (RULER-APP, T-113 point 6,
+    plinths only): a grey closing along the rows, 2 x joint_px + 1 wide, first - an old board joint or gap (a thin dark
+    line across the plinth) takes the light beside it; wider shade and the plinth's ends are kept"""
     y8 = np.clip(to_srgb(Y) + 0.5, 0, 255).astype(np.uint8)
-    ym = to_lin(cv2.medianBlur(y8, 3)).astype(np.float32)
+    y8 = cv2.medianBlur(y8, 3)
+    if joint_px > 0:
+        y8 = cv2.morphologyEx(y8, cv2.MORPH_CLOSE, np.ones((1, 2 * int(joint_px) + 1), np.uint8))
+    ym = to_lin(y8).astype(np.float32)
     cm = core.astype(np.float32)
     Ys, den = _nblur(ym, cm, max(sm, 0.3))
     med = float(np.median(ym[core])) if core.any() else float(np.median(ym))
@@ -1234,6 +1239,21 @@ RULER_GRAIN_PER_ELEMENT = True
 RULER_PLINTH_TOP_BAND = True
 PLINTH_TOP_BAND = 4.0
 PLINTH_TOP_BRIGHT = 1.6
+
+
+# RULER-APP (T-113 point 6, owner on the real render: "the paint lets the original gap between the two plinths show
+# through"): a plinth's light is its own photographed luminance, so an old board joint (a thin dark line across the
+# kick, own_075318 x ~675) came out as a dark stripe in the new colour. Its light is now taken after a grey closing
+# along the rows, PLINTH_JOINT_PX each side: dark lines up to 2 x that wide take the light beside them. False = T-113 b.
+RULER_PLINTH_JOINT_FILL = True
+PLINTH_JOINT_PX = 6
+
+# RULER-APP (T-113 point 1, Ruler T9p r4): the plinth engine may split one plinth into pieces where the fronts'
+# bottoms step (each piece meets its own fronts); the pieces keep one "run" id. A plinth's shade (its own-reflectance
+# divisor and the never-lighter cap) is measured once over all pieces of its run, as for one plinth, so the pieces do
+# not differ (own_075318: the piece under W1 rendered L 79 against 66 beside it). Plinths alone in their run are
+# unchanged. False = each piece on its own (T-113 b).
+RULER_PLINTH_RUN_LIGHT = True
 
 
 def _plinth_top_sample(Yw, core, poly, x0, y0):
@@ -1315,6 +1335,53 @@ def _plinth_near(recs, Y, win, med, side_ok=False):
     return med / max(yf, 1e-6), float(np.median([float(r["Elevel"]) for r in sel]))
 
 
+def _plinth_shade(recs, Y, win, g, med):
+    """RULER-APP (T-084 F2 / T-088 r2 / T-113 b, moved here unchanged for T-113 point 1): a recoloured plinth's own
+    reflectance (the divisor of its photo luminance), the cap on its light (the fronts above) and its report entry,
+    from its window and its median luminance."""
+    rho_own = _plinth_own_rho(recs, g, med)
+    near = _plinth_near(recs, Y, win, med) if RULER_PLINTH_SHADE is not None else None
+    why = None
+    if near is None and RULER_PLINTH_NEVER_LIGHTER and RULER_PLINTH_SHADE is not None:   # T-113 b
+        near = _plinth_near(recs, Y, win, med, side_ok=True)
+        why = "side fronts"
+        if near is None:                                             # in doubt: in shade
+            lv = [float(r["Elevel"]) for r in recs if r.get("Elevel")]
+            if lv and med > 0:
+                near = (RULER_PLINTH_MATERIAL * RULER_PLINTH_SHADE[1], float(np.median(lv)))
+                why = "no front above"
+    lev_cap, shade_rep = None, None
+    if near is not None:                                             # RULER-APP (T-088 r2)
+        r_ph, lev = near
+        s_ = float(np.clip(r_ph / RULER_PLINTH_MATERIAL, *RULER_PLINTH_SHADE))
+        rho_own = med / max(s_ * lev, 1e-6)
+        shade_rep = dict(r=round(r_ph, 3), s=round(s_, 3), **({"by": why} if why else {}))
+        lev_cap = lev
+        if RULER_PLINTH_NEVER_LIGHTER and why is None:              # T-113 b: side fronts above count too
+            n2 = _plinth_near(recs, Y, win, med, side_ok=True)
+            if n2 is not None:
+                lev_cap = min(lev_cap, n2[1])
+    return rho_own, lev_cap, shade_rep
+
+
+def _plinth_run_shade(img, Y, recs, g, prot, sm, jpx, pieces):
+    """RULER-APP (T-113 point 1): _plinth_shade over all pieces of one plinth run - their union window, their union
+    outline (minus protected pixels, without each piece's bright top rows) and its median luminance."""
+    polys = [p["poly"] for p in pieces]
+    x0, y0, x1, y1 = _bbox(np.concatenate([np.asarray(q, float) for q in polys]), img.shape, 2, 3)
+    a = _fill_win(polys, x0, y0, x1 - x0, y1 - y0).astype(np.float32) / 255
+    a *= 1 - prot[y0:y1, x0:x1]
+    core = a > 0.5
+    core_e = np.zeros_like(core)
+    for q in polys:
+        cq = core & (_fill_win([q], x0, y0, x1 - x0, y1 - y0) > 127)
+        core_e |= _plinth_top_sample(Y[y0:y1, x0:x1], cq, q, x0, y0) if RULER_PLINTH_TOP_BAND else cq
+    if core_e.sum() < 4:
+        return None, None, None
+    _, med = _luma_E(Y[y0:y1, x0:x1], core_e, a, sm, 1.0, jpx)
+    return _plinth_shade(recs, Y, (x0, y0, x1, y1), g, med)
+
+
 def _near_rho(recs, RHO, win, shape, g0, pad=60):
     """per pixel: the reflectance of the old finish of the nearest painted fronts (inverse-square distance weights
     over the groups, in log), and the group that dominates the window"""
@@ -1352,6 +1419,11 @@ def _prepare_extras(img, spec, extras, recs, cfg, Y, lin, occ, RHO, light, info,
     g0 = next(iter(light))
     out, rep = [], {}
     done = np.zeros((H, W), bool)
+    run_n, run_shade = {}, {}                                   # RULER-APP (T-113 point 1): pieces per plinth run
+    for e in extras:
+        if e["type"] == "plinth" and (e.get("run") or e.get("split_from")) is not None:
+            k_ = e.get("run") or e.get("split_from")
+            run_n[k_] = run_n.get(k_, 0) + 1
     for i, e in enumerate(extras):
         if e["type"] == "strip" and e.get("finish") == "keep":
             continue
@@ -1388,34 +1460,23 @@ def _prepare_extras(img, spec, extras, recs, cfg, Y, lin, occ, RHO, light, info,
         core_e = core                                         # RULER-APP (T-092): the sample without bright top rows
         if RULER_PLINTH_TOP_BAND and mode is not None:
             core_e = _plinth_top_sample(Y[y0:y1, x0:x1], core, e["poly"], x0, y0)
-        E, med = _luma_E(Y[y0:y1, x0:x1], core_e, a, sm, rho_px)
+        jpx = PLINTH_JOINT_PX if (RULER_PLINTH_JOINT_FILL and mode is not None) else 0   # T-113 point 6
+        E, med = _luma_E(Y[y0:y1, x0:x1], core_e, a, sm, rho_px, jpx)
         shade_rep = None
         if RULER_PLINTH_OWN_SHADE and mode is not None and "reflectance" not in e:   # RULER-APP (T-084 F2)
-            rho_own = _plinth_own_rho(recs, g, med)
-            near = _plinth_near(recs, Y, (x0, y0, x1, y1), med) if RULER_PLINTH_SHADE is not None else None
-            why = None
-            if near is None and RULER_PLINTH_NEVER_LIGHTER and RULER_PLINTH_SHADE is not None:   # T-113 b
-                near = _plinth_near(recs, Y, (x0, y0, x1, y1), med, side_ok=True)
-                why = "side fronts"
-                if near is None:                                             # in doubt: in shade
-                    lv = [float(r["Elevel"]) for r in recs if r.get("Elevel")]
-                    if lv and med > 0:
-                        near = (RULER_PLINTH_MATERIAL * RULER_PLINTH_SHADE[1], float(np.median(lv)))
-                        why = "no front above"
-            lev_cap = None
-            if near is not None:                                             # RULER-APP (T-088 r2)
-                r_ph, lev = near
-                s_ = float(np.clip(r_ph / RULER_PLINTH_MATERIAL, *RULER_PLINTH_SHADE))
-                rho_own = med / max(s_ * lev, 1e-6)
-                shade_rep = dict(r=round(r_ph, 3), s=round(s_, 3), **({"by": why} if why else {}))
-                lev_cap = lev
-                if RULER_PLINTH_NEVER_LIGHTER and why is None:              # T-113 b: side fronts above count too
-                    n2 = _plinth_near(recs, Y, (x0, y0, x1, y1), med, side_ok=True)
-                    if n2 is not None:
-                        lev_cap = min(lev_cap, n2[1])
+            rk = e.get("run") or e.get("split_from")
+            if RULER_PLINTH_RUN_LIGHT and rk is not None and run_n.get(rk, 0) > 1:   # T-113 point 1: the whole run
+                if rk not in run_shade:
+                    run_shade[rk] = _plinth_run_shade(img, Y, recs, g, prot, sm, jpx,
+                                                      [x for x in extras if x["type"] == "plinth"
+                                                       and (x.get("run") or x.get("split_from")) == rk])
+                rho_own, lev_cap, shade_rep = run_shade[rk]
+                shade_rep = dict(shade_rep, run=str(rk)) if shade_rep is not None else {"run": str(rk)}
+            else:
+                rho_own, lev_cap, shade_rep = _plinth_shade(recs, Y, (x0, y0, x1, y1), g, med)
             if rho_own is not None:
                 rho_px = rho = rho_own
-                E, med = _luma_E(Y[y0:y1, x0:x1], core_e, a, sm, rho_own)
+                E, med = _luma_E(Y[y0:y1, x0:x1], core_e, a, sm, rho_own, jpx)
             if RULER_PLINTH_NEVER_LIGHTER and lev_cap is not None:          # T-113 b: never above the fronts' light
                 capped = int((E[core] > lev_cap).sum())
                 E = np.minimum(E, np.float32(lev_cap)).astype(np.float32)
