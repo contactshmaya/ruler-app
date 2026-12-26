@@ -71,6 +71,8 @@ for (const lang of LANGS) {
       const jid = ((await a.json()) as { job_id: string }).job_id;
       await expect.poll(async () => ((await (await r.get(`${API}/jobs/${jid}`, { headers: auth })).json()) as { status: string }).status,
         { timeout: 30_000 }).toBe('done');
+      await at(`#/jobs/${job}/photos`);                      // the list was read at login, before this job existed:
+      await expect(page.locator('.topbar')).toBeVisible();   // open it again (a reload would fall back to Hebrew)
       await at('#/jobs');
       await expect(page.getByText(lang === 'he' ? 'מטבח סיכום' : 'Summary kitchen')).toBeVisible();
       await expect(bar()).toHaveCount(0);

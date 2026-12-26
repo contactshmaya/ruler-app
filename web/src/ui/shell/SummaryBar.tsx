@@ -14,6 +14,7 @@ import { defaultTexts } from '../quote/common';
 
 /** `load`: this screen opens the job's quote itself (map, preview); the quote screens already did. `listStep`: the quote
  * step that holds the list (the measurer's is "measure"); `here`: that step is on screen, so a tap scrolls to it. */
+/** `dark`: the map editor's bar; not on a phone there (the editor keeps its photo-first share of the screen, T-048). */
 export function SummaryBar({ job, dark = false, load = false, listStep = 'price', here = false }:
   { job: string; dark?: boolean; load?: boolean; listStep?: QuoteStep; here?: boolean }) {
   const { t } = useTranslation();
@@ -25,7 +26,7 @@ export function SummaryBar({ job, dark = false, load = false, listStep = 'price'
   const open = () => { if (!(here && showQuoteList())) go({ name: 'quote', job, step: listStep }); };
   return (
     <nav aria-label={t('shell.summary.label')} data-summary-bar="" data-count={n ?? undefined}
-      className={`sumbar no-print no-select shrink-0 border-t pland:hidden ${dark ? 'border-slate-700 bg-slate-800 text-slate-100' : 'border-[#CFCBC2] bg-white text-[#1B1A18]'}`}
+      className={`sumbar no-print no-select shrink-0 border-t pland:hidden ${dark ? 'phone:hidden border-slate-700 bg-slate-800 text-slate-100' : 'border-[#CFCBC2] bg-white text-[#1B1A18]'}`}
       style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
       <button type="button" onClick={open} data-testid="summary-open"
         className="flex min-h-11 w-full items-center gap-2 px-4 text-start text-sm">

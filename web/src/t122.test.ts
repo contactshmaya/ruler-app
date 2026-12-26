@@ -64,6 +64,10 @@ describe('bar on exactly the map, preview and quote screens', () => {
   it('map (editor route), preview and quote route draw it', () => {
     for (const f of ['shell/EditorRoute.tsx', 'shell/Preview.tsx', 'quote/QuoteRoute.tsx']) expect(src(f), f).toMatch(/<SummaryBar\b/);
   });
+  it('the map editor\'s (dark) bar stays off phones: the editor keeps its photo-first share there (T-048)', () => {
+    expect(src('shell/SummaryBar.tsx')).toMatch(/dark \? 'phone:hidden /);
+    expect(src('shell/EditorRoute.tsx')).toMatch(/<SummaryBar job=\{job\} dark load \/>/);
+  });
   it('no other screen draws it', () => {
     for (const f of ['shell/Jobs.tsx', 'shell/Photos.tsx', 'shell/Processing.tsx', 'shell/Kitchen.tsx', 'shell/Login.tsx',
       'quote/Estimate.tsx', 'quote/Settings.tsx', 'sim/SimApp.tsx', 'ReviewScreen.tsx']) expect(src(f), f).not.toMatch(/SummaryBar/);
