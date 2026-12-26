@@ -62,7 +62,7 @@ describe('account country (T-018)', () => {
     expect(est).toMatch(/\{taxDisplay\(view\.tax, qc\)\.customerRow && <Row/);
     expect(est).toMatch(/beforeTaxText\(t, taxDisplay\(view\.tax, qc\), tax\)/);
     expect(est).not.toMatch(/SetTaxRateNote/);                                  // never on the customer's page
-    expect(est).toMatch(/@page \{ size: \$\{localeFor\(qc\)\.paper === 'letter' \? 'letter' : 'A4'\}; \}/);
+    expect(est).toMatch(/@page \{ size: \$\{localeFor\(qc\)\.paper === 'letter' \? 'letter' : 'A4'\}; margin: /);   // T-116 r2: then the margins and the page-number footer
     expect(est).toMatch(/customerRow && <Row k=\{taxRowText\(t, view\.tax, tax\)\}/);
     // T-019 r6: the Subtotal only beside a tax row (owner-eye F2), on the estimate and the Price screen's preview (Vera #2)
     expect(est).toMatch(/\{taxDisplay\(view\.tax, qc\)\.customerSubtotal && <Row cls="sub"/);

@@ -21,5 +21,13 @@ export async function downloadPost(path: string, headers: Record<string, string>
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
-/** The estimate as a PDF through the system print sheet (no quote PDF route on the engine yet). */
-export const printPage = () => window.print();
+/** The estimate as a PDF through the system print sheet (no quote PDF route on the engine yet). T-116 r2 (Vera 7):
+ * `after` runs once when that print ends (the browser's `afterprint`: printed, saved or the sheet closed), so a mode
+ * set only for this print (the sign-by-hand page) never stays on for a later print from the browser's own menu. */
+export function printPage(after?: () => void): void {
+  if (after) {
+    const done = () => { window.removeEventListener('afterprint', done); after(); };
+    window.addEventListener('afterprint', done);
+  }
+  window.print();
+}

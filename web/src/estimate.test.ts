@@ -126,7 +126,7 @@ describe('T-041 (D-210): the customer page shows every mapped photo, in job orde
     const maps = mapped.map((photo) => ({ photo, map: {}, w: 1800, h: 1200 }) as unknown as PhotoMap);
     const html = renderToStaticMarkup(createElement(Estimate, { job: 'j1', title: 'Synthetic kitchen', s, q, kind: 'simple', fronts: [],
       maps, photos, update: async () => {} }));
-    return { html, shown: [...html.matchAll(/<section class="card pics" data-photo="([^"]+)"/g)].map((m) => m[1]) };
+    return { html, shown: [...html.matchAll(/<section class="card pics(?: no-print)?" data-photo="([^"]+)"/g)].map((m) => m[1]) };
   };
 
   it('3 photos, only photo 2 mapped: one pair, photo 2, "no preview yet" (no render made); no photo heading', async () => {

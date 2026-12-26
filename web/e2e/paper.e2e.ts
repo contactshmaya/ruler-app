@@ -2,7 +2,8 @@
 // (Chromium, tablet landscape), Hebrew and English, on the local engine (fake login, fake map provider, $0, synthetic
 // kitchen only). A synthetic job reaches the customer's estimate through the app's own steps (pricing settings → the
 // scale → the price behind the code); "Print to sign by hand" opens the print sheet (window.print, counted) and the
-// printed PDF carries the agreement line, the customer's name, a signature line and today's date, without the screen
+// printed PDF carries the estimate's reference line (name, date, total), the agreement line, the customer's name, a
+// signature line and an EMPTY date line (r2, Vera 6: the customer writes the day), page numbers, without the screen
 // pad or the tick; then "Mark as signed on paper" with a date saves the signed copy marked "paper", and the Measuring
 // step opens as after a screen signature (D-90 / D-124 / D-159).
 import { randomUUID } from 'node:crypto';
@@ -128,8 +129,15 @@ for (const lang of LANGS) {
       await expect(page.getByRole('checkbox', { name: t('quote.estimate.agree') })).toBeHidden();
       await expect(page.locator('.topbar')).toBeHidden();
       await expect(page.locator('[data-paper-sign]')).toBeHidden();             // the screen-only buttons
-      const day = await page.evaluate(() => (document.querySelector('[data-paper-lines] .paper-line:last-child .paper-fill') as HTMLElement).innerText);
-      expect(day).toMatch(/\d/);
+      // r2 (Vera 6): the date line prints empty; r2 (owner's eye 1): the reference line names the estimate, its date and total
+      expect((await lines.locator('[data-paper-date] .paper-fill').innerText()).trim()).toBe('');
+      const ref = (await lines.locator('[data-paper-ref]').innerText()).replace(/[\u2066-\u2069]/g, '');
+      const total = (await page.locator('tr.total-row td.v').innerText()).trim();
+      expect(ref).toContain(total);
+      // r2 (owner's eye 2, 3): no empty preview box and no ticked boxes on paper
+      await expect(page.locator('[data-render="none"]')).toBeHidden();
+      await expect(page.locator('.excl-ro input')).toHaveCount(3);
+      for (const box of await page.locator('.excl-ro input').all()) await expect(box).toBeHidden();
       // T-108 stays: nothing printed uses tabular digits
       const tnum = await page.evaluate(() => [...document.querySelectorAll('.shell *')]
         .filter((el) => el.getClientRects().length > 0 && getComputedStyle(el).fontVariantNumeric.includes('tabular-nums'))
@@ -141,14 +149,17 @@ for (const lang of LANGS) {
       const pdf = readPdf(bytes);
       await page.emulateMedia({ media: 'screen' });
       const has = (s: string) => pdfHas(pdf, s);
-      const wanted = [t('quote.estimate.paperName'), t('quote.estimate.paperSignature'), t('quote.estimate.paperDate'), CUSTOMER, day,
-        t('quote.estimate.titleCalc')];
+      const wanted = [t('quote.estimate.paperName'), t('quote.estimate.paperSignature'), t('quote.estimate.paperDate'), CUSTOMER, total,
+        t('quote.estimate.titleCalc'), t('quote.estimate.pageOf', { n: 1, total: pdf.pages.length })];
       if (!wanted.every(has)) console.log(`[pdf ${lang}] text objects:`, JSON.stringify(pdf.pages.map((p) => p.objects)));
       for (const s of wanted) expect(has(s), `PDF text has «${s}»`).toBe(true);
       // (the pad's hint has the same word as the printed «Signature» label: the pad itself is checked hidden above)
-      for (const s of [t('quote.estimate.paperBtn'), t('quote.estimate.paperMark'), t('quote.estimate.signBtn'), email]) {
+      for (const s of [t('quote.estimate.paperBtn'), t('quote.estimate.paperMark'), t('quote.estimate.signBtn'), t('quote.estimate.noPreview'), email]) {
         expect(has(s), `PDF text has no «${s}»`).toBe(false);
       }
+      // r2 (Vera 7): the paper mode ends when that print ends (the browser's afterprint)
+      await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+      await expect(page.locator('section[data-paper-print]')).toHaveCount(0);
       // the plain PDF button prints the estimate as before (the screen signature box, not the paper lines)
       await page.locator('.actionbar').getByRole('button', { name: exact(t('quote.estimate.pdf')) }).click();
       expect(await prints()).toBe(before + 2);
@@ -158,16 +169,18 @@ for (const lang of LANGS) {
     test('3. "Mark as signed on paper" with a date: saved as paper, and Measuring opens as after a screen signature', async () => {
       await btn('quote.estimate.paperMark').click();
       const form = page.locator('[data-paper-form]');
-      const date = form.locator('input[type=date]');
+      // r2 (owner's eye 5): the day in the quote's country order, the same on every device (he/IL 26/12/2026, en/US 12/26/2026)
+      const date = form.locator('input[data-paper-day]');
       const now = await today();
-      await expect(date).toHaveValue(now);
+      const shown = (iso: string) => { const [y, m, d] = iso.split('-'); return lang === 'he' ? `${d}/${m}/${y}` : `${m}/${d}/${y}`; };
+      await expect(date).toHaveValue(shown(now));
       const save = btn('quote.estimate.paperSave');
       // a day after today can't be saved; the line says what is missing
       const next = new Date(runNow() + 3 * 86_400_000).toISOString().slice(0, 10);
-      await date.fill(next);
+      await date.fill(shown(next));
       await expect(save).toBeDisabled();
       await expect(page.locator('#paper-missing')).toHaveText(`${t('quote.estimate.paperMissingTitle')} ${t('quote.estimate.missingPaperDay')}`);
-      await date.fill(now);
+      await date.fill(shown(now));
       await expect(save).toBeEnabled();
       await shot('mark_paper');
       await save.click();

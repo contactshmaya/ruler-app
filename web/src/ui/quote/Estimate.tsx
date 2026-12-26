@@ -12,7 +12,7 @@ import { go } from '../../adapters/nav';
 import type { Pt } from '../../core/schema';
 import type { CustomerView } from '../../core/pricing';
 import {
-  calcQuote, canSign, signMissing, type SignStep, dayOf, paperMissing, paperSnapshot, signedDay, signMethod, type PaperStep, exclusionsOf, quoteCountry, quoteCurrency, quotedArea, quoteUnits, signSnapshot, simpleQuote, strokesPath, taxDisplay,
+  calcQuote, canSign, signMissing, type SignStep, dayInputText, dayOf, parseDayInput, paperMissing, paperSnapshot, paymentsTaxNote, signedDay, signMethod, type PaperStep, exclusionsOf, quoteCountry, quoteCurrency, quotedArea, quoteUnits, signSnapshot, simpleQuote, strokesPath, taxDisplay,
   type JobFront, type JobQuote, type PhotoMap, type QuoteKind, type QuoteSettings,
 } from '../../core/quoteFlow';
 import { mappedPhotos } from '../../core/photoPick';
@@ -30,7 +30,7 @@ import { Exclusions } from './Simple';
 export default function Estimate({ job, title, s, q, kind, fronts, maps, photos, latest = {}, update }:
   { job: string; title: string; s: QuoteSettings; q: JobQuote; kind: QuoteKind; fronts: JobFront[]; maps: PhotoMap[]; photos: string[];
     latest?: Record<string, LatestRender | null | undefined>; update: (f: (q: JobQuote) => JobQuote) => Promise<void> }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const qc = quoteCountry(q);   // T-019: the quote's own locale – its dates and its printed paper
   const f = useFmt(qc);
   const cur = quoteCurrency(q);   // T-018: the currency the quote was made in, not the account's current one
@@ -45,13 +45,16 @@ export default function Estimate({ job, title, s, q, kind, fronts, maps, photos,
   // T-116 (D-268 point 4): printing to sign by hand, then marking the quote signed on paper
   const [paperPrint, setPaperPrint] = useState(false);   // the next print is the sign-by-hand page
   const [paperOpen, setPaperOpen] = useState(false);
-  const [paperDay, setPaperDay] = useState(() => dayOf(new Date()));
+  // T-116 r2 (owner's eye 5): the day typed in the quote's country order (26/12/2026 · 12/26/2026), kept as typed
+  const [paperText, setPaperText] = useState(() => dayInputText(dayOf(new Date()), qc));
+  const paperDay = parseDayInput(paperText, qc) ?? '';
   const signed = q.signed ?? null;
   const biz = useBusiness();
   const head = businessHeader(biz.b, s.business);
   const missing = signMissing(name, strokes, agreed);
   const paperNeed = paperMissing(name, paperDay, new Date());
   const tax = view?.tax.label ?? s.tax.label;
+  const payNote = view ? paymentsTaxNote(view.tax, qc) : null;
   const material = s.materials.find((m) => m.id === (q.calc.override?.activeMaterial ?? s.activeMaterial));
 
   // T-041 (D-210): every mapped photo, in job order, each as it is today next to its latest preview
@@ -66,7 +69,7 @@ export default function Estimate({ job, title, s, q, kind, fronts, maps, photos,
   /** T-116: the print sheet with the sign-by-hand block (name, signature line, date) instead of the screen pad. */
   function printToSign() {
     flushSync(() => setPaperPrint(true));
-    printPage();
+    printPage(() => setPaperPrint(false));   // T-116 r2 (Vera 7): the paper mode ends with this print
   }
   function printEstimate() {
     flushSync(() => setPaperPrint(false));
@@ -83,7 +86,8 @@ export default function Estimate({ job, title, s, q, kind, fronts, maps, photos,
   return (
     <>
       {/* the printed estimate (its PDF) on the quote's own paper: Letter for a US quote, A4 for an Israeli one (T-019) */}
-      <style>{`@page { size: ${localeFor(qc).paper === 'letter' ? 'letter' : 'A4'}; }`}</style>
+      {/* T-116 r2 (owner's eye 1): page numbers in the footer of every printed page ("Page 1 of 2") */}
+      <style>{`@page { size: ${localeFor(qc).paper === 'letter' ? 'letter' : 'A4'}; margin: 14mm 12mm 16mm; ${pageFooter(t('quote.estimate.pageOf', { n: PAGE_N, total: PAGE_T }), i18n.dir())} }`}</style>
       <div className="content">
         <div className="qgrid doc">
           <div className="vstack" style={{ gap: 'var(--s-4)' }}>
@@ -113,20 +117,21 @@ export default function Estimate({ job, title, s, q, kind, fronts, maps, photos,
                   <table className="ledger big"><tbody>
                     {view.lines.map((l, i) => l.kind === 'package'
                       ? (view.mode === 'oneNumber'
-                        ? <Row key={i} k={t('quote.estimate.oneLine')} v={f.money(l.amount)} />
-                        : <Row key={i} cls="strong" k={t('quote.estimate.packageLine')} v={f.money(l.amount)}
+                        ? <Row key={i} k={t('quote.estimate.oneLine')} v={f.money(l.amount, cur)} />
+                        : <Row key={i} cls="strong" k={t('quote.estimate.packageLine')} v={f.money(l.amount, cur)}
                           why={t('quote.estimate.packageWhy', { n: fronts.filter((x) => x.cls === 'quoted').length, material: material?.name ?? '' })} />)
-                      : l.kind === 'extra' ? <Row key={i} k={l.label} v={f.money(l.amount)} />
-                      : <Row key={i} k={kind === 'calculated' && q.calc.discount?.kind === 'percent' ? t('quote.estimate.discountPct', { pct: q.calc.discount.value }) : t('quote.estimate.discount')} v={f.money(l.amount)} />)}
+                      : l.kind === 'extra' ? <Row key={i} k={l.label} v={f.money(l.amount, cur)} />
+                      : <Row key={i} k={kind === 'calculated' && q.calc.discount?.kind === 'percent' ? t('quote.estimate.discountPct', { pct: q.calc.discount.value }) : t('quote.estimate.discount')} v={f.money(l.amount, cur)} />)}
                     {/* no tax row at an explicit 0 % or a rate not set (T-019 r5), and then no Subtotal either: one total (r6 F2; core taxDisplay) */}
-                    {taxDisplay(view.tax, qc).customerSubtotal && <Row cls="sub" k={beforeTaxText(t, taxDisplay(view.tax, qc), tax)} v={f.money(view.beforeTax)} />}
-                    {taxDisplay(view.tax, qc).customerRow && <Row k={taxRowText(t, view.tax, tax)} v={f.money(view.tax.amount)} />}
+                    {taxDisplay(view.tax, qc).customerSubtotal && <Row cls="sub" k={beforeTaxText(t, taxDisplay(view.tax, qc), tax)} v={f.money(view.beforeTax, cur)} />}
+                    {taxDisplay(view.tax, qc).customerRow && <Row k={taxRowText(t, view.tax, tax)} v={f.money(view.tax.amount, cur)} />}
                     <Row cls="total-row" k={t(quoteWord('quote.estimate.total', kind))} v={f.money(view.total, cur)} />
                     <TaxNotIncludedRow d={taxDisplay(view.tax, qc)} tax={tax} />
                   </tbody></table>
-                  <h3>{t('quote.estimate.payments')}</h3>
+                  {/* T-116 r2 (owner's eye 4): the schedule says whether its amounts include the tax (core paymentsTaxNote) */}
+                  <h3>{t('quote.estimate.payments')}{payNote && <span className="pay-note" data-pay-note={payNote.note}> {payNoteText(t, payNote, tax)}</span>}</h3>
                   <table className="ledger big"><tbody>
-                    {view.payments.map((p, i) => <Row key={i} k={`${p.label} · ${p.pct}%`} v={f.money(p.amount)} />)}
+                    {view.payments.map((p, i) => <Row key={i} k={`${p.label} · ${p.pct}%`} v={f.money(p.amount, cur)} />)}
                   </tbody></table>
                 </>
               )}
@@ -184,7 +189,8 @@ export default function Estimate({ job, title, s, q, kind, fronts, maps, photos,
                     ) : (
                       <div className="vstack paper-form" data-paper-form="">
                         <label className="field"><span>{t('quote.estimate.paperDay')}</span>
-                          <input className="input" type="date" dir="ltr" value={paperDay} max={dayOf(new Date())} onChange={(e) => setPaperDay(e.target.value)} /></label>
+                          <input className="input" inputMode="numeric" dir="ltr" autoComplete="off" data-paper-day="" value={paperText}
+                            placeholder={dayInputText(dayOf(new Date()), qc)} onChange={(e) => setPaperText(e.target.value)} /></label>
                         <div className="hstack" style={{ flexWrap: 'wrap' }}>
                           <button type="button" className="btn btn-primary btn-lg" disabled={!view || paperNeed.length > 0} onClick={markPaper}
                             aria-describedby="paper-missing"><CircleCheck size={20} />{t('quote.estimate.paperSave')}</button>
@@ -199,10 +205,14 @@ export default function Estimate({ job, title, s, q, kind, fronts, maps, photos,
                   </div>
                   {/* the printed sign-by-hand block: shown only on the "Print to sign by hand" page (quote.css @media print) */}
                   <div className="paper-print" data-paper-lines="" aria-hidden="true">
+                    {/* T-116 r2 (owner's eye 1): a loose signature page still says which estimate and which price */}
+                    {view && <p className="paper-ref" data-paper-ref=""><b>{t(quoteWord('quote.estimate.paperRef', kind),
+                      { job: `\u2068${title}\u2069`, date: `\u2068${f.day(new Date())}\u2069`, total: `\u2068${f.money(view.total, cur)}\u2069` })}</b></p>}
                     <p>{kind === 'simple' ? t('quote.estimate.agreeSimple') : t('quote.estimate.agree')}</p>
                     <div className="paper-line"><span>{t('quote.estimate.paperName')}</span><bdi className="paper-fill">{name.trim()}</bdi></div>
                     <div className="paper-line paper-sig"><span>{t('quote.estimate.paperSignature')}</span><span className="paper-fill" /></div>
-                    <div className="paper-line"><span>{t('quote.estimate.paperDate')}</span><bdi className="paper-fill">{f.day(new Date())}</bdi></div>
+                    {/* T-116 r2 (Vera 6): the date line stays empty – the customer writes the day they sign */}
+                    <div className="paper-line" data-paper-date=""><span>{t('quote.estimate.paperDate')}</span><span className="paper-fill" /></div>
                   </div>
                 </>
               )}
@@ -230,7 +240,8 @@ function PhotoPair({ photo, n, named, latest }: { photo: string; n: number; name
   const shownJob = shownPreviewJob(pv, latest);
   const render = useEngineImage(shownJob ? client.jobImagePath(shownJob) : null);
   return (
-    <section className="card pics" data-photo={photo} aria-label={named ? t('shell.photo', { n }) : undefined}>
+    // T-116 r2 (owner's eye 2): a photo with no preview yet is left off the printed page (an empty box looks unfinished)
+    <section className={`card pics${shownJob ? '' : ' no-print'}`} data-photo={photo} aria-label={named ? t('shell.photo', { n }) : undefined}>
       {named && <h3 className="pics-h">{t('shell.photo', { n })}</h3>}
       <figure>{today.url ? <img src={today.url} alt={t('quote.estimate.today')} draggable={false} /> : <div className="ph-empty" />}
         <figcaption>{t('quote.estimate.today')}</figcaption></figure>
@@ -245,6 +256,20 @@ function PhotoPair({ photo, n, named, latest }: { photo: string; n: number; name
 const MISSING_KEY: Record<SignStep, string> = {
   name: 'quote.estimate.missingName', signature: 'quote.estimate.missingSignature', agree: 'quote.estimate.missingAgree',
 };
+/** T-116 r2 (owner's eye 4): "(including VAT)" / "(before tax)" after the payment schedule's heading. */
+function payNoteText(t: (k: string, o?: Record<string, unknown>) => string, n: NonNullable<ReturnType<typeof paymentsTaxNote>>, tax: string): string {
+  const key = `quote.estimate.payments${n.note === 'incl' ? 'Incl' : 'Before'}${n.kind === 'sales' ? 'Tax' : 'Vat'}`;
+  return t(key, { tax });
+}
+/** T-116 r2 (owner's eye 1): the printed footer "Page 1 of 2" as a CSS page-margin box. The message's two numbers are
+ * marked by these stand-ins and become the print counters; the words are quoted CSS strings. */
+const PAGE_N = '\u0001n\u0001', PAGE_T = '\u0001t\u0001';
+export function pageFooter(text: string, dir: string): string {
+  const q = (s: string) => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/[\r\n]/g, ' ')}"`;
+  const parts = text.split(/(\u0001[nt]\u0001)/).filter((p) => p !== '')
+    .map((p) => (p === PAGE_N ? 'counter(page)' : p === PAGE_T ? 'counter(pages)' : q(p)));
+  return `@bottom-center { content: ${parts.join(' ')}; font-size: 9pt; color: #57534e; direction: ${dir === 'rtl' ? 'rtl' : 'ltr'}; }`;
+}
 /** T-116: the text of each thing still missing before "signed on paper" can be saved. */
 const PAPER_KEY: Record<PaperStep, string> = { name: 'quote.estimate.missingName', date: 'quote.estimate.missingPaperDay' };
 

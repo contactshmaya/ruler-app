@@ -4,7 +4,7 @@
 // and a synthetic name only; no DOM.
 import { describe, expect, it } from 'vitest';
 import {
-  dayAtNoon, dayOf, emptyJobQuote, emptySettings, orderSheetAsk, paperMissing, paperSnapshot, quoteChrome, quoteIsSigned,
+  dayAtNoon, dayInputText, dayOf, emptyJobQuote, parseDayInput, paymentsTaxNote, emptySettings, orderSheetAsk, paperMissing, paperSnapshot, quoteChrome, quoteIsSigned,
   signedDay, signMethod, signSnapshot, simpleQuote, variance, type JobQuote, type QuoteStep, type Signed,
 } from './quoteFlow';
 
@@ -83,3 +83,49 @@ describe('T-116: signed on paper', () => {
     expect(ask && ask.ok && ask.ask.final_quote_signed).toBe(true);
   });
 });
+
+describe('T-116 r2 (owner 5): the paper day field in the quote\'s country order, the same on every device', () => {
+  it('Israel: 26/12/2026; US: 12/26/2026 (not the browser\'s own date picker order)', () => {
+    expect(dayInputText('2026-12-26', 'IL')).toBe('26/12/2026');
+    expect(dayInputText('2026-12-26', 'US')).toBe('12/26/2026');
+    expect(dayInputText('2026-03-04', 'IL')).toBe('04/03/2026');
+    expect(dayInputText('nonsense', 'IL')).toBe('');
+  });
+  it('what is typed reads back in the same order; anything else is not a day', () => {
+    expect(parseDayInput('26/12/2026', 'IL')).toBe('2026-12-26');
+    expect(parseDayInput('4.3.2026', 'IL')).toBe('2026-03-04');
+    expect(parseDayInput(' 04-03-2026 ', 'IL')).toBe('2026-03-04');
+    expect(parseDayInput('12/26/2026', 'US')).toBe('2026-12-26');
+    expect(parseDayInput('3/4/2026', 'US')).toBe('2026-03-04');
+    expect(parseDayInput('12/26/2026', 'IL')).toBeNull();                   // month 26
+    expect(parseDayInput('26/12/2026', 'US')).toBeNull();
+    expect(parseDayInput('31/02/2026', 'IL')).toBeNull();                   // no such day
+    expect(parseDayInput('2026-12-26', 'IL')).toBeNull();
+    expect(parseDayInput('', 'IL')).toBeNull();
+    for (const c of ['IL', 'US'] as const) expect(parseDayInput(dayInputText('2026-12-26', c), c)).toBe('2026-12-26');
+    // the form saves only a typed day that is real and not after today
+    expect(paperMissing(NAME, parseDayInput('27/12/2026', 'IL') ?? '', NOW)).toEqual(['date']);
+    expect(paperMissing(NAME, parseDayInput('26/12/2026', 'IL') ?? '', NOW)).toEqual([]);
+  });
+});
+
+describe('T-116 r2 (owner 4): the payment schedule says whether the tax is in its amounts', () => {
+  it('included in the total: VAT at a set rate, or prices that include it; before: rate not set; nothing: 0 % or no tax', () => {
+    expect(paymentsTaxNote({ mode: 'add', ratePct: 18 }, 'IL')).toEqual({ note: 'incl', kind: 'vat' });
+    expect(paymentsTaxNote({ mode: 'add', ratePct: 7.25 }, 'US')).toEqual({ note: 'incl', kind: 'sales' });
+    expect(paymentsTaxNote({ mode: 'included', ratePct: 18 }, 'IL')).toEqual({ note: 'incl', kind: 'vat' });
+    expect(paymentsTaxNote({ mode: 'included', ratePct: null }, 'US')).toEqual({ note: 'incl', kind: 'sales' });
+    expect(paymentsTaxNote({ mode: 'add', ratePct: null }, 'US')).toEqual({ note: 'before', kind: 'sales' });
+    expect(paymentsTaxNote({ mode: 'add', ratePct: null }, 'IL')).toEqual({ note: 'before', kind: 'vat' });
+    expect(paymentsTaxNote({ mode: 'add', ratePct: 0 }, 'US')).toBeNull();
+    expect(paymentsTaxNote({ mode: 'none', ratePct: 18 }, 'IL')).toBeNull();
+  });
+  it('the schedule that view.payments splits is the same total the note speaks about', () => {
+    const il = simpleQuote(S, { lines: [{ label: 'Synthetic fronts', amount: 1000 }] });
+    if (!il.ok) throw new Error();
+    const sum = il.view.payments.reduce((a, p) => a + p.amount, 0);
+    expect(Math.round(sum * 100) / 100).toBe(il.view.total);
+    expect(paymentsTaxNote(il.view.tax, 'IL')?.note).toBe(il.view.tax.amount > 0 ? 'incl' : il.view.tax.ratePct === null ? 'before' : undefined);
+  });
+});
+

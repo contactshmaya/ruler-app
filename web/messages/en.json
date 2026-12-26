@@ -1025,7 +1025,14 @@
       "paperName": "Customer name",
       "paperSignature": "Signature",
       "paperDate": "Date",
-      "signedPaper": "Signed on paper · {{at}}"
+      "signedPaper": "Signed on paper · {{at}}",
+      "paperRef": "Preliminary estimate – {{job}} · {{date}} · Total {{total}}",
+      "paperRefSimple": "Price quote – {{job}} · {{date}} · Total {{total}}",
+      "pageOf": "Page {{n}} of {{total}}",
+      "paymentsInclTax": "(including tax)",
+      "paymentsInclVat": "(including {{tax}})",
+      "paymentsBeforeTax": "(before tax)",
+      "paymentsBeforeVat": "(before {{tax}})"
     },
     "measure": {
       "signed": "The estimate was signed · {{at}}",

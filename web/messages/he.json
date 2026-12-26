@@ -1025,7 +1025,14 @@
       "paperName": "שם הלקוח",
       "paperSignature": "חתימה",
       "paperDate": "תאריך",
-      "signedPaper": "נחתם על נייר · {{at}}"
+      "signedPaper": "נחתם על נייר · {{at}}",
+      "paperRef": "אומדן מקדמי – {{job}} · {{date}} · סה״כ {{total}}",
+      "paperRefSimple": "הצעת מחיר – {{job}} · {{date}} · סה״כ {{total}}",
+      "pageOf": "עמוד {{n}} מתוך {{total}}",
+      "paymentsInclTax": "(כולל מס)",
+      "paymentsInclVat": "(כולל {{tax}})",
+      "paymentsBeforeTax": "(לפני מס)",
+      "paymentsBeforeVat": "(לפני {{tax}})"
     },
     "measure": {
       "signed": "האומדן נחתם · {{at}}",

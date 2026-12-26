@@ -722,6 +722,34 @@ export function paperMissing(name: string, paperDay: string, now: Date): PaperSt
   if (!dayAtNoon(paperDay) || paperDay > dayOf(now)) out.push('date');
   return out;
 }
+/** T-116 r2 (owner's eye 5): the paper form's day field in the quote's country order, typed and shown the same on every
+ * device (not the browser's own date picker, which follows the device language): US MM/DD/YYYY, else DD/MM/YYYY. */
+export function dayInputText(day: string, country: Country): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!m) return '';
+  return country === 'US' ? `${m[2]}/${m[3]}/${m[1]}` : `${m[3]}/${m[2]}/${m[1]}`;
+}
+/** What was typed in that field as YYYY-MM-DD (null when it is not a real day): one or two digits for the day and the
+ * month, four for the year, separated by "/", "." or "-", in the country's order. */
+export function parseDayInput(text: string, country: Country): string | null {
+  const m = /^\s*(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})\s*$/.exec(text);
+  if (!m) return null;
+  const [a, b, y] = [m[1]!, m[2]!, m[3]!];
+  const [mo, d] = country === 'US' ? [a, b] : [b, a];
+  const day = `${y}-${mo.padStart(2, '0')}-${d.padStart(2, '0')}`;
+  return dayAtNoon(day) ? day : null;
+}
+/** T-116 r2 (owner's eye 4): what the customer's payment schedule says about the tax. The schedule splits the total, so
+ * it says "including" when the tax is in that total (added at a set rate above 0, or included in the prices) and "before"
+ * when the rate is not set (the total carries the "not included" note). An explicit 0 % or no tax: nothing to say.
+ * `kind`: the country's kind of tax, for the wording (sales tax / VAT). */
+export function paymentsTaxNote(tax: Pick<TaxRule, 'mode' | 'ratePct'>, country: Country): { note: 'incl' | 'before'; kind: TaxKind } | null {
+  const kind = localeFor(country).tax.kind;
+  if (tax.mode === 'none') return null;
+  if (tax.mode === 'included') return { note: 'incl', kind };          // in the prices, a rate set or not (as taxDisplay)
+  if (taxNotSet(tax)) return { note: 'before', kind };
+  return (tax.ratePct ?? 0) > 0 ? { note: 'incl', kind } : null;
+}
 /** The day a signed copy shows: the paper's day for a paper signature, else the day it was signed on the screen. */
 export const signedDay = (s: Signed): Date => (signMethod(s) === 'paper' && s.paperDay && dayAtNoon(s.paperDay)) || new Date(s.at);
 /** A signed area in another unit (a copy signed before T-020 holds m²). */

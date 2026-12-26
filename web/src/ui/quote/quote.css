@@ -186,6 +186,9 @@
 .shell .paper-print .paper-line > span:first-child { flex: 0 0 auto; min-width: 7em; font-weight: 600; }
 .shell .paper-print .paper-fill { flex: 1 1 auto; min-height: 1.4em; border-block-end: 1.5px solid #1B1A18; padding-inline: var(--s-2); }
 .shell .paper-print .paper-sig .paper-fill { min-height: 3.5em; }
+.shell .paper-print .paper-ref { margin: 0 0 var(--s-2); font-size: var(--fs-label); }
+/* T-116 r2 (owner's eye 4): "(including VAT)" after the payment schedule's heading */
+.shell .pay-note { font-weight: 400; font-size: var(--fs-label); color: var(--c-text-2); }
 .shell .terms:empty { display: none; }
 
 /* measurer sheet */
@@ -300,6 +303,9 @@
   html body .shell [data-paper-print] .paper-print { display: block; break-inside: avoid; page-break-inside: avoid; }
   html body .shell [data-paper-print] .field, html body .shell [data-paper-print] .sigpad,
   html body .shell [data-paper-print] .check { display: none; }
+  /* T-116 r2 (owner's eye 3): "not included" prints as a dashed list; a ticked box on paper reads as "included" */
+  html body .shell .excl-ro .check input { display: none; }
+  html body .shell .excl-ro .check > span::before { content: "\2013"; margin-inline-end: 0.6em; }
   /* T-108: the printed figures use the font's normal digits. Where system-ui is Inter (Linux), Chromium writes Inter's
      tabular digits into the PDF as Private Use Area characters, so the customer could not search or copy a figure.
      The amounts are end-aligned in their cells, so the columns still line up. (0,2,2) beats every screen tabular rule. */

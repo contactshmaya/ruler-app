@@ -140,7 +140,8 @@ export default function Simple({ job, s, q, fronts, maps, previewPhoto, update }
 
 export function Exclusions({ all, on, onChange, readOnly }: { all: string[]; on: string[]; onChange?: (xs: string[]) => void; readOnly?: boolean }) {
   return (
-    <div className="vstack" style={{ gap: 0 }}>
+    // T-116 r2 (owner's eye 3): read-only (the customer's page) prints as a dashed list, not ticked boxes (quote.css)
+    <div className={readOnly ? 'vstack excl-ro' : 'vstack'} style={{ gap: 0 }}>
       {all.map((x) => (
         <label key={x} className="check">
           <input type="checkbox" checked={on.includes(x)} disabled={readOnly}
