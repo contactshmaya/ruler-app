@@ -97,6 +97,20 @@ open bay the plinth follows the photo's band - continues in one pass, or stops a
 | `../packs/kitchens/rules.json` | `plinth_rule` of `Ruler/packs/kitchens/rules.json` (pack T9l, `0ec1d5a`) | – (only this block) | the T9l settings copied (`ajar_nearest`, `end_colour_trim`, `end_seam`, `open_bay_band`) with `_doc_t9l`; **`enabled` stays false** |
 | `../tests/test_plinth_t9l_t085.py` | `Ruler/tests/test_plinth_t9l.py` (`0ec1d5a`) | – | imports only: `from tools import quads` -> `from engine.quads import quads`; the harness comment |
 
+## T-113 c (2026-12-26): plinth sync T9o (plinth bottom never below the floor line found in the photo)
+
+Copied 2026-12-26 from the Ruler engine repo, branch `t113-plinth-light-depth`, commit `f2356d6` (base T9n `a813052`;
+the change was made in Ruler first, no app-only divergence; the same files are unchanged in `69113b1` on `t113-with-t105`).
+T9o: where the band under the plinth's colour is floor on columns that agree on one line, the plinth's bottom moves up
+onto that seam (`floor_clamp`; up only; ends, corners (D-266) and the open-bay joint (T-097) untouched; no floor line
+found -> nothing changes); new check `floor_paint_px`. `engine/map_post.py` is unchanged.
+
+| File here | Source | Source SHA-256 at copy | Changes in this copy |
+|---|---|---|---|
+| `plinth.py` | `Ruler/engine/plinth.py` (T9o, `f2356d6`; replaces the T9n copy) | `1299f9e3acb759f2f910b49fbbdb9b00190c126805b2048cb8c2123c35120fe3` | none (copy SHA-256 = source, LF; `tests/test_engine_sync_t082.py` pins it, version T9o, source tag `plinth_rule T9o`) |
+| `../packs/kitchens/rules.json` | `plinth_rule` of `Ruler/packs/kitchens/rules.json` (pack T9o, `f2356d6`) | – (only this block) | `floor_clamp` (true) with `_doc_t9o`; the app's `pack_version` stays its own |
+| `../tests/test_plinth_t9o_t113.py` | `Ruler/tests/test_plinth_t9o.py` (`f2356d6`) | – | imports only: `from tools import quads` -> `from engine.quads import quads`; the harness comment |
+
 ## T-104 (2026-12-25): plinth sync T9n (own_hob_low W1: to the corner, top below the fronts; D-266)
 
 Copied 2026-12-25 from the Ruler engine repo, branch `t104-plinth-corner`, commit `a813052` (base T9m r3 `22dd676`;

@@ -1,4 +1,4 @@
-__version__ = "T9n"
+__version__ = "T9o"
 """Plinth rule (D-173 rule 4, owner 2026-12-19 "Yes, start plinths"): add the plinth (toe-kick) strips to a map.
 
 A deterministic post-step on a finished map (agent or hand), $0, pure numpy / OpenCV, no network. It never moves,
@@ -192,6 +192,18 @@ DEFAULTS = {
                                        # Engine default off; the kitchens pack turns it on
     "top_below_parts": False,          # T9n (T-104, D-266): the top line never rises into a front / panel above it
     "top_below_tol": 1.0,              # px: a top end more than this inside a part's bottom line moves down onto it
+    "floor_clamp": False,              # T9o (T-113 c): the plinth's bottom never lies below the floor line found in the
+                                       # photo (floor_seam: the plinth -> floor colour change across the band). No line
+                                       # found -> nothing changes. Moves the bottom up only. Engine default off; pack on
+    "floor_cols": 24,                  # sample columns along the plinth (5 %-95 % of its length)
+    "floor_de": 15.0,                  # Lab dE plinth colour vs floor colour (as end_de): below it a column has no seam
+    "floor_share": 0.8,                # a seam: >= this share of the band below it (down to the bottom) is floor-like
+    "floor_inlier_px": 4.0,            # column seams within this of the fitted line (or 0.08 x plinth height) agree
+    "floor_support": 0.6,              # >= this share of the valid columns agree -> the floor line is found
+    "floor_min_cols": 6,               # fewer valid columns (occluded, outside the photo, no contrast) -> none found
+    "floor_min_move": 6.0,             # px (or 0.08 x plinth height): a smaller gap is left alone (the thin dark seam gap, T9j)
+    "floor_edge": 1.5,                 # the seam's colour step >= this x the step at the current bottom (and >= floor_de)
+    "floor_min_h": 0.25,               # the seam lies >= this share of the plinth's height below its top
     "corner_bay_min_len": 0.2,         # (bay part >= this x column height)             # 1.5 px) up to this x the plinth height below it
 }
 
@@ -2630,6 +2642,130 @@ def _wall_line(accepted, Lw, occ, W, H, c, lab):
     return out
 
 
+# ---------------------------------------------------------------- T9o (T-113 c): never below the floor line
+def floor_seam(lab, quad, c, W, H):
+    """The floor line found in the photo under one plinth quad [TL, TR, BR, BL]: per sample column, the plinth colour
+    (the band's 10-40 %) and the floor colour (just under the quad's bottom, 0.5 x its height) are compared; the column's
+    seam is the highest point from which >= floor_share of the band down to the bottom is nearer the floor colour.
+    A line through the column seams (least squares, inliers) is the floor line when >= floor_support of the valid
+    columns agree. Returns {"found": bool, "s": (s_left, s_right) as share of the height top->bottom, ...}."""
+    q = np.asarray(quad, float)
+    tl, tr, br, bl = q
+    hgt = 0.5 * (np.hypot(*(bl - tl)) + np.hypot(*(br - tr)))
+    out = {"found": False, "h_px": round(float(hgt), 1)}
+    if hgt < 6:
+        out["reason"] = "plinth too thin"
+        return out
+    n = int(c["floor_cols"])
+    ts = np.linspace(0.05, 0.95, n)
+    ss = np.linspace(0.0, 1.5, int(max(30, 1.5 * hgt)) + 1)
+    top = tl[None] + ts[:, None] * (tr - tl)[None]
+    bot = bl[None] + ts[:, None] * (br - bl)[None]
+    P = top[:, None] + ss[None, :, None] * (bot - top)[:, None]
+    ok = _inside(P, W, H, 1)
+    prof = _sample_lab(lab, P.astype(np.float32))
+    cols = []
+    for i in range(n):
+        if ok[i].mean() < 0.99:
+            continue
+        pc = np.median(prof[i][(ss >= 0.1) & (ss <= 0.4)], 0)
+        fc = np.median(prof[i][(ss >= 1.02) & (ss <= 1.5)], 0)
+        if float(np.linalg.norm(pc - fc)) < c["floor_de"]:
+            continue
+        band = prof[i][ss <= 1.0]
+        fl = np.linalg.norm(band - fc, axis=1) < np.linalg.norm(band - pc, axis=1)
+        sb = ss[ss <= 1.0]
+        k0 = int(np.searchsorted(sb, c["floor_min_h"]))
+        seam = None
+        for k in range(k0, len(sb)):
+            if fl[k] and fl[k:].mean() >= c["floor_share"]:
+                seam = float(sb[k])
+                break
+        if seam is not None and seam < 1.0:
+            # the seam must be a real edge, sharper than the one at the current bottom (a plinth lit unevenly, lighter
+            # towards the floor, has no edge there: own_hob_low PL2 would be cut in half)
+            dl = max(2.0, 0.04 * hgt) / hgt
+            def step(sv):
+                a_ = np.median(prof[i][(ss >= sv - 2 * dl) & (ss < sv - 0.5 * dl)], 0)
+                b_ = np.median(prof[i][(ss > sv + 0.5 * dl) & (ss <= sv + 2 * dl)], 0)
+                return float(np.linalg.norm(a_ - b_))
+            if step(seam) < max(c["floor_de"], c["floor_edge"] * step(1.0)):
+                seam = 1.0
+        cols.append((float(ts[i]), 1.0 if seam is None else seam))
+    out["cols"] = len(cols)
+    if len(cols) < c["floor_min_cols"]:
+        out["reason"] = "too few columns with plinth / floor contrast"
+        return out
+    t_, s_ = np.array(cols).T
+    tol = max(c["floor_inlier_px"], 0.08 * hgt) / hgt
+    inl = np.ones(len(t_), bool)
+    for _ in range(3):
+        A = np.vstack([np.ones(inl.sum()), t_[inl]]).T
+        a, b = np.linalg.lstsq(A, s_[inl], rcond=None)[0] if inl.sum() >= 2 else (np.median(s_), 0.0)
+        res = np.abs(s_ - (a + b * t_))
+        new = res <= tol
+        if new.sum() < 2 or (new == inl).all():
+            inl = new if new.sum() >= 2 else inl
+            break
+        inl = new
+    share = float(inl.mean())
+    out["support"] = round(share, 2)
+    if share < c["floor_support"]:
+        out["reason"] = "column seams do not agree on one line"
+        return out
+    s0, s1 = a + b * 0.0, a + b * 1.0
+    out.update(found=True, s=(round(float(s0), 4), round(float(s1), 4)),
+               line=[(tl + s0 * (bl - tl)).round(1).tolist(), (tr + s1 * (br - tr)).round(1).tolist()])
+    return out
+
+
+def floor_paint_px(spec, img):
+    """New check (T-113): paint on floor = plinth polygon area below the floor line found in the photo, per plinth
+    (px; None where no floor line is found). {plinth id: px or None}."""
+    c = dict(DEFAULTS)
+    Q = _quads(spec)
+    lab = _lab(img)
+    H, W = img.shape[:2]
+    res = {}
+    for f in spec["fronts"]:
+        if f.get("type") != "plinth" or f["id"] not in Q:
+            continue
+        q = np.asarray(Q[f["id"]], float)
+        fs = floor_seam(lab, q, c, W, H)
+        if not fs["found"]:
+            res[f["id"]] = None
+            continue
+        tl, tr, br, bl = q
+        s0, s1 = fs["s"]
+        a, b = tl + min(s0, 1.0) * (bl - tl), tr + min(s1, 1.0) * (br - tr)
+        poly = np.array([a, b, br, bl])
+        res[f["id"]] = round(float(abs(cv2.contourArea(poly.astype(np.float32)))), 1)
+    return res
+
+
+def _floor_clamp(new, out, lab, W, H, c):
+    """T9o: each plinth's bottom line moves up onto the floor line found in the photo where it lies below it by more
+    than floor_min_move (never down; ends, corners and the top line are not touched). Reports per plinth."""
+    Q = _quads(new)
+    for o in out:
+        pid = o["id"]
+        if pid not in Q:
+            continue
+        q = np.asarray(Q[pid], float)
+        fs = floor_seam(lab, q, c, W, H)
+        rep = {k: fs[k] for k in ("found", "reason", "support", "cols", "s") if k in fs}
+        if fs["found"]:
+            tl, tr, br, bl = q
+            s0, s1 = min(fs["s"][0], 1.0), min(fs["s"][1], 1.0)
+            gap = max((1 - s0) * np.hypot(*(bl - tl)), (1 - s1) * np.hypot(*(br - tr)))
+            if gap > max(c["floor_min_move"], 0.08 * fs["h_px"]):
+                a, b = tl + s0 * (bl - tl), tr + s1 * (br - tr)
+                new["lines"][pid + "_b"] = _line_through(a, b, 0.25)
+                rep["moved_px"] = round(float(gap), 1)
+        o["floor_clamp"] = rep
+
+
+
 def add_plinths(spec, img, cfg=None):
     """Returns (new_spec, report). spec is not changed. With cfg["enabled"] false: unchanged copy, empty report."""
     c = dict(DEFAULTS)
@@ -2764,5 +2900,7 @@ def add_plinths(spec, img, cfg=None):
             out[-1]["top_down"] = pl.top_down
     for run, r in accepted:
         r["id"] = next((o["id"] for o in out if r["parts"][0] in o["parts"]), None)
+    if c.get("floor_clamp"):                         # T9o (T-113 c)
+        _floor_clamp(new, out, lab, W, H, c)
     rep["plinths"] = out
     return new, rep
