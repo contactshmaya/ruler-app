@@ -157,11 +157,10 @@ class TestMerge(unittest.TestCase):
         rng = np.random.default_rng(5)
         img[300:700, 1450:1650] = rng.integers(0, 256, size=(400, 200, 3), dtype=np.uint8)   # a busy 'body' area
         body = (1460, 310, 180, 380)
-        # T-072 (D-234): a person's HEAD is blurred, not the whole body. The busy-patch step is off here so that
-        # only the person path is measured (it would blur this noise 'body' on its own).
+        # T-072 (D-234): a person's HEAD is blurred, not the whole body. (T-117: the busy-patch step, which this test
+        # used to switch off so only the person path was measured, is gone.)
         with mock.patch.object(PB, "find_people_yolox", return_value=[body]), \
-                mock.patch.object(PB, "find_people", return_value=[]), \
-                mock.patch.object(PB, "find_patches", side_effect=lambda g: np.zeros(g.shape[:2], bool)):
+                mock.patch.object(PB, "find_people", return_value=[]):
             out, rep = PB.blur_for_provider(img)
         self.assertGreaterEqual(rep.people, 1)
         head = (slice(310, 390), slice(1510, 1590))                         # top of the body box, 80 × 80 px

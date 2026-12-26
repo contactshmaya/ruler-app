@@ -10762,7 +10762,7 @@
             "description": "Gateway Timeout"
           }
         },
-        "summary": "T-073: upload a kitchen photo (raw JPEG / PNG / HEIC body); cleaned, faces and people blurred, held in memory only",
+        "summary": "T-073: upload a kitchen photo (raw JPEG / PNG / HEIC body); cleaned, faces, pictures and papers blurred, held in memory only",
         "tags": [
           "sim"
         ]

@@ -125,6 +125,11 @@ export default function Photos({ job }: { job: string }) {
           {/* T-058 (D-43): from the 2nd photo on, a quiet line on how to take close-ups (they link best facing the same
               wall); hidden at 0 photos (the first is the whole wall), when the job is full and on a closed job. Never blocks:
               a photo from the side is still accepted. */}
+          {/* T-117 (owner D-270): while photos can still be added, a quiet line asks the carpenter to offer the homeowner
+              to put away personal items first (the blur covers only faces, framed pictures and papers). Never blocks. */}
+          {!c.full && !p?.closed_at && (
+            <p className="shot-hint" role="note" data-privacy-hint=""><Info size={20} aria-hidden="true" />{t('shell.photos.privacyHint')}</p>
+          )}
           {photos.length >= 1 && !c.full && !p?.closed_at && (
             <p className="shot-hint" role="note" data-shot-hint=""><Camera size={20} aria-hidden="true" />{t('shell.photos.straightHint')}</p>
           )}

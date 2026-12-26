@@ -80,6 +80,7 @@ for (const lang of LANGS) {
       await page.getByTestId('sim-start').click();
       await expect(page.getByRole('heading', { name: exact(msg(lang, 'sim.upload.title')) })).toBeVisible();
       await expect(page.getByTestId('sim-notice')).toHaveText(msg(lang, 'sim.upload.notice'));
+      await expect(page.locator('[data-privacy-tip]')).toHaveText(msg(lang, 'sim.upload.tip4'));   // T-117 (D-270)
       await expect(page.getByTestId('sim-agree')).toBeDisabled();
       await page.getByTestId('sim-file').setInputFiles(PHOTO);
       await expect(page.getByRole('button', { name: msg(lang, 'sim.upload.remove', { n: 1 }) })).toBeVisible();

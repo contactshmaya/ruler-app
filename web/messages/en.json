@@ -552,7 +552,8 @@
       "useAnyway": "Use it anyway",
       "uploadsClosed": "Not sent: photo uploads are not open for this account yet (see above).",
       "skip": "Skip this photo",
-      "straightHint": "Stand facing the same wall, phone straight, not from the side."
+      "straightHint": "Stand facing the same wall, phone straight, not from the side.",
+      "privacyHint": "Before you take the photos, you can ask the homeowner to put away personal items (family photos, mail, papers) if they would rather these did not go to the cloud."
     },
     "mapConsent": {
       "title": "Automatic mapping",
@@ -1176,6 +1177,7 @@
       "tip1": "Stand in front of the cabinets, not at the side",
       "tip2": "All the cabinets in the photo, in good light",
       "tip3": "No people in the photo",
+      "tip4": "Put away personal items you would rather not send, such as family photos and papers",
       "pick": "Choose photos",
       "more": "Another photo",
       "max": "Up to 3 photos",

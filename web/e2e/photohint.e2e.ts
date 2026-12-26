@@ -26,6 +26,7 @@ for (const lang of LANGS) {
     const t = (key: string, params?: Record<string, string | number>) => msg(lang, key, params);
     const auth = { Authorization: `Bearer fake:${user}` };
     const hint = () => page.locator('[data-shot-hint]');
+    const privacy = () => page.locator('[data-privacy-hint]');           // T-117 (D-270): put personal items away
     const tiles = () => page.locator('.photos .ph img');
     const open = async (n: number) => {
       await page.evaluate(() => { location.hash = '#/jobs'; });
@@ -81,9 +82,20 @@ for (const lang of LANGS) {
       await open(0);
       await expect(page.locator('.photos .ph.add')).toBeVisible();
       await expect(hint()).toHaveCount(0);
+      // T-117 (D-270): the personal-items line is there from the start (before the first photo), a note, no button
+      await expect(privacy()).toBeVisible();
+      await expect(privacy()).toHaveText(t('shell.photos.privacyHint'));
+      await expect(privacy()).toHaveAttribute('role', 'note');
+      await expect(privacy().getByRole('button')).toHaveCount(0);
+      await shot('photos_privacy', { width: 1366, height: 1024 });
       await page.setViewportSize(SIZES[0]!);
       await expect(hint()).toHaveCount(0);
+      await expect(privacy()).toBeVisible();
+      const r = await privacy().evaluate((el) => { const b = el.getBoundingClientRect(); return { left: b.left, right: b.right, vw: document.documentElement.clientWidth }; });
+      expect(r.left).toBeGreaterThanOrEqual(0);
+      expect(r.right).toBeLessThanOrEqual(r.vw);
       await shot('photos_0', SIZES[0]!);
+      await shot('photos_privacy', SIZES[0]!);
       await page.setViewportSize({ width: 1366, height: 1024 });
     });
 
@@ -132,6 +144,7 @@ for (const lang of LANGS) {
       await open(2);
       await expect(page.locator('.banner-info')).toBeVisible();          // the closed-job line is there
       await expect(hint()).toHaveCount(0);
+      await expect(privacy()).toHaveCount(0);
       const o = await page.request.patch(`${API}/projects/${job}`, { headers: auth, data: { closed: false } });
       expect(o.status()).toBeLessThan(300);
       await open(2);
@@ -143,6 +156,7 @@ for (const lang of LANGS) {
       await open(8);
       await expect(page.locator('.photos .ph.add')).toHaveCount(0);
       await expect(hint()).toHaveCount(0);
+      await expect(privacy()).toHaveCount(0);
     });
   });
 }

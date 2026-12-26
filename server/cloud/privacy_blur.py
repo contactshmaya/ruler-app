@@ -23,10 +23,10 @@ What is found (each box is pixelated and then heavily blurred, `blur_region`, th
   installed wheel has them; the pinned opencv-contrib-python-headless 5.0.0.93 ships none (its `cv2/data/` holds
   only `__init__.py`);
 - rectangle candidates for framed or printed photos, papers / bills and screens (see the heuristics below);
-- busy patches: small areas full of fine detail (print, handwriting, photo collages, screens, people in clutter).
-  The rectangle step alone found 2 of 46 human-reviewed boxes on the 16 bench photos (T-026), because papers and
-  photos in a real kitchen rarely have a clean closed outline; the busy-patch step lifts that to the numbers in the
-  T-039 card (`scripts/blur_recall.py`). Its cost: it also blurs other busy spots (shelves, bottles, plants).
+- (removed, T-117 / owner D-270) busy patches: a grid step that blurred every cell full of fine detail. It covered
+  93-100 % of most base fronts' top edges (T-114) and large parts of counters and windows (T-075). No replacement:
+  what the rectangle step misses stays visible; the carpenter's photo step asks the homeowner to put away identifying
+  items instead.
 
 Rectangle heuristics (kitchens are full of rectangles: cabinet fronts, tiles, appliance doors). A candidate is a
 closed edge outline whose bounding box it fills well (RECT_MIN_FILL), and it is kept only when ALL hold:
@@ -38,11 +38,6 @@ closed edge outline whose bounding box it fills well (RECT_MIN_FILL), and it is 
    screen) – a front, a tile or a plain appliance door is uniform inside;
 3. PLAINER AROUND: the edge density inside is ≥ RECT_INNER_VS_RING times the density of a ring around the box
    (RECT_RING_FRAC of its size), so a patch of busy texture (a tiled wall, a dish rack) is not taken as a photo.
-Busy patches (grid on the image at RECT_WORK_SIDE): a cell of PATCH_CELL px is BUSY when its edge density is
-≥ PATCH_MIN_EDGES and its grey-level spread is ≥ PATCH_MIN_STD. A cabinet front's inside is uniform and its border
-is a thin line (one line through a cell gives a density far below PATCH_MIN_EDGES), so fronts stay sharp. Groups of
-fewer than PATCH_MIN_CELLS busy cells are dropped (a handle, a knob), the rest are grown by PATCH_GROW cells (the
-edge of a paper or a person next to the busy part) and only those cells are blurred, not their bounding box.
 Boxes are grown by PAD_FRAC before blurring (a photo's edge or a person's arm is not left sharp).
 
 Faces and people: soft, fitted face / head blur only (T-072, owner decision D-234: "blur the faces, not whole
@@ -64,8 +59,10 @@ person detection keeps it). Only what `blur_for_provider` blurs for them changed
 - T-072 r2 (owner's eye): framed / printed photos, papers, screens (rectangles) are blurred softly over the WHOLE
   padded box (`blur_soft_boxes`: full strength inside, soft fade outside), so a printed face no model finds is covered
   when its frame is found.
-- T-075 (CTO option 1): busy patches keep exactly the same cells at full strength; only the look changed – a soft fade
-  of PATCH_FEATHER_CELLS outside the cells (`blur_mask`, `mask_alpha`) instead of a hard square edge.
+- T-117 (owner D-270): only faces (head discs for a person with no face found), framed / printed pictures and papers
+  (the rectangle step, which also takes screens) are blurred; the busy-patch step is gone. Size caps
+  (CAP_ONE_FRAC, CAP_TOTAL_FRAC) apply to picture / paper boxes only: boxes past them are dropped. A face or head is
+  always blurred, whatever its size. Never a wide blur.
 """
 import hashlib
 import os
@@ -122,14 +119,14 @@ RECT_RING_FRAC = 0.30          # ring width around the box, share of the box's s
 RECT_INNER_VS_RING = 1.6       # inside edge density ≥ this × the ring's
 RECT_MAX_KEPT = 60             # more than this = a busy wall pattern, keep the busiest ones only
 
-# -- busy patches (see the module doc; bench trade-off curve in the T-039 card)
-PATCH_CELL = 20                # cell side in RECT_WORK_SIDE pixels
-PATCH_MIN_EDGES = 0.15         # share of edge pixels in a busy cell
-PATCH_MIN_STD = 35.0           # grey-level standard deviation in a busy cell
-PATCH_MIN_CELLS = 2            # smaller groups of busy cells are ignored
-PATCH_FEATHER_CELLS = 0.5      # T-075: soft fade OUTSIDE the busy cells, in cells (the cells stay fully blurred);
-                               # half a cell keeps the fade off neighbours the grown cells already stop short of
-PATCH_GROW = 1                 # busy groups grow by this many cells on every side
+# -- size caps (T-117, owner D-270: "don't cover any large portions"). Area = the FULLY blurred pixels (the soft fade
+#    outside is not counted), as a share of the photo.
+CAP_ONE_FRAC = 0.04            # any one picture / paper box ≤ 4 % of the photo
+CAP_TOTAL_FRAC = 0.08          # picture / paper boxes are added only while all blurs together stay ≤ 8 % of the photo
+# Faces and heads are ALWAYS blurred, whatever their size (CTO, T-117): they count toward the total but are never
+# dropped, so faces alone can pass CAP_TOTAL_FRAC (a close-up of a person); then no box is added. Boxes over
+# CAP_ONE_FRAC are dropped; past CAP_TOTAL_FRAC the remaining boxes are dropped, smallest kept first (papers, photos
+# and bills are small). Never a wide blur instead.
 
 # -- soft face / head blur (T-072, D-234)
 FACE_ELLIPSE_GROW = 1.15       # face ellipse radii / the padded box's half sides: chin, hair and a hand at the face
@@ -155,14 +152,16 @@ class BlurReport:
     people: int
     faces: int
     rects: int
-    patches: int               # busy-patch groups blurred
+    patches: int               # always 0 since T-117 (the busy-patch step is gone); kept for the log format
     blurred: int               # boxes blurred after merging duplicates
     ms: int
     faces_checked: bool        # True when the face detector ran (YuNet always runs; without it the blur raises)
+    dropped: int = 0           # T-117: picture / paper boxes left out by the size caps
+    blurred_ppm: int = 0       # T-117: fully blurred share of the photo, parts per million (an int: safe to log)
 
     def as_log(self) -> str:
         return (f"people={self.people} faces={self.faces} rects={self.rects} patches={self.patches} blurred={self.blurred} "
-                f"faces_checked={int(self.faces_checked)} ms={self.ms}")
+                f"faces_checked={int(self.faces_checked)} ms={self.ms} dropped={self.dropped} ppm={self.blurred_ppm}")
 
 
 # ---------------------------------------------------------------- blur (moved here from scripts/bench_blur.py)
@@ -482,73 +481,6 @@ def find_rects(gray: np.ndarray) -> list:
     return [_unscale(b, s) for b in kept]
 
 
-def find_patches(gray: np.ndarray) -> np.ndarray:
-    """Busy-patch mask (bool, image size); see the module doc."""
-    H0, W0 = gray.shape[:2]
-    small, _s = _scaled(gray, RECT_WORK_SIDE)
-    H, W = small.shape[:2]
-    gh, gw = H // PATCH_CELL, W // PATCH_CELL
-    if gh == 0 or gw == 0:
-        return np.zeros((H0, W0), bool)
-    edges = cv2.Canny(cv2.GaussianBlur(small, (3, 3), 0), *RECT_CANNY)
-    cut = (slice(0, gh * PATCH_CELL), slice(0, gw * PATCH_CELL))
-    dens = edges[cut].reshape(gh, PATCH_CELL, gw, PATCH_CELL).mean(axis=(1, 3)) / 255.0
-    std = small[cut].reshape(gh, PATCH_CELL, gw, PATCH_CELL).astype(np.float32).std(axis=(1, 3))
-    busy = ((dens >= PATCH_MIN_EDGES) & (std >= PATCH_MIN_STD)).astype(np.uint8)
-    n, lab, st, _ = cv2.connectedComponentsWithStats(busy, connectivity=8)
-    for i in range(1, n):
-        if st[i][4] < PATCH_MIN_CELLS:
-            busy[lab == i] = 0
-    if PATCH_GROW:
-        busy = cv2.dilate(busy, np.ones((2 * PATCH_GROW + 1, 2 * PATCH_GROW + 1), np.uint8))
-    # cells → work-image pixels → image pixels (cells cover the work image up to its last full cell)
-    grid = np.zeros((H, W), np.uint8)
-    grid[cut] = cv2.resize(busy, (gw * PATCH_CELL, gh * PATCH_CELL), interpolation=cv2.INTER_NEAREST)
-    return cv2.resize(grid, (W0, H0), interpolation=cv2.INTER_NEAREST).astype(bool)
-
-
-def mask_boxes(mask: np.ndarray) -> list:
-    """Bounding boxes of the mask's connected parts (image pixels)."""
-    n, _lab, st, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
-    return [tuple(int(v) for v in st[i][:4]) for i in range(1, n)]
-
-
-def patch_feather_px(mask: np.ndarray) -> int:
-    """Soft edge width for busy patches: PATCH_FEATHER_CELLS cells, in image pixels."""
-    H, W = mask.shape[:2]
-    cell = PATCH_CELL * max(H, W) / float(min(RECT_WORK_SIDE, max(H, W)))
-    return max(SOFT_FEATHER_MIN_PX, int(round(PATCH_FEATHER_CELLS * cell)))
-
-
-def mask_alpha(part: np.ndarray, f: int) -> np.ndarray:
-    """Blur weight for one patch part (bool tile): exactly 1.0 on every mask pixel, fading linearly to 0 over `f` px
-    outside it (Euclidean distance to the mask), float32."""
-    d = cv2.distanceTransform((~part).astype(np.uint8), cv2.DIST_L2, 5)
-    a = 1.0 - np.clip(d / float(f), 0.0, 1.0)
-    a[part] = 1.0
-    return a.astype(np.float32)
-
-
-def blur_mask(out: np.ndarray, mask: np.ndarray) -> int:
-    """Blur (in place) the mask, one connected part at a time → number of parts. T-075 (CTO option 1): the same cells
-    at full strength (every mask pixel gets the irreversible `blur_region` tile, as before), plus a soft fade outside
-    them (`mask_alpha`, PATCH_FEATHER_CELLS) instead of a hard square edge. Coverage is never smaller than before."""
-    H, W = mask.shape[:2]
-    f = patch_feather_px(mask)
-    n, lab, st, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
-    for i in range(1, n):
-        x, y, w, h = (int(v) for v in st[i][:4])
-        x0, y0, x1, y1 = max(0, x - f), max(0, y - f), min(W, x + w + f), min(H, y + h + f)
-        part = lab[y0:y1, x0:x1] == i
-        tile = out[y0:y1, x0:x1].copy()
-        blur_region(tile, (0, 0, x1 - x0, y1 - y0))                   # irreversible over the part + its soft edge
-        a = mask_alpha(part, f)[:, :, None]
-        src = out[y0:y1, x0:x1]
-        mixed = src.astype(np.float32) * (1.0 - a) + tile.astype(np.float32) * a
-        out[y0:y1, x0:x1] = np.where(a >= 1.0, tile, np.clip(np.round(mixed), 0, 255).astype(out.dtype))
-    return n - 1
-
-
 # ---------------------------------------------------------------- soft face / head blur (T-072, D-234)
 def face_ellipse(b) -> tuple[float, float, float, float] | None:
     """(cx, cy, rx, ry): the ellipse inscribed in a (padded) face box, radii grown by FACE_ELLIPSE_GROW."""
@@ -737,8 +669,8 @@ def heads_without_face(people, faces) -> list:
 
 # ---------------------------------------------------------------- the one entry point
 def detect(rgb: np.ndarray) -> dict:
-    """All detections in image pixels: {"person", "face", "rect": [x, y, w, h] lists, "patch_mask": bool image,
-    "patch": the mask's part boxes, "faces_checked": bool}."""
+    """All detections in image pixels: {"person", "face", "rect": [x, y, w, h] lists, "faces_checked": bool}.
+    T-117: no busy-patch step; "patch" is always [] and "patch_mask" all False (kept for the recall script)."""
     if not isinstance(rgb, np.ndarray) or rgb.ndim != 3 or rgb.shape[2] != 3 or rgb.dtype != np.uint8:
         raise ValueError("expected an RGB uint8 image")
     yfaces = find_faces_yunet(rgb)            # first: a missing / wrong model fails before any other work
@@ -747,28 +679,62 @@ def detect(rgb: np.ndarray) -> dict:
     hfaces, _haar = find_faces(gray)
     faces = merge_duplicates(list(yfaces) + list(hfaces))
     people = list(ypeople) + list(find_people(gray))   # both kept: their union is blurred (near-copies merge at 0.9 later)
-    pm = find_patches(gray)
-    return {"person": people, "face": faces, "rect": find_rects(gray), "patch_mask": pm,
-            "patch": mask_boxes(pm), "faces_checked": True}
+    return {"person": people, "face": faces, "rect": find_rects(gray), "patch_mask": np.zeros(gray.shape[:2], bool),
+            "patch": [], "faces_checked": True}
+
+
+def ellipse_full_mask(e, W: int, H: int) -> np.ndarray:
+    """The pixels an ellipse blurs at full strength (bool, image size)."""
+    m = np.zeros((H, W), bool)
+    x0, y0, x1, y1 = ellipse_bounds(e, W, H)
+    if x1 > x0 and y1 > y0:
+        m[y0:y1, x0:x1] = ellipse_alpha(e, x0, y0, x1 - x0, y1 - y0) >= 1.0
+    return m
+
+
+def box_full_mask(b, W: int, H: int) -> np.ndarray:
+    m = np.zeros((H, W), bool)
+    x, y, w, h = clip_box(b, W, H)
+    m[y:y + h, x:x + w] = True
+    return m
+
+
+def capped(ellipses, boxes, W: int, H: int) -> tuple[list, int, float]:
+    """T-117 size caps → (the boxes kept, the number dropped, the fully blurred share). The face / head ellipses are
+    always kept, whatever their size; the caps decide only which picture / paper boxes are added."""
+    total = float(W * H)
+    used = np.zeros((H, W), bool)
+    for e in ellipses:
+        used |= ellipse_full_mask(e, W, H)
+    kept, dropped = [], 0
+    for b in sorted(boxes, key=lambda b: (b[2] * b[3], b)):       # smallest first
+        m = box_full_mask(b, W, H)
+        if m.sum() > CAP_ONE_FRAC * total or (used | m).sum() > CAP_TOTAL_FRAC * total:
+            dropped += 1
+            continue
+        used |= m
+        kept.append(b)
+    return kept, dropped, float(used.sum()) / total
 
 
 def blur_for_provider(rgb: np.ndarray) -> tuple[np.ndarray, BlurReport]:
-    """The copy that may leave us: rectangles padded, pixelated and blurred as boxes; faces and the heads of people as
-    soft fitted ellipses (T-072); busy patches as their cells. Same size as `rgb`. Raises on any problem (the caller
-    then sends nothing)."""
+    """The copy that may leave us (T-117, owner D-270): faces and the heads of people with no face found as soft fitted
+    ellipses (T-072); framed / printed pictures and papers (rectangles) as soft boxes; nothing else, within the size
+    caps (pictures / papers only; faces always). Same size as `rgb`. Raises on any problem (the caller then sends
+    nothing)."""
     t0 = time.perf_counter()
     found = detect(rgb)
     H, W = rgb.shape[:2]
     boxes = [pad_box(b, W, H) for b in found["rect"]]
     boxes = merge_duplicates([b for b in boxes if b[2] > 0 and b[3] > 0], thr=0.9)
     ellipses = soft_ellipses(found, W, H)
+    boxes, dropped, frac = capped(ellipses, boxes, W, H)
     out = rgb.copy()
-    patches = blur_mask(out, found["patch_mask"])
     blur_soft_boxes(out, boxes)
     soft = blur_soft(out, ellipses)
     if out.shape != rgb.shape or out.dtype != rgb.dtype:             # never: blur changes pixels, not size
         raise RuntimeError("blur changed the image size")
-    return out, BlurReport(people=len(found["person"]), faces=len(found["face"]), rects=len(found["rect"]),
-                           patches=patches, blurred=len(boxes) + soft + patches,
+    return out, BlurReport(people=len(found["person"]), faces=len(found["face"]), rects=len(boxes),
+                           patches=0, blurred=len(boxes) + soft,
                            ms=int(round(1000 * (time.perf_counter() - t0))),
-                           faces_checked=bool(found["faces_checked"]))
+                           faces_checked=bool(found["faces_checked"]), dropped=dropped, blurred_ppm=int(round(frac * 1e6)))

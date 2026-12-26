@@ -34,7 +34,8 @@ the app shows "contact us" (429 SIM_CAP).
 The pipeline is the engine's own (cloud/jobs.py JobRunner: provider consent, privacy blur before the provider, spend
 reserve → call → settle, the 0.00 % bleed assert on every render), run on a memory-only store: a visitor's photos,
 maps and renders never reach the database or the buckets, and are dropped after KEEP_S. The work image is cleaned
-(EXIF dropped, ≤ 2016 px) and faces and people on it are blurred before it is stored (fail closed: BLUR_FAILED).
+(EXIF dropped, ≤ 2016 px) and faces, framed pictures and papers on it are blurred before it is stored (T-117; fail
+closed: BLUR_FAILED).
 
 Leads ("send to a carpenter"): stored only, never sent anywhere (no email, webhook or outside call). SIM_LEADS=memory
 (default, demo: kept in this engine until it restarts) or supabase (table public.sim_leads, migration
@@ -420,19 +421,16 @@ class SimSpend:
 
 
 def blur_people(bgr: np.ndarray) -> np.ndarray:
-    """Faces (YuNet) and people (YOLOX) on the stored work image are blurred (the privacy blur's own detectors and blur,
-    cloud/privacy_blur.py). A missing or changed model raises: the photo is not stored (BLUR_FAILED)."""
+    """The stored work image gets the same blur as the model's copy (T-117, owner D-270): faces, framed / printed
+    pictures and papers only, within the size caps (cloud/privacy_blur.py). A missing or changed model raises: the
+    photo is not stored (BLUR_FAILED)."""
     from . import privacy_blur as PB
     rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-    H, W = rgb.shape[:2]
-    faces = [PB.pad_box(PB.pad_box(b, W, H, PB.FACE_PAD_FRAC), W, H) for b in PB.find_faces_yunet(rgb)]
-    people = [PB.pad_box(b, W, H) for b in PB.find_people_yolox(rgb)]
-    boxes = PB.merge_duplicates([b for b in faces + people if b[2] > 0 and b[3] > 0], thr=0.9)
-    if not boxes:
-        return bgr
-    out = PB.blur_boxes(rgb, boxes)
+    out, _rep = PB.blur_for_provider(rgb)
     if out.shape != rgb.shape:
         raise RuntimeError("blur changed the image size")
+    if np.array_equal(out, rgb):
+        return bgr
     return cv2.cvtColor(out, cv2.COLOR_RGB2BGR)
 
 
@@ -788,7 +786,7 @@ def add_sim_routes(app: FastAPI, sim: Sim, errors: dict, login_ok_key: str) -> N
         return Response(data, media_type=kind, headers=dict(JPEG_HEADERS))
 
     @app.post("/api/v1/sim/{maker}/photos", response_model=SimPhotoOut, status_code=201, responses=errors, tags=["sim"],
-              summary="T-073: upload a kitchen photo (raw JPEG / PNG / HEIC body); cleaned, faces and people blurred, "
+              summary="T-073: upload a kitchen photo (raw JPEG / PNG / HEIC body); cleaned, faces, pictures and papers blurred, "
                       "held in memory only",
               openapi_extra={"requestBody": {"required": True, "content": {
                   "image/jpeg": {"schema": {"type": "string", "format": "binary"}},

@@ -400,7 +400,7 @@ export default function SimApp({ maker }: { maker: string }) {
         <section className="rounded-xl bg-white px-4 py-3">
           <h2 className="text-sm font-semibold">{t('sim.upload.tipTitle')}</h2>
           <ul className="mt-1 list-disc ps-5 text-sm leading-relaxed">
-            <li>{t('sim.upload.tip1')}</li><li>{t('sim.upload.tip2')}</li><li>{t('sim.upload.tip3')}</li>
+            <li>{t('sim.upload.tip1')}</li><li>{t('sim.upload.tip2')}</li><li>{t('sim.upload.tip3')}</li><li data-privacy-tip="">{t('sim.upload.tip4')}</li>
           </ul>
         </section>
         <input ref={fileInput} type="file" accept="image/*" multiple className="hidden" data-testid="sim-file"

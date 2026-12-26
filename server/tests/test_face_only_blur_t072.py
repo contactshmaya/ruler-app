@@ -29,10 +29,6 @@ from tests.test_auto_map_live_t039 import photo_on_wall  # noqa: E402
 W, H = 1800, 1200
 
 
-def no_patches(gray):
-    return np.zeros(gray.shape[:2], bool)
-
-
 def scene(faces=(), bodies=(), seed=11):
     """The synthetic kitchen with a random (busy) patch in every face / body box. RGB."""
     img = photo_on_wall()
@@ -51,8 +47,7 @@ def run(img, faces=(), people=(), patches=False):
            mock.patch.object(PB, "find_people_yolox", return_value=list(people)),
            mock.patch.object(PB, "find_people", return_value=[]),
            mock.patch.object(PB, "find_rects", return_value=[])]
-    if not patches:
-        ctx.append(mock.patch.object(PB, "find_patches", side_effect=no_patches))
+    # T-117: the busy-patch step is gone, so the old switch for it (`patches`) has nothing left to turn off
     for c in ctx:
         c.start()
     try:
@@ -325,8 +320,7 @@ class TestFramedPicture(unittest.TestCase):
         rects = PB.find_rects(cv2.cvtColor(img, cv2.COLOR_RGB2GRAY))
         self.assertTrue(any(b[0] <= x + t and b[1] <= y + t and b[0] + b[2] >= x + w - t and b[1] + b[3] >= y + h - t
                             for b in rects), rects)                       # one box holds the whole picture
-        with mock.patch.object(PB, "find_patches", side_effect=no_patches):
-            out, rep = PB.blur_for_provider(img)
+        out, rep = PB.blur_for_provider(img)                              # T-117: no busy-patch step to switch off
         self.assertGreaterEqual(rep.rects, 1)
         pic = (slice(y + t, y + h - t), slice(x + t, x + w - t))
         self.assertLess(detail(out[pic]), 0.05 * detail(img[pic]))
