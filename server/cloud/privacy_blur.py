@@ -43,9 +43,9 @@ Boxes are grown by PAD_FRAC before blurring (a photo's edge or a person's arm is
 Faces and people: soft, fitted face / head blur only (T-072, owner decision D-234: "blur the faces, not whole
 people"). The detectors are unchanged and `detect()` still returns the whole person boxes (every check that uses
 person detection keeps it). Only what `blur_for_provider` blurs for them changed:
-- each face box (YuNet / Haar, grown by FACE_PAD_FRAC and PAD_FRAC; a box cut by the photo's edge is extended past
+- each face box (YuNet / Haar, grown by FACE_PAD_FRAC only, T-117 r3; a box cut by the photo's edge is extended past
   it, `beyond_edges`) → the ellipse inscribed in it, radii × FACE_ELLIPSE_GROW; the detector's raw box lies wholly
-  inside (its corners at 0.73 of the radius with the default pads);
+  inside (its corners at 0.94 of the radius);
 - each person box (YOLOX / HOG, grown by PAD_FRAC) → its head (`head_region`): a disc at the top of an upright box,
   generous on purpose (when unsure, more of the head, never the whole body); a box wider than tall (crouching, lying,
   cut by the photo's edge) has no known head position, so the ellipse around the whole box is blurred;
@@ -61,8 +61,8 @@ person detection keeps it). Only what `blur_for_provider` blurs for them changed
   when its frame is found.
 - T-117 (owner D-270): only faces (head discs for a person with no face found), framed / printed pictures and papers
   (the rectangle step, which also takes screens) are blurred; the busy-patch step is gone. Size caps
-  (CAP_ONE_FRAC, CAP_TOTAL_FRAC) apply to picture / paper boxes only: boxes past them are dropped. A face or head is
-  always blurred, whatever its size. Never a wide blur.
+  (CAP_ONE_FRAC, CAP_TOTAL_FRAC) apply to picture / paper boxes only, against their own area: boxes past them are
+  dropped. A face or head is always blurred, whatever its size, and never counts toward the caps. Never a wide blur.
 """
 import hashlib
 import os
@@ -122,14 +122,19 @@ RECT_MAX_KEPT = 60             # more than this = a busy wall pattern, keep the 
 # -- size caps (T-117, owner D-270: "don't cover any large portions"). Area = the FULLY blurred pixels (the soft fade
 #    outside is not counted), as a share of the photo.
 CAP_ONE_FRAC = 0.04            # any one picture / paper box ≤ 4 % of the photo
-CAP_TOTAL_FRAC = 0.08          # picture / paper boxes are added only while all blurs together stay ≤ 8 % of the photo
-# Faces and heads are ALWAYS blurred, whatever their size (CTO, T-117): they count toward the total but are never
-# dropped, so faces alone can pass CAP_TOTAL_FRAC (a close-up of a person); then no box is added. Boxes over
-# CAP_ONE_FRAC are dropped; past CAP_TOTAL_FRAC the remaining boxes are dropped, smallest kept first (papers, photos
-# and bills are small). Never a wide blur instead.
+CAP_TOTAL_FRAC = 0.08          # picture / paper boxes together ≤ 8 % of the photo (their own budget)
+# Faces and heads are ALWAYS blurred, whatever their size, and do NOT count toward these caps (CTO, T-117 r3: false
+# faces used up the budget and a real framed collage went unblurred). Boxes over CAP_ONE_FRAC are dropped; past
+# CAP_TOTAL_FRAC the remaining boxes are dropped, smallest kept first (papers, photos and bills are small). Never a wide
+# blur instead.
 
 # -- soft face / head blur (T-072, D-234)
-FACE_ELLIPSE_GROW = 1.15       # face ellipse radii / the padded box's half sides: chin, hair and a hand at the face
+FACE_ELLIPSE_GROW = 1.0        # face ellipse radii / the face box's half sides. T-117 r3 (CTO): the face box (YuNet's
+                               # box + FACE_PAD_FRAC) and no more, so a false face (a clock, a tile) costs little; the raw
+                               # detector box still lies wholly inside (its corners at 0.94 of the radius). Was 1.15 + PAD_FRAC.
+FACE_EDGE_GROW = 1.15          # a face cut by the photo's edge keeps the old fit (PAD_FRAC + this grow): there the
+                               # extended box no longer holds the raw box in its middle, and the tight fit left 3 % of a
+                               # corner face uncovered (T-072 test)
                                # stay covered (web148 review: the inscribed ellipse left 4 % of a face box's corners)
 HEAD_MIN_W_FRAC = 0.5         # head estimate side ≥ this share of the person box width (shoulders ≈ 2 head widths)
 HEAD_MIN_H_FRAC = 0.25         # ... and ≥ this share of its height: the top ~25 % of the box (CTO, T-072 r2)
@@ -284,7 +289,8 @@ def find_faces(gray: np.ndarray) -> tuple[list, bool]:
     for c in _FACES:
         for r in c.detectMultiScale(small, scaleFactor=1.1, minNeighbors=FACE_MIN_NEIGHBORS, minSize=(m, m)):
             out.append(_unscale(r, s))
-    return merge_duplicates(out), True
+    H, W = gray.shape[:2]                     # T-117 r3: grown like YuNet's boxes (the face blur adds no more padding)
+    return merge_duplicates([pad_box(b, W, H, FACE_PAD_FRAC) for b in out]), True
 
 
 class FaceModelError(RuntimeError):
@@ -619,13 +625,27 @@ def blur_soft_boxes(out: np.ndarray, boxes) -> int:
 
 
 def soft_ellipses(found: dict, W: int, H: int) -> list:
-    """The face ellipses + head ellipses of one `detect()` result (image pixels), after the usual padding."""
-    faces = merge_duplicates([b for b in (pad_box(b, W, H) for b in found["face"]) if b[2] > 0 and b[3] > 0], thr=0.9)
-    faces = [beyond_edges(b, W, H) for b in faces]
+    """The face ellipses + head ellipses of one `detect()` result (image pixels). Faces: the ellipse inscribed in the
+    face box as found (already grown by FACE_PAD_FRAC), no further padding (T-117 r3); heads after the usual padding."""
+    faces = merge_duplicates([clip_box(b, W, H) for b in found["face"] if b[2] > 0 and b[3] > 0], thr=0.9)
     people = merge_duplicates([b for b in (pad_box(b, W, H) for b in found["person"]) if b[2] > 0 and b[3] > 0],
                               thr=0.9)
     people = heads_without_face(people, found["face"])                    # his face found → face only
-    return [e for e in [face_ellipse(b) for b in faces] + [head_region(b) for b in people] if e is not None]
+    return [e for e in [face_blur_ellipse(b, W, H) for b in faces] + [head_region(b) for b in people] if e is not None]
+
+
+def face_blur_ellipse(b, W: int, H: int):
+    """The blur ellipse of one face box as found (T-117 r3): inscribed in it (radii × FACE_ELLIPSE_GROW); a box cut by
+    the photo's edge: padded by PAD_FRAC, extended past the edge (`beyond_edges`) and grown by FACE_EDGE_GROW."""
+    x, y, w, h = b
+    if x > 0 and y > 0 and x + w < W and y + h < H:
+        return face_ellipse(b)
+    e = face_ellipse(beyond_edges(pad_box(b, W, H), W, H))
+    if e is None:
+        return None
+    cx, cy, rx, ry = e
+    g = FACE_EDGE_GROW / FACE_ELLIPSE_GROW
+    return (cx, cy, rx * g, ry * g)
 
 
 def face_at_head(face, person) -> float | None:
@@ -700,12 +720,14 @@ def box_full_mask(b, W: int, H: int) -> np.ndarray:
 
 
 def capped(ellipses, boxes, W: int, H: int) -> tuple[list, int, float]:
-    """T-117 size caps → (the boxes kept, the number dropped, the fully blurred share). The face / head ellipses are
-    always kept, whatever their size; the caps decide only which picture / paper boxes are added."""
+    """T-117 size caps → (the boxes kept, the number dropped, the fully blurred share of everything). The face / head
+    ellipses are always kept, whatever their size, and are outside the caps (r3); the caps decide only which picture /
+    paper boxes are added, against the boxes' own area."""
     total = float(W * H)
-    used = np.zeros((H, W), bool)
+    faces = np.zeros((H, W), bool)
     for e in ellipses:
-        used |= ellipse_full_mask(e, W, H)
+        faces |= ellipse_full_mask(e, W, H)
+    used = np.zeros((H, W), bool)                                  # boxes only
     kept, dropped = [], 0
     for b in sorted(boxes, key=lambda b: (b[2] * b[3], b)):       # smallest first
         m = box_full_mask(b, W, H)
@@ -714,7 +736,7 @@ def capped(ellipses, boxes, W: int, H: int) -> tuple[list, int, float]:
             continue
         used |= m
         kept.append(b)
-    return kept, dropped, float(used.sum()) / total
+    return kept, dropped, float((used | faces).sum()) / total
 
 
 def blur_for_provider(rgb: np.ndarray) -> tuple[np.ndarray, BlurReport]:

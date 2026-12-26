@@ -2,9 +2,10 @@
 synthetic images only (the T-039 synthetic kitchen; faces / people / frames come from fake detectors where needed).
 
 - no busy-patch step: a busy clutter strip on the worktop band stays exactly as it was; detect() finds no patch;
-- a face is ALWAYS blurred, whatever its size (no refusal, no cap), even when faces alone pass CAP_TOTAL_FRAC;
-- the caps act on picture / paper boxes only: a box over CAP_ONE_FRAC is left out, boxes past CAP_TOTAL_FRAC are left
-  out smallest-first-kept, and with faces already past the total no box is added; the report counts what was left out;
+- a face is ALWAYS blurred, whatever its size (no refusal, no cap), even when faces alone pass CAP_TOTAL_FRAC; its blur
+  is the face box and a small margin (r3);
+- the caps act on picture / paper boxes only, against their own area: a box over CAP_ONE_FRAC is left out, boxes past
+  CAP_TOTAL_FRAC are left out smallest-first-kept; faces never count toward them (r3); the report counts what was left out;
 - the sim's stored copy uses the same blur: a framed picture is blurred there, a found person's body is not.
 """
 import os
@@ -83,12 +84,27 @@ class TestFacesAlways(unittest.TestCase):
         self.assertLess(detail(out[150:790, 500:1020]), 0.05 * detail(img[150:790, 500:1020]))
         self.assertGreater(rep.blurred_ppm, PB.CAP_TOTAL_FRAC * 1e6)        # faces alone past the total: still blurred
 
-    def test_faces_past_the_total_leave_no_room_for_boxes(self):
+    def test_large_faces_do_not_use_up_the_picture_budget(self):
+        # r3 (CTO): faces are outside the 4 % / 8 % caps; a framed picture is still blurred within its own cap
         img = photo_on_wall()
-        out, rep = run(img, faces=[(500, 150, 520, 640)], rects=[(1450, 200, 120, 90)])
-        self.assertEqual(rep.dropped, 1)
-        self.assertEqual(rep.rects, 0)
-        self.assertTrue(np.array_equal(out[PIC], img[PIC]))
+        faces = [(100, 150, 400, 480), (560, 150, 400, 480)]                # ~ 2 × 9 % of the photo
+        out, rep = run(img, faces=faces, rects=[(1450, 200, 120, 90)])
+        self.assertGreater(rep.blurred_ppm, PB.CAP_TOTAL_FRAC * 1e6)        # faces alone past 8 % …
+        self.assertEqual((rep.rects, rep.dropped), (1, 0))                 # … and the picture is still taken
+        self.assertLess(out[PIC].std(), 0.4 * img[PIC].std())
+
+
+class TestFaceBlurSize(unittest.TestCase):
+    def test_face_blur_is_the_face_box_and_a_small_margin(self):
+        # r3 (CTO): a false face (a clock, a tile) costs little. The raw detector box stays wholly at full blur; the
+        # fully blurred area is at most 1.9 x the raw box (was ~2.9 x with PAD_FRAC and the 1.15 grow).
+        W, H = 1800, 1200
+        for raw in [(900, 600, 40, 50), (300, 200, 120, 150), (1500, 900, 18, 22)]:
+            found = {"face": [PB.pad_box(raw, W, H, PB.FACE_PAD_FRAC)], "person": []}
+            A = PB.soft_alpha((H, W), PB.soft_ellipses(found, W, H))
+            x, y, w, h = raw
+            self.assertTrue((A[y:y + h, x:x + w] >= 1.0).all(), raw)
+            self.assertLessEqual(int((A >= 1.0).sum()), 1.9 * w * h, raw)
 
 
 class TestBoxCaps(unittest.TestCase):

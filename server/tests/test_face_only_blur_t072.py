@@ -179,7 +179,7 @@ class TestFaceOrHead(unittest.TestCase):
         found, out, rep = run(img, faces=[face], people=[body])
         self.assertEqual((rep.people, rep.faces), (1, 1))
         [e] = PB.soft_ellipses(found, W, H)                                # one ellipse: the face's
-        self.assertEqual(e, PB.face_ellipse(PB.beyond_edges(PB.pad_box(found["face"][0], W, H), W, H)))
+        self.assertEqual(e, PB.face_blur_ellipse(found["face"][0], W, H))   # T-117 r3: the face's own (tighter) fit
         full = full_weight(img, found)
         x, y, w, h = face
         self.assertTrue(full[y:y + h, x:x + w].all())
