@@ -6,6 +6,11 @@ Rules: `CLAUDE.md` (binding). Architecture: `product-governance/design/2026-11-2
 First use: the owner reviews and corrects the 12 bench maps and gets "how far off" numbers per correction.
 
 Start: `.\start-editor.ps1` (or `-Synthetic` for a generated fake kitchen). Opens http://127.0.0.1:5173.
+Map review (T-111, D-230): double-click `start-review.cmd` (= `.\start-editor.ps1 -Review`). It makes
+`data\review-batch-1\set.json` on first use (`server/scripts/make_review_set.py`, preset own-kitchen: the engine's
+8 T7 drafts of the owner's own kitchen, D-164, read in place; web-kitchens photos are on hold, D-269), opens that folder and the page http://127.0.0.1:5173/?review=1: one draft at a time, Map right /
+Wrong (optional tap for where) / Fix. Answers go into `data\review-batch-1\edits\<k>\agent.log.jsonl` (op `review`,
+with the draft's sha256); a fix is the edit copy `edits\<k>\agent.json`. The photos and drafts are never written.
 - Choose a kitchen, then Hand map / Agent map / Best map. Each map has its own edited copy; reopening loads it.
 - Drag a line roughly; the photo snap (engine `line_fit`, ± snap range) places it. "Move whole row" moves every line
   in line with it. Grab near a line end (outer 10 %) to tilt it instead of shifting it.

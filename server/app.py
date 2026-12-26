@@ -17,14 +17,24 @@ API (v1):
   GET  /api/v1/set                              -> the open folder (set) and recent ones
   POST /api/v1/set                              -> open another folder (D-84): {path}
   GET  /api/v1/browse?path=                     -> sub-folders of a folder, with photo / map counts (local only)
+  GET  /api/v1/review                           -> T-111: the open review set's maps, each with its draft's hash and answer
+  POST /api/v1/review/{k}                       -> T-111: the owner's answer on one draft (right / wrong / fix) -> edit log
 
 Sets (D-84, owner 2026-12-11): one editor opens any folder. A set is a folder with maps; photos without a map get an
 empty one. Edits are saved in the same place as the source (<folder>/edits/). Layout of a plain folder: photos in
 images/ (or the folder itself), hand maps in bench_d42/ (or maps/, created when missing). A folder may instead hold a
 set.json naming where its photos, maps (per source) and edits are - the bench set uses that to read photos and maps
 in place from the Ruler repo (never written) and keep its edits in data/edits.
+A plain folder with an engine/ folder (engine drafts, like data/web-kitchens) is a drafts folder (T-111 guard): its
+drafts open as `agent` maps and no empty hand map is ever written there.
+Review sets (T-111, D-230): a set.json with `"review": "<base>"` and a `"kitchens"` list (its order is the review
+order). The owner answers each draft map as a whole: right / wrong (optional spot) / fix. Each answer goes into the
+kitchen's edit log (<edits>/<k>/<base>.log.jsonl, op "review") with the sha256 of the exact draft file it was given for;
+"fix" also needs the corrected map saved first (the normal edit copy <edits>/<k>/<base>.json, a new file) and logs its
+hash. Nothing is written beside the drafts. Resume = the first map without an answer for its current draft.
 Errors are written to data/server-errors.log (time, request, error; never image bytes).
 """
+import hashlib
 import json
 import os
 import time
@@ -37,6 +47,8 @@ import cv2
 import numpy as np
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 from engine import line_fit, vp_correct
@@ -53,8 +65,12 @@ EMPTY_MAP = {"lines": {}, "fronts": []}
 class Set:
     """Where one set's photos, maps (pattern per source, `{k}` = photo name) and edits are."""
 
-    def __init__(self, folder: Path, images: Path, maps: dict[str, str], edits: Path, writable_maps: bool):
+    def __init__(self, folder: Path, images: Path, maps: dict[str, str], edits: Path, writable_maps: bool,
+                 kitchens: list[str] | None = None, list_from: tuple[str, ...] = ("hand",), review: str | None = None):
         self.folder, self.images, self.maps, self.edits, self.writable_maps = folder, images, maps, edits, writable_maps
+        self.kitchens = kitchens            # set.json "kitchens": exactly these, in this order (else from the map files)
+        self.list_from = list_from          # which map patterns name the kitchens (hand; a drafts folder: hand + agent)
+        self.review = review                # T-111: the base whose drafts are reviewed (None = not a review set)
 
     def map_path(self, base: str, k: str) -> Path | None:
         pat = self.maps.get(base)
@@ -86,10 +102,21 @@ def load_set(folder: Path) -> Set:
     if cfg.is_file():
         c = json.loads(cfg.read_text(encoding="utf-8"))
         rel = lambda x: (folder / x).resolve()
-        return Set(folder, rel(c["images"]), {b: str(rel(v)) for b, v in c.get("maps", {}).items() if b in BASES},
-                   rel(c.get("edits", "edits")), writable_maps=bool(c.get("writable_maps", False)))
+        maps = {b: str(rel(v)) for b, v in c.get("maps", {}).items() if b in BASES}
+        ks = c.get("kitchens")
+        ks = [str(k) for k in ks if isinstance(k, str) and k and "/" not in k and "\\" not in k and ".." not in k] \
+            if isinstance(ks, list) else None
+        review = c.get("review") if c.get("review") in maps else None
+        return Set(folder, rel(c["images"]), maps, rel(c.get("edits", "edits")),
+                   writable_maps=bool(c.get("writable_maps", False)), kitchens=ks,
+                   list_from=("hand",) if "hand" in maps else tuple(maps), review=review)
     images = folder / "images" if (folder / "images").is_dir() else folder
     maps = next((folder / d for d in ("bench_d42", "maps") if (folder / d).is_dir()), folder / "maps")
+    if (folder / "engine").is_dir():
+        # T-111 guard: a drafts folder (engine/ = engine drafts, e.g. data/web-kitchens). Opening it with the Folder
+        # button used to write an empty hand map for every photo (and the editor then showed those, not the drafts).
+        return Set(folder, images, {"hand": str(maps / "{k}.json"), "agent": str(folder / "engine" / "{k}.json")},
+                   folder / "edits", writable_maps=False, list_from=("hand", "agent"))
     return Set(folder, images, {"hand": str(maps / "{k}.json")}, folder / "edits", writable_maps=True)
 
 
@@ -139,15 +166,27 @@ async def _unhandled(request: Request, e: Exception):
     return JSONResponse(status_code=500, content={"detail": f"SERVER_ERROR:{type(e).__name__}"})
 
 
-def kitchens() -> list[str]:
-    hp = cur().map_path("hand", "\0")
+def _names(base: str) -> set[str]:
+    """Kitchen names that have a map file of this base."""
+    hp = cur().map_path(base, "\0")
     if not hp:
-        return []
+        return set()
     d, pat = hp.parent, hp.name.split("\0")
     if not d.is_dir():
-        return []
-    return sorted(p.name[len(pat[0]):len(p.name) - len(pat[1])] for p in d.iterdir()
-                  if p.is_file() and p.name.startswith(pat[0]) and p.name.endswith(pat[1]))
+        return set()
+    return {p.name[len(pat[0]):len(p.name) - len(pat[1])] for p in d.iterdir()
+            if p.is_file() and p.name.startswith(pat[0]) and p.name.endswith(pat[1])}
+
+
+def kitchens() -> list[str]:
+    s = cur()
+    if s.kitchens is not None:          # a listed set (T-111): exactly these, in the set's order, each with a map
+        return [k for k in dict.fromkeys(s.kitchens)
+                if any((lambda m: m is not None and m.is_file())(s.map_path(b, k)) for b in s.maps)]
+    out: set[str] = set()
+    for b in s.list_from:
+        out |= _names(b)
+    return sorted(out)
 
 
 def _check_k(k: str) -> str:
@@ -392,6 +431,75 @@ def snap(body: SnapBody):
         log_error(f"snap {body.kitchen} {body.names}", e)
         raise HTTPException(422, f"SNAP_FAILED:{type(e).__name__}")
     return {"lines": res, "ms": round((time.perf_counter() - t0) * 1000), "engine": line_fit.__version__}
+
+
+# --- review (T-111, D-230): the owner's verdict on each draft map, tied to the draft's hash ---------------------------
+def _sha256(p: Path) -> str | None:
+    try:
+        return hashlib.sha256(p.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def _answers(k: str, base: str) -> dict[str, dict]:
+    """The latest review answer per draft hash, from the kitchen's edit log."""
+    p = _edit_paths(k, base)[1]
+    out: dict[str, dict] = {}
+    if not p.is_file():
+        return out
+    for line in p.read_text(encoding="utf-8").splitlines():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(e, dict) and e.get("op") == "review" and isinstance(e.get("map_sha256"), str):
+            out[e["map_sha256"]] = e
+    return out
+
+
+@app.get("/api/v1/review")
+def get_review():
+    s = cur()
+    if not s.review:
+        return {"base": None, "name": s.folder.name, "items": [], "next": 0}
+    items = []
+    for k in kitchens():
+        h = _sha256(s.map_path(s.review, k))
+        if h is None:                    # no draft for this kitchen: nothing to review
+            continue
+        a = _answers(k, s.review).get(h)
+        items.append({"id": k, "hash": h, "answer": a.get("answer") if a else None,
+                      "where": a.get("where") if a else None, "at": a.get("server_t") if a else None})
+    nxt = next((i for i, x in enumerate(items) if x["answer"] is None), len(items))
+    return {"base": s.review, "name": s.folder.name, "items": items, "next": nxt}
+
+
+class AnswerBody(BaseModel):
+    answer: Literal["right", "wrong", "fix"]
+    hash: str = Field(min_length=64, max_length=64)                      # sha256 of the draft the owner saw
+    where: list[float] | None = Field(default=None, min_length=2, max_length=2)   # "wrong": optional spot (image px)
+    t: str | None = Field(default=None, max_length=40)                   # client time (ISO)
+
+
+@app.post("/api/v1/review/{k}")
+def post_answer(k: str, body: AnswerBody):
+    s = cur()
+    if not s.review:
+        raise HTTPException(404, "NOT_A_REVIEW_SET")
+    _check_k(k)
+    if body.where is not None and body.answer != "wrong":
+        raise HTTPException(422, "WHERE_ONLY_WRONG")
+    if _sha256(s.map_path(s.review, k)) != body.hash:
+        raise HTTPException(409, "DRAFT_CHANGED")                         # the answer must be for the exact draft seen
+    ev = {"t": body.t or datetime.now(timezone.utc).isoformat(), "k": k, "base": s.review, "op": "review",
+          "answer": body.answer, "map_sha256": body.hash, "where": body.where}
+    if body.answer == "fix":
+        fh = _sha256(_edit_paths(k, s.review)[0])
+        if fh is None:
+            raise HTTPException(409, "FIX_NOT_SAVED")
+        ev["fix_sha256"] = fh
+    append_log(k, LogBody(base=s.review, events=[ev]))
+    return {"logged": 1, **{x: ev[x] for x in ("answer", "map_sha256")}}
 
 
 # --- sets: one editor, any folder (D-84) ------------------------------------------------------------------------

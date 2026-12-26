@@ -32,3 +32,5 @@ button, .no-select { user-select: none; -webkit-user-select: none; }
   &:where([dir="rtl"], [dir="rtl"] *) { @variant ntab { mask-image: linear-gradient(to left, #000 calc(100% - 24px), transparent); } }
 }
 @utility ed-fade-y { mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent); }
+/* T-111: arrows that point "back" / "forward" turn round in Hebrew (the same rule as shell.css, for the local editor pages) */
+[dir="rtl"] .rtl-flip { transform: scaleX(-1); }

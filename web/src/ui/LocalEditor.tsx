@@ -6,6 +6,8 @@ import { createEditorStore, type EditorStore } from '../core/store';
 import { editionFrom, featuresOf, type Edition } from '../core/edition';
 import { browserHttp } from '../adapters/http';
 import { EditorScreen } from './App';
+import { createReviewApi, createReviewStore, reviewFrom, type ReviewStore } from '../core/review';
+import ReviewScreen from './ReviewScreen';
 
 // made on first use, so the cloud app never builds it
 let local: { api: Api; store: EditorStore; edition: Edition } | null = null;
@@ -19,6 +21,14 @@ function localEditor() {
   return local;
 }
 
+// T-111: the owner's map review (?review=1) on the same local server and editor store
+let review: ReviewStore | null = null;
+
 export default function LocalEditor() {
-  return <EditorScreen {...localEditor()} />;
+  const ed = localEditor();
+  if (reviewFrom(window.location.search)) {
+    review ??= createReviewStore(createReviewApi(browserHttp), ed.store);
+    return <ReviewScreen api={ed.api} editor={ed.store} review={review} />;
+  }
+  return <EditorScreen {...ed} />;
 }

@@ -1221,5 +1221,53 @@
       "back": "Back"
     },
     "retry": "Try again"
+  },
+  "review": {
+    "title": "Map review",
+    "count": "Map {{n}} of {{of}}",
+    "answered": "Answered: {{answered}} of {{of}}",
+    "question": "Is the whole map right?",
+    "right": "Map right",
+    "wrong": "Wrong",
+    "fix": "Fix",
+    "wherePrompt": "Tap the photo where it is wrong (optional)",
+    "whereSet": "Spot marked. Tap again to move it.",
+    "saveWrong": "Save: wrong",
+    "saveNoSpot": "Save without a spot",
+    "cancel": "Cancel",
+    "stop": "Stop",
+    "back": "Previous map",
+    "forward": "Next map",
+    "fit": "Whole photo",
+    "zoomIn": "Zoom in",
+    "zoomOut": "Zoom out",
+    "yourAnswer": "Your answer: {{answer}}",
+    "answer": {
+      "right": "Map right",
+      "wrong": "Wrong",
+      "fix": "Fixed"
+    },
+    "fixing": "Fixing map {{n}} of {{of}}",
+    "doneFix": "Done fixing",
+    "leaveFix": "Back to the map",
+    "fixHint": "Your fix is saved as a new copy. The engine's map is not changed.",
+    "fixNothing": "Nothing has changed yet. Make the fix, or go back to the map.",
+    "stoppedTitle": "Stopped",
+    "stopped": "Your answers are saved ({{answered}} of {{of}}). Continue now, or open the review again later: it starts at the first map without an answer.",
+    "continue": "Continue",
+    "doneTitle": "All {{of}} maps answered. Thank you!",
+    "doneSummary": "Right: {{right}} · Wrong: {{wrong}} · Fixed: {{fix}}",
+    "noneTitle": "This folder is not a review set",
+    "none": "Start the review with start-review.cmd in the ruler-app folder. It opens the review folder for you.",
+    "loading": "Loading…",
+    "local": "Photos stay on this PC",
+    "error": {
+      "engineDown": "The editor server on this PC is not answering. Start it with start-review.cmd. Your answers so far are saved.",
+      "draftChanged": "The engine changed this map after it was shown, so this answer was not saved. Reload the page to see the new map.",
+      "fixNotSaved": "The fix is not saved yet, so the answer was not saved. Wait a moment and press \"Done fixing\" again.",
+      "fixWaiting": "Your edits are still being saved. Press \"Done fixing\" again in a moment.",
+      "save": "The answer was not saved ({{reason}}). Press the button again; the other maps still work.",
+      "load": "This map could not be opened. Go to the next map; the others still work."
+    }
   }
 }

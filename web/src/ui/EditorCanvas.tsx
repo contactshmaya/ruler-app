@@ -7,7 +7,7 @@ import type { EditorStore } from '../core/store';
 import type { Line, Pt } from '../core/schema';
 import { hitFront, hitLine } from '../core/geom';
 import { grabMode, startDrag, type DragMode, type DragStart } from '../core/drag';
-import { fitView, frameView, hitTolerance, panBy, pinch, toImage, zoomAt, type View } from '../core/view';
+import { fitView, frameView, hitTolerance, panBy, pinch, toImage, toScreen, zoomAt, type View } from '../core/view';
 import { quads } from '../core/geom';
 import type { MapSpec } from '../core/schema';
 import { loadImage, type LoadedImage } from '../adapters/image';
@@ -29,8 +29,13 @@ type Gesture =
   | { kind: 'pinch'; a: Pt; b: Pt }
   | { kind: 'add'; p0: Pt; p1: Pt; start: Pt; last: Pt };
 
-export default function EditorCanvas({ store, photoUrl, fitSignal, idOf = (id) => id }:
-  { store: EditorStore; photoUrl: string | null; fitSignal: number; idOf?: (id: string) => string }) {
+/** T-111 review: `readOnly` = look only (pan / zoom, no line or front is grabbed or selected); `onTap` gets a tap's
+ * image point; `mark` = one spot drawn on the photo (image px); `zoom` = a zoom step from a button ({ n: counter, f: factor }). */
+export interface CanvasReview { readOnly?: boolean; onTap?: (at: Pt) => void; mark?: Pt | null; zoom?: { n: number; f: number } }
+
+export default function EditorCanvas({ store, photoUrl, fitSignal, idOf = (id) => id, review }:
+  { store: EditorStore; photoUrl: string | null; fitSignal: number; idOf?: (id: string) => string; review?: CanvasReview }) {
+  const readOnly = !!review?.readOnly;
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ w: 800, h: 600 });
@@ -115,6 +120,15 @@ export default function EditorCanvas({ store, photoUrl, fitSignal, idOf = (id) =
 
   useEffect(() => { if (s.tool !== 'add') setAddPts([]); }, [s.tool]);
 
+  // T-111: zoom buttons (the review screen) zoom round the middle of the canvas
+  const zoomN = review?.zoom?.n ?? 0;
+  useEffect(() => {
+    if (!zoomN || !review?.zoom) return;
+    const f = review.zoom.f;
+    setView((v) => zoomAt(v, [size.w / 2, size.h / 2], f, fitScale.current));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [zoomN]);
+
   // draw
   useEffect(() => {
     const c = canvas.current;
@@ -138,7 +152,25 @@ export default function EditorCanvas({ store, photoUrl, fitSignal, idOf = (id) =
         return `${idOf(f.id)} · ${t(kindKey(f))}${hint}${p ? ` ${p.sure ? '=' : '≈'}${idOf(p.other)}` : ''}`;
       },
     });
-  }, [s.map, s.selectedFront, s.selectedLine, s.preview, s.previewColor, s.photo, s.inspect, img, view, size, highlight, addRect, grab, addPts, t, idOf]);
+    const mark = review?.mark;
+    if (mark) {
+      // T-111: the spot the owner tapped as wrong (drawing only; the point is in image px, placed by core's toScreen)
+      const [x, y] = toScreen(view, mark);
+      ctx.save();
+      ctx.lineWidth = 4;
+      for (const [r, c] of [[22, 'rgba(0,0,0,0.7)'], [18, '#f43f5e']] as const) {
+        ctx.strokeStyle = c;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#f43f5e';
+      ctx.beginPath();
+      ctx.arc(x, y, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }, [s.map, s.selectedFront, s.selectedLine, s.preview, s.previewColor, s.photo, s.inspect, img, view, size, highlight, addRect, grab, addPts, t, idOf, review?.mark]);
 
   const local = (e: React.PointerEvent): Pt => {
     const r = canvas.current!.getBoundingClientRect();
@@ -157,6 +189,7 @@ export default function EditorCanvas({ store, photoUrl, fitSignal, idOf = (id) =
       return;
     }
     if (pointers.current.size > 2 || !st.map || st.busy) return;
+    if (readOnly) { gesture.current = { kind: 'pending', start: p, line: null, front: null }; return; }   // T-111: look only
     const ip = toImage(view, p);
     // inspect: only the selected front's own lines can be grabbed (neighbours are shown, not touched)
     const focused = st.inspect !== null && st.selectedFront ? st.map.fronts.find((f) => f.id === st.selectedFront) : null;
@@ -248,6 +281,8 @@ export default function EditorCanvas({ store, photoUrl, fitSignal, idOf = (id) =
     } else if (g.kind === 'move') {
       const ip = toImage(view, g.last);
       st.finishMove(g.id, g.orig, [ip[0] - g.startImg[0], ip[1] - g.startImg[1]]);
+    } else if (g.kind === 'pending' && readOnly) {
+      review?.onTap?.(toImage(view, g.start));            // T-111: a tap on the photo (the "wrong" spot)
     } else if (g.kind === 'pending') {
       // a tap: join mode joins, otherwise select the front (or the line if outside every front)
       if (st.tool === 'join' && g.front) st.joinWith(g.front);
@@ -291,7 +326,7 @@ export default function EditorCanvas({ store, photoUrl, fitSignal, idOf = (id) =
         // the view state for tests and tools: 'loading' (no image yet), 'fit' (image decoded, the fitted view drawn),
         // 'moved' (zoomed / panned since) – T-033: the browser test waits for 'fit' instead of a fixed time
         data-view={!img ? 'loading' : view === lastFit.current.view ? 'fit' : 'moved'}
-        style={{ width: size.w, height: size.h, cursor: s.tool === 'add' || s.tool === 'copy' || s.tool === 'fill' ? 'crosshair' : 'default' }}
+        style={{ width: size.w, height: size.h, cursor: readOnly ? (review?.onTap ? 'crosshair' : 'grab') : s.tool === 'add' || s.tool === 'copy' || s.tool === 'fill' ? 'crosshair' : 'default' }}
         onPointerDown={onDown}
         onPointerMove={onMove}
         onPointerUp={onUp}
