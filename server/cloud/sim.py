@@ -15,8 +15,11 @@ access code:
 - T-119 r2: a visitor who passed the code keeps going through a pause: the config answer (GET …/sim/{maker}, only when
   the request carried the right code) holds `sim_pass`, "<maker>.<expiry unix s>.<HMAC-SHA256, 32 hex>", valid
   PASS_S for that maker only. Later requests send it as `X-Sim-Pass`, checked instead of the code (so a pause does not
-  stop them, leads included). Signed with a key derived from SIM_DEMO_CODE (HMAC(code, "ruler-sim-pass-v1")): no new
-  secret, and a new code ends every pass. A pass is never issued from a pass (it ends PASS_S after the code was typed);
+  stop them, leads included). Signing key (r3) = HMAC(K, "sim-pass-v1" + code): K = HMAC(SUPABASE_SECRET_KEY,
+  "ruler-sim-pass-k-v1") when that server-only key is set (always in production), else 32 random bytes made at start
+  (passes then end on restart). No new secret; a new code ends every pass; a leaked pass gives no offline handle on
+  the code. NOTE: with more than one replica, the random fallback would break passes across replicas (each has its
+  own K); production uses the secret key, so its replicas agree. A pass is never issued from a pass (it ends PASS_S after the code was typed);
   a bad, expired or other-maker pass is ignored and the code check runs as usual.
   T-109's X-Forwarded-For key is gone: live, its rightmost hop changed per connection (T-119 probe), and uvicorn's
   `request.client.host` is the proxy (or, with FORWARDED_ALLOW_IPS="*", a visitor-chosen value), so neither is used.
@@ -42,6 +45,7 @@ No prices anywhere: a maker config with any key that names a price is refused wh
 """
 import hmac
 import ipaddress
+import os
 import json
 import logging
 import re
@@ -232,10 +236,15 @@ def lock_key(mode: str, real_ip: list[str]) -> str | None:
 class CodeGate:
     """Constant-time code check; a global cap on wrong codes (T-119) and, with a key, a per-visitor lock (module doc)."""
 
-    def __init__(self, code: str | None, now=time.monotonic, wall=time.time):
+    def __init__(self, code: str | None, now=time.monotonic, wall=time.time, server_secret: str | None = None):
         self._code = code.encode() if code else None
         self._now, self._wall = now, wall
-        self._pass_key = hmac.new(self._code, b"ruler-sim-pass-v1", "sha256").digest() if self._code else None
+        # T-119 r3: K never leaves this object; the secret key is only used through HMAC with a label, never raw. The
+        # random fallback (no secret key: development / test / staging without Supabase) is per process: with more than
+        # one replica it would break passes across replicas.
+        k = (hmac.new(server_secret.encode(), b"ruler-sim-pass-k-v1", "sha256").digest() if server_secret
+             else os.urandom(32))
+        self._pass_key = hmac.new(k, b"sim-pass-v1" + self._code, "sha256").digest() if self._code else None
         self._fails: dict[str, list[float]] = {}
         self._all: list[float] = []                   # every wrong code's time, all visitors (within GLOBAL_WINDOW_S)
         self._paused_until = 0.0
@@ -638,7 +647,7 @@ class Sim:
         self.s, self.clock, self.blur = s, clock, blur
         self.app_tz = resolve_tz(s.app_tz)
         self.makers = makers if makers is not None else load_makers()
-        self.gate = CodeGate(s.sim_demo_code, gate_clock)
+        self.gate = CodeGate(s.sim_demo_code, gate_clock, server_secret=s.supabase_secret_key)
         self.counts = DailyCounts()
         self.repo, self.storage = InMemoryRepo(), MemoryStorage()
         self.spend = SimSpend(spend, s.sim_daily_usd, self.app_tz, clock)

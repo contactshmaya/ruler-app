@@ -8,6 +8,7 @@ Live (T-109 probe on 2be5067) fresh connections never locked and fake X-Forwarde
 
 Synthetic addresses, fake code. $0. Run from server/:  .venv/Scripts/python -m unittest tests.test_sim_lock_t119 -v
 """
+import hmac
 import re
 import sys
 import unittest
@@ -17,7 +18,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from cloud import sim as SIM  # noqa: E402
-from cloud.config import Settings  # noqa: E402
+from cloud.config import ConfigError, Settings  # noqa: E402
 from cloud.errors import STATUS, message  # noqa: E402
 from tests.asgi_client import Client  # noqa: E402
 from tests.test_sim_t073 import SimCase, fake_code  # noqa: E402
@@ -276,6 +277,67 @@ class CorsPreflightTest(Base):
 
     def test_an_unknown_header_is_still_refused(self):
         self.assertEqual(self.preflight("x-sim-pass, x-not-allowed").status_code, 400)
+
+
+class PassKeyTest(unittest.TestCase):
+    """T-119 r3: the pass key = HMAC(K, "sim-pass-v1" + code); K from SUPABASE_SECRET_KEY (through HMAC with a label)
+    or 32 random bytes per boot. Fake secrets only."""
+    CODE, SECRET, OTHER = "t-passkeycode1", "sb_secret_TEST_ONLY_passkey-1", "sb_secret_TEST_ONLY_passkey-2"
+
+    def gate(self, secret=None, code=None):
+        return SIM.CodeGate(code or self.CODE, wall=lambda: 1_800_000_000.0, server_secret=secret)
+
+    def test_a_pass_made_under_one_k_fails_under_another(self):
+        p = self.gate(self.SECRET).issue_pass("demo")
+        self.assertTrue(self.gate(self.SECRET).pass_ok(p, "demo"))          # same K (a restart with the secret key)
+        self.assertFalse(self.gate(self.OTHER).pass_ok(p, "demo"))
+        self.assertFalse(self.gate(None).pass_ok(p, "demo"))
+        self.assertFalse(self.gate(self.SECRET, code="t-othercode22").pass_ok(p, "demo"))   # a new code voids it
+
+    def test_without_the_secret_key_passes_end_on_restart(self):
+        g = self.gate(None)
+        p = g.issue_pass("demo")
+        self.assertTrue(g.pass_ok(p, "demo"))
+        self.assertFalse(self.gate(None).pass_ok(p, "demo"))                # a new process: a new random K
+
+    def test_the_secret_key_is_never_used_raw(self):
+        raw = hmac.new(self.SECRET.encode(), b"sim-pass-v1" + self.CODE.encode(), "sha256").digest()
+        self.assertNotEqual(self.gate(self.SECRET)._pass_key, raw)
+
+    def test_production_cannot_start_without_the_secret_key(self):
+        env = {"RULER_ENV": "production", "AUTH_MODE": "supabase", "SUPABASE_URL": "https://x.supabase.test",
+               "DATA_MODE": "supabase", "SPEND_MODE": "supabase", "STORAGE_MODE": "supabase", "APP_TZ": "UTC",
+               "DEFAULT_USER_TZ": "UTC", "CORS_ORIGINS": "https://app.example.test", "SIM_DEMO_CODE": self.CODE}
+        with self.assertRaises(ConfigError) as e:
+            Settings.from_env(env, startup=True)
+        self.assertIn("SUPABASE_SECRET_KEY", str(e.exception))
+
+
+class PassKeyNeverShownTest(Base):
+    def setUp(self):
+        self.code = fake_code()
+        self.secret = "sb_secret_TEST_ONLY_" + uuid.uuid4().hex
+        self.make(sim_demo_code=self.code, sim_daily_usd=10.0, supabase_secret_key=self.secret)
+        self.t = 1000.0
+        self.sim.gate._now = lambda: self.t
+
+    def test_the_derived_key_never_appears_in_logs_or_answers(self):
+        key = self.sim.gate._pass_key
+        k = hmac.new(self.secret.encode(), b"ruler-sim-pass-k-v1", "sha256").digest()
+        needles = [x.hex() for x in (key, k)] + [self.secret, self.code]
+        bodies = []
+        with self.assertLogs("ruler.engine", level="DEBUG") as logs:
+            r = self.req()
+            p = r.json()["sim_pass"]
+            bodies.append(r.content.decode())
+            h = {"Accept-Language": "en", "X-Sim-Visitor": str(uuid.uuid4()), "X-Sim-Pass": p}
+            bodies.append(Client(self.app, h, client=PROXY).get("/api/v1/sim/demo").content.decode())
+            self.wrong(SIM.GLOBAL_MAX_FAILS)
+            bodies.append(self.req().content.decode())
+        text = "\n".join(bodies + logs.output + [repr(self.app.state.sim.s)])
+        for n in needles:
+            self.assertNotIn(n, text)
+        self.assertNotIn(key.hex()[:32], text.replace(p, ""))
 
 
 class LockKeyTest(unittest.TestCase):
