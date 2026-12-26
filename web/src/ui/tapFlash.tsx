@@ -25,7 +25,10 @@ export function FlashOverlay({ quads, width, height, still, style, className }: 
   return (
     <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="xMidYMid meet" aria-hidden="true" data-testid="tap-flash"
       data-still={still ? 'true' : undefined} className={`tap-flash${still ? ' still' : ''}${className ? ` ${className}` : ''}`} style={style}>
-      {quads.map((q, i) => <polygon key={i} points={quadPoints(q)} vectorEffect="non-scaling-stroke" />)}
+      {/* r2 (owner's eye, option c): an opaque white layer under each flashed front only, so the light amber fill reads
+          the same pale amber over a light Before, a dark After or the editor's preview colour; none when still */}
+      {!still && quads.map((q, i) => <polygon key={`u${i}`} className="under" points={quadPoints(q)} />)}
+      {quads.map((q, i) => <polygon key={`m${i}`} className="mark" points={quadPoints(q)} vectorEffect="non-scaling-stroke" />)}
     </svg>
   );
 }

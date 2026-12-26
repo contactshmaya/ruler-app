@@ -39,10 +39,14 @@ button, .no-select { user-select: none; -webkit-user-select: none; }
  * Reduced motion: a still amber outline for the same time instead. Duration = core/tapFlash FLASH_MS. */
 .tap-flash { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; mix-blend-mode: normal; isolation: isolate; }
 /* T-121 r1 (owner's eye: muddy olive / two ambers): the app amber on top of the paint, never mixed into it – a solid
- * amber outline the whole time and a light amber fill (peak 35 %) that pulses once, so the front stays visible and
- * Before and After flash the same amber outline. */
-.tap-flash polygon { fill: var(--c-select, #F5B800); fill-opacity: 0; stroke: var(--c-select, #F5B800); stroke-opacity: 1; stroke-width: 4; stroke-linejoin: round;
+ * amber outline the whole time and a light amber fill (peak 35 %) that pulses once.
+ * r2 (owner's eye, option c): under that fill, an opaque white layer on the flashed fronts only, pulsing with it, so
+ * every front (Before, After, the editor's preview colour) flashes the same pale amber. Reduced motion: outline only. */
+.tap-flash .under { fill: #FFFFFF; fill-opacity: 1; stroke: none; opacity: 0; animation: tap-flash-under 500ms ease-in-out both; }
+.tap-flash .mark { fill: var(--c-select, #F5B800); fill-opacity: 0; stroke: var(--c-select, #F5B800); stroke-opacity: 1; stroke-width: 4; stroke-linejoin: round;
   animation: tap-flash 500ms ease-in-out both; }
-.tap-flash.still polygon { animation: none; fill-opacity: 0; stroke-width: 4; }
+.tap-flash.still .mark { animation: none; fill-opacity: 0; stroke-width: 4; }
+.tap-flash.still .under { display: none; }
 @keyframes tap-flash { 0% { fill-opacity: 0; } 30%, 70% { fill-opacity: .35; } 100% { fill-opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .tap-flash polygon { animation: none; fill-opacity: 0; stroke-width: 4; } }
+@keyframes tap-flash-under { 0% { opacity: 0; } 30%, 70% { opacity: 1; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .tap-flash .mark { animation: none; fill-opacity: 0; stroke-width: 4; } .tap-flash .under { display: none; } }

@@ -37,7 +37,7 @@ async function holdClock(page: Page) {
 async function midFlash(page: Page, name: string) {
   const set = (run: boolean) => page.evaluate((r) => {
     for (const a of document.getAnimations()) {
-      if ((a as CSSAnimation).animationName !== 'tap-flash') continue;
+      if (!(a as CSSAnimation).animationName.startsWith('tap-flash')) continue;
       if (r) a.play(); else { a.pause(); a.currentTime = 250; }
     }
   }, run);
@@ -88,7 +88,7 @@ for (const lang of LANGS) {
     await colour.click();
     const flash = page.getByTestId('sim-picture').getByTestId('tap-flash');
     await expect(flash).toBeVisible();
-    await expect(flash.locator('polygon')).toHaveCount(n);              // exactly the fronts the render paints
+    await expect(flash.locator('polygon.mark')).toHaveCount(n);              // exactly the fronts the render paints
     await expect(flash).not.toHaveAttribute('data-still', 'true');
     await expect(colour).toHaveAttribute('aria-pressed', 'false');       // not applied yet: the flash first
     await midFlash(page, `sim-${lang}-1366x1024-mid-flash`);
@@ -97,7 +97,7 @@ for (const lang of LANGS) {
     // the model strip flashes the same fronts; a second tap during the flash applies at once
     const model = page.getByTestId('sim-models').getByRole('button').nth(2);
     await model.click();
-    await expect(page.getByTestId('tap-flash').locator('polygon')).toHaveCount(n);
+    await expect(page.getByTestId('tap-flash').locator('polygon.mark')).toHaveCount(n);
     await model.click();
     await expect(model).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByTestId('tap-flash')).toHaveCount(0);
@@ -118,8 +118,8 @@ test('T-121 sim result, reduced motion: a still outline instead of the flash', a
   await page.getByTestId('sim-colours').getByRole('button').nth(2).click();
   const flash = page.getByTestId('tap-flash');
   await expect(flash).toHaveAttribute('data-still', 'true');
-  await expect(flash.locator('polygon')).toHaveCount(n);
-  expect(await flash.locator('polygon').first().evaluate((el) => getComputedStyle(el).animationName)).toBe('none');
+  await expect(flash.locator('polygon.mark')).toHaveCount(n);
+  expect(await flash.locator('polygon.mark').first().evaluate((el) => getComputedStyle(el).animationName)).toBe('none');
   await ctx.close();
 });
 
@@ -173,7 +173,7 @@ for (const lang of LANGS) {
     await navy.click();
     const flash = page.getByTestId('tap-flash');
     await expect(flash).toBeVisible();
-    await expect(flash.locator('polygon')).toHaveCount(want.length);
+    await expect(flash.locator('polygon.mark')).toHaveCount(want.length);
     await expect(navy).toHaveAttribute('aria-pressed', 'false');
     await midFlash(page, `editor-${lang}-1366x1024-mid-flash`);
     await expect(navy).toHaveAttribute('aria-pressed', 'true');
