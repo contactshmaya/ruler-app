@@ -62,6 +62,7 @@
   "SIM_OFF": "The simulator is not active right now. You can contact us directly.",
   "SIM_CODE": "The access code is wrong. Check it and try again.",
   "SIM_CODE_LOCKED": "Too many tries with a wrong code. You can try again in 10 minutes.",
+  "SIM_CODE_PAUSED": "Too many wrong codes were tried on this demo just now, so it is paused for everyone. Try again within 10 minutes.",
   "SIM_PHOTOS_DAILY": "You have uploaded all the photos possible today. You can keep colouring the photos you already uploaded, and upload more tomorrow (after midnight).",
   "SIM_RENDERS_DAILY": "You have reached today's number of previews. You can save the picture and leave your details; tomorrow (after midnight) you can colour again.",
   "SIM_CAP": "The simulator is fully booked today and comes back tomorrow after midnight. Leave your details and we will contact you.",

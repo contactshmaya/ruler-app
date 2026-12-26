@@ -1,0 +1,169 @@
+"""T-119: the demo code lock that holds live.
+
+Live (T-109 probe on 2be5067) fresh connections never locked and fake X-Forwarded-For values got past a lock. Now:
+- a GLOBAL cap: GLOBAL_MAX_FAILS wrong codes within GLOBAL_WINDOW_S from anyone pause every code check (right codes
+  too) for GLOBAL_PAUSE_S → 429 SIM_CODE_PAUSED, logged once per trip; no address, no header can dodge it;
+- a per-visitor lock only with SIM_LOCK_KEY=x-real-ip (off by default until a live read shows Railway's edge
+  overwrites X-Real-IP): exactly one header with one address, else no key (the global cap still counts the try).
+
+Synthetic addresses, fake code. $0. Run from server/:  .venv/Scripts/python -m unittest tests.test_sim_lock_t119 -v
+"""
+import sys
+import unittest
+import uuid
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from cloud import sim as SIM  # noqa: E402
+from cloud.config import Settings  # noqa: E402
+from cloud.errors import STATUS, message  # noqa: E402
+from tests.asgi_client import Client  # noqa: E402
+from tests.test_sim_t073 import SimCase, fake_code  # noqa: E402
+
+PROXY = ("10.20.30.40", 41000)          # the hosting proxy's address, the same for every visitor
+ALICE, MALLORY = "81.2.69.160", "88.198.12.34"
+
+
+class Base(SimCase):
+    LOCK_KEY = "off"
+
+    def setUp(self):
+        self.code = fake_code()
+        self.make(sim_demo_code=self.code, sim_daily_usd=10.0, sim_lock_key=self.LOCK_KEY)
+        self.t = 1000.0
+        self.sim.gate._now = lambda: self.t
+
+    def req(self, code="__same__", headers=None, raw=None):
+        """One request through the proxy. `raw` = extra header lines as (name, value) pairs, repeats allowed."""
+        h = {"Accept-Language": "en", "X-Sim-Visitor": str(uuid.uuid4())}
+        h["X-Sim-Code"] = self.code if code == "__same__" else code
+        h.update(headers or {})
+        c = Client(self.app, h, client=PROXY)
+        if raw:
+            orig = c.request
+
+            def request(method, path, **kw):        # add repeated header lines to the ASGI scope
+                app = c.app
+
+                async def wrapped(scope, receive, send):
+                    scope = {**scope, "headers": list(scope["headers"]) + [(k.lower().encode(), v.encode()) for k, v in raw]}
+                    await app(scope, receive, send)
+                c.app = wrapped
+                try:
+                    return orig(method, path, **kw)
+                finally:
+                    c.app = app
+            c.request = request
+        return c.get("/api/v1/sim/demo")
+
+    def wrong(self, n, **kw):
+        for _ in range(n):
+            r = self.req(code="wrong-code-x", **kw)
+            self.assertEqual(r.status_code, 403, r.content)
+
+
+class GlobalCapTest(Base):
+    def test_numbers(self):
+        self.assertEqual((SIM.GLOBAL_MAX_FAILS, SIM.GLOBAL_WINDOW_S, SIM.GLOBAL_PAUSE_S), (30, 600.0, 600.0))
+        self.assertEqual(STATUS["SIM_CODE_PAUSED"], 429)
+        self.assertEqual(Settings.from_env({"RULER_ENV": "test"}).sim_lock_key, "off")
+
+    def test_fresh_connections_from_everywhere_trip_the_cap_and_right_codes_wait_too(self):
+        for i in range(SIM.GLOBAL_MAX_FAILS):        # every try a new client, a new fake address in every header
+            r = self.req(code="wrong-code-x", headers={"X-Forwarded-For": f"1.2.3.{i}", "X-Real-IP": f"5.6.7.{i}"})
+            self.assertEqual(r.status_code, 403)
+        r = self.req()
+        self.assertEqual((r.status_code, r.json()["reason"]), (429, "SIM_CODE_PAUSED"))
+        self.assertEqual(r.json()["message"], message("SIM_CODE_PAUSED", "en"))
+        for h in ({"X-Forwarded-For": ALICE}, {"X-Real-IP": ALICE}, {"Forwarded": f"for={ALICE}"}, {}):
+            self.assertEqual(self.req(headers=h).json()["reason"], "SIM_CODE_PAUSED", h)
+
+    def test_the_pause_ends_after_its_time_and_the_window_slides(self):
+        self.wrong(SIM.GLOBAL_MAX_FAILS)
+        self.t += SIM.GLOBAL_PAUSE_S - 1
+        self.assertEqual(self.req().json()["reason"], "SIM_CODE_PAUSED")
+        self.t += 1
+        self.assertEqual(self.req().status_code, 200)
+        # wrong codes spread wider than the window never add up
+        for _ in range(SIM.GLOBAL_MAX_FAILS * 2):
+            self.wrong(1)
+            self.t += SIM.GLOBAL_WINDOW_S / (SIM.GLOBAL_MAX_FAILS - 2)
+        self.assertEqual(self.req().status_code, 200)
+
+    def test_real_visitors_mistyping_do_not_trip_it(self):
+        for _ in range(SIM.GLOBAL_MAX_FAILS // 3 - 1):  # 9 visitors, each 2 typos then the right code: 18 wrong
+            self.wrong(2)
+            self.assertEqual(self.req().status_code, 200)
+        self.wrong(SIM.GLOBAL_MAX_FAILS - 18 - 1)      # 29 in the window: still open
+        self.assertEqual(self.req().status_code, 200)
+
+    def test_each_trip_is_logged_once_without_address_or_code(self):
+        with self.assertLogs("ruler.engine.sim", level="WARNING") as logs:
+            self.wrong(SIM.GLOBAL_MAX_FAILS, headers={"X-Real-IP": ALICE})
+            for _ in range(5):
+                self.req(code="wrong-code-x")
+        trips = [x for x in logs.output if "SIM_CODE_GLOBAL_CAP" in x]
+        self.assertEqual(len(trips), 1, logs.output)
+        for x in logs.output:
+            self.assertNotIn(ALICE, x)
+            self.assertNotIn(self.code, x)
+            self.assertNotIn("wrong-code-x", x)
+
+    def test_with_the_switch_off_x_real_ip_is_ignored(self):
+        self.wrong(SIM.MAX_CODE_FAILS, headers={"X-Real-IP": MALLORY})
+        self.assertEqual(self.req(headers={"X-Real-IP": MALLORY}).status_code, 200)   # no per-visitor lock
+
+
+class RealIpKeyTest(Base):
+    LOCK_KEY = "x-real-ip"
+
+    def test_one_visitor_locks_alone(self):
+        self.wrong(SIM.MAX_CODE_FAILS, headers={"X-Real-IP": MALLORY})
+        r = self.req(headers={"X-Real-IP": MALLORY})
+        self.assertEqual((r.status_code, r.json()["reason"]), (429, "SIM_CODE_LOCKED"))
+        self.assertEqual(self.req(headers={"X-Real-IP": ALICE}).status_code, 200)
+
+    def test_spoofed_rotating_x_real_ip_still_meets_the_global_cap(self):
+        # if the edge did NOT overwrite the header, a visitor could rotate it: the global cap still stops guessing
+        for i in range(SIM.GLOBAL_MAX_FAILS):
+            self.assertEqual(self.req(code="wrong-code-x", headers={"X-Real-IP": f"81.2.69.{i}"}).status_code, 403)
+        self.assertEqual(self.req(headers={"X-Real-IP": "81.2.70.1"}).json()["reason"], "SIM_CODE_PAUSED")
+
+    def test_doubled_header_gives_no_key(self):
+        # two X-Real-IP lines (one visitor-sent, one edge-set, order unknown): trust neither
+        self.wrong(SIM.MAX_CODE_FAILS, raw=[("X-Real-IP", MALLORY), ("X-Real-IP", "1.1.1.1")])
+        self.assertEqual(self.req(raw=[("X-Real-IP", MALLORY), ("X-Real-IP", "1.1.1.1")]).status_code, 200)
+        self.assertEqual(self.req(headers={"X-Real-IP": MALLORY}).status_code, 200)   # those tries keyed no one
+
+    def test_missing_or_junk_header_falls_back_to_the_global_cap_only(self):
+        for h in ({}, {"X-Real-IP": ""}, {"X-Real-IP": f"{MALLORY}, 1.1.1.1"}, {"X-Real-IP": f"{MALLORY}:443"},
+                  {"X-Real-IP": "garbage"}):
+            self.wrong(2, headers=h)
+            self.assertEqual(self.req(headers=h).status_code, 200, h)
+        self.wrong(SIM.GLOBAL_MAX_FAILS - 10)
+        self.assertEqual(self.req().json()["reason"], "SIM_CODE_PAUSED")
+
+    def test_ipv6_locks_per_slash_64(self):
+        self.wrong(SIM.MAX_CODE_FAILS, headers={"X-Real-IP": "2a01:4f8:1:2::1"})
+        self.assertEqual(self.req(headers={"X-Real-IP": "2a01:4f8:1:2:ffff::9"}).json()["reason"], "SIM_CODE_LOCKED")
+        self.assertEqual(self.req(headers={"X-Real-IP": "2a01:4f8:1:3::1"}).status_code, 200)
+
+
+class LockKeyTest(unittest.TestCase):
+    def test_keys(self):
+        k = SIM.lock_key
+        self.assertIsNone(k("off", [ALICE]))
+        self.assertEqual(k("x-real-ip", [ALICE]), f"ip4:{ALICE}")
+        self.assertEqual(k("x-real-ip", [f" {ALICE} "]), f"ip4:{ALICE}")
+        self.assertEqual(k("x-real-ip", [f"::ffff:{ALICE}"]), f"ip4:{ALICE}")
+        self.assertEqual(k("x-real-ip", ["2a01:4f8:1:2::1"]), "ip6:2a01:4f8:1:2::/64")
+        for bad in ([], [ALICE, ALICE], [f"{ALICE},{MALLORY}"], [f"{ALICE}:80"], ["x"], [""]):
+            self.assertIsNone(k("x-real-ip", bad), bad)
+
+    def test_setting(self):
+        self.assertEqual(Settings.from_env({"RULER_ENV": "test", "SIM_LOCK_KEY": "x-real-ip"}).sim_lock_key, "x-real-ip")
+
+
+if __name__ == "__main__":
+    unittest.main()

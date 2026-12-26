@@ -4,16 +4,16 @@ Routes `/api/v1/sim/{maker}/…`, added to the engine app by `add_sim_routes`. T
 access code:
 - SIM_DEMO_CODE unset → every sim route answers 404 SIM_OFF (fail closed). The code is the owner's, set in Railway;
   it is never in code, logs or tests (tests use a fake value of their own). Compared in constant time.
-- The app sends the code in the `X-Sim-Code` header. A wrong code → 403 SIM_CODE; MAX_CODE_FAILS wrong codes from one
-  client address within CODE_LOCK_S → 429 SIM_CODE_LOCKED for CODE_LOCK_S.
-- T-109: "one client address" is the visitor's (`client_key`), read from the raw X-Forwarded-For header in our own
-  code, never from `request.client.host`: with uvicorn's default FORWARDED_ALLOW_IPS that is the hosting proxy's
-  address (one lock for everyone), and with FORWARDED_ALLOW_IPS="*" uvicorn 0.54 puts the LEFTMOST X-Forwarded-For
-  entry there, which the visitor chooses (a new fake value per try dodged the lock; T-109 card). The key is the
-  rightmost PUBLIC hop: Railway's edge appends the address it saw, so a visitor's own values sit left of it; inner
-  proxy hops are non-public and skipped. No header (local runs) → the peer. X-Real-IP and Forwarded are never read.
-  IPv6 keys on the /64. Needs no list of proxy addresses. The engine must only be reachable through that proxy (on
-  Railway it is: the container has no public port of its own).
+- The app sends the code in the `X-Sim-Code` header. A wrong code → 403 SIM_CODE.
+- T-119: the address-free defence is a GLOBAL cap: GLOBAL_MAX_FAILS wrong codes within GLOBAL_WINDOW_S, from anyone,
+  pause every code check (right codes included) for GLOBAL_PAUSE_S → 429 SIM_CODE_PAUSED; each trip is logged as a
+  warning (`SIM_CODE_GLOBAL_CAP`, no address, no code) for the daily review. It holds whatever headers arrive.
+- Per visitor lock (MAX_CODE_FAILS wrong codes within CODE_LOCK_S → 429 SIM_CODE_LOCKED) only behind the setting
+  SIM_LOCK_KEY: `off` (default: global cap only) | `x-real-ip` (Railway documents X-Real-IP as the client's address;
+  it is trusted only once a live read shows the edge overwrites a visitor-sent value). Exactly one X-Real-IP holding
+  one address, else no per-visitor key (the global cap still counts the try). IPv6 keys on the /64.
+  T-109's X-Forwarded-For key is gone: live, its rightmost hop changed per connection (T-119 probe), and uvicorn's
+  `request.client.host` is the proxy (or, with FORWARDED_ALLOW_IPS="*", a visitor-chosen value), so neither is used.
 - Every sim answer carries `X-Robots-Tag: noindex, nofollow` and `Cache-Control: no-store` (middleware in api.py).
 
 No login: a visitor is the random id the app keeps on the device (`X-Sim-Visitor`, a UUID), turned into a per-maker
@@ -71,6 +71,10 @@ HEX = re.compile(r"^#[0-9A-Fa-f]{6}$")
 PRICE_WORDS = re.compile(r"price|cost|mehir|מחיר", re.IGNORECASE)   # מחיר
 MAX_CODE_FAILS = 10
 CODE_LOCK_S = 600.0
+GLOBAL_MAX_FAILS = 30            # T-119: wrong codes from everyone together within GLOBAL_WINDOW_S → pause the demo
+GLOBAL_WINDOW_S = 600.0
+GLOBAL_PAUSE_S = 600.0
+LOCK_KEYS = ("off", "x-real-ip")
 KEEP_S = 6 * 3600.0              # a visitor's photos, maps and renders stay in memory this long
 MAX_PHOTOS_HELD = 400            # all visitors together (memory bound); the oldest go first
 CONSENT_VERSION = "sim-2026-12-24"
@@ -203,70 +207,70 @@ def public_maker(m: dict) -> dict:
 
 
 # ---------------------------------------------------------------- gate, limits, memory stores
-def _hop_ip(s: str):
-    """One X-Forwarded-For / peer entry → ip_address (port and IPv6 brackets dropped; v4-mapped v6 → v4), else None."""
-    s = (s or "").strip()
-    if s.startswith("["):
-        s = s[1:s.find("]")] if "]" in s else ""
-    elif s.count(":") == 1:
-        s = s.split(":", 1)[0]
+def lock_key(mode: str, real_ip: list[str]) -> str | None:
+    """T-119: the per-visitor lock key, or None (global cap only). `real_ip` = every X-Real-IP header line as sent."""
+    if mode != "x-real-ip" or len(real_ip) != 1:      # off, missing, or doubled (who wrote which?): no key
+        return None
     try:
-        a = ipaddress.ip_address(s)
+        a = ipaddress.ip_address(real_ip[0].strip())  # one bare address; a list, a port or junk → no key
     except ValueError:
         return None
     if a.version == 6 and a.ipv4_mapped is not None:
         a = a.ipv4_mapped
-    return a
-
-
-def _ip_key(a) -> str:
     if a.version == 4:
         return f"ip4:{a}"
     return f"ip6:{ipaddress.ip_network(f'{a}/64', strict=False)}"
 
 
-def client_key(peer: str | None, forwarded_for: list[str]) -> str:
-    """T-109: the lock-out key of a request: the visitor's address, never one the visitor can choose (module doc)."""
-    hops = [h for line in forwarded_for for h in line.split(",")]
-    for h in reversed(hops):
-        a = _hop_ip(h)
-        if a is None:                                # junk where a proxy should have written: trust no hop
-            break
-        if a.is_global:
-            return _ip_key(a)
-    p = _hop_ip(peer or "")
-    return _ip_key(p) if p is not None else f"peer:{peer or '-'}"
-
-
 class CodeGate:
-    """Constant-time code check; too many wrong codes from one client address → locked for CODE_LOCK_S."""
+    """Constant-time code check; a global cap on wrong codes (T-119) and, with a key, a per-visitor lock (module doc)."""
 
     def __init__(self, code: str | None, now=time.monotonic):
         self._code = code.encode() if code else None
         self._now = now
         self._fails: dict[str, list[float]] = {}
+        self._all: list[float] = []                   # every wrong code's time, all visitors (within GLOBAL_WINDOW_S)
+        self._paused_until = 0.0
         self._lock = threading.Lock()
 
     @property
     def on(self) -> bool:
         return self._code is not None
 
-    def check(self, given: str | None, client: str) -> None:
+    def reset(self) -> None:
+        """Forget every wrong code and end a pause (tests that send many wrong codes on purpose)."""
+        with self._lock:
+            self._fails.clear()
+            self._all, self._paused_until = [], 0.0
+
+    def check(self, given: str | None, client: str | None) -> None:
         if self._code is None:
             raise ApiError("SIM_OFF")
         t = self._now()
         with self._lock:
-            fails = [x for x in self._fails.get(client, []) if t - x < CODE_LOCK_S]
-            self._fails[client] = fails
-            if len(fails) >= MAX_CODE_FAILS:
-                raise ApiError("SIM_CODE_LOCKED", minutes=int(CODE_LOCK_S // 60))
+            if t < self._paused_until:                    # the whole demo is paused: right codes wait too
+                raise ApiError("SIM_CODE_PAUSED", minutes=int(GLOBAL_PAUSE_S // 60))
+            fails: list[float] = []
+            if client is not None:
+                fails = [x for x in self._fails.get(client, []) if t - x < CODE_LOCK_S]
+                self._fails[client] = fails
+                if len(fails) >= MAX_CODE_FAILS:
+                    raise ApiError("SIM_CODE_LOCKED", minutes=int(CODE_LOCK_S // 60))
             ok = given is not None and hmac.compare_digest(given.encode("utf-8", "replace"), self._code)
-            if not ok:
+            if ok:
+                return
+            self._all = [x for x in self._all if t - x < GLOBAL_WINDOW_S] + [t]
+            if len(self._all) >= GLOBAL_MAX_FAILS:
+                self._paused_until, self._all = t + GLOBAL_PAUSE_S, []
+                log.warning("SIM_CODE_GLOBAL_CAP tripped: %d wrong codes within %d s from all visitors; every sim code "
+                            "check answers 429 SIM_CODE_PAUSED for %d s", GLOBAL_MAX_FAILS, int(GLOBAL_WINDOW_S),
+                            int(GLOBAL_PAUSE_S))
+            if client is not None:
                 fails.append(t)
                 if len(self._fails) > 10_000:               # memory bound: forget the oldest clients
                     for k in list(self._fails)[:5000]:
                         self._fails.pop(k, None)
-                raise ApiError("SIM_CODE")
+            raise ApiError("SIM_CODE")
 
 
 class DailyCounts:
@@ -701,7 +705,7 @@ def add_sim_routes(app: FastAPI, sim: Sim, errors: dict, login_ok_key: str) -> N
     """The /api/v1/sim routes (tag "sim")."""
 
     def gate(request: Request, maker: str, x_sim_code: str | None = Header(None)) -> dict:
-        client = client_key(request.client.host if request.client else None, request.headers.getlist("x-forwarded-for"))
+        client = lock_key(sim.s.sim_lock_key, request.headers.getlist("x-real-ip"))
         sim.gate.check(x_sim_code, client)
         m = sim.makers.get(maker)
         if m is None:

@@ -153,7 +153,7 @@ class EveryRouteNeedsLogin(ApiCase):
         checked = 0
         for method, template, path in routes:
             for name, hdrs in self.sim_headers().items():
-                self.app.state.sim.gate._fails.clear()               # one address here: keep the lock-out out of it
+                self.app.state.sim.gate.reset()                      # one address here: keep the lock-outs out of it
                 r = Client(self.app, hdrs).request(method, path, content=b"{}")
                 with self.subTest(route=f"{method} {template}", case=name):
                     self.assertEqual(r.status_code, 403, r.content[:200])

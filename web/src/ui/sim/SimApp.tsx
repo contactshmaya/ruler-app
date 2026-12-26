@@ -188,7 +188,7 @@ export default function SimApp({ maker }: { maker: string }) {
       return c;
     } catch (e) {
       const r = reasonOf(e);
-      if (r.reason === 'SIM_CODE' || r.reason === 'SIM_CODE_LOCKED' || r.reason === 'SIM_OFF') {
+      if (r.reason === 'SIM_CODE' || r.reason === 'SIM_CODE_LOCKED' || r.reason === 'SIM_CODE_PAUSED' || r.reason === 'SIM_OFF') {
         simCode.clear(maker);
         setCode(null);
         setCodeError(r.text);

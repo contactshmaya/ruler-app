@@ -140,7 +140,7 @@ class SimVisibilityTest(SimCase):
         answers = set()
         for maker in ("formex", "no-such-maker"):
             r = self.client(self.visitor, "wrong-" + fake_code()).get(f"/api/v1/sim/{maker}")
-            self.sim.gate._fails.clear()
+            self.sim.gate.reset()
             self.assertEqual(r.headers.get("x-robots-tag"), "noindex, nofollow")
             self.assertNotIn(b"formex", r.content.lower())
             answers.add((r.status_code, r.content))
@@ -254,14 +254,15 @@ class SimGateTest(SimCase):
             self.assertEqual((r.status_code, r.json()["reason"]), (403, "SIM_CODE"))
             self.assertEqual(r.headers.get("x-robots-tag"), "noindex, nofollow")
 
-    def test_too_many_wrong_codes_lock_the_client_out(self):
+    def test_too_many_wrong_codes_lock_the_demo(self):
+        # T-119: the per-address lock is off by default (no trusted visitor address live); the global cap holds instead
         bad = self.client(self.visitor, "wrong-code-1")
-        for _ in range(SIM.MAX_CODE_FAILS):
+        for _ in range(SIM.GLOBAL_MAX_FAILS):
             self.assertEqual(bad.get("/api/v1/sim/demo").status_code, 403)
         r = bad.get("/api/v1/sim/demo")
-        self.assertEqual((r.status_code, r.json()["reason"]), (429, "SIM_CODE_LOCKED"))
-        r = self.v.get("/api/v1/sim/demo")                      # same address: the right code waits too
-        self.assertEqual(r.json()["reason"], "SIM_CODE_LOCKED")
+        self.assertEqual((r.status_code, r.json()["reason"]), (429, "SIM_CODE_PAUSED"))
+        r = self.v.get("/api/v1/sim/demo")                      # anyone: the right code waits too
+        self.assertEqual(r.json()["reason"], "SIM_CODE_PAUSED")
 
     def test_unknown_maker_is_not_found(self):
         r = self.v.get("/api/v1/sim/nope")

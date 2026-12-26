@@ -310,6 +310,7 @@ class Settings:
     sim_daily_usd: float = 5.0              # route-level spend cap per app day (automatic maps); reached → SIM_CAP
     sim_photos_per_day: int = 3             # per visitor per app day (one automatic map per photo)
     sim_renders_per_day: int = 10           # per visitor per app day ($0 recolours)
+    sim_lock_key: str = "off"               # T-119: off (global cap only) | x-real-ip (per-visitor lock on that header)
     sim_leads: str = "memory"               # memory (demo: stored in the engine only, lost on restart) | supabase
     sim_gallery_dir: str = ""               # pre-rendered fallback gallery (never in git); "" = none
 
@@ -387,6 +388,8 @@ class Settings:
             # T-109 r2: leads go to Supabase by default only in production (memory elsewhere); SIM_LEADS still wins
             sim_leads=r.choice("SIM_LEADS", ("memory", "supabase"), "supabase" if ruler_env == "production" else "memory"),
             sim_gallery_dir=r.get("SIM_GALLERY_DIR", ""),
+            # T-119: per-visitor code lock key; off until a live read shows Railway's edge overwrites X-Real-IP
+            sim_lock_key=r.choice("SIM_LOCK_KEY", ("off", "x-real-ip"), "off"),
         )
         if r.problems:
             # CORS needs only RULER_ENV + CORS_ORIGINS: list it with the shapes too (unless an entry is already named)
