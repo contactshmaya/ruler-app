@@ -141,7 +141,10 @@ for (const lang of LANGS) {
       await page.getByRole('button', { name: exact(t('quote.scale.next')) }).click();
       await expect(page).toHaveURL(new RegExp(`#/jobs/${job}/quote/price$`));
       await typePin(page, PIN);
-      await expect(page.getByRole('button', { name: exact(t('quote.price.showCustomer')) })).toBeEnabled();
+      // loaded = the price band and the action bar are drawn (the button itself waits for a material price, not set
+      // on this fresh account)
+      await expect(page.locator('.private-band')).toBeVisible();
+      await expect(page.getByRole('button', { name: exact(t('quote.price.showCustomer')) })).toBeVisible();
       const row = page.locator('[data-quote-list] .li.static .t').first();
       await expect(row).toBeVisible();
       await expect(page.locator('.spin')).toHaveCount(0);
