@@ -11,7 +11,8 @@ import { whenSaved, type EditorStore } from './store';
 export type Answer = 'right' | 'wrong' | 'fix';
 export const ANSWERS: readonly Answer[] = ['right', 'wrong', 'fix'];
 
-export interface ReviewItem { id: string; hash: string; answer: Answer | null; where: Pt | null; at?: string | null }
+/** `changed`: answered before, but for an earlier draft (the engine remapped it since): shown with a note. */
+export interface ReviewItem { id: string; hash: string; answer: Answer | null; where: Pt | null; at?: string | null; changed?: boolean }
 /** The open review set (base null = the open folder is not a review set). `next` = the first map without an answer. */
 export interface ReviewInfo { base: MapSource | null; name: string; items: ReviewItem[]; next: number }
 export interface AnswerBody { answer: Answer; hash: string; where?: Pt | null; t?: string }
@@ -135,7 +136,7 @@ export function createReviewStore(api: ReviewApi, editor: EditorStore, now: () =
         set({ saving: false, message: failed(e) });
         return;
       }
-      const next = items.map((x, i) => (i === index ? { ...x, answer, where: answer === 'wrong' ? where : null } : x));
+      const next = items.map((x, i) => (i === index ? { ...x, answer, where: answer === 'wrong' ? where : null, changed: false } : x));
       set({ items: next, saving: false, mark: null });
       await show(nextOpen(next, index));
     }

@@ -9,7 +9,8 @@
     "map": "Map",
     "original": "original map",
     "editedCopy": "your edited copy",
-    "edits": "{{n}} edits"
+    "edits": "{{n}} edits",
+    "edits_one": "{{n}} edit"
   },
   "map": {
     "hand": "Hand map",
@@ -17,6 +18,7 @@
     "best": "Best map"
   },
   "undoSteps": "{{n}} undo steps",
+  "undoSteps_one": "{{n}} undo step",
   "save": {
     "saved": "saved",
     "saving": "saving…",
@@ -97,7 +99,7 @@
     "door": "Door",
     "drawer": "Drawer",
     "panel": "Panel",
-    "glass": "Glass (kept)",
+    "glass": "Glass (not painted)",
     "other": "Other part",
     "plinth": "Toe kick",
     "opening": "Opening",
@@ -1230,9 +1232,9 @@
     "right": "Map right",
     "wrong": "Wrong",
     "fix": "Fix",
-    "wherePrompt": "Tap the photo where it is wrong (optional)",
+    "wherePrompt": "Tap where it's wrong (optional)",
     "whereSet": "Spot marked. Tap again to move it.",
-    "saveWrong": "Save: wrong",
+    "saveWrong": "Save as wrong",
     "saveNoSpot": "Save without a spot",
     "cancel": "Cancel",
     "stop": "Stop",
@@ -1248,7 +1250,9 @@
       "fix": "Fixed"
     },
     "fixing": "Fixing map {{n}} of {{of}}",
+    "fixShort": "Fix {{n}}/{{of}}",
     "doneFix": "Done fixing",
+    "doneShort": "Done",
     "leaveFix": "Back to the map",
     "fixHint": "Your fix is saved as a new copy. The engine's map is not changed.",
     "fixNothing": "Nothing has changed yet. Make the fix, or go back to the map.",
@@ -1261,6 +1265,8 @@
     "none": "Start the review with start-review.cmd in the ruler-app folder. It opens the review folder for you.",
     "loading": "Loading…",
     "local": "Photos stay on this PC",
+    "changed": "This map changed since your answer. Please look again.",
+    "remote": "Away from the PC? Open Chrome Remote Desktop on your phone or another computer: it shows this PC's screen. Double-click start-review.cmd there; the review runs on this PC.",
     "error": {
       "engineDown": "The editor server on this PC is not answering. Start it with start-review.cmd. Your answers so far are saved.",
       "draftChanged": "The engine changed this map after it was shown, so this answer was not saved. Reload the page to see the new map.",

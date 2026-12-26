@@ -143,7 +143,7 @@ for (const lang of LANGS) {
       for (let i = 1; i <= 6; i++) await page.mouse.move(at[0] + (n[0] * DRAG * i) / 6, at[1] + (n[1] * DRAG * i) / 6);
       await page.mouse.up();
       // the top bar: one edit, saved (the save state is the store's own)
-      await expect(page.getByText(`${t('top.edits', { n: 1 })} · ${t('save.saved')}`)).toBeVisible();
+      await expect(page.getByText(`${t('top.edits_one', { n: 1 })} · ${t('save.saved')}`)).toBeVisible();   // T-111 r2: "1 edit" (plural by count)
 
       const after = await engine(page.request, user, 'GET', `/photos/${photo}/map`);
       expect(after.body).toMatchObject({ version: 2 });

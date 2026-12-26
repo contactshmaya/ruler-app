@@ -7,7 +7,7 @@ import type { EditorStore } from '../core/store';
 import type { Line, Pt } from '../core/schema';
 import { hitFront, hitLine } from '../core/geom';
 import { grabMode, startDrag, type DragMode, type DragStart } from '../core/drag';
-import { fitView, frameView, hitTolerance, panBy, pinch, toImage, toScreen, zoomAt, type View } from '../core/view';
+import { frameView, hitTolerance, panBy, pinch, startView, toImage, toScreen, zoomAt, type View } from '../core/view';
 import { quads } from '../core/geom';
 import type { MapSpec } from '../core/schema';
 import { loadImage, type LoadedImage } from '../adapters/image';
@@ -31,7 +31,7 @@ type Gesture =
 
 /** T-111 review: `readOnly` = look only (pan / zoom, no line or front is grabbed or selected); `onTap` gets a tap's
  * image point; `mark` = one spot drawn on the photo (image px); `zoom` = a zoom step from a button ({ n: counter, f: factor }). */
-export interface CanvasReview { readOnly?: boolean; onTap?: (at: Pt) => void; mark?: Pt | null; zoom?: { n: number; f: number } }
+export interface CanvasReview { readOnly?: boolean; onTap?: (at: Pt) => void; mark?: Pt | null; zoom?: { n: number; f: number }; fitFronts?: boolean }
 
 export default function EditorCanvas({ store, photoUrl, fitSignal, idOf = (id) => id, review }:
   { store: EditorStore; photoUrl: string | null; fitSignal: number; idOf?: (id: string) => string; review?: CanvasReview }) {
@@ -82,17 +82,25 @@ export default function EditorCanvas({ store, photoUrl, fitSignal, idOf = (id) =
   // fit on new photo, resize or "fit" button
   // a size change alone (e.g. the top bar wrapping while "saving…" shows) refits only if the user hasn't zoomed or
   // panned since the last fit: their view is never thrown away by a layout change
-  const lastFit = useRef<{ img: LoadedImage | null; signal: number; view: View | null }>({ img: null, signal: -1, view: null });
+  // T-111 r2: `review.fitFronts` = a new photo / kitchen on a phone starts on the cabinet area (core startView); the
+  // "fit" / "whole photo" button always shows the whole photo
+  const lastFit = useRef<{ img: LoadedImage | null; signal: number; view: View | null; kitchen: string | null; whole: boolean }>({ img: null, signal: fitSignal, view: null, kitchen: null, whole: false });   // the first fit is not a button press
   useEffect(() => {
     if (!img) return;
     const lf = lastFit.current;
-    const forced = lf.img !== img || lf.signal !== fitSignal;
+    const st = store.getState();
+    const signalled = lf.signal !== fitSignal;
+    const forced = lf.img !== img || signalled || lf.kitchen !== st.kitchen;
     if (!forced && lf.view !== viewRef.current) return;
-    const v = fitView(img.width, img.height, size.w, size.h);
-    fitScale.current = v.scale;
-    lastFit.current = { img, signal: fitSignal, view: v };
+    // only the button's "whole photo" sticks through a later resize (the first fit can run before the real size is known)
+    const byButton = signalled || (!forced && lf.whole);
+    const pts = !byButton && review?.fitFronts && st.map ? [...quads(st.map).values()].flat() : null;
+    const { view: v, fitScale: fs } = startView(img.width, img.height, size.w, size.h, pts);
+    fitScale.current = fs;
+    lastFit.current = { img, signal: fitSignal, view: v, kitchen: st.kitchen, whole: byButton };
     setView(v);
-  }, [img, size.w, size.h, fitSignal]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [img, size.w, size.h, fitSignal, s.kitchen]);
 
   // D-80 inspect: frame the selected front plus a margin (only when switched on or the selection changes, not on
   // every edit, so a drag never moves the view)
@@ -145,6 +153,7 @@ export default function EditorCanvas({ store, photoUrl, fitSignal, idOf = (id) =
       preview: s.preview, previewColor: s.previewColor, showLabels: !s.preview, addRect,
       focus: s.inspect !== null ? s.selectedFront : null,
       photo: s.photo, toCheck: new Set(s.map ? partsToCheck(s.map, s.photo).map((x) => x.id) : []),
+      code: (f) => idOf(f.id),
       label: (f) => {
         const p = pairOf(pairs, f.id);
         // T-024: included glass not "kept"; an engine hint adds « · glass?» (owner-eye r3 #6)
@@ -157,8 +166,8 @@ export default function EditorCanvas({ store, photoUrl, fitSignal, idOf = (id) =
       // T-111: the spot the owner tapped as wrong (drawing only; the point is in image px, placed by core's toScreen)
       const [x, y] = toScreen(view, mark);
       ctx.save();
-      ctx.lineWidth = 4;
-      for (const [r, c] of [[22, 'rgba(0,0,0,0.7)'], [18, '#f43f5e']] as const) {
+      ctx.lineWidth = 2.5;          // thin (owner's eye r1, minor): the label under it stays readable
+      for (const [r, c] of [[21, 'rgba(0,0,0,0.6)'], [18, '#f43f5e']] as const) {
         ctx.strokeStyle = c;
         ctx.beginPath();
         ctx.arc(x, y, r, 0, Math.PI * 2);

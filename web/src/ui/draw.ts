@@ -7,6 +7,7 @@ import { toScreen, type View } from '../core/view';
 import { inQuote, type PhotoSize } from '../core/quote';
 import { paintsFront } from '../core/classes';
 import { glassHintOpen, glassOn, glassPainted, isGlass } from '../core/glass';
+import { fitLabel, quadWidth } from '../core/labels';
 
 export const KIND_TINT: Record<FrontKind, string> = {
   door: 'rgba(59,130,246,0.16)',
@@ -36,6 +37,8 @@ export interface DrawInput {
   toCheck: Set<string>;       // parts the carpenter still has to confirm (shown with "?")
   focus?: string | null;      // D-80 inspect: only this front is drawn in full; neighbours dashed and faint
   label: (f: Front) => string;
+  /** The front's short name (shown alone when the full label does not fit the front, T-111 r2). */
+  code?: (f: Front) => string;
 }
 
 export function draw(ctx: CanvasRenderingContext2D, w: number, h: number, dpr: number, d: DrawInput) {
@@ -264,7 +267,10 @@ export function draw(ctx: CanvasRenderingContext2D, w: number, h: number, dpr: n
       if (!q || (d.focus && f.id !== d.focus)) continue;
       const s = toScreen(v, centroid(q));
       const check = d.toCheck.has(f.id);
-      const text = (check ? '? ' : '') + d.label(f);
+      // T-111 r2: never wider than the front itself (labels overlapped on a phone): full, else the code, else none
+      const room = quadWidth(q.map((p) => toScreen(v, p))) - 4;
+      const text = fitLabel((check ? '? ' : '') + d.label(f), (check ? '? ' : '') + (d.code ? d.code(f) : f.id), room, (x) => ctx.measureText(x).width);
+      if (text === null) continue;
       const tw = ctx.measureText(text).width + 8;
       ctx.fillStyle = check ? 'rgba(180,83,9,0.9)' : inQuote(f) ? 'rgba(0,0,0,0.6)' : 'rgba(71,85,105,0.85)';
       ctx.fillRect(s[0] - tw / 2, s[1] - 9, tw, 18);

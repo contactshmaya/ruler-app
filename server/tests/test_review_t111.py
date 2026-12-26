@@ -179,6 +179,8 @@ class TestReview(Base):
         self.draft("web003").write_text(json.dumps(changed), encoding="utf-8")   # the engine remapped it
         r = app.get_review()
         self.assertIsNone(r["items"][0]["answer"])               # the old answer was for another draft
+        self.assertTrue(r["items"][0]["changed"])                # ... and the owner is told (Vera r1)
+        self.assertFalse(r["items"][1]["changed"])               # never answered: not "changed"
         self.assertEqual(r["next"], 0)
         self.assertEqual(r["items"][0]["hash"], sha(self.draft("web003")))
 

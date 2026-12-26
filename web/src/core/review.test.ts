@@ -197,3 +197,28 @@ describe('review (T-111)', () => {
     await expect(down.review()).rejects.toMatchObject({ code: 'ENGINE_DOWN' });
   });
 });
+
+describe('review: a draft changed after its answer (Vera r1)', () => {
+  it('the map comes back unanswered with changed = true, and answering it clears the flag', async () => {
+    const srv = fakeServer();
+    const inner = srv.review.review;
+    srv.review.review = async () => {
+      const r = await inner();
+      return { ...r, items: r.items.map((x) => (x.id === 'k1' ? { ...x, changed: true } : x)) };
+    };
+    const r = createReviewStore(srv.review, createEditorStore(srv.api, () => 1000));
+    await r.getState().load();
+    expect(r.getState().index).toBe(0);
+    expect(r.getState().items[0]).toMatchObject({ answer: null, changed: true });
+    await r.getState().right();
+    expect(r.getState().items[0]).toMatchObject({ answer: 'right', changed: false });
+  });
+
+  it('the note is in both languages', async () => {
+    const he = (await import('../../messages/he.json')).default as unknown as { review: Record<string, string> };
+    const en = (await import('../../messages/en.json')).default as unknown as { review: Record<string, string> };
+    expect(en.review.changed).toBe('This map changed since your answer. Please look again.');
+    expect(he.review.changed).toMatch(/השתנתה/);
+    for (const m of [he, en]) expect(m.review.remote).toContain('Chrome Remote Desktop');
+  });
+});

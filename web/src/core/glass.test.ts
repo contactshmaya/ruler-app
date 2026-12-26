@@ -136,7 +136,7 @@ describe('T-024 glass rule', () => {
     setGlassFlag(true);
     const g = by(MAP, 'G');
     expect([kindKey(g), kindKey({ ...g, quote: true }), kindKey(by(MAP, 'D'))]).toEqual(['kind.glass', 'glass.kindIncluded', 'kind.door']);
-    expect((en as { kind: { glass: string } }).kind.glass).toBe('Glass (kept)');
+    expect((en as { kind: { glass: string } }).kind.glass).toBe('Glass (not painted)');   // T-111 r2 owner's eye: "kept" said nothing
     expect((en as unknown as { glass: { kindIncluded: string } }).glass.kindIncluded).toBe('Glass (included)');
     expect((he as unknown as { glass: { kindIncluded: string } }).glass.kindIncluded).not.toContain('נשארת');
     setGlassFlag(false);

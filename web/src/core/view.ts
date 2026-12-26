@@ -57,3 +57,13 @@ export function frameView(pts: Pt[], margin: number, cw: number, ch: number, fit
   const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
   return { scale, tx: cw / 2 - cx * scale, ty: ch / 2 - cy * scale };
 }
+
+/** T-111 r2 (owner's eye): on a narrow canvas (a phone) the first view fits the width of the cabinet area (the fronts'
+ * corners plus a small margin) instead of the whole photo, which left the photo small between empty bands. Only when
+ * that zooms in; elsewhere, or with no fronts, the whole photo. The fit scale stays the whole photo's (zoom limits). */
+export function startView(imgW: number, imgH: number, cw: number, ch: number, fronts: readonly Pt[] | null, narrowPx = 600): { view: View; fitScale: number } {
+  const fit = fitView(imgW, imgH, cw, ch);
+  if (!fronts || fronts.length < 2 || cw >= narrowPx) return { view: fit, fitScale: fit.scale };
+  const v = frameView([...fronts], 0.04, cw, ch, fit.scale);
+  return { view: v.scale > fit.scale ? v : fit, fitScale: fit.scale };
+}

@@ -45,6 +45,9 @@ if ($Review) {
         Write-Host "The editor server did not open the review folder: $($_.Exception.Message)"
         exit 1
     }
+    $n = (Get-Content (Join-Path $set 'set.json') -Raw -Encoding UTF8 | ConvertFrom-Json).kitchens.Count
+    Write-Host "Review open: $n maps, http://127.0.0.1:$web/?review=1 (this PC only)."
+    Write-Host 'Away from the PC: Chrome Remote Desktop (remotedesktop.google.com/access) shows this screen; double-click start-review.cmd there.'
     Start-Process "http://127.0.0.1:$web/?review=1"
 } else {
     Start-Process "http://127.0.0.1:$web"

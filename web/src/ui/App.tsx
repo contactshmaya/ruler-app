@@ -34,7 +34,8 @@ const SWATCHES: readonly (readonly [string, string])[] = [['#4f7a6a', 'green'], 
   ['#8a6f55', 'brown'], ['#b85c4a', 'brick'], ['#7d8590', 'grey']];
 
 /** `tight`: icon only on an upright tablet under 1024 px (T-050 F1: the top bar stays two rows); the label stays the accessible name. */
-function Btn(p: { on?: boolean; disabled?: boolean; onClick: () => void; label: string; children?: React.ReactNode; small?: boolean; ltr?: boolean; tight?: boolean }) {
+/** `quiet` (T-111 r2, review fix): a switch shown on by an outline, not the solid yellow of the active tool. */
+function Btn(p: { on?: boolean; disabled?: boolean; onClick: () => void; label: string; children?: React.ReactNode; small?: boolean; ltr?: boolean; tight?: boolean; quiet?: boolean }) {
   return (
     <button
       type="button"
@@ -43,7 +44,7 @@ function Btn(p: { on?: boolean; disabled?: boolean; onClick: () => void; label: 
       onClick={p.onClick}
       title={p.label}
       className={`flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-lg px-3 font-medium
-        ${p.small ? 'text-xs' : 'text-sm'} ${p.on ? 'bg-amber-400 text-slate-900' : 'bg-slate-700 text-slate-100'} disabled:opacity-40`}
+        ${p.small ? 'text-xs' : 'text-sm'} ${p.on && !p.quiet ? 'bg-amber-400 text-slate-900' : 'bg-slate-700 text-slate-100'} ${p.on && p.quiet ? 'ring-2 ring-inset ring-amber-400' : ''} disabled:opacity-40`}
     >
       {p.children}
       <span dir={p.ltr ? 'ltr' : undefined} className={p.tight ? 'ntab:sr-only' : undefined}>{p.label}</span>
@@ -72,10 +73,15 @@ export interface EditorProps {
   title?: string;
   /** Extra buttons at the end of the top bar (cloud app: the job's next step). */
   extra?: React.ReactNode;
+  /** T-111 r2 (owner's eye): the review's Fix step – only the tools a fix needs (no Finish kitchen, Precise mapping,
+   * Colour preview, Advanced or the rarer front tools); Snap / Move whole row as quiet switches, in the ⋮ menu on a phone. */
+  lean?: boolean;
+  /** A shorter title for the phone's one-row top bar (else the title is cut). */
+  phoneTitle?: string;
 }
 
 /** The map editor (D-80) on any Api: the local server's kitchens or one photo of a cloud job. */
-export function EditorScreen({ api, store, edition, onBack, title, extra }: EditorProps) {
+export function EditorScreen({ api, store, edition, onBack, title, extra, lean = false, phoneTitle }: EditorProps) {
   const feat = featuresOf(edition);
   const { t, i18n } = useTranslation();
   const s = useStore(store);
@@ -201,7 +207,9 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
       <header className="no-select relative flex flex-wrap items-center gap-2 border-b border-slate-700 px-3 py-2
         phone:flex-nowrap phone:gap-1 phone:px-2 phone:py-1.5 phone:[&>button>span]:sr-only phone:[&>div>button>span]:sr-only">
         {onBack && <Btn onClick={onBack} label={t('shell.back')}><ArrowLeft size={18} className="rtl-flip" /></Btn>}
-        <span className="me-1 font-semibold phone:min-w-0 phone:flex-1 phone:truncate">{title ?? t('app.title')}</span>
+        <span className="me-1 font-semibold phone:min-w-0 phone:flex-1 phone:truncate">
+          {phoneTitle ? <><span className="phone:hidden">{title ?? t('app.title')}</span><span className="big:hidden">{phoneTitle}</span></> : title ?? t('app.title')}
+        </span>
         {edition === 'internal' && <span className="rounded bg-indigo-900 px-1.5 py-0.5 text-xs">{t('edition.internal')}</span>}
         {feat.folders && <button type="button" className="flex min-h-11 max-w-56 items-center gap-1 rounded-lg bg-slate-700 px-2"
           disabled={s.busy} onClick={() => setFolders(true)} aria-label={t('set.button')} title={s.setInfo?.path}>
@@ -225,14 +233,14 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
           ))}
         </div>}
         <span className="text-xs text-slate-300 phone:hidden">
-          {s.kitchen ? `${s.fromEdit || s.edits ? t('top.editedCopy') : t('top.original')} · ${t('top.edits', { n: s.edits })} · ${t(`save.${s.saveState}`)}` : ''}
+          {s.kitchen ? `${s.fromEdit || s.edits ? t('top.editedCopy') : t('top.original')} · ${t('top.edits', { n: s.edits, count: s.edits })} · ${t(`save.${s.saveState}`)}` : ''}
         </span>
         <div className="ms-auto flex flex-wrap items-center gap-1.5 phone:flex-nowrap phone:gap-1">
           <Btn tight disabled={!s.past.length} onClick={s.undo} label={t('tool.undo')}><Undo2 size={18} /></Btn>
           <Btn tight disabled={!s.future.length} onClick={s.redo} label={t('tool.redo')}><Redo2 size={18} /></Btn>
           {s.map && (
             <>
-              <Btn on={finishedNow(s)} onClick={finish} label={t(finishedNow(s) ? 'finish.reopen' : 'finish.button')}><Flag size={18} /></Btn>
+              {!lean && <Btn on={finishedNow(s)} onClick={finish} label={t(finishedNow(s) ? 'finish.reopen' : 'finish.button')}><Flag size={18} /></Btn>}
               {feat.ownerCheck && <Btn on={!!s.map.owner_checked} onClick={() => s.setOwnerChecked(!s.map?.owner_checked)}
                 label={t(s.map.owner_checked ? 'ownerCheck.on' : 'ownerCheck.off')}><CircleCheck size={18} /></Btn>}
             </>
@@ -243,8 +251,12 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
           <div className={`big:contents phone:absolute phone:end-2 phone:top-full phone:z-30 phone:mt-1 phone:flex phone:flex-col
             phone:items-stretch phone:gap-1.5 phone:rounded-xl phone:bg-slate-800 phone:p-2 phone:shadow-xl ${menu ? '' : 'phone:hidden'}`}
             onClick={() => setMenu(false)}>
-          {s.kitchen && <span className="px-1 text-xs text-slate-300 big:hidden">{t(`save.${s.saveState}`)} · {t('top.edits', { n: s.edits })} · {t('undoSteps', { n: s.past.length })}</span>}
+          {s.kitchen && <span className="px-1 text-xs text-slate-300 big:hidden">{t(`save.${s.saveState}`)} · {t('top.edits', { n: s.edits, count: s.edits })} · {t('undoSteps', { n: s.past.length, count: s.past.length })}</span>}
           <Btn onClick={() => setLang(lang === 'he' ? 'en' : 'he')} label={t('lang.other')}><Languages size={18} /></Btn>
+          {lean && <div className="contents big:hidden">
+            <Btn quiet on={s.snapOn} onClick={() => s.set({ snapOn: !s.snapOn })} label={t('opt.snap')}><Magnet size={18} /></Btn>
+            <Btn quiet on={s.rowMode} onClick={() => s.set({ rowMode: !s.rowMode })} label={t('opt.rowMode')}><Rows3 size={18} /></Btn>
+          </div>}
           <Btn tight onClick={() => setHelp(true)} label={t('help.button')}><CircleHelp size={18} /></Btn>
           <Btn tight onClick={() => { fbOnce.open(); setFbBusy(false); setFeedback(''); }} label={t('feedback.button')}><MessageSquare size={18} /></Btn>
           </div>
@@ -265,19 +277,21 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
           <RailBtn on={s.tool === 'select'} disabled={!s.map} onClick={() => s.setTool('select')} label={t('rail.select')}><MousePointer2 size={20} /></RailBtn>
           <RailBtn on={s.tool === 'add'} disabled={!s.map} onClick={() => tool('add')} label={t('tool.add')}><SquarePlus size={20} /></RailBtn>
           <RailBtn on={s.tool === 'join'} disabled={!front} onClick={() => tool('join')} label={t('tool.join')}><Combine size={20} /></RailBtn>
-          <RailBtn on={s.tool === 'behind'} disabled={!front} onClick={() => tool('behind')} label={t('tool.behind')}><Layers size={20} /></RailBtn>
-          <RailBtn on={s.tool === 'copy'} disabled={!front} onClick={() => tool('copy')} label={t('tool.copy')}><Copy size={20} /></RailBtn>
-          <RailBtn on={s.tool === 'like'} disabled={!front} onClick={() => tool('like')} label={t('tool.like')}><Scaling size={20} /></RailBtn>
-          <RailBtn on={s.tool === 'fill'} onClick={() => tool('fill')} label={t('tool.fill')}><PaintBucket size={20} /></RailBtn>
+          {!lean && <>
+            <RailBtn on={s.tool === 'behind'} disabled={!front} onClick={() => tool('behind')} label={t('tool.behind')}><Layers size={20} /></RailBtn>
+            <RailBtn on={s.tool === 'copy'} disabled={!front} onClick={() => tool('copy')} label={t('tool.copy')}><Copy size={20} /></RailBtn>
+            <RailBtn on={s.tool === 'like'} disabled={!front} onClick={() => tool('like')} label={t('tool.like')}><Scaling size={20} /></RailBtn>
+            <RailBtn on={s.tool === 'fill'} onClick={() => tool('fill')} label={t('tool.fill')}><PaintBucket size={20} /></RailBtn>
+          </>}
           <RailBtn disabled={!front} onClick={s.remove} label={t('front.delete')}><Trash2 size={20} /></RailBtn>
           <div className="mt-auto" />
-          <RailBtn on={advanced} onClick={() => { if (!advanced) setSheet(true); setAdvanced((x) => !x); }} label={t('adv.button')}><SlidersHorizontal size={20} /></RailBtn>
+          {!lean && <RailBtn on={advanced} onClick={() => { if (!advanced) setSheet(true); setAdvanced((x) => !x); }} label={t('adv.button')}><SlidersHorizontal size={20} /></RailBtn>}
         </nav>
 
         {/* ---- photo + view bar ---- */}
         <main className="relative flex min-w-0 flex-1 flex-col pport:min-h-0 ntab:min-h-0">
           <div className="relative min-h-0 flex-1">
-            <EditorCanvas store={store} photoUrl={photoUrl} fitSignal={fit} idOf={idOf} />
+            <EditorCanvas store={store} photoUrl={photoUrl} fitSignal={fit} idOf={idOf} review={lean ? { fitFronts: true } : undefined} />
             {!s.kitchen && <p className="absolute inset-0 flex items-center justify-center text-slate-400">{t('hint.pick')}</p>}
             <div data-ed-overlay="badge" className="pointer-events-none absolute start-2 top-2 rounded bg-black/60 px-2 py-1 text-xs phone:max-w-[calc(50%-0.75rem)]">
               {t('label.preview')}{s.inspect !== null ? ` · ${t('view.inspecting', { id: s.selectedFront ? idOf(s.selectedFront) : '' })}` : ''}
@@ -303,13 +317,15 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
                   onClick={() => s.set({ inspect: s.inspect === m ? null : m })} label={t('view.margin', { pct: Math.round(m * 100) })} ltr />
               ))}
             </span>
-            <Btn small on={s.snapOn} onClick={() => s.set({ snapOn: !s.snapOn })} label={t('opt.snap')}><Magnet size={16} /></Btn>
-            <Btn small on={s.rowMode} onClick={() => s.set({ rowMode: !s.rowMode })} label={t('opt.rowMode')}><Rows3 size={16} /></Btn>
-            <Btn small on={s.precise} disabled={!s.map} onClick={() => s.setPrecise(!s.precise)} label={t('opt.precise')}><Crosshair size={16} /></Btn>
-            <Btn small on={s.preview} onClick={() => s.set({ preview: !s.preview })} label={t('opt.preview')}>
+            <span className={lean ? 'contents phone:hidden' : 'contents'}>
+              <Btn small quiet={lean} on={s.snapOn} onClick={() => s.set({ snapOn: !s.snapOn })} label={t('opt.snap')}><Magnet size={16} /></Btn>
+              <Btn small quiet={lean} on={s.rowMode} onClick={() => s.set({ rowMode: !s.rowMode })} label={t('opt.rowMode')}><Rows3 size={16} /></Btn>
+            </span>
+            {!lean && <Btn small on={s.precise} disabled={!s.map} onClick={() => s.setPrecise(!s.precise)} label={t('opt.precise')}><Crosshair size={16} /></Btn>}
+            {!lean && <Btn small on={s.preview} onClick={() => s.set({ preview: !s.preview })} label={t('opt.preview')}>
               {s.preview ? <Eye size={16} /> : <EyeOff size={16} />}
-            </Btn>
-            {s.preview && SWATCHES.map(([c, name]) => (
+            </Btn>}
+            {!lean && s.preview && SWATCHES.map(([c, name]) => (
               <button key={c} type="button" aria-label={t(`swatch.${name}`)} onClick={() => s.set({ previewColor: c })}
                 className={`h-11 w-11 rounded-lg border-2 ${s.previewColor === c ? 'border-amber-400' : 'border-slate-600'}`}
                 style={{ background: c }} />
@@ -357,7 +373,7 @@ export function EditorScreen({ api, store, edition, onBack, title, extra }: Edit
             </section>
           )}
 
-          {s.map && <p className="text-xs text-slate-400 phone:hidden">{t('undoSteps', { n: s.past.length })}</p>}
+          {s.map && <p className="text-xs text-slate-400 phone:hidden">{t('undoSteps', { n: s.past.length, count: s.past.length })}</p>}
 
           {/* selected line: seam (two edges), nudge, last move */}
           {line && s.tool === 'select' && (

@@ -467,9 +467,12 @@ def get_review():
         h = _sha256(s.map_path(s.review, k))
         if h is None:                    # no draft for this kitchen: nothing to review
             continue
-        a = _answers(k, s.review).get(h)
+        given = _answers(k, s.review)
+        a = given.get(h)
+        # changed = answered before, but for an earlier draft (the engine remapped it): the owner is told, not left to guess
         items.append({"id": k, "hash": h, "answer": a.get("answer") if a else None,
-                      "where": a.get("where") if a else None, "at": a.get("server_t") if a else None})
+                      "where": a.get("where") if a else None, "at": a.get("server_t") if a else None,
+                      "changed": a is None and bool(given)})
     nxt = next((i for i, x in enumerate(items) if x["answer"] is None), len(items))
     return {"base": s.review, "name": s.folder.name, "items": items, "next": nxt}
 
