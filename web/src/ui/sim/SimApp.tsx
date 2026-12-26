@@ -18,7 +18,7 @@ import {
   watermarkLines, shareFileName, type LeadDraft, type LeadField, type SimColour, type SimConfig, type SimGallery,
   type SimLang, type SimModel, type SimProfile,
 } from '../../core/sim';
-import { SIM_TIMEOUT_S, simShowsExamples, simStepKey, simWait, type SimStage } from '../../core/simWait';
+import { SIM_TIMEOUT_S, simShowsExamples, simStepDetailKey, simStepKey, simWait, type SimStage } from '../../core/simWait';
 import { setLang } from '../i18n';
 import { BeforeAfter } from './BeforeAfter';
 
@@ -432,14 +432,18 @@ export default function SimApp({ maker }: { maker: string }) {
     const steps: [SimStage, string][] = (['upload', 'map', 'paint'] as const).map((k) => [k, t(simStepKey(k, nPhotos))]);
     const at = steps.findIndex(([k]) => k === stage);
     const w = simWait(stage, stage === 'paint' ? paintAt ?? stageAt : stageAt, now, nPhotos);
+    const detail = simStepDetailKey(w);   // D-276 d: one fixed line under the current step
     body = (
       <div className="mx-auto flex w-full max-w-md flex-col gap-4 px-4 pt-10" role="status" data-testid="sim-working">
         <h1 className="text-xl font-bold">{t('sim.working.title')}</h1>
         <ol className="flex flex-col gap-2">
           {steps.map(([k, label], i) => (
-            <li key={k} className={`flex items-center gap-3 ${i > at ? 'opacity-40' : ''}`}>
-              <span className={`h-3 w-3 rounded-full ${i < at ? 'bg-[var(--sim-primary)]' : i === at ? 'animate-pulse bg-[var(--sim-accent)]' : 'bg-black/20'}`} />
-              {label}
+            <li key={k} className={`flex flex-col ${i > at ? 'opacity-40' : ''}`}>
+              <span className="flex items-center gap-3">
+                <span className={`h-3 w-3 shrink-0 rounded-full ${i < at ? 'bg-[var(--sim-primary)]' : i === at ? 'animate-pulse bg-[var(--sim-accent)]' : 'bg-black/20'}`} />
+                {label}
+              </span>
+              {i === at && detail && <span className="ms-6 text-sm opacity-80" data-testid="sim-step-detail">{t(detail)}</span>}
             </li>
           ))}
         </ol>

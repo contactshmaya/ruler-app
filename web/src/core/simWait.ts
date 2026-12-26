@@ -42,6 +42,14 @@ export function simStepKey(stage: SimStage, photos: number): string {
   return stage === 'upload' && photos > 1 ? 'sim.working.uploadMany' : `sim.working.${stage}`;
 }
 
+/** T-115 D-276 d: one fixed line under the current step (no rotation, no timer), only while the stage is in its start
+ * line; from the stage's long line on, that line takes over. Plural upload wording for several photos. */
+export function simStepDetailKey(w: SimWait | null): string | null {
+  if (!w || w.line !== 'start') return null;
+  if (w.stage === 'upload') return w.lineKey.startsWith('sim.wait.upload1.') ? 'sim.working.detail.upload' : 'sim.working.detail.uploadMany';
+  return `sim.working.detail.${w.stage}`;
+}
+
 /** "This is taking a little longer, meanwhile see examples": only once the CURRENT stage passed its own 2 minutes, so
  * it never carries over to the next stage at 0:00 (owner's eye T-115 r1, fix 1). */
 export function simShowsExamples(w: SimWait | null): boolean {

@@ -79,6 +79,7 @@ for (const lang of LANGS) {
       // one photo: the step and the line under it are singular (owner's eye r1, fix 3)
       await expect(page.getByTestId('sim-working').getByText(msg(lang, 'sim.working.upload'), { exact: true })).toBeVisible();
       await expect(page.getByTestId('sim-wait-line')).toHaveText(msg(lang, 'sim.wait.upload1.start'));
+      await expect(page.getByTestId('sim-step-detail')).toHaveText(msg(lang, 'sim.working.detail.upload'));   // D-276 d
       await expect(page.getByTestId('sim-slow')).toHaveCount(0);
       await expect.poll(() => up.seen()).toBe(1);
       // the clock starts with the stage (the upload stage includes the photo's resize on the device)
@@ -89,6 +90,7 @@ for (const lang of LANGS) {
       await expect(wait).toHaveAttribute('data-phase', 'long');
       await expect(page.getByTestId('sim-wait-line')).toHaveText(msg(lang, 'sim.wait.upload1.long'));
       await expect(page.getByTestId('sim-slow')).toBeVisible();                  // after this stage's own 2 minutes
+      await expect(page.getByTestId('sim-step-detail')).toHaveCount(0);          // the long line takes over
       expect(await seconds(page, 'sim-elapsed', lang)).toBeGreaterThanOrEqual(s0 + 125);
       expect(await page.getByTestId('sim-working').innerText()).not.toMatch(/%/);
       await shot(page, lang, w, h, '2_upload_long');
@@ -101,6 +103,7 @@ for (const lang of LANGS) {
       await expect(page.getByTestId('sim-wait-line')).toHaveText(msg(lang, 'shell.processing.wait.start'));
       expect(await seconds(page, 'sim-elapsed', lang)).toBeLessThanOrEqual(realSince(tMap));
       await expect(page.getByTestId('sim-slow')).toHaveCount(0);                 // owner's eye r1 fix 1: not carried over
+      await expect(page.getByTestId('sim-step-detail')).toHaveText(msg(lang, 'sim.working.detail.map'));
       await shot(page, lang, w, h, '3_map');
       await page.clock.fastForward(125_000);
       await expect(page.getByTestId('sim-wait-line')).toHaveText(msg(lang, 'sim.wait.map.long'));
@@ -115,6 +118,7 @@ for (const lang of LANGS) {
       await expect(page.getByTestId('sim-wait-line')).toHaveText(msg(lang, 'sim.wait.paint.start'));
       expect(await seconds(page, 'sim-elapsed', lang)).toBeLessThanOrEqual(realSince(tPaint));
       await expect(page.getByTestId('sim-slow')).toHaveCount(0);
+      await expect(page.getByTestId('sim-step-detail')).toHaveText(msg(lang, 'sim.working.detail.paint'));
       await shot(page, lang, w, h, '5_paint');
       await page.clock.fastForward(125_000);                                     // a slow paint (owner's eye r1)
       await expect(page.getByTestId('sim-wait-line')).toHaveText(msg(lang, 'sim.wait.paint.long'));
@@ -143,6 +147,7 @@ for (const lang of LANGS) {
       await expect.poll(() => up.seen()).toBe(1);
       await expect(page.getByTestId('sim-working').getByText(msg(lang, 'sim.working.uploadMany'), { exact: true })).toBeVisible();
       await expect(page.getByTestId('sim-wait-line')).toHaveText(msg(lang, 'sim.wait.upload.start'));
+      await expect(page.getByTestId('sim-step-detail')).toHaveText(msg(lang, 'sim.working.detail.uploadMany'));
       await shot(page, lang, w, h, '0_upload_3photos');
       up.release();
       await context.close();

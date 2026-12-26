@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import he from '../../messages/he.json';
 import en from '../../messages/en.json';
 import { WAIT_LATE_S, WAIT_LONG_S } from './mappingWait';
-import { dividerFraction, SIM_STAGES, SIM_TIMEOUT_S, simLines, simShowsExamples, simStepKey, simThresholds, simWait, simWaitLineKey, type SimStage } from './simWait';
+import { dividerFraction, SIM_STAGES, SIM_TIMEOUT_S, simLines, simShowsExamples, simStepDetailKey, simStepKey, simThresholds, simWait, simWaitLineKey, type SimStage } from './simWait';
 
 const T0 = Date.parse('2026-12-26T10:00:00Z');
 const get = (m: object, key: string): unknown => key.split('.').reduce<unknown>((o, k) => (o as Record<string, unknown> | undefined)?.[k], m);
@@ -119,5 +119,31 @@ describe('full-screen before / after divider', () => {
   it('clamps', () => {
     expect(dividerFraction(-5, false)).toBe(0);
     expect(dividerFraction(140, false)).toBe(1);
+  });
+});
+
+describe('T-115 D-276 d: one fixed line under the current step', () => {
+  it('upload (singular / plural), map, paint: one fixed key each, while the stage is in its start line', () => {
+    expect(simStepDetailKey(simWait('upload', T0, T0 + 5_000, 1))).toBe('sim.working.detail.upload');
+    expect(simStepDetailKey(simWait('upload', T0, T0 + 5_000, 3))).toBe('sim.working.detail.uploadMany');
+    expect(simStepDetailKey(simWait('map', T0, T0 + 5_000, 3))).toBe('sim.working.detail.map');
+    expect(simStepDetailKey(simWait('paint', T0, T0 + 5_000, 1))).toBe('sim.working.detail.paint');
+    expect(simStepDetailKey(null)).toBeNull();
+  });
+  it('fixed: the same line all through the start phase (no rotation, no timer)', () => {
+    const keys = new Set([0, 10_000, 30_000, 59_000].map((d) => simStepDetailKey(simWait('paint', T0, T0 + d, 1))));
+    expect(keys.size).toBe(1);
+  });
+  it('the stage\'s long line (half its timeout) takes over: no step line from then on', () => {
+    expect(simStepDetailKey(simWait('paint', T0, T0 + 60_000, 1))).toBeNull();
+    expect(simStepDetailKey(simWait('map', T0, T0 + 120_000, 1))).toBeNull();
+    expect(simStepDetailKey(simWait('upload', T0, T0 + 120_000, 2))).toBeNull();
+  });
+  it('the approved wording, he + en, present tense, never "done"', () => {
+    expect(he.sim.working.detail).toEqual({ upload: 'מכינים את התמונה לשליחה', uploadMany: 'מכינים את התמונות לשליחה',
+      map: 'מחפשים דלתות, מגירות ופנלים', paint: 'צובעים רק את החזיתות, לא את הקירות והמשטח' });
+    expect(en.sim.working.detail).toEqual({ upload: 'Getting the photo ready to send', uploadMany: 'Getting the photos ready to send',
+      map: 'Looking for the cabinet doors, drawers and panels', paint: 'Painting only the fronts, not the walls or counter' });
+    for (const m of [he, en]) for (const s of Object.values(m.sim.working.detail)) expect(s).not.toMatch(/done|finished|הסתיים|מוכן|אור|צל|light|shadow/i);
   });
 });
