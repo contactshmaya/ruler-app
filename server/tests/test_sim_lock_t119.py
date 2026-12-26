@@ -115,6 +115,18 @@ class GlobalCapTest(Base):
         self.assertEqual(self.req(headers={"X-Real-IP": MALLORY}).status_code, 200)   # no per-visitor lock
 
 
+class BypassClosedTest(SimCase):
+    """Vera (T-119): the live bypass itself, with no new setting names, so it also runs on 2be5067's server code."""
+
+    def test_35_wrong_codes_each_with_another_forwarded_for_end_paused(self):
+        last = None
+        for i in range(35):                         # a fresh connection each time, a different X-Forwarded-For, no X-Real-IP
+            c = Client(self.app, {"Accept-Language": "en", "X-Sim-Visitor": str(uuid.uuid4()), "X-Sim-Code": "wrong-code-x",
+                                  "X-Forwarded-For": f"81.2.{i}.{i + 1}"}, client=PROXY)
+            last = c.get("/api/v1/sim/demo")
+        self.assertEqual((last.status_code, last.json()["reason"]), (429, "SIM_CODE_PAUSED"), last.content)
+
+
 class RealIpKeyTest(Base):
     LOCK_KEY = "x-real-ip"
 

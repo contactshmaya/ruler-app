@@ -12,7 +12,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_
 # T-109, owner's rule 2026-12-26: settings that are not secrets live here, not in Railway variables (a Railway variable
 # of the same name still overrides). FORWARDED_ALLOW_IPS = uvicorn's own safe default: trust proxy headers from this
 # container only. Never "*": uvicorn then takes the visitor-chosen leftmost X-Forwarded-For entry as the client. The sim
-# lock-out reads the rightmost public hop itself (cloud/sim.py client_key), so it needs no proxy address list.
+# code lock reads no X-Forwarded-For at all (T-119): a global cap on wrong codes, plus a per-visitor lock on X-Real-IP
+# only when SIM_LOCK_KEY=x-real-ip (off by default, cloud/sim.py).
 # SIM_LEADS is not set here (T-109 r2): the code defaults it to supabase only when RULER_ENV=production, memory elsewhere.
 ENV FORWARDED_ALLOW_IPS=127.0.0.1,::1
 
