@@ -5,7 +5,6 @@
 // to a carpenter" (stored only). Hebrew RTL first, phone first. Never any price. Every text from messages/{he,en}.json.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Expand } from 'lucide-react';
 import { appConfig } from '../../adapters/config';
 import { cloudHttp } from '../../adapters/cloudHttp';
 import { fetchImageUrl, releaseImageUrl } from '../../adapters/authImage';
@@ -19,14 +18,13 @@ import {
   watermarkLines, shareFileName, type LeadDraft, type LeadField, type SimColour, type SimConfig, type SimGallery,
   type SimLang, type SimModel, type SimProfile,
 } from '../../core/sim';
-import { simWait, type SimStage, type SimWait } from '../../core/simWait';
+import { simShowsExamples, simStepKey, simWait, type SimStage } from '../../core/simWait';
 import { setLang } from '../i18n';
-import { SimFull } from './SimFull';
+import { BeforeAfter } from './BeforeAfter';
 
 type Screen = 'code' | 'landing' | 'upload' | 'working' | 'result' | 'lead' | 'sent' | 'gallery' | 'contact';
 interface Picked { id: string; file: File; thumb: string }
 interface SimPhotoState { photoId: string; before: string | null; mapped: boolean; fronts: number; error: string | null }
-const SLOW_MS = 45_000;
 
 function useReason() {
   const { t } = useTranslation();
@@ -59,48 +57,6 @@ function Btn(p: { onClick?: () => void; children: React.ReactNode; kind?: 'main'
         : 'border border-[var(--sim-primary)] bg-transparent text-[var(--sim-primary)]'}`}>
       {p.children}
     </button>
-  );
-}
-
-/** Before / after. `pos` = how much of the picture, from the reading start, shows "before". Left-to-right: before on
- * the left, after covers the right part. Hebrew (owner's eye F5): before on the right, after on the left, and the range
- * fills from the right. The picture itself is never mirrored. */
-function BeforeAfter({ before, after, label, beforeText, afterText, busy, wait, rtl }: { before: string; after: string | null; label: string; beforeText: string; afterText: string; busy?: string | null; wait?: SimWait | null; rtl: boolean }) {
-  const { t } = useTranslation();
-  const [pos, setPos] = useState(50);
-  const [full, setFull] = useState(false);   // T-115: full screen with pinch-zoom (SimFull), same slider position
-  return (
-    <div dir={rtl ? 'rtl' : 'ltr'} className="relative mx-auto w-full select-none" data-testid="sim-before-after">
-      <div className="relative w-full overflow-hidden rounded-xl bg-black/5">
-        <img src={before} alt={beforeText} className="block h-auto max-h-[58dvh] w-full object-contain pland:max-h-[70dvh]" draggable={false} />
-        {after && (
-          <img src={after} alt={afterText} data-testid="sim-after" draggable={false}
-            className="absolute inset-0 block h-full w-full object-contain" style={{ clipPath: rtl ? `inset(0 ${pos}% 0 0)` : `inset(0 0 0 ${pos}%)` }} />
-        )}
-        {after && <div className="pointer-events-none absolute inset-y-0 w-0.5 bg-white shadow" data-testid="sim-divider" style={rtl ? { right: `${pos}%` } : { left: `${pos}%` }} />}
-        <span className="absolute start-2 top-2 rounded bg-black/55 px-2 py-0.5 text-xs text-white" data-testid="sim-before-label">{beforeText}</span>
-        {after && <span className="absolute end-2 top-2 rounded bg-black/55 px-2 py-0.5 text-xs text-white" data-testid="sim-after-label">{afterText}</span>}
-        {busy && (
-          <div className="absolute inset-x-0 bottom-0 flex flex-col gap-0.5 bg-black/60 px-3 py-2 text-center text-sm text-white" role="status" data-testid="sim-busy">
-            <span>{busy}{wait && <> <span className="tabular-nums" data-testid="sim-busy-elapsed">{t(wait.elapsedKey, { time: wait.clock })}</span></>}</span>
-            {wait && <span className="text-xs opacity-90" data-testid="sim-busy-line" data-phase={wait.line}>{t(wait.lineKey)}</span>}
-          </div>
-        )}
-      </div>
-      <div className="mt-1 flex items-center gap-2">
-        {after
-          ? <input type="range" min={0} max={100} value={pos} aria-label={label} data-testid="sim-slider"
-            onChange={(e) => setPos(Number(e.target.value))}
-            className="h-11 min-w-0 flex-1 accent-[var(--sim-primary)]" />
-          : <span className="flex-1" />}
-        <button type="button" onClick={() => setFull(true)} aria-label={t('sim.result.full')} title={t('sim.result.full')} data-testid="sim-full-open"
-          className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1 rounded-lg border border-[var(--sim-primary)] px-2 text-sm font-medium text-[var(--sim-primary)]">
-          <Expand size={20} aria-hidden="true" /><span className="hidden sm:inline">{t('sim.result.full')}</span>
-        </button>
-      </div>
-      {full && <SimFull before={before} after={after} rtl={rtl} pos={pos} setPos={setPos} beforeText={beforeText} afterText={afterText}
-        label={label} onClose={() => setFull(false)} />}
-    </div>
   );
 }
 
@@ -185,7 +141,7 @@ export default function SimApp({ maker }: { maker: string }) {
   const [paintAt, setPaintAt] = useState<number | null>(null);
   const [mapAt, setMapAt] = useState<Record<string, number>>({});
   const [now, setNow] = useState(() => Date.now());
-  const [slow, setSlow] = useState(false);
+  const [nPhotos, setNPhotos] = useState(1);   // T-115 r1: singular / plural upload wording
   const [saved, setSaved] = useState(false);
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const [swatchUrls, setSwatchUrls] = useState<Record<string, string>>({});
@@ -287,9 +243,8 @@ export default function SimApp({ maker }: { maker: string }) {
     if (!picked.length || !cfg) return;
     setScreen('working');
     setStage('upload');
-    setSlow(false);
+    setNPhotos(picked.length);
     setMessage(null);
-    const timer = setTimeout(() => setSlow(true), SLOW_MS);
     try {
       const done: SimPhotoState[] = [];
       let firstMap: Promise<void> | null = null;
@@ -315,8 +270,6 @@ export default function SimApp({ maker }: { maker: string }) {
       const r = reasonOf(e);
       if (wantsContact(r.reason)) showContact(r.text);
       else { setMessage(r.text); setScreen(photos.length || picked.length ? 'upload' : 'landing'); }
-    } finally {
-      clearTimeout(timer);
     }
   };
 
@@ -476,8 +429,9 @@ export default function SimApp({ maker }: { maker: string }) {
       </div>
     );
   } else if (screen === 'working') {
-    const steps: ['upload' | 'map' | 'paint', string][] = [['upload', t('sim.working.upload')], ['map', t('sim.working.map')], ['paint', t('sim.working.paint')]];
+    const steps: [SimStage, string][] = (['upload', 'map', 'paint'] as const).map((k) => [k, t(simStepKey(k, nPhotos))]);
     const at = steps.findIndex(([k]) => k === stage);
+    const w = simWait(stage, stage === 'paint' ? paintAt ?? stageAt : stageAt, now, nPhotos);
     body = (
       <div className="mx-auto flex w-full max-w-md flex-col gap-4 px-4 pt-10" role="status" data-testid="sim-working">
         <h1 className="text-xl font-bold">{t('sim.working.title')}</h1>
@@ -489,17 +443,14 @@ export default function SimApp({ maker }: { maker: string }) {
             </li>
           ))}
         </ol>
-        {(() => {
-          const w = simWait(stage, stage === 'paint' ? paintAt ?? stageAt : stageAt, now);
-          return w && (
-            <div className="flex flex-col gap-1 rounded-xl bg-white/70 px-4 py-3" data-testid="sim-wait" data-stage={w.stage} data-phase={w.line}>
-              <span className="text-lg font-semibold tabular-nums" data-testid="sim-elapsed">{t(w.elapsedKey, { time: w.clock })}</span>
-              <span className="text-sm" data-testid="sim-wait-line">{t(w.lineKey)}</span>
-            </div>
-          );
-        })()}
-        {slow && cfg.gallery && (
-          <div className="flex flex-col gap-2"><p className="text-sm">{t('sim.working.slow')}</p>
+        {w && (
+          <div className="flex flex-col gap-1 rounded-xl bg-white/70 px-4 py-3" data-testid="sim-wait" data-stage={w.stage} data-phase={w.line}>
+            <span className="text-lg font-semibold tabular-nums" data-testid="sim-elapsed">{t(w.elapsedKey, { time: w.clock })}</span>
+            <span className="text-sm" data-testid="sim-wait-line">{t(w.lineKey)}</span>
+          </div>
+        )}
+        {simShowsExamples(w) && cfg.gallery && (
+          <div className="flex flex-col gap-2" data-testid="sim-slow"><p className="text-sm">{t('sim.working.slow')}</p>
             <Btn kind="plain" onClick={openGallery}>{t('sim.landing.examples')}</Btn></div>
         )}
       </div>

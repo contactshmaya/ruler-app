@@ -11,11 +11,24 @@ export type SimWaitLine = 'start' | 'long' | 'late';
 
 export interface SimWait { stage: SimStage; sec: number; clock: string; line: SimWaitLine; lineKey: string; elapsedKey: string }
 
-/** The message key under the time. The map reuses the carpenter app's start and long lines (same engine, same
- * times); its late line is the simulator's own (a homeowner cannot mark a photo by hand). */
-export function simWaitLineKey(stage: SimStage, line: SimWaitLine): string {
-  if (stage === 'map' && line !== 'late') return `shell.processing.wait.${line}`;
+/** The message key under the time. The map reuses the carpenter app's start line (same engine, same times); its long
+ * and late lines are the simulator's own (owner's eye T-115 r1: a homeowner's words, "still finding the fronts", not
+ * "mapping"; and a homeowner cannot mark a photo by hand). The upload line is singular for one photo, plural for more. */
+export function simWaitLineKey(stage: SimStage, line: SimWaitLine, photos = 2): string {
+  if (stage === 'map' && line === 'start') return 'shell.processing.wait.start';
+  if (stage === 'upload' && photos === 1) return `sim.wait.upload1.${line}`;
   return `sim.wait.${stage}.${line}`;
+}
+
+/** The step's own name on the working screen: "Uploading the photo" for one, "…the photos" for more (owner's eye r1). */
+export function simStepKey(stage: SimStage, photos: number): string {
+  return stage === 'upload' && photos > 1 ? 'sim.working.uploadMany' : `sim.working.${stage}`;
+}
+
+/** "This is taking a little longer, meanwhile see examples": only once the CURRENT stage passed its own 2 minutes, so
+ * it never carries over to the next stage at 0:00 (owner's eye T-115 r1, fix 1). */
+export function simShowsExamples(w: SimWait | null): boolean {
+  return !!w && w.line !== 'start';
 }
 
 export function simWaitLine(sec: number): SimWaitLine {
@@ -23,11 +36,11 @@ export function simWaitLine(sec: number): SimWaitLine {
 }
 
 /** The wait of a stage that began at `startMs` (device ms), or null when nothing is waiting. */
-export function simWait(stage: SimStage, startMs: number | null, nowMs: number): SimWait | null {
+export function simWait(stage: SimStage, startMs: number | null, nowMs: number, photos = 2): SimWait | null {
   if (startMs === null || !Number.isFinite(startMs)) return null;
   const sec = Math.max(0, Math.floor((nowMs - startMs) / 1000));
   const line = simWaitLine(sec);
-  return { stage, sec, clock: clockText(sec), line, lineKey: simWaitLineKey(stage, line), elapsedKey: 'shell.processing.wait.elapsed' };
+  return { stage, sec, clock: clockText(sec), line, lineKey: simWaitLineKey(stage, line, photos), elapsedKey: 'shell.processing.wait.elapsed' };
 }
 
 /** Full-screen before / after: where the divider stands, as a fraction of the picture's width from its left edge.

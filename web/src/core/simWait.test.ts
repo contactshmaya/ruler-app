@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import he from '../../messages/he.json';
 import en from '../../messages/en.json';
 import { WAIT_LATE_S, WAIT_LONG_S } from './mappingWait';
-import { dividerFraction, SIM_STAGES, simWait, simWaitLineKey, type SimStage } from './simWait';
+import { dividerFraction, SIM_STAGES, simShowsExamples, simStepKey, simWait, simWaitLineKey, type SimStage } from './simWait';
 
 const T0 = Date.parse('2026-12-26T10:00:00Z');
 const get = (m: object, key: string): unknown => key.split('.').reduce<unknown>((o, k) => (o as Record<string, unknown> | undefined)?.[k], m);
@@ -33,9 +33,9 @@ describe('simWait', () => {
       expect(simWait(stage, T0, T0 + 300_000)!.line).toBe('late');
     }
   });
-  it('the map reuses the carpenter app\'s start and long lines; its late line is the simulator\'s (no "mark by hand")', () => {
+  it('the map reuses the carpenter app\'s start line; its long and late lines are the simulator\'s (owner\'s eye r1: no "mapping", no "mark by hand")', () => {
     expect(simWaitLineKey('map', 'start')).toBe('shell.processing.wait.start');
-    expect(simWaitLineKey('map', 'long')).toBe('shell.processing.wait.long');
+    expect(simWaitLineKey('map', 'long')).toBe('sim.wait.map.long');
     expect(simWaitLineKey('map', 'late')).toBe('sim.wait.map.late');
     expect(simWaitLineKey('upload', 'start')).toBe('sim.wait.upload.start');
     expect(simWaitLineKey('paint', 'long')).toBe('sim.wait.paint.long');
@@ -45,14 +45,42 @@ describe('simWait', () => {
     for (const m of [he, en]) {
       for (const stage of SIM_STAGES as readonly SimStage[]) {
         for (const line of ['start', 'long', 'late'] as const) {
-          const s = get(m, simWaitLineKey(stage, line));
-          expect(typeof s, `${simWaitLineKey(stage, line)}`).toBe('string');
-          expect(s as string).not.toMatch(/%/);
+          for (const photos of [1, 2, 3]) {
+            const s = get(m, simWaitLineKey(stage, line, photos));
+            expect(typeof s, `${simWaitLineKey(stage, line, photos)}`).toBe('string');
+            expect(s as string).not.toMatch(/%/);
+          }
         }
+        for (const photos of [1, 3]) expect(typeof get(m, simStepKey(stage, photos))).toBe('string');
       }
       expect(get(m, 'shell.processing.wait.elapsed') as string).toContain('{{time}}');
       expect(get(m, 'sim.wait.map.late') as string).not.toMatch(/hand|ידני/);
+      for (const line of ['long', 'late']) expect(get(m, `sim.wait.map.${line}`) as string, line).not.toMatch(/mapping|המיפוי/i);
     }
+    expect(he.sim.wait.map.long).toContain('עדיין מזהים את החזיתות');
+    expect(en.sim.wait.map.long).toContain('Still finding the fronts');
+  });
+  it('owner\'s eye r1 fix 3: one photo reads singular, more than one plural, in the step and in the line under it', () => {
+    expect(simStepKey('upload', 1)).toBe('sim.working.upload');
+    expect(simStepKey('upload', 2)).toBe('sim.working.uploadMany');
+    expect(simWaitLineKey('upload', 'start', 1)).toBe('sim.wait.upload1.start');
+    expect(simWaitLineKey('upload', 'long', 3)).toBe('sim.wait.upload.long');
+    expect(simStepKey('map', 3)).toBe('sim.working.map');
+    expect(en.sim.working.upload).toMatch(/photo$/);
+    expect(en.sim.working.uploadMany).toMatch(/photos$/);
+    expect(en.sim.wait.upload1.start).not.toMatch(/photos/);
+    expect(en.sim.wait.upload.start).toMatch(/photos/);
+    expect(he.sim.wait.upload1.start).toContain('התמונה');
+    expect(he.sim.wait.upload1.start).not.toContain('התמונות');
+    expect(he.sim.working.uploadMany).toContain('התמונות');
+  });
+  it('owner\'s eye r1 fix 1: "taking a little longer / see examples" only after the current stage\'s own 2 minutes; a new stage starts without it', () => {
+    expect(simShowsExamples(null)).toBe(false);
+    expect(simShowsExamples(simWait('upload', T0, T0 + 119_000))).toBe(false);
+    expect(simShowsExamples(simWait('upload', T0, T0 + 130_000))).toBe(true);
+    // the upload took 130 s; the map stage begins now: at its 0:00 no examples line
+    expect(simShowsExamples(simWait('map', T0 + 130_000, T0 + 130_000))).toBe(false);
+    expect(simShowsExamples(simWait('paint', T0, T0 + 300_000))).toBe(true);
   });
 });
 
