@@ -152,6 +152,7 @@ export default function EditorCanvas({ store, photoUrl, fitSignal, idOf = (id) =
       active: grab?.name ?? s.selectedLine, grab, addPts,
       preview: s.preview, previewColor: s.previewColor, showLabels: !s.preview, addRect,
       focus: s.inspect !== null ? s.selectedFront : null,
+      mark: review?.mark ?? null,
       photo: s.photo, toCheck: new Set(s.map ? partsToCheck(s.map, s.photo).map((x) => x.id) : []),
       code: (f) => idOf(f.id),
       label: (f) => {
@@ -161,24 +162,6 @@ export default function EditorCanvas({ store, photoUrl, fitSignal, idOf = (id) =
         return `${idOf(f.id)} · ${t(kindKey(f))}${hint}${p ? ` ${p.sure ? '=' : '≈'}${idOf(p.other)}` : ''}`;
       },
     });
-    const mark = review?.mark;
-    if (mark) {
-      // T-111: the spot the owner tapped as wrong (drawing only; the point is in image px, placed by core's toScreen)
-      const [x, y] = toScreen(view, mark);
-      ctx.save();
-      ctx.lineWidth = 2.5;          // thin (owner's eye r1, minor): the label under it stays readable
-      for (const [r, c] of [[21, 'rgba(0,0,0,0.6)'], [18, '#f43f5e']] as const) {
-        ctx.strokeStyle = c;
-        ctx.beginPath();
-        ctx.arc(x, y, r, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-      ctx.fillStyle = '#f43f5e';
-      ctx.beginPath();
-      ctx.arc(x, y, 4, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
   }, [s.map, s.selectedFront, s.selectedLine, s.preview, s.previewColor, s.photo, s.inspect, img, view, size, highlight, addRect, grab, addPts, t, idOf, review?.mark]);
 
   const local = (e: React.PointerEvent): Pt => {

@@ -21,6 +21,8 @@ export const KIND_TINT: Record<FrontKind, string> = {
 };
 
 export interface DrawInput {
+  /** T-111: the review's "wrong" spot (image px), drawn under the front labels so a label stays readable. */
+  mark?: Pt | null;
   map: MapSpec | null;
   image: CanvasImageSource | null;
   view: View;
@@ -255,6 +257,24 @@ export function draw(ctx: CanvasRenderingContext2D, w: number, h: number, dpr: n
       ctx.arc(s[0], s[1], 4, 0, Math.PI * 2);
       ctx.fill();
     }
+  }
+
+  // T-111 r3: the "wrong" spot, before the labels (owner's eye: the ring covered the label on the tablet)
+  if (d.mark) {
+    const [x, y] = toScreen(v, d.mark);
+    ctx.save();
+    ctx.lineWidth = 2.5;
+    for (const [r, c] of [[21, 'rgba(0,0,0,0.6)'], [18, '#f43f5e']] as const) {
+      ctx.strokeStyle = c;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#f43f5e';
+    ctx.beginPath();
+    ctx.arc(x, y, 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   }
 
   // front ids

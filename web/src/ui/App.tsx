@@ -172,7 +172,9 @@ export function EditorScreen({ api, store, edition, onBack, title, extra, lean =
   const axis = s.map && line ? nudgeAxis(s.map, line) : null;
   // carpenter version: fronts are named by number only (owner's eye 12-16, B2); the internal version keeps map ids
   const shownIds = useMemo(() => displayIds(s.map), [s.map]);
-  const idOf = useCallback((id: string) => (feat.numberIds ? shownIds.get(id) ?? id : id), [feat.numberIds, shownIds]);
+  // T-111 r3: the review's Fix step keeps the map codes (U1, B2 …) the review screen shows, not numbers
+  const numbered = feat.numberIds && !lean;
+  const idOf = useCallback((id: string) => (numbered ? shownIds.get(id) ?? id : id), [numbered, shownIds]);
 
   function finish() {
     // owner 2026-12-05: "after approving a kitchen, I can't go back" – a second press reopens it

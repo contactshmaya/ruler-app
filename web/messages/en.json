@@ -1235,7 +1235,7 @@
     "wherePrompt": "Tap where it's wrong (optional)",
     "whereSet": "Spot marked. Tap again to move it.",
     "saveWrong": "Save as wrong",
-    "saveNoSpot": "Save without a spot",
+    "saveNoSpot": "Save without marking",
     "cancel": "Cancel",
     "stop": "Stop",
     "back": "Previous map",
