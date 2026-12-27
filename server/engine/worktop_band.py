@@ -39,9 +39,21 @@ Guard (all lengths in px of a 1366-wide view, scaled to the photo):
     three fronts measured 0.92-1.0.
   - fit rms MAX_RMS_VIEW = 2.0 view px: the lip's lower edge is straight; measured 0.7-1.3 view px.
   - occluded columns (the scan meets a map occluder) < MAX_OCC = 0.25.
-A front where the columns show no lip (under MIN_LIP_SHARE of them) or the band's median is at most MIN_VIEW_PX is left
-alone without a flag. Where a lip is seen but any guard fails, nothing changes and the front is listed in `refused`
-with the reason (the job carries a flag). carries a flag). $0, numpy / OpenCV only, no network."""
+A front where the columns show no lip (under MIN_LIP_SHARE of them) or the band's median is at most MIN_VIEW_PX = 4
+view px is left alone without a flag. Why 4: on the owner-verified (D-290) eye-level maps, whose top lines are truth,
+the finder reports 2-3.5 view px of "lip" on most top fronts (the face's top rows blend into the shade); bands that
+small are inside its own error. Bench: no agent-map trim over 4 view px reaches more than 2.1 px into the truth face;
+the lips it leaves (eye-level, under 4 view px = 6 px of a 2040 px photo) are the small ones. Known residual: a face
+in deep shade under the worktop (D-290 own_hob_std N9 wood, N10 white; diagnostic run only, those fronts have no group
+and are never touched) read as 10-14 px of lip; the agent map's front there (T7 hob_std D1) is refused (not straight).
+The cut follows the fitted line but is never deeper than the columns' own findings (5-column median; a column with
+no lip under the line counts 0), is not extrapolated past the measured columns (10-90 % of the width) and stops SAFE_VIEW_PX = 1.5 view px short of the found
+edge: on the first eye-level renders (075318 C1a / C2a) an edge 1-2 px into the white face, or the fitted line run on
+over columns that showed no lip, left a thin white sliver of the old face, which shows far more than paint on the lip's
+shadow.
+`trimmed_height_*` = the cut; `lip_height_*` = the measured lip (how far the map's top line is too high, for T-145).
+Where a lip is seen but any guard fails, nothing changes and the front is listed in `refused` with the reason (the job
+carries a flag). $0, numpy / OpenCV only, no network."""
 import cv2
 import numpy as np
 
@@ -55,7 +67,7 @@ MAX_H_SHARE = 0.15
 MIN_AGREE = 0.6
 MAX_RMS_VIEW = 2.0
 MAX_OCC = 0.25
-MIN_VIEW_PX = 2.0            # median hit at or under this: the top line is already on the face, nothing to cut
+MIN_VIEW_PX = 4.0            # band median at or under this: nothing to cut (the finder's own error on true lines)
 SCAN_VIEW_PX = 60.0          # the scan reaches this far (past MAX_VIEW_PX, so a too-wide band is seen and refused)
 SCAN_H_SHARE = 0.30
 RUN_VIEW_PX = 4.0            # consecutive face-matching samples that mark the face (6 px on a 2000 px photo)
@@ -67,6 +79,8 @@ MIN_LIP_SHARE = 0.25         # under this share of columns showing the worktop's
 SNAP_VIEW_PX = 12.0          # a dark line (the lip's shadow) up to this far above the colour hit is the real edge
 MIN_STEP_L = 12.0            # fallback: the light-to-dark step is at least this many L* units
 ABOVE_CHECK_VIEW_PX = 8.0    # another front within this far over the top line: not a top-row front
+SAFE_VIEW_PX = 1.5           # the cut stops this far above the found edge (old face showing is worse than paint on
+                             # the lip's shadow: T-144 bench, 075318 C1a / C2a white slivers)
 UP_PX = 3                    # the front's own edge band above its line that goes with the cut (= the D-47 grow)
 
 
@@ -253,7 +267,9 @@ def measure_front(lab, q, occ, scale):
         seen = lipcol.mean() >= MIN_AGREE
         hits = first_run((d_face < d_top) & valid)
         hits[~lipcol] = np.nan
-        r, method = fit(snap_valley(hits)), "colour"
+        used = snap_valley(hits)
+        r, method = fit(used), "colour"
+        cap = np.where(lipcol | occ_col, used, 0.0)              # a column with no lip under the line: no cut there
     else:
         # fallback (wood or same-colour fronts: worktop and face look alike): the lip's lower edge = the strongest
         # light-to-dark step along the scan (its shadow)
@@ -263,13 +279,14 @@ def measure_front(lab, q, occ, scale):
         step[~valid] = -np.inf
         j = np.argmax(step, axis=1)
         strong = step[np.arange(COLS), j] >= MIN_STEP_L
-        r, method = fit(np.where(strong, j.astype(float) + k, np.nan)), "shadow"
+        cap = np.where(strong, j.astype(float) + k, np.nan)
+        r, method = fit(cap), "shadow"
         seen = r is not None and r[2] >= MIN_AGREE
     if r is None:
         return ("refuse" if seen else "none"), dict(info, why="no_edge")
     a, b, agree, rms = r
     tt = np.linspace(0.0, 1.0, 41)
-    band = np.maximum(a + b * tt, 0.0)
+    band = np.maximum(a + b * np.clip(tt, SPAN[0], SPAN[1]), 0.0)   # no extrapolation past the measured columns
     Pf = TL + tt[:, None] * (TR - TL)
     Bf = BL + tt[:, None] * (BR - BL)
     hf = np.linalg.norm(Bf - Pf, axis=1)
@@ -287,7 +304,17 @@ def measure_front(lab, q, occ, scale):
     if why:
         return ("refuse" if seen or why not in ("columns_disagree", "not_straight") else "none"), dict(info, why=why)
     Uf = (Bf - Pf) / np.maximum(hf, 1e-6)[:, None]
-    info["_poly"] = np.vstack([Pf - UP_PX * Uf, (Pf + band[:, None] * Uf)[::-1]])
+    # never deeper than the columns' own findings (5-column median, so one noisy column does not notch the edge; a
+    # column with no lip under the line counts 0), and stop short of the face: a sliver of old face shows far more
+    # than paint on the lip's shadow
+    fit_s = np.maximum(a + b * s, 0.0)
+    cap = np.where(np.isnan(cap), fit_s, cap)
+    pad = np.concatenate([cap[:1], cap[:1], cap, cap[-1:], cap[-1:]])
+    own = np.minimum(fit_s, np.array([np.median(pad[i:i + 5]) for i in range(COLS)]))
+    cut = np.maximum(np.interp(np.clip(tt, SPAN[0], SPAN[1]), s, own) - SAFE_VIEW_PX * scale, 0.0)
+    info.update(cut_px_max=round(float(cut.max()), 1), cut_px_median=round(float(np.median(cut)), 1),
+                cut_view_px_max=round(float(cut.max() / scale), 1))
+    info["_poly"] = np.vstack([Pf - UP_PX * Uf, (Pf + cut[:, None] * Uf)[::-1]])
     return "trim", info
 
 
@@ -340,8 +367,10 @@ def worktop_band(image_bgr, map_doc, paints=None, any_group=False):
     for fid, cut, info in cuts:
         cut &= others == 0
         keep |= cut
-        rep["trimmed"].append({"id": fid, "trimmed_height_px": info["band_px_max"],
-                               "trimmed_height_median_px": info["band_px_median"],
-                               "trimmed_height_view_px": info["band_view_px_max"], "method": info["method"],
+        rep["trimmed"].append({"id": fid, "trimmed_height_px": info["cut_px_max"],
+                               "trimmed_height_median_px": info["cut_px_median"],
+                               "trimmed_height_view_px": info["cut_view_px_max"],
+                               "lip_height_px": info["band_px_max"], "lip_height_median_px": info["band_px_median"],
+                               "method": info["method"],
                                "agree": info["agree"], "rms_px": info["rms_px"], "cut_px": int(cut.sum())})
     return (keep if keep.any() else None), rep
