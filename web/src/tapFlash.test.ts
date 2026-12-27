@@ -98,7 +98,11 @@ describe('every swatch goes through the flash (no hover, no press-and-hold)', ()
   it('sim result: model and colour strips', () => {
     const s = read('./ui/sim/SimApp.tsx');
     expect(s).toMatch(/testId="sim-models"\s*\n\s*onPick=\{\(c\) => flash\.tap\(`model:/);
-    expect(s).toMatch(/testId="sim-colours"\s*\n\s*onPick=\{\(c\) => flash\.tap\(`colour:/);
+    // T-134 (stack fix): the colour pick may first clear a failed colour (`retry`, so a tap on the selected failed colour asks
+    // again - flash.tap applies nothing then); the pick itself still goes through flash.tap, and retry only clears `failed`
+    expect(s).toMatch(/testId="sim-colours"\s*\n\s*onPick=\{\(c\) => (?:\{ retry\(c\); )?flash\.tap\(`colour:/);
+    expect(s).toMatch(/const retry = \(c: string\) => setFailed\(\(f\) => \{[^\n]*\}\);/);
+    expect(/const retry = [^\n]*/.exec(s)![0]).not.toMatch(/setColour|setModel|flash\./);
     expect(s).not.toMatch(/onPick=\{setModel\}|onPick=\{setColour\}/);
   });
   it('editor colour preview and carpenter preview', () => {
