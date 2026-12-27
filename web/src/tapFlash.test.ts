@@ -107,7 +107,16 @@ describe('every swatch goes through the flash (no hover, no press-and-hold)', ()
   });
   it('editor colour preview and carpenter preview', () => {
     expect(read('./ui/App.tsx')).toMatch(/onClick=\{\(\) => flash\.tap\(c, s\.previewColor, paintTargetIds\(s\.map\)\.length/);
-    expect(read('./ui/shell/Preview.tsx')).toMatch(/onClick=\{\(\) => flash\.tap\(c, color, targets\.length, \(\) => setColor\(c\)\)\}/);
+    // T-137 (d) (stack fix): the carpenter preview's swatch goes through tapSwatch (one tap, one render): every colour
+    // change flashes first via flash.tap(c, sw.tick, targets.length, ...) and only then sets the colour (and starts its
+    // render); the one path without a flash is the ticked colour itself (nothing changes on the picture, its render starts)
+    const pv = read('./ui/shell/Preview.tsx');
+    expect(pv).toMatch(/onClick=\{\(\) => tapSwatch\(c\)\}/);
+    const tap = /const tapSwatch = \(c: string\) => \{[\s\S]*?\n  \};/.exec(pv.replace(/\r\n/g, '\n'))![0];
+    expect(tap).toMatch(/what === 'render' && c\.toUpperCase\(\) === sw\.tick\) \{ setColor\(c\); makePreview\(c\); \}/);
+    expect(tap).toMatch(/else if \(what === 'render'\) flash\.tap\(c, sw\.tick, targets\.length, \(\) => \{ setColor\(c\); makePreview\(c\); \}\);/);
+    expect(tap).toMatch(/else if \(what === 'pick'\) flash\.tap\(c, sw\.tick, targets\.length, \(\) => setColor\(c\)\);/);
+    expect(tap.match(/setColor\(c\)/g)).toHaveLength(3);
   });
   it('no hover or long-press handlers on the swatches', () => {
     const noHold = /onPointerEnter|onMouseEnter|onContextMenu|longPress/;
