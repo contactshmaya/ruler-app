@@ -128,6 +128,9 @@
 .shell .stage .tag { position: absolute; inset-block-start: var(--s-2); inset-inline-start: var(--s-2); }
 .shell .swatches { display: flex; gap: var(--s-2); flex-wrap: wrap; }
 .shell .swatch { width: var(--t-std); height: var(--t-std); border-radius: var(--r-sm); border: 3px solid var(--c-border); cursor: pointer; }
+/* STACK-2 (T-137): on an upright phone the 6 colours fit one row at the 44 px touch minimum (48 px wrapped the 6th by
+   4 px; with T-137's colour-name line "Show the preview" then fell 13 px below the first view at 390 x 844) */
+@media (max-width: 599px) { .shell .swatch { width: var(--t-min); height: var(--t-min); } }
 .shell .swatch[aria-pressed="true"] { border-color: var(--c-select); outline: 2px solid var(--c-text); }
 /* T-137 (d): locked while a render runs (the tick stays on the colour being painted) */
 .shell /* T-137: the colour in the picture / being painted – a line of its own above the swatches */
