@@ -430,7 +430,13 @@ describe('sidewaysInchRow (T-050 F3b, the inch sizes of one row on a sideways ph
     expect(sidewaysInchRow([{ text: w1, roomW: 17 * 6.6 }, { text: t, roomW: 17 * 6.6 }], 11))
       .toEqual(['≈ 24″×30 3/8″', '≈ 23 3/4″×30 3/8″']);
   });
-  it('never drops the ≈: when even the tight form does not fit, the row stays as it is (two lines, as before)', () => {
-    expect(sidewaysInchRow([{ text: t, roomW: 16 * 6.6 }, { text: w1, roomW: 16 * 6.6 }], 11)).toEqual([t, w1]);
+  it('STACK-1: when the tight form still breaks, the tighter one closes the space after the ≈ too (the ≈ stays)', () => {
+    expect(sidewaysInchRow([{ text: w1, roomW: 16 * 6.6 }, { text: t, roomW: 16 * 6.6 }], 11))
+      .toEqual(['≈24″×30 3/8″', '≈23 3/4″×30 3/8″']);
+    // the least tight form that fits wins: 17 characters of room keep the space after the ≈
+    expect(sidewaysInchRow([{ text: t, roomW: 17 * 6.6 }], 11)).toEqual(['≈ 23 3/4″×30 3/8″']);
+  });
+  it('never drops the ≈: when even the tighter form does not fit, the row stays as it is (two lines, as before)', () => {
+    expect(sidewaysInchRow([{ text: t, roomW: 15 * 6.6 }, { text: w1, roomW: 15 * 6.6 }], 11)).toEqual([t, w1]);
   });
 });

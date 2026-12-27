@@ -681,11 +681,17 @@ export function firstRowWidth(items: readonly { id: string; y0: number; y1: numb
  * on one line at `minSize` in its box (`roomW`) but would without the spaces around the × ("≈ 23 3/4″×30 3/8″") makes
  * the **whole row** use that tight form (one form per row, like the one font size per row of O1). The ≈ is never dropped:
  * it marks an estimate (app-CLAUDE §6). Same figures. Millimetres, every other screen, the quote and the PDF keep the
- * shared format. Returns the texts in the order given.
+ * shared format. When even that breaks, the space after the ≈ goes too (STACK-1). Returns the texts in the order given.
  */
 export function sidewaysInchRow(items: readonly { text: string; roomW: number }[], minSize: number): string[] {
   const fits = (t: string, w: number) => [...t].length * SIZE_CHAR_W * minSize <= w + 1e-9;
   const tight = (t: string) => t.replace(/\s*×\s*/g, '×');
-  const needs = items.some((i) => i.text && !fits(i.text, i.roomW) && fits(tight(i.text), i.roomW));
-  return items.map((i) => (needs ? tight(i.text) : i.text));
+  // STACK-1 (T-132 A made 24″ fronts 23 3/4″): if the tight form still breaks, the tighter one also closes the space
+  // after the ≈ ("≈23 3/4″×30 7/16″"); the ≈ itself stays. The least tight form that fits every breaking size wins.
+  const tighter = (t: string) => tight(t).replace(/^≈[ \u00a0]+/, '≈');
+  const bad = items.filter((i) => i.text && !fits(i.text, i.roomW));
+  const forms = [tight, tighter];
+  const form = forms.find((f) => bad.length > 0 && bad.every((i) => fits(f(i.text), i.roomW)))
+    ?? forms.find((f) => bad.some((i) => fits(f(i.text), i.roomW)));
+  return items.map((i) => (form ? form(i.text) : i.text));
 }
