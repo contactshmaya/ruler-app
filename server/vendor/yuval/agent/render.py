@@ -1269,6 +1269,11 @@ RULER_PLINTH_RUN_LIGHT = True
 # shared divisor made separate boards keep their photo difference, own_hob_low PL1 44 vs PL2 62.) False = r6.
 RULER_PLINTH_BAY_CAP = True
 BAY_CAP_COLS = 30
+# RULER-APP (T-129 r3 follow-up, owner rule D-288 "a plinth is never in front of a front"): a plinth never paints over a
+# map part of type "panel" (a side panel) where their quads overlap - the panel stands in front. Fronts (type "front",
+# any kind incl. "panel") are drawn after the plinths anyway. Yuval's: only appliances, glass and occluders were kept
+# out of a plinth. False = as before.
+RULER_PLINTH_UNDER_PANELS = True
 
 
 def _plinth_top_sample(Yw, core, poly, x0, y0):
@@ -1500,6 +1505,9 @@ def _prepare_extras(img, spec, extras, recs, cfg, Y, lin, occ, RHO, light, info,
     H, W = img.shape[:2]
     app = [f["quad"] for f in spec["fronts"] if f.get("type") in ("appliance", "glass")]
     prot = np.maximum(_poly_full(app, img.shape), occ) if app else occ    # never on an appliance, glass, occluder
+    pan = [f["quad"] for f in spec["fronts"] if f.get("type") == "panel" and f.get("quad") is not None] \
+        if RULER_PLINTH_UNDER_PANELS else []
+    prot_pl = np.maximum(prot, _poly_full(pan, img.shape)) if pan else prot   # D-288: plinths, also never on a panel
     g0 = next(iter(light))
     out, rep = [], {}
     done = np.zeros((H, W), bool)
@@ -1525,7 +1533,7 @@ def _prepare_extras(img, spec, extras, recs, cfg, Y, lin, occ, RHO, light, info,
         a = _fill_win([e["poly"]], x0, y0, x1 - x0, y1 - y0).astype(np.float32) / 255
         if e["holes"]:
             a *= 1 - _fill_win(e["holes"], x0, y0, x1 - x0, y1 - y0).astype(np.float32) / 255
-        a *= 1 - prot[y0:y1, x0:x1]
+        a *= 1 - (prot_pl if e["type"] == "plinth" else prot)[y0:y1, x0:x1]
         core = a > 0.5
         if core.sum() < 4:
             continue
@@ -1551,7 +1559,7 @@ def _prepare_extras(img, spec, extras, recs, cfg, Y, lin, occ, RHO, light, info,
             rk = e.get("run") or e.get("split_from")
             if RULER_PLINTH_RUN_LIGHT and rk is not None and run_n.get(rk, 0) > 1:   # T-113 point 1: the whole run
                 if rk not in run_shade:
-                    run_shade[rk] = _plinth_run_shade(img, Y, recs, g, prot, sm, jpx,
+                    run_shade[rk] = _plinth_run_shade(img, Y, recs, g, prot_pl, sm, jpx,
                                                       [x for x in extras if x["type"] == "plinth"
                                                        and (x.get("run") or x.get("split_from")) == rk])
                 rho_own, lev_cap, shade_rep = run_shade[rk]

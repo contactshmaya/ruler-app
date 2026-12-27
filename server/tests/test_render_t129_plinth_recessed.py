@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from cloud.providers import YuvalRenderEngine  # noqa: E402
 from engine.qa import assert_no_bleed  # noqa: E402
-from tests.test_render_t091 import TestGrainStablePerElement, _spec  # noqa: E402
+from tests import test_render_t091 as t091  # noqa: E402  (module import: its test classes do not run twice)
 from tests.test_yuval_render import H, W, synthetic_map  # noqa: E402
 
 COLOR = "#3B536B"
@@ -57,8 +57,8 @@ class TestOverlapIsTheFronts(unittest.TestCase):
     def labels(self, m):
         import cv2
         PB = _pb()
-        img = TestGrainStablePerElement.noisy()
-        spec = _spec(m)
+        img = t091.TestGrainStablePerElement.noisy()
+        spec = t091._spec(m)
         eng = img.copy()
         for f in spec["fronts"]:
             if f.get("type", "front") in ("front", "plinth") and f.get("quote", True) is not False:
@@ -82,7 +82,7 @@ class TestOverlapIsTheFronts(unittest.TestCase):
 
     def test_helper_is_the_overlap_only(self):
         PB = _pb()
-        spec = _spec(with_plinth(synthetic_map()))
+        spec = t091._spec(with_plinth(synthetic_map()))
         ov = PB.plinth_under_fronts(spec, (H, W)) > 0
         self.assertTrue(ov[box(*OVER)].all())
         self.assertFalse(ov[box(106, 535, 494, 570)].any())         # plinth only
@@ -95,7 +95,7 @@ class TestRenderFrontWins(unittest.TestCase):
     shade or line over it - and bleed stays 0.00 %."""
     @classmethod
     def setUpClass(cls):
-        cls.img = TestGrainStablePerElement.noisy()
+        cls.img = t091.TestGrainStablePerElement.noisy()
         eng = YuvalRenderEngine()
         cls.base = synthetic_map()
         cls.out0, cls.mask0, _ = eng.render(cls.img, with_plinth(cls.base, rect=TOUCH), COLOR)
@@ -112,12 +112,14 @@ class TestRenderFrontWins(unittest.TestCase):
         d = np.abs(self.out_pl.astype(int) - self.out0.astype(int)).max(2)
         self.assertEqual(int((d[over] > 1).sum()), 0, f"overlap px off the front's own render: max {int(d[over].max())}")
 
-    def test_no_line_above_the_plinth_top(self):
-        """rows just above and below the plinth's top line, inside B1: the same light as the front a little higher"""
-        g = self.out_pl.astype(float).mean(2)
-        ref = g[480:505, 110:290].mean()
-        rows = g[508:528, 110:290].mean(1)
-        self.assertLess(float(np.abs(rows - ref).max()), 3.0, rows.round(1).tolist())
+    def test_no_line_or_shade_rows(self):
+        """row by row over the plinth's top line and the overlap (y 505-530), inside B1 and inside B3: the mean light of
+        each row is the touching-plinth render's within 0.5 levels - no line along the plinth's top (with the fix off:
+        0.68 / 0.72 at y 515-516) and no plinth shade over the front's bottom rows (-6.2 / -6.6 at y 528-529)"""
+        g1, g0 = self.out_pl.astype(float).mean(2), self.out0.astype(float).mean(2)
+        for x0, x1 in ((110, 290), (310, 490)):
+            d = g1[505:531, x0:x1].mean(1) - g0[505:531, x0:x1].mean(1)
+            self.assertLess(float(np.abs(d).max()), 0.5, (x0, np.round(d, 2).tolist()))
 
     def test_plinth_below_still_painted(self):
         below = box(106, 540, 494, 570)
@@ -148,6 +150,40 @@ class TestFrontBehindAPlinth(unittest.TestCase):
         self.assertEqual(recessed_ids(m), frozenset({"K1"}))
         vq = visible_quad_mask((H, W), b1, quads(m), recessed_ids(m))
         self.assertTrue(vq[box(110, 518, 290, 528)].all())
+
+
+class TestPanelOverAPlinth(unittest.TestCase):
+    """T-129 r3 follow-up: a side panel (type "panel") standing over a plinth wins too - the plinth never paints over
+    it (render.RULER_PLINTH_UNDER_PANELS) and the overlap is no plinth for PHOTO_BASE (photo_base.plinth_under_fronts).
+    Yuval's engine does not paint a type "panel" part itself, so its overlap with the plinth keeps the photo."""
+    @classmethod
+    def setUpClass(cls):
+        cls.img = t091.TestGrainStablePerElement.noisy()
+        m = with_plinth(synthetic_map())
+        b1 = next(f for f in m["fronts"] if f["id"] == "B1")
+        b1["type"], b1["kind"] = "panel", "panel"
+        cls.map = m
+        cls.out, cls.mask, _ = YuvalRenderEngine().render(cls.img, m, COLOR)
+
+    def test_zero_bleed(self):
+        assert_no_bleed(self.img, self.out, self.mask)
+
+    def test_plinth_not_over_the_panel(self):
+        """B1 (100..300 x ..530) over the plinth, away from its sides, above its bottom line (row 530 is the panel's
+        edge pixel, shared with the plinth below): every pixel stays the photo's"""
+        over = box(106, 516, 296, 530)
+        changed = int(np.any(self.out[over] != self.img[over], axis=1).sum())
+        self.assertEqual(changed, 0, "plinth paint over the panel")
+
+    def test_plinth_still_painted_beside_and_below(self):
+        for b in (box(306, 518, 494, 528), box(106, 540, 494, 570)):  # under B3 (a front's paint); the plinth below
+            self.assertTrue(self.mask[b].all())
+            self.assertTrue(np.all(np.any(self.out[b] != self.img[b], axis=1)))
+
+    def test_overlap_is_no_plinth_for_photo_base(self):
+        PB = _pb()
+        ov = PB.plinth_under_fronts(t091._spec(self.map), (H, W)) > 0
+        self.assertTrue(ov[box(106, 516, 296, 531)].all())
 
 
 if __name__ == "__main__":

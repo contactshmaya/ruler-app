@@ -104,19 +104,22 @@ def _extras_mask(spec, shape, work_w):
 # plinth's quad overlaps a front's quad, the front wins, whatever the map's `behind` lists say. Here: the overlap stays
 # the front's (it is labelled, measured and drawn with the front; Yuval's / T-091: the whole plinth quad kept the
 # engine's drawing, so the plinth's top line became the front's edge and the photo's edge shade was drawn there - a
-# dark line across the bottom of the door above it, own_hob_low N8 under N7). Strips are not changed. False = as before.
+# dark line across the bottom of the door above it, own_hob_low N8 under N7). Panels (type "panel") win too
+# (T-129 r3 follow-up; render.RULER_PLINTH_UNDER_PANELS keeps the plinth's paint off them). Strips are not changed.
+# False = as before.
 RULER_PLINTH_RECESSED = True
 
 
 def plinth_under_fronts(spec, shape, sc=1.0):
-    """uint8 0/1 at `shape`: the fronts' quads (map type "front", quads scaled by sc) over any plinth's quad"""
+    """uint8 0/1 at `shape`: the fronts' and panels' quads (map type "front" or "panel", quads scaled by sc) over any
+    plinth's quad"""
     pl = np.zeros(shape[:2], np.uint8)
     fr = np.zeros(shape[:2], np.uint8)
     for f in spec.get("fronts", []) or []:
         if f.get("quad") is None:
             continue
         t = f.get("type", "front")
-        if t in ("plinth", "front"):
+        if t in ("plinth", "front", "panel"):
             cv2.fillPoly(pl if t == "plinth" else fr,
                          [np.round(np.asarray(f["quad"], np.float64) * sc).astype(np.int32)], 1)
     return pl & fr
