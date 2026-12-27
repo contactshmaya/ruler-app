@@ -347,7 +347,7 @@ for (const lang of LANGS) {
       await page.evaluate((j) => { location.hash = `#/jobs/${j}/quote/scale`; }, job2);
       const labels = page.locator('.scale-svg text.fr-label');
       await expect(labels.first()).toBeVisible({ timeout: 15_000 });
-      await expect(labels.first()).toHaveText(/^\d+ · [WTBPG]\d+$/);       // kitchen numbers, the code small beside
+      await expect(labels.first()).toHaveText(/^\d+$/);                    // T-137: the kitchen number alone (no W/B code)
       const polys = page.locator('svg.scale-svg polygon[data-front]');
       await polys.first().click({ force: true });                              // one dark front selected (amber)
       await expect(page.locator('svg.scale-svg polygon.fr.on')).toHaveCount(1);
