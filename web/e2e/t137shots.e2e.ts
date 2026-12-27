@@ -132,16 +132,23 @@ for (const lang of LANGS) {
     });
 
     test('5. (d) the colour preview: locked while painting, the tick and the named colour follow the picture', async () => {
-      await go(`#/jobs/${job}/photo/${photos[0]}/preview`);
-      const make = page.locator('button.btn-primary.btn-lg');
-      await expect(make).toBeEnabled({ timeout: 20_000 });
-      await page.locator('[data-swatch="navy"]').click();                     // one tap: navy's render starts
-      await expect(page.locator('.swatches[data-locked="true"]')).toBeVisible();
-      await shot('preview_painting');
-      await expect(page.locator('[data-picture-colour]:not([data-making])')).toBeVisible({ timeout: 60_000 });
-      await expect(page.locator('[data-swatch="navy"]')).toHaveAttribute('aria-pressed', 'true');
-      await expect(page.locator('[data-picture-colour]')).toHaveText(t('shell.preview.pictureColour', { colour: t('swatch.navy') }));
-      await shot('preview_done');
+      // each size taps its own colour, so each "painting" shot is taken while that render runs (owner's eye: the phone
+      // shot was taken after the tablet's render had finished and showed nothing locked)
+      for (const [size, colour] of [['tablet', 'navy'], ['phone', 'brick']] as const) {
+        await page.setViewportSize(SIZES[size]);
+        await go(`#/jobs/${job}/photo/${photos[0]}/preview`);
+        await expect(page.locator('button.btn-primary.btn-lg')).toBeEnabled({ timeout: 20_000 });
+        await page.locator(`[data-swatch="${colour}"]`).click();               // one tap: that colour's render starts
+        await expect(page.locator('.swatches[data-locked="true"]')).toBeVisible();
+        await page.screenshot({ path: join(SHOTS, `t137_preview_painting_${size}_${lang}.png`) });
+        await expect(page.locator('[data-picture-colour]:not([data-making])')).toBeVisible({ timeout: 60_000 });
+        await expect(page.locator(`[data-swatch="${colour}"]`)).toHaveAttribute('aria-pressed', 'true');
+        await expect(page.locator('[data-picture-colour]')).toHaveText(t('shell.preview.pictureColour', { colour: t(`swatch.${colour}`) }));
+        await expect(page.locator('[data-picture-colour]')).toBeInViewport();     // the name is on screen, phone too
+        await page.waitForTimeout(400);
+        await page.screenshot({ path: join(SHOTS, `t137_preview_done_${size}_${lang}.png`) });
+      }
+      await page.setViewportSize(SIZES.tablet);
     });
   });
 }
