@@ -40,6 +40,19 @@ describe('owner\'s eye fixes', () => {
     expect(src('./ui/shell/Preview.tsx')).toContain("t('shell.preview.seconds', { count: secs })");
   });
 
+  it('"Preview – not a measurement" stays on while painting, when done and after a reopen (phone + tablet: one stage)', async () => {
+    const { previewTag } = await import('./core/previews');
+    expect(previewTag(null, true)).toBe(true);              // first render painting: no picture yet
+    expect(previewTag('blob:old', true)).toBe(true);        // a second colour painting over the last picture
+    expect(previewTag('blob:new', false)).toBe(true);       // done / reopened / back from another photo
+    expect(previewTag(null, false)).toBe(false);            // the plain photo, no preview yet: no tag
+    const p = src('./ui/shell/Preview.tsx').replace(/\r\n/g, '\n');
+    const tags = p.split('\n').filter((l) => l.includes('data-label="preview"'));
+    expect(tags).toHaveLength(1);                           // one tag for every size and language
+    expect((tags[0] ?? '').trim().startsWith('{previewTag(render.url, busy) && <span')).toBe(true);
+    for (const lang of ['en', 'he']) { await i18next.changeLanguage(lang); expect(i18next.t('label.preview')).not.toBe('label.preview'); }
+  });
+
   it('the colour name comes before the swatches, on a line of its own', () => {
     const p = src('./ui/shell/Preview.tsx');
     const label = p.indexOf('data-picture-colour='), sw = p.indexOf('<div className="swatches"');

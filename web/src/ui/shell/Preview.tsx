@@ -9,7 +9,7 @@ import { useStore } from 'zustand';
 import { AlignCenterVertical, Check, Palette, PenLine } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import { mappedFirst } from '../../core/photoPick';
-import { previewFitHeight, previewPhase, swatchState, swatchTap } from '../../core/previews';
+import { previewFitHeight, previewPhase, previewTag, swatchState, swatchTap } from '../../core/previews';
 import { jobOpen, reasonText } from '../../core/shell';
 import { straightenKey, straightenScreen, type NotShownCode } from '../../core/straighten';
 import { client, flags, shellStore, straightenStore } from './deps';
@@ -286,7 +286,10 @@ export default function Preview({ job, photo }: { job: string; photo: string }) 
                     clipPath: `inset(${clipInset(zv, ibox.w, ibox.h).map((n) => `${n}px`).join(' ')})` } : {}) }} />
             )}
             {!base.url && !base.failed && <span className="spin" style={{ color: '#fff' }} />}
-            {render.url && <span className="chip chip-est tag" data-label="preview">{t('label.preview')}</span>}
+            {/* CLAUDE.md §6 / T-137 owner's eye r2: the tag stays on in every preview state – painting and done, phone and
+                tablet (it was tied to a finished render, so it went away while painting). The plain photo with no
+                preview yet (or no map) is no preview and carries none. */}
+            {previewTag(render.url, busy) && <span className="chip chip-est tag" data-label="preview">{t('label.preview')}</span>}
             {sv.toggle && key && (
               <div className="seg seg-tag" role="group" aria-label={t('preview.straighten.view')} data-straighten-view={sv.shown}>
                 <button type="button" className="btn" aria-pressed={sv.shown === 'asIs'}

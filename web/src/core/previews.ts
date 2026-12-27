@@ -107,6 +107,11 @@ export function swatchState(o: { pv: PreviewStateOf<unknown> | undefined; busy: 
  * colour's render starts (`render`) when the photo can be painted now; else (no map yet, renders off) it only becomes
  * the pick for the first preview (`pick`), and never moves the tick off a picture shown. */
 export type SwatchTap = 'none' | 'render' | 'pick';
+/** CLAUDE.md §6 / T-137 owner's eye r2: "Preview – not a measurement" is on whenever a preview is painted or being
+ * painted (a tap during or after a render, a reopen, a photo switch), never only once the render is done. The plain
+ * photo with no preview yet is no preview: no tag. */
+export const previewTag = (renderUrl: string | null | undefined, busy: boolean): boolean => !!renderUrl || busy;
+
 export function swatchTap(st: SwatchState, colour: string, canRender: boolean): SwatchTap {
   if (st.locked || (st.picture !== null && up(colour) === st.picture)) return 'none';
   if (canRender) return 'render';
