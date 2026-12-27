@@ -207,7 +207,7 @@ describe('fronts, labels and counts', () => {
   });
 
   it('map counts for the simple quote need no scale (§11.3-4)', () => {
-    expect(mapCounts(PM)).toEqual({ quoted: 8, doors: 4, drawers: 2 });
+    expect(mapCounts(PM)).toEqual({ quoted: 8, doors: 4, drawers: 2, plinths: 2 });   // T-137 c: the plinth K of each photo
   });
 });
 

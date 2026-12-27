@@ -59,16 +59,16 @@ describe('summary count: the fronts the quote uses', () => {
     const q = (scales: JobQuote['scales']) => ({ scales, units: 'mm' } as unknown as JobQuote);
     const both = { p1: { frontId: 'A', widthMm: 600 }, p2: { frontId: 'A', widthMm: 600 } } as unknown as JobQuote['scales'];
     // simple quote: the simple screen's count, no note
-    expect(summaryView(maps(), null, q({}), 'simple')).toEqual({ n: 4, beforeScale: false });
+    expect(summaryView(maps(), null, q({}), 'simple')).toEqual({ n: 4, beforeScale: false, plinths: 0 });
     // calculated, nothing scaled: the price screen cannot count yet -> the map's count, said to be before the scale
-    expect(summaryView(maps(), null, q({}), 'calculated')).toEqual({ n: 4, beforeScale: true });
+    expect(summaryView(maps(), null, q({}), 'calculated')).toEqual({ n: 4, beforeScale: true, plinths: 0 });
     // calculated, one of two photos scaled: still before the scale (the price screen would count photo 1 only)
-    expect(summaryView(maps(), null, q({ p1: both.p1! } as JobQuote['scales']), 'calculated')).toEqual({ n: 4, beforeScale: true });
+    expect(summaryView(maps(), null, q({ p1: both.p1! } as JobQuote['scales']), 'calculated')).toEqual({ n: 4, beforeScale: true, plinths: 0 });
     // calculated, all scaled: exactly the price screen's count (jobFronts, class quoted), kitchen fronts once
-    expect(summaryView(maps(), null, q(both), 'calculated')).toEqual({ n: 4, beforeScale: false });
+    expect(summaryView(maps(), null, q(both), 'calculated')).toEqual({ n: 4, beforeScale: false, plinths: 0 });
     const doc: KitchenDoc = { v: 1, order: ['p1', 'p2'], pairs: [],
       fronts: [{ gid: 1, sightings: [{ photo: 'p1', front: 'B' }, { photo: 'p2', front: 'A' }] }] };
-    expect(summaryView(maps(), doc, q(both), 'calculated')).toEqual({ n: 3, beforeScale: false });
+    expect(summaryView(maps(), doc, q(both), 'calculated')).toEqual({ n: 3, beforeScale: false, plinths: 0 });
     for (const m of [he, en]) expect(m.shell.summary.beforeScale.length).toBeGreaterThan(0);
     expect(file('ui/shell/SummaryBar.tsx')).toMatch(/summaryView\(maps, kitchen, quote, kindOf\(settings, quote\)\)/);
   });
@@ -102,7 +102,9 @@ describe('bar on exactly the map, preview and quote screens', () => {
       'quote/Estimate.tsx', 'quote/Settings.tsx', 'sim/SimApp.tsx', 'ReviewScreen.tsx']) expect(src(f), f).not.toMatch(/SummaryBar/);
   });
   it('reuses the quote\'s own count text and has its two new words in both languages', () => {
-    expect(src('shell/SummaryBar.tsx')).toContain("t('quote.price.inQuote', { n })");
+    // T-137 c: through the one count text (countText) the price screen uses too – "N fronts + P toe kicks"
+    expect(src('shell/SummaryBar.tsx')).toContain("countText(t, 'quote.price.inQuote', v.n, v.plinths)");
+    expect(src('quote/Price.tsx')).toContain("countText(t, 'quote.price.inQuote', quoted.length, n('plinth'))");
     for (const m of [he, en]) {
       expect(m.shell.summary.label.length).toBeGreaterThan(0);
       expect(m.shell.summary.list.length).toBeGreaterThan(0);

@@ -13,7 +13,7 @@ import { quoteStore } from './deps';
 import {
   exclusionsOf, mapCounts, quoteCountry, quoteCurrency, quotedArea, simpleQuote, taxDisplay, type JobFront, type JobQuote, type PhotoMap, type QuoteSettings,
 } from '../../core/quoteFlow';
-import { ActionBar, beforeTaxText, ErrorList, NumField, Seg, SetTaxRateNote, taxRowText, useFmt, TaxRateField } from './common';
+import { ActionBar, beforeTaxText, countText, ErrorList, NumField, Seg, SetTaxRateNote, taxRowText, useFmt, TaxRateField } from './common';
 import Gate from './Gate';
 import { unlockPrice } from './lock';
 import { Row } from './Price';
@@ -60,8 +60,8 @@ export default function Simple({ job, s, q, fronts, maps, previewPhoto, update }
               <div className="hstack"><button type="button" className="btn" onClick={() => setLines([...lines, { label: '', amount: 0 }])}>
                 <Plus size={18} />{t('quote.simple.addLine')}</button></div>
               <div className="hstack" data-quote-list=""><span className="chip chip-est">{area !== null
-                ? t('quote.simple.fromMapArea', { n: counts.quoted, area: f.area(area), unit: t(`quote.unit.${s.areaUnit}`) })
-                : t('quote.simple.fromMap', { n: counts.quoted })}</span></div>
+                ? countText(t, 'quote.simple.fromMapArea', counts.quoted, counts.plinths, { area: f.area(area), unit: t(`quote.unit.${s.areaUnit}`) })
+                : countText(t, 'quote.simple.fromMap', counts.quoted, counts.plinths)}</span></div>
             </section>
 
             <section className="card vstack">

@@ -11,7 +11,7 @@ import { go, showQuoteList } from '../../adapters/nav';
 import { kindOf, type QuoteStep } from '../../core/quoteFlow';
 import { summaryView } from '../../core/summary';
 import { quoteStore } from '../quote/deps';
-import { defaultTexts } from '../quote/common';
+import { countText, defaultTexts } from '../quote/common';
 
 /** `load`: this screen opens the job's quote itself (map, preview); the quote screens already did. `listStep`: the quote
  * step that holds the list (the measurer's is "measure"); `here`: that step is on screen, so a tap scrolls to it. */
@@ -38,7 +38,7 @@ export function SummaryBar({ job, dark = false, load = false, listStep = 'price'
       <button type="button" onClick={open} data-testid="summary-open"
         className="flex min-h-11 w-full items-center gap-2 px-4 text-start text-sm">
         <ListChecks size={18} aria-hidden="true" className="shrink-0" />
-        <span className="min-w-0 truncate font-semibold" data-testid="summary-count">{n !== null ? t('quote.price.inQuote', { n }) : t('shell.loading')}</span>
+        <span className="min-w-0 truncate font-semibold" data-testid="summary-count">{v ? countText(t, 'quote.price.inQuote', v.n, v.plinths) : t('shell.loading')}</span>
         {v?.beforeScale && <span className={`shrink-0 text-xs ${dark ? 'text-slate-300' : 'text-[#4F4C46]'}`} data-testid="summary-note">· {t('shell.summary.beforeScale')}</span>}
         <span className={`ms-auto shrink-0 font-medium ${dark ? 'text-sky-300' : 'text-[#1F4FBF]'}`}>{t('shell.summary.list')}</span>
         <ChevronRight size={18} aria-hidden="true" className={`rtl-flip shrink-0 ${dark ? 'text-sky-300' : 'text-[#1F4FBF]'}`} />

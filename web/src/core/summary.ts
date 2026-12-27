@@ -14,13 +14,17 @@ export const summaryCount = (maps: readonly PhotoMap[], kitchen: KitchenDoc | nu
  *  - calculated quote with a photo the price screen cannot count yet (no scale, or its scale does not resolve): the
  *    map's count with `beforeScale` (the bar says "before scale"); the price screen only counts scaled photos, and a
  *    bare 0 before the first scale would tell the carpenter his fronts are missing. */
-export interface SummaryView { n: number; beforeScale: boolean }
+/** `n` counts every quoted part (as the quote's screens); `plinths` (T-137 c): how many of them are plinths, so the bar
+ * says "N fronts + P toe kicks" and never counts a plinth as a front. */
+export interface SummaryView { n: number; beforeScale: boolean; plinths: number }
 export function summaryView(maps: readonly PhotoMap[], kitchen: KitchenDoc | null | undefined, quote: JobQuote, kind: QuoteKind): SummaryView {
-  if (kind === 'simple') return { n: summaryCount(maps, kitchen), beforeScale: false };
+  const byMap = () => mapCounts([...maps], quoteSkips(kitchen, maps));
+  if (kind === 'simple') { const c = byMap(); return { n: c.quoted, beforeScale: false, plinths: c.plinths }; }
   const plan = quotePlan(kitchen, maps, quote.scales);
   const jf = jobFronts([...maps], quote.scales, quoteUnits(quote), plan.skip, plan.typedW);
-  if (jf.unscaled.length) return { n: summaryCount(maps, kitchen), beforeScale: true };
-  return { n: jf.fronts.filter((f) => f.cls === 'quoted').length, beforeScale: false };
+  if (jf.unscaled.length) { const c = byMap(); return { n: c.quoted, beforeScale: true, plinths: c.plinths }; }
+  const quoted = jf.fronts.filter((f) => f.cls === 'quoted');
+  return { n: quoted.length, beforeScale: false, plinths: quoted.filter((f) => f.kind === 'plinth').length };
 }
 
 /** The bar is on every carpenter quote step; never on the customer's estimate (no step bar there either, §11.3-6). */

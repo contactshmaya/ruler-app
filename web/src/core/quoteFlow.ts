@@ -576,9 +576,11 @@ export function photoSizes(photo: string, map: MapSpec, sc: PhotoScale, units: U
   return new Map(r.fronts.map((f) => [f.id, { w: f.snapWidthMm, h: f.snapHeightMm }] as const));
 }
 
-/** Counts from the map for the carpenter (simple quote, §11.3-4): quoted fronts, without needing a scale. */
-export function mapCounts(maps: PhotoMap[], skip: ReadonlySet<string> = new Set()): { quoted: number; doors: number; drawers: number } {
-  let quoted = 0, doors = 0, drawers = 0;
+/** Counts from the map for the carpenter (simple quote, §11.3-4): quoted fronts, without needing a scale. `plinths`
+ * (T-137 c): how many of the quoted ones are plinths – the screens say "N fronts + P toe kicks" (the count itself is
+ * unchanged: plinths are priced). */
+export function mapCounts(maps: PhotoMap[], skip: ReadonlySet<string> = new Set()): { quoted: number; doors: number; drawers: number; plinths: number } {
+  let quoted = 0, doors = 0, drawers = 0, plinths = 0;
   for (const pm of maps) {
     for (const f of pm.map.fronts) {
       if (quoteClass(f) !== 'quoted' || skip.has(measureKey(pm.photo, f.id))) continue;   // T-042: once per kitchen front
@@ -586,9 +588,10 @@ export function mapCounts(maps: PhotoMap[], skip: ReadonlySet<string> = new Set(
       const k = frontKind(f);
       if (k === 'door') doors++;
       if (k === 'drawer') drawers++;
+      if (k === 'plinth') plinths++;
     }
   }
-  return { quoted, doors, drawers };
+  return { quoted, doors, drawers, plinths };
 }
 
 export const quotedArea = (fs: QuotedFront[], s: PricingSettings) =>

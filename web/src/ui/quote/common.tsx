@@ -356,6 +356,12 @@ export const taxRowText = (t: TFunction, tax: { ratePct: number | null; mode: Ta
   (tax.ratePct === null ? t('quote.price.l.taxNotSet', { tax: label })
     : tax.mode === 'included' ? t('quote.price.l.taxIncl', { tax: label, pct: tax.ratePct }) : t('quote.price.l.tax', { tax: label, pct: tax.ratePct }));
 
+/** T-137 (c): "N fronts in the quote", or with plinths "N fronts + P toe kicks in the quote" (Yuval: a plinth is no
+ * front). `total`: every quoted part, as counted for the price; `plinths`: how many of them are plinths. `key`: the
+ * line's key (quote.price.inQuote, quote.simple.fromMap / fromMapArea); the plinth form is that key + "Plinths". */
+export const countText = (t: TFunction, key: string, total: number, plinths: number, more: Record<string, unknown> = {}) =>
+  (plinths > 0 ? t(`${key}Plinths`, { ...more, n: total - plinths, count: plinths }) : t(key, { ...more, n: total }));
+
 /** A front's name as plain text (lists, messages, aria labels). T-137 (CTO go, Yuval: one front had four names): its
  * kitchen number alone ("7"), the one name of the front on every screen and in the PDF; the W/B code is no part of
  * it. A front not numbered yet (drawn a moment ago) falls back to its code, else `fallback`. */

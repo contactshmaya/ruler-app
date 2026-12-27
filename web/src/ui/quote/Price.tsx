@@ -9,7 +9,7 @@ import { paintedNotPricedCount, sidePanelLine, type ExtraLine, type PricingSetti
 import {
   calcQuote, frontLabels, oneNumberCheck, quoteCountry, quoteCurrency, quoteUnits, suggestedDays, taxDisplay, tileCheck, type JobFront, type JobQuote, type PhotoMap, type QuoteSettings,
 } from '../../core/quoteFlow';
-import { ActionBar, beforeTaxText, ErrorList, labelText, NumField, Seg, SetTaxRateNote, TaxNotIncludedRow, taxRowText, useFmt, useSizes } from './common';
+import { ActionBar, beforeTaxText, countText, ErrorList, labelText, NumField, Seg, SetTaxRateNote, TaxNotIncludedRow, taxRowText, useFmt, useSizes } from './common';
 import { lockPrice } from './lock';
 
 type Mode = 'detailed' | 'oneNumber' | 'simple';
@@ -38,7 +38,7 @@ export default function Price({ job, s, q, fronts, maps, update }:
   const quoted = fronts.filter((x) => x.cls === 'quoted');
   const notPriced = paintedNotPricedCount(fronts);
   const n = (k: string) => quoted.filter((x) => x.kind === k).length;
-  const others = quoted.length - n('door') - n('drawer');
+  const others = quoted.length - n('door') - n('drawer') - n('plinth');   // T-137 c: plinths are named in the line above
   const material = ps.materials.find((m) => m.id === ps.activeMaterial);
   const unit = t(`quote.unit.${ps.areaUnit}`);
   const tax = ps.tax.label;
@@ -111,7 +111,7 @@ export default function Price({ job, s, q, fronts, maps, update }:
               )}
               <div className="list" data-quote-list="">
                 <div className="li static"><span className="kind k-door">{t('quote.kindShort.door')}</span>
-                  <div className="vstack" style={{ gap: 0 }}><span className="t">{t('quote.price.inQuote', { n: quoted.length })}</span>
+                  <div className="vstack" style={{ gap: 0 }}><span className="t">{countText(t, 'quote.price.inQuote', quoted.length, n('plinth'))}</span>
                     <span className="s">{t('quote.price.detail', { doors: n('door'), drawers: n('drawer'), other: others })}</span></div>
                   <span className="spacer" />{/* T-044: «≈ n unit» runs in the page direction (as Scale / Measure), so ≈ comes first in Hebrew too */}
                   {ledger && <span className="estv wh" dir={i18n.dir()} data-price-area="">≈ {f.area(ledger.area)} {unit}</span>}</div>
