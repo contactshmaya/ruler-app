@@ -99,8 +99,22 @@ for (const lang of LANGS) {
 
       // a colour switch paints again; a model switch only changes the codes
       const firstAfter = await page.getByTestId('sim-after').getAttribute('src');
+      const firstColour = page.getByTestId('sim-colours').locator('[aria-pressed="true"]');
+      const firstCode = (await firstColour.locator('span[dir="ltr"]').innerText()).trim();
+      const renderAsks: string[] = [];
+      page.on('request', (q) => { if (q.method() === 'POST' && /\/sim\/[^/]+\/renders$/.test(q.url())) renderAsks.push(q.url()); });
       await page.getByTestId('sim-colours').getByRole('button').nth(4).click();
       await expect(page.getByTestId('sim-after')).not.toHaveAttribute('src', firstAfter ?? '', { timeout: 30_000 });
+      await expect(page.getByTestId('sim-busy')).toHaveCount(0);
+      expect(renderAsks).toHaveLength(1);
+      // T-134: back to the first colour is instant: the same picture, no band, nothing asked of the engine
+      await page.getByTestId('sim-colours').getByRole('button', { name: new RegExp(firstCode) }).click();
+      await expect(page.getByTestId('sim-after')).toHaveAttribute('src', firstAfter ?? '', { timeout: 2_000 });
+      await expect(page.getByTestId('sim-busy')).toHaveCount(0);
+      await shot(page, lang, w, h, '4a-back');
+      await page.getByTestId('sim-colours').getByRole('button').nth(4).click();
+      await expect(page.getByTestId('sim-after')).not.toHaveAttribute('src', firstAfter ?? '', { timeout: 2_000 });
+      expect(renderAsks).toHaveLength(1);
       await page.getByTestId('sim-models').getByRole('button').nth(1).click();
       await expect(page.getByTestId('sim-models').getByRole('button').nth(1)).toHaveAttribute('aria-pressed', 'true');
       await page.getByTestId('sim-slider').fill('20');

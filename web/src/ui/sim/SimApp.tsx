@@ -19,6 +19,7 @@ import {
   watermarkChips, watermarkLines, shareFileName, type LeadDraft, type LeadField, type SimColour, type SimConfig, type SimGallery,
   type SimLang, type SimModel, type SimProfile,
 } from '../../core/sim';
+import { createRenderCache, simBusy, simShouldPaint } from '../../core/simRenders';
 import { SIM_TIMEOUT_S, simChoiceKey, simChoiceOpen, simShowsExamples, simStepDetailKey, simStepKey, simWait, type SimStage } from '../../core/simWait';
 import { setLang } from '../i18n';
 import { BeforeAfter } from './BeforeAfter';
@@ -173,7 +174,11 @@ export default function SimApp({ maker }: { maker: string }) {
   const colourRef = useRef(colour);
   colourRef.current = colour;
   const choiceLock = useRef(false);
-  const [renders, setRenders] = useState<Record<string, string>>({});
+  // T-134: the colours already received stay on the page for this visit (bounded, core/simRenders.ts), so going back
+  // is instant and asks the engine for nothing; `kept` re-draws when one arrives. A failed colour waits for a new tap.
+  const cache = useRef(createRenderCache());
+  const [kept, setKept] = useState(0);
+  const [failed, setFailed] = useState<Record<string, true>>({});
   const [painting, setPainting] = useState(false);
   const [stage, setStageOnly] = useState<SimStage>('upload');
   // T-115: the "still working" clock: when the working screen's stage began, when each photo's map and the current
@@ -193,7 +198,7 @@ export default function SimApp({ maker }: { maker: string }) {
   const mapJobs = useRef<Record<string, Promise<void>>>({});
 
   useEffect(() => { markNoIndex(); }, []);
-  useEffect(() => () => { urls.current.forEach(releaseImageUrl); }, []);
+  useEffect(() => () => { urls.current.forEach(releaseImageUrl); cache.current.clear().forEach(releaseImageUrl); }, []);
   const keepUrl = (u: string) => { urls.current.push(u); return u; };
   const chipStyle = (c: SimColour) => swatchUrls[c.code]
     ? { backgroundColor: c.hex, backgroundImage: `url(${swatchUrls[c.code]})` } : { backgroundColor: c.hex };
@@ -250,21 +255,23 @@ export default function SimApp({ maker }: { maker: string }) {
 
   const paint = useCallback(async (photoId: string, colourCode: string, modelCode: string) => {
     const key = renderKey(photoId, colourCode);
-    if (renders[key]) return;
+    if (cache.current.get(photoId, colourCode)) return;
     setPainting(true);
     setPaintAt(Date.now());
     setMessage(null);
     try {
       const j = await waitJob(client, await client.render(photoId, colourCode, modelCode, newId()), sleep, Date.now, SIM_TIMEOUT_S.paint! * 1000, 700);
-      const u = keepUrl(await fetchImageUrl(client.jobImagePath(j.job_id), client.headers()));
-      setRenders((r) => ({ ...r, [key]: u }));
+      const u = await fetchImageUrl(client.jobImagePath(j.job_id), client.headers());
+      cache.current.put(photoId, colourCode, u).forEach(releaseImageUrl);
+      setKept((n) => n + 1);
     } catch (e) {
       const r = reasonOf(e);
+      setFailed((f) => ({ ...f, [key]: true }));
       setMessage(r.text);
     } finally {
       setPainting(false);
     }
-  }, [client, renders]);  // eslint-disable-line react-hooks/exhaustive-deps
+  }, [client]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   const mapOne = useCallback((photoId: string, requestId: string) => {
     setMapAt((m) => ({ ...m, [photoId]: Date.now() }));
@@ -319,7 +326,8 @@ export default function SimApp({ maker }: { maker: string }) {
   };
 
   const current = photos[active];
-  const renderUrl = current && colour ? renders[renderKey(current.photoId, colour)] ?? null : null;
+  void kept;   // T-134: the cache lives in a ref; `kept` changes when a colour arrives, so this screen reads it again
+  const renderUrl = current && colour ? cache.current.get(current.photoId, colour) ?? null : null;
   const mappingNow = screen === 'result' && !!current && !current.mapped && !current.error;
   const ticking = screen === 'working' || mappingNow || (screen === 'result' && painting);
   useEffect(() => {
@@ -330,9 +338,10 @@ export default function SimApp({ maker }: { maker: string }) {
   }, [ticking]);
 
   useEffect(() => {
-    if (screen !== 'result' || !current || !current.mapped || !colour || !model || renderUrl || painting) return;
+    if (screen !== 'result' || !current || !colour || !model) return;
+    if (!simShouldPaint({ mapped: current.mapped, chosen: true, kept: !!renderUrl, painting, failed: !!failed[renderKey(current.photoId, colour)] })) return;
     void paint(current.photoId, colour, model);
-  }, [screen, current, colour, model, renderUrl, painting, paint]);
+  }, [screen, current, colour, model, renderUrl, painting, failed, paint]);
 
   const save = async () => {
     if (!cfg || !renderUrl) return;
@@ -517,8 +526,11 @@ export default function SimApp({ maker }: { maker: string }) {
       </div>
     );
   } else if (screen === 'result' && current) {
-    const busy = mappingNow ? t('sim.result.mapping') : painting ? t('sim.result.painting') : null;
-    const busyWait = mappingNow ? simWait('map', mapAt[current.photoId] ?? null, now) : painting ? simWait('paint', paintAt, now) : null;
+    const band = simBusy({ mapping: mappingNow, painting, kept: !!renderUrl });   // T-134: a kept colour shows without the band
+    const busy = band === 'mapping' ? t('sim.result.mapping') : band === 'painting' ? t('sim.result.painting') : null;
+    const busyWait = band === 'mapping' ? simWait('map', mapAt[current.photoId] ?? null, now) : band === 'painting' ? simWait('paint', paintAt, now) : null;
+    // T-134: a tap on a colour whose paint failed asks once more (never on its own)
+    const retry = (c: string) => setFailed((f) => { const k = renderKey(current.photoId, c); if (!f[k]) return f; const n = { ...f }; delete n[k]; return n; });
     body = (
       <div className="flex flex-col gap-3 px-4 pt-2 pb-6 pland:flex-row pland:items-start big:mx-auto big:max-w-5xl">
         <div className="min-w-0 pland:w-[58%] pland:shrink-0">
@@ -546,7 +558,7 @@ export default function SimApp({ maker }: { maker: string }) {
             onPick={(c) => flash.tap(`model:${c}`, model && `model:${model}`, current.mapped ? current.outlines.length : 0, () => setModel(c))}
             swatch={(m: SimModel) => <span className="text-[var(--sim-primary)]"><DoorIcon profile={m.profile} /></span>} />
           <Strip title={t('sim.result.colours')} items={cfg.colours} selected={colour} lang={lang} testId="sim-colours"
-            onPick={(c) => flash.tap(`colour:${c}`, colour && `colour:${colour}`, current.mapped ? current.outlines.length : 0, () => setColour(c))}
+            onPick={(c) => { retry(c); flash.tap(`colour:${c}`, colour && `colour:${colour}`, current.mapped ? current.outlines.length : 0, () => setColour(c)); }}
             swatch={(c: SimColour) => <span className="h-8 w-8 shrink-0 rounded-full border border-black/15 bg-cover bg-center" style={chipStyle(c)} />} />
           {note}
           <div className="flex flex-wrap gap-2">
