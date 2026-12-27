@@ -2065,13 +2065,16 @@ def _ruler_fronts_only(shape, spec, width):
     return {"fo": fo, "edge": edge.astype(np.float32) / 255.0, "band": band > 0}
 
 
-def _ruler_shade_lines(out, paint_s, fo, rep):
+def _ruler_shade_lines(out, paint_s, fo, rep, before=None):
     """PATCH 3 v2 (owner's rule, 2026-11-29): a line on the painted surface is a DARKER SHADE of the colour around it,
     never black, and it runs where the map says the edge is. Where a front's edge has paint on BOTH sides (a joint
     between two fronts, or a front against a painted frame / filler / cladding - rule 4c), the band of +-band_px
     around the map's edge is repainted in the local paint colour, and a clean 1-px line = local colour x line is drawn
     on the edge. This replaces the jagged near-black joints PHOTO_BASE draws. Outer edges (paint on one side only)
-    are left to PATCH 2."""
+    are left to PATCH 2.
+    RULER-APP (T-133): the local paint colour counts only pixels the render really painted (out != before). An
+    occluder kept as photo (a chair in front of a cabinet) or unpainted photo inside the paint union never feeds it;
+    before, a light chair under the 21x21 window turned the band over the chair rail light (115 against 92)."""
     import cv2
     S = RULER_SHADE
     p8 = paint_s.astype(np.uint8)
@@ -2079,6 +2082,8 @@ def _ruler_shade_lines(out, paint_s, fo, rep):
     both = cv2.erode(p8, np.ones((b + 2, b + 2), np.uint8)) > 0                    # paint on both sides of the band
     J = fo["band"] & both
     inner = (cv2.erode(p8, np.ones((5, 5), np.uint8)) > 0) & ~fo["band"]
+    if before is not None and before.shape == out.shape:
+        inner &= np.any(out != before, axis=2)                                    # RULER-APP (T-133): painted only
     w = cv2.blur(inner.astype(np.float32), (S["win"], S["win"]))
     col = cv2.blur(np.where(inner[..., None], out, 0).astype(np.float32), (S["win"], S["win"])) / np.maximum(w, 1e-3)[..., None]
     J &= w > 0.05
@@ -2135,7 +2140,7 @@ def _ruler_finish(after, before, fronts_s, keep_s, rep, fo_s=None):
         out = after.copy()
     if RULER_SHADE["on"] and fo_s is not None:
         try:
-            out = _ruler_shade_lines(out, fronts_s, fo_s, rep)
+            out = _ruler_shade_lines(out, fronts_s, fo_s, rep, before)              # RULER-APP (T-133)
         except Exception as e:
             rep["shade_error"] = f"{type(e).__name__}: {e}"[:200]
     if keep_s is not None:
