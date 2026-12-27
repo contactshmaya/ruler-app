@@ -81,7 +81,10 @@ SNAP_VIEW_PX = 12.0          # a dark line (the lip's shadow) up to this far abo
 MIN_STEP_L = 12.0            # fallback: the light-to-dark step is at least this many L* units
 ABOVE_CHECK_VIEW_PX = 8.0    # another front within this far over the top line: not a top-row front
 FACE_RUN_VIEW_PX = 1.5       # paint-back: this many face-like pixels in a row (2 px of a 2000 px photo) mark old face
-DARK_L = 15.0                # a pixel this far darker (L*) than both the face and the worktop is shadow, never face
+BACK_SMOOTH_VIEW_PX = 8.0    # paint-back depth = running median over this many px of columns (no ragged edge)
+CHROMA_L_MIN = 15.0          # below this L* the a* / b* ratio is noise
+DARK_SHARE = 0.5             # a pixel under this share of the darker of face / worktop L* is shadow, never face
+                             # (075318: the lip's shadow line L* 8-13; the shaded old face L* 37-45 is face)
 SAFE_VIEW_PX = 1.5           # the cut stops this far above the found edge (old face showing is worse than paint on
                              # the lip's shadow: T-144 bench, 075318 C1a / C2a white slivers)
 UP_PX = 3                    # the front's own edge band above its line that goes with the cut (= the D-47 grow)
@@ -104,6 +107,26 @@ def _sample(A, pts):
 def _dist(lab, ref):
     d = lab - ref
     return np.sqrt((L_WEIGHT * d[..., 0]) ** 2 + d[..., 1] ** 2 + d[..., 2] ** 2)
+
+
+def _chroma(lab):
+    """a*, b* scaled to L* = 60 (a* / b* fall with L* in shade; their ratio to L* stays): the colour without its shade."""
+    L = np.maximum(lab[..., 0], CHROMA_L_MIN)
+    return lab[..., 1:] * (60.0 / L)[..., None]
+
+
+def facey(px, face, top):
+    """Which pixels look like the front's face rather than the worktop: by shade-free colour (`_chroma`) when face and
+    worktop differ in it (a face in the worktop's shade is darker but keeps its colour: 075318 C3a's sliver, L* 45-53,
+    neutral, was nearer the beige worktop by lightness); by the lightness-weighted distance otherwise. Dark shadow
+    (under DARK_SHARE of the darker of the two) never counts as face."""
+    cf, ct = _chroma(face), _chroma(top)
+    if float(np.linalg.norm(cf - ct)) >= MIN_CONTRAST:
+        c = _chroma(px)
+        f = np.linalg.norm(c - cf, axis=-1) < np.linalg.norm(c - ct, axis=-1)
+    else:
+        f = _dist(px, face) < _dist(px, top)
+    return f & ~(px[..., 0] < DARK_SHARE * min(face[0], top[0]))
 
 
 def _robust_fit(t, off, tol, it=4):
@@ -316,27 +339,46 @@ def measure_front(lab, q, occ, scale):
 
 def face_shown(lab, cut, face, top, scale):
     """Pixels of `cut` to paint back: in each pixel column, from the first run of FACE_RUN_VIEW_PX pixels that look like
-    the face (nearer the face's colour than the worktop's, and not a dark shadow) down to the cut's end. The cut must
+    the face (`facey`: nearer the face's colour than the worktop's, and not a dark shadow), or from just under the lip's
+    dark shadow line (075318 C1a: a thin lit row of the door's top edge under it), down to the cut's end. The cut must
     uncover worktop or its shadow only, never old face (owner's eye T-144: 075318 C3a read as a chipped door top)."""
     back = np.zeros_like(cut)
     ys, xs = np.nonzero(cut)
     if not len(ys):
         return back
     run = max(1, int(round(FACE_RUN_VIEW_PX * scale)))
-    px = lab[ys, xs]
-    dark = px[:, 0] < min(face[0], top[0]) - DARK_L
-    facey = (_dist(px, face) < _dist(px, top)) & ~dark
+    fy = facey(lab[ys, xs], face, top)
     fm = np.zeros_like(cut)
-    fm[ys[facey], xs[facey]] = True
-    for x in np.unique(xs):
+    fm[ys[fy], xs[fy]] = True
+    dm = np.zeros_like(cut)                                    # the lip's dark shadow line
+    dk = lab[ys, xs, 0] < DARK_SHARE * min(face[0], top[0])
+    dm[ys[dk], xs[dk]] = True
+    x0, x1 = int(xs.min()), int(xs.max())
+    depth = np.zeros(x1 - x0 + 1, int)                         # per pixel column: rows to paint back from the cut's end
+    for x in range(x0, x1 + 1):
         col = np.flatnonzero(cut[:, x])
+        if len(col) < run:
+            continue
+        dl = np.flatnonzero(dm[col, x])
+        if len(dl):                                            # under the lip's shadow line is the face, never lip
+            depth[x - x0] = len(col) - (dl[-1] + 1)
         f = fm[col, x].astype(int)
         if f.sum() < run:
             continue
         c = np.convolve(f, np.ones(run, int), "valid")
         j = np.flatnonzero(c == run)
         if len(j):
-            back[col[j[0]:], x] = True
+            depth[x - x0] = max(depth[x - x0], len(col) - j[0])
+    # a running median across columns: the paint-back follows runs of columns (a sliver of old face), not single
+    # columns (owner's eye: no ragged edge)
+    k = max(3, int(round(BACK_SMOOTH_VIEW_PX * scale)) | 1)
+    pad = np.pad(depth, k // 2, mode="edge")
+    depth = np.array([int(np.median(pad[i:i + k])) for i in range(len(depth))])
+    for x in range(x0, x1 + 1):
+        d = depth[x - x0]
+        if d > 0:
+            col = np.flatnonzero(cut[:, x])
+            back[col[max(0, len(col) - d):], x] = True
     return back
 
 
