@@ -14,7 +14,10 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main]
+    # ci/** : a stack is tested by sending its head to a ci/<name> branch (e.g. ci/stack-1) before it goes to main
+    branches:
+      - main
+      - 'ci/**'
   workflow_dispatch:
 
 permissions:

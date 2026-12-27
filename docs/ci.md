@@ -1,7 +1,7 @@
 # CI on GitHub Actions (CTO D-302 point 5)
 
-Workflow: `.github/workflows/ci.yml`. Runs on pull requests to `main`, pushes to `main` and by hand
-(workflow_dispatch), on `ubuntu-24.04`, four jobs:
+Workflow: `.github/workflows/ci.yml`. Runs on pull requests to `main`, pushes to `main` or to any `ci/**`
+branch, and by hand (workflow_dispatch), on `ubuntu-24.04`, four jobs:
 
 | Job | Runs | Notes |
 |---|---|---|
@@ -9,6 +9,10 @@ Workflow: `.github/workflows/ci.yml`. Runs on pull requests to `main`, pushes to
 | server | `python -m unittest discover -s tests -v` in `server/` | Python 3.13.1 (the Dockerfile's), `pip install --no-deps -r requirements.lock.txt` |
 | web | `npm run check` in `web/` | Node 24.21.0, `npm ci` from `web/package-lock.json` |
 | e2e | `npm run e2e` in `web/` | Playwright headless Chromium, the local engine with fake login / map / render, synthetic kitchen, $0 |
+
+Testing a stack before main: send the stack's head commit to a new `ci/` branch on the remote (for example
+`ci/stack-1`); the four jobs run on it, and the stack goes to `main` once they are green. Sending the same `ci/` name
+again cancels the older run (concurrency group per branch).
 
 Rules kept: no `secrets.*`, no keys or settings set in the workflow, no photos (only `server/make_synthetic.py`
 images, made during the run), recorded / fake ($0) answers only, actions pinned to full commit SHAs, packages only
