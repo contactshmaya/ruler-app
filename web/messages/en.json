@@ -671,7 +671,7 @@
     "setup": {
       "open": "Step by step",
       "all": "All settings on one page",
-      "materialName": "Material name",
+      "materialName": "Your main material",
       "rate": "Price per {{unit}}",
       "q": {
         "kind": "Which quote do you give most often?",
