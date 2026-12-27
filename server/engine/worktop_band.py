@@ -46,11 +46,12 @@ small are inside its own error. Bench: no agent-map trim over 4 view px reaches 
 the lips it leaves (eye-level, under 4 view px = 6 px of a 2040 px photo) are the small ones. Known residual: a face
 in deep shade under the worktop (D-290 own_hob_std N9 wood, N10 white; diagnostic run only, those fronts have no group
 and are never touched) read as 10-14 px of lip; the agent map's front there (T7 hob_std D1) is refused (not straight).
-The cut follows the fitted line but is never deeper than the columns' own findings (5-column median; a column with
-no lip under the line counts 0), is not extrapolated past the measured columns (10-90 % of the width) and stops SAFE_VIEW_PX = 1.5 view px short of the found
-edge: on the first eye-level renders (075318 C1a / C2a) an edge 1-2 px into the white face, or the fitted line run on
-over columns that showed no lip, left a thin white sliver of the old face, which shows far more than paint on the lip's
-shadow.
+The cut runs along the fitted straight line (owner's eye: per-column caps gave a stepped edge), is not extrapolated
+past the measured columns (10-90 % of the width) and stops SAFE_VIEW_PX = 1.5 view px short of the found edge. Then
+every pixel column whose uncovered pixels look like the face (FACE_RUN_VIEW_PX in a row nearer the face's colour than
+the worktop's, and not a dark shadow) is painted back from there down (`face_shown`), so the cut never shows old face:
+on the first eye-level renders (075318 C1a / C2a / C3a) an edge 1-2 px into the white face left a thin sliver of old
+face, which shows far more than paint on the lip's shadow.
 `trimmed_height_*` = the cut; `lip_height_*` = the measured lip (how far the map's top line is too high, for T-145).
 Where a lip is seen but any guard fails, nothing changes and the front is listed in `refused` with the reason (the job
 carries a flag). $0, numpy / OpenCV only, no network."""
@@ -79,6 +80,8 @@ MIN_LIP_SHARE = 0.25         # under this share of columns showing the worktop's
 SNAP_VIEW_PX = 12.0          # a dark line (the lip's shadow) up to this far above the colour hit is the real edge
 MIN_STEP_L = 12.0            # fallback: the light-to-dark step is at least this many L* units
 ABOVE_CHECK_VIEW_PX = 8.0    # another front within this far over the top line: not a top-row front
+FACE_RUN_VIEW_PX = 1.5       # paint-back: this many face-like pixels in a row (2 px of a 2000 px photo) mark old face
+DARK_L = 15.0                # a pixel this far darker (L*) than both the face and the worktop is shadow, never face
 SAFE_VIEW_PX = 1.5           # the cut stops this far above the found edge (old face showing is worse than paint on
                              # the lip's shadow: T-144 bench, 075318 C1a / C2a white slivers)
 UP_PX = 3                    # the front's own edge band above its line that goes with the cut (= the D-47 grow)
@@ -267,9 +270,7 @@ def measure_front(lab, q, occ, scale):
         seen = lipcol.mean() >= MIN_AGREE
         hits = first_run((d_face < d_top) & valid)
         hits[~lipcol] = np.nan
-        used = snap_valley(hits)
-        r, method = fit(used), "colour"
-        cap = np.where(lipcol | occ_col, used, 0.0)              # a column with no lip under the line: no cut there
+        r, method = fit(snap_valley(hits)), "colour"
     else:
         # fallback (wood or same-colour fronts: worktop and face look alike): the lip's lower edge = the strongest
         # light-to-dark step along the scan (its shadow)
@@ -279,8 +280,7 @@ def measure_front(lab, q, occ, scale):
         step[~valid] = -np.inf
         j = np.argmax(step, axis=1)
         strong = step[np.arange(COLS), j] >= MIN_STEP_L
-        cap = np.where(strong, j.astype(float) + k, np.nan)
-        r, method = fit(cap), "shadow"
+        r, method = fit(np.where(strong, j.astype(float) + k, np.nan)), "shadow"
         seen = r is not None and r[2] >= MIN_AGREE
     if r is None:
         return ("refuse" if seen else "none"), dict(info, why="no_edge")
@@ -304,18 +304,40 @@ def measure_front(lab, q, occ, scale):
     if why:
         return ("refuse" if seen or why not in ("columns_disagree", "not_straight") else "none"), dict(info, why=why)
     Uf = (Bf - Pf) / np.maximum(hf, 1e-6)[:, None]
-    # never deeper than the columns' own findings (5-column median, so one noisy column does not notch the edge; a
-    # column with no lip under the line counts 0), and stop short of the face: a sliver of old face shows far more
-    # than paint on the lip's shadow
-    fit_s = np.maximum(a + b * s, 0.0)
-    cap = np.where(np.isnan(cap), fit_s, cap)
-    pad = np.concatenate([cap[:1], cap[:1], cap, cap[-1:], cap[-1:]])
-    own = np.minimum(fit_s, np.array([np.median(pad[i:i + 5]) for i in range(COLS)]))
-    cut = np.maximum(np.interp(np.clip(tt, SPAN[0], SPAN[1]), s, own) - SAFE_VIEW_PX * scale, 0.0)
+    # along the fitted straight line, stopping short of the face (worktop_band then paints back any pixel column
+    # whose uncovered pixels look like the face)
+    cut = np.maximum(band - SAFE_VIEW_PX * scale, 0.0)
+    info["_face"], info["_top"] = face, np.median(above, axis=0)
     info.update(cut_px_max=round(float(cut.max()), 1), cut_px_median=round(float(np.median(cut)), 1),
                 cut_view_px_max=round(float(cut.max() / scale), 1))
     info["_poly"] = np.vstack([Pf - UP_PX * Uf, (Pf + cut[:, None] * Uf)[::-1]])
     return "trim", info
+
+
+def face_shown(lab, cut, face, top, scale):
+    """Pixels of `cut` to paint back: in each pixel column, from the first run of FACE_RUN_VIEW_PX pixels that look like
+    the face (nearer the face's colour than the worktop's, and not a dark shadow) down to the cut's end. The cut must
+    uncover worktop or its shadow only, never old face (owner's eye T-144: 075318 C3a read as a chipped door top)."""
+    back = np.zeros_like(cut)
+    ys, xs = np.nonzero(cut)
+    if not len(ys):
+        return back
+    run = max(1, int(round(FACE_RUN_VIEW_PX * scale)))
+    px = lab[ys, xs]
+    dark = px[:, 0] < min(face[0], top[0]) - DARK_L
+    facey = (_dist(px, face) < _dist(px, top)) & ~dark
+    fm = np.zeros_like(cut)
+    fm[ys[facey], xs[facey]] = True
+    for x in np.unique(xs):
+        col = np.flatnonzero(cut[:, x])
+        f = fm[col, x].astype(int)
+        if f.sum() < run:
+            continue
+        c = np.convolve(f, np.ones(run, int), "valid")
+        j = np.flatnonzero(c == run)
+        if len(j):
+            back[col[j[0]:], x] = True
+    return back
 
 
 def worktop_band(image_bgr, map_doc, paints=None, any_group=False):
@@ -366,6 +388,7 @@ def worktop_band(image_bgr, map_doc, paints=None, any_group=False):
             cv2.fillPoly(others, [np.round(np.asarray(qg) * 16).astype(np.int32)], 1, cv2.LINE_8, 4)
     for fid, cut, info in cuts:
         cut &= others == 0
+        cut &= ~face_shown(lab, cut, info["_face"], info["_top"], scale)
         keep |= cut
         rep["trimmed"].append({"id": fid, "trimmed_height_px": info["cut_px_max"],
                                "trimmed_height_median_px": info["cut_px_median"],

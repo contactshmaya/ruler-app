@@ -150,6 +150,38 @@ class TestGuard(unittest.TestCase):
         from engine import worktop_band as wb
         self.assertEqual((wb.MAX_VIEW_PX, wb.MAX_H_SHARE, wb.MIN_AGREE, wb.MAX_RMS_VIEW, wb.MAX_OCC),
                          (25.0, 0.15, 0.6, 2.0, 0.25))
+        self.assertEqual((wb.MIN_VIEW_PX, wb.SAFE_VIEW_PX), (4.0, 1.5))   # dead band; the cut stops short of the face
+
+    def test_fronts_without_group_never_trimmed(self):
+        """Hand / owner-verified maps carry no groups: none of their fronts is ever trimmed, whatever the line looks
+        like (here every base front sits on a clean 22 px lip that a group-B front would lose)."""
+        img, m = kitchen(), kitchen_map()
+        for f in m["fronts"]:
+            f.pop("group", None)
+        out, mask, info = FakeRenderEngine().render(img, m, "#3B536B")
+        out0, mask0, _ = render_without_step(img, m)
+        self.assertTrue(np.array_equal(mask, mask0) and np.array_equal(out, out0))
+        self.assertEqual(info["worktop_band"], {"trimmed": [], "refused": []})
+        self.assertEqual(info["worktop_px"], 0)
+
+
+class TestNeverShowsOldFace(unittest.TestCase):
+    """Owner's eye (T-144, 075318 C3a): where the face starts higher than the fitted line (here: x 210-350, 10 px
+    higher at the front's left end), the straight cut would uncover old face - those pixel columns are painted back
+    from the face down."""
+    def test_face_columns_painted_back(self):
+        img, m = kitchen(), kitchen_map()
+        img[FACE_Y - 12:FACE_Y, 205:262] = LINE                        # the lip's dark line, 10 px higher here
+        img[FACE_Y - 10:FACE_Y, 205:262] = FACE
+        out0, mask0, _ = render_without_step(img, m)
+        out, mask, info = FakeRenderEngine().render(img, m, "#3B536B")
+        self.assertTrue(mask[box(206, FACE_Y - 9, 261, FACE_Y)].all(), "old face uncovered")
+        self.assertTrue(np.array_equal(out[box(206, FACE_Y - 9, 261, FACE_Y)], out0[box(206, FACE_Y - 9, 261, FACE_Y)]))
+        lip = box(206, EDGE_Y + 1, 261, FACE_Y - 13)
+        self.assertEqual(int((mask & lip).sum()), 0)                   # the lip above it is still the photo
+        self.assertEqual(int((mask & box(400, EDGE_Y + 1, 1090, FACE_Y - 1)).sum()), 0)
+        assert_no_bleed(img, out, mask)
+        self.assertIn("B1", [t["id"] for t in info["worktop_band"]["trimmed"]])
 
 
 class TestJobResult(unittest.TestCase):
