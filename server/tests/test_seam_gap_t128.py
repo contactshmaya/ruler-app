@@ -35,7 +35,7 @@ def picture(gap_on=True, right=(215, 215, 215)):
     img[200:700, 599:900] = right
     if gap_on:
         c = _cover(np.arange(W, dtype=np.float32), GAP_C - GAP_W / 2, GAP_C + GAP_W / 2)[:, None]
-        img[200:700] = img[200:700] * (1 - c) + np.array((60, 60, 60), np.float32) * c
+        img[200:700] = img[200:700] * (1 - c) + np.array((20, 20, 20), np.float32) * c   # r2: a real dark core
     img += np.random.default_rng(1).normal(0, 1.0, img.shape)
     return np.clip(np.round(img), 0, 255).astype(np.uint8)
 
@@ -83,6 +83,19 @@ class TestTheLiveStep(unittest.TestCase):
         new, info = PlinthStep().apply(copy.deepcopy(m), picture(right=(60, 110, 160)))
         self.assertNotIn("seam_gaps", new)
         self.assertEqual(new["lines"], m["lines"])
+
+    def test_10_failsafe_edge_band_without_dark_core_keeps_the_one_line(self):
+        """T-128 r2 (owner's eye FIX, own_075318 RR): the "gap" was the old fronts' warm edge band (RGB 117,91,74 |
+        83,57,40 | 66,45,26 | 85,69,54 across it), no dark core - it must keep the one line."""
+        img = picture(gap_on=False)
+        img[200:700, 300:900] = (160, 168, 176)
+        for x, rgb in zip(range(597, 601), ((117, 91, 74), (83, 57, 40), (66, 45, 26), (85, 69, 54))):
+            img[200:700, x] = rgb[::-1]
+        m = two_fronts()
+        new, info = PlinthStep().apply(copy.deepcopy(m), img)
+        self.assertNotIn("seam_gaps", new)
+        self.assertEqual(new["lines"], m["lines"])
+        self.assertNotIn("seam_gaps", info)
 
     def test_4_pack_off_keeps_the_one_line(self):
         m = two_fronts()

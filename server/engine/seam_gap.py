@@ -14,6 +14,10 @@ through each border. When the measurement is CONFIDENT:
     width <= max_width_spread px), the width is min_gap_px .. max_gap_px (12, the renderer's cap),
   - the two sides are one material (photo Lab dE76 of the faces just beside the gap <= max_de; differing "finish"
     labels never) - between white and wood the border is a colour step, not a dark gap (study: RL, C3R),
+  - the gap has a real DARK CORE (T12 r2, owner's eye on own_075318 RR): its darkest band (median over the profiles of
+    the darkest unblurred L* within gap_px / 2 - 1 px of the gap's centre) is <= max_core_ratio (0.25) x the L* of the darker of
+    the two fronts' faces beside it (3-9 px past each border). RR's "gap" was the old fronts' warm edge band, no dark
+    core: core 21.9 L vs faces 68.2 (0.32); the gaps kept on the owner's walls measure 0.02-0.14,
   - and the centre line moves the map's line by <= max_move_px anywhere along the fronts that use it,
 the shared line moves onto the gap's centre line and the map gets one entry in its top-level "seam_gaps" list:
     {"line": <name>, "gap_px": <median width>, "at": <the new line's two points>, "source": "seam_gap T12"}
@@ -48,6 +52,10 @@ DEFAULTS = {
     "max_de": 12.0,              # Lab dE76 between the two faces beside the gap (= render.py _refine_pairs max_dE)
     "face_px": (3.0, 12.0),      # the faces are sampled this far from the gap's borders
     "max_move_px": 8.0,          # the centre line moves the map's line at most this much along its fronts' span
+    "max_core_ratio": 0.25,      # T12 r2: gap core L* <= this x the darker face's L* (a real dark core, not an edge
+                                 # band). Owner's eye FIX own_075318 RR: 0.32 (core 21.9 / faces 68.2) -> one line
+                                 # again; the passed gaps C1M C2M C3M R1 R2 DR G1 G2 D2 M1: 0.02-0.14
+    "core_face_px": (3.0, 9.0),  # the faces for the core check: this far past each border
     "kinds_skip": ["plinth"],
 }
 MAX_GAP_CAP = 12.0               # no seam_gaps entry is ever wider (any reader of the map applies the same cap)
@@ -180,9 +188,11 @@ def measure_seam(name, sides, spans, spec, Lf, lab, gx, gy, c, scale=1.0):
     R, ST, MO = c["profile_px"] * scale, c["step_px"], c["max_off_px"] * scale
     offs = np.arange(-R, R + 1e-6, ST)
     lo, hi, depth = np.full(NS, np.nan), np.full(NS, np.nan), np.zeros(NS)
+    profs = [None] * NS
     for j, t in enumerate(ts):
         pts = (l[0] + u * t)[None] + offs[:, None] * n[None]
         sm = np.convolve(_bil(Lf, pts), np.ones(3) / 3, mode="same")
+        profs[j] = _bil(lab[..., 0], pts)                      # unblurred L* for the dark-core check
         v = _valley(sm, offs, MO, c["min_depth"])
         if v is None:
             continue
@@ -231,6 +241,26 @@ def measure_seam(name, sides, spans, spec, Lf, lab, gx, gy, c, scale=1.0):
         return dict(rec, why="borders_not_parallel"), None
     if not (c["min_gap_px"] <= gap <= min(c["max_gap_px"], MAX_GAP_CAP)):
         return dict(rec, why="gap_width_out_of_range"), None
+    # a real dark core (T12 r2): the gap's darkest band against the darker face beside it
+    r_core = max(0.5, 0.5 * gap - 1.0)
+    g0, g1 = c["core_face_px"]
+    cores, faces = [], []
+    for j in np.nonzero(ok)[0]:
+        sm, a0, b0 = profs[j], lo[j], hi[j]                  # (raw profile: blur would lift a 3-4 px core)
+        mid = 0.5 * (a0 + b0)
+        cz = sm[np.abs(offs - mid) <= r_core]
+        fl = sm[(offs >= a0 - g1) & (offs <= a0 - g0)]
+        fr = sm[(offs >= b0 + g0) & (offs <= b0 + g1)]
+        if len(cz) and len(fl) and len(fr):
+            cores.append(float(cz.min()))
+            faces.append(min(float(np.median(fl)), float(np.median(fr))))
+    if not cores:
+        return dict(rec, why="no_dark_core"), None
+    core, face = float(np.median(cores)), float(np.median(faces))
+    ratio = core / max(face, 1e-6)
+    rec.update(core_L=round(core, 1), face_L=round(face, 1), core_ratio=round(ratio, 2))
+    if ratio > c["max_core_ratio"]:
+        return dict(rec, why="no_dark_core"), None
     # one material: the faces just beside the gap (face_px from each border), median Lab per side
     f0, f1 = c["face_px"]
     side_lab = []

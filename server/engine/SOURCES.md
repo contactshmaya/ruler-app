@@ -107,7 +107,7 @@ The render side is app code: `cloud/providers.py` (`engine_seam_gaps` allow-list
 
 | File here | Source | Source SHA-256 at copy | Changes in this copy |
 |---|---|---|---|
-| `seam_gap.py` (new) | `Ruler/engine/seam_gap.py` (T12, `4ba3ea9`) | `2143f8861a9e99cf97dd544476198ad2e1597112eb2077fcfa01b515abfbd6b6` | none (copy SHA-256 = source; pinned in `tests/test_engine_sync_t082.py`). Its `from engine.harness import quads` goes to the app's `harness.py` bridge |
+| `seam_gap.py` (new) | `Ruler/engine/seam_gap.py` (T12 r2, `793637b`; r1 `4ba3ea9` was `2143f886...`) | `4732b32710c18b7a2213de92e38369a4a1e95d1bf11d6aede5c912f3ac0e67d3` | none (copy SHA-256 = source; pinned in `tests/test_engine_sync_t082.py`). Its `from engine.harness import quads` goes to the app's `harness.py` bridge. r2 (owner's eye FIX own_075318 RR): a gap needs a real dark core (core L* <= 0.25 x the darker face's) |
 | `map_post.py` | `Ruler/engine/map_post.py` (T12, `4ba3ea9`; replaces the `fef619d` copy `f18238c7...`) | `b18eca0f36d9ebb116e04b1cfe9b1a3c822a56dbc0d39d11e91d0250a79662b4` | none (pinned in `tests/test_plinths_live_t085.py` and `tests/test_engine_sync_t082.py`). New step 4 `seam_gap` |
 | `../packs/kitchens/rules.json` | `seam_gap` block of `Ruler/packs/kitchens/rules.json` (pack T12, `4ba3ea9`) | – (only this block) | `enabled` true; `_doc` names the app side. Ruler's `masks.py` / `renderer.py` T12 change (the band leaves Ruler's own paint mask) is not copied: the app renders with Yuval's engine |
 
