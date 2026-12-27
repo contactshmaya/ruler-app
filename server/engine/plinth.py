@@ -155,6 +155,20 @@ DEFAULTS = {
     "appliance_door_end": False,       # T9q (T-132 A, CTO rule): an appliance end stops at the photo's visible plinth end,
                                        # else under the end door's outer edge, never beyond it
     "recess_focal_35mm": 26.0,         # 35 mm-equivalent focal length of a phone's main camera (no EXIF on the work image)
+    "floor_joints": False,             # T9q r3 (ruler-app T-142, owner's high-angle demo points 1, 2, 7): an edge is never
+                                       # skipped as shading (shade_ratio / shadow_over) when the floor's tile joints run
+                                       # on up through the band under it and end at it - that band is floor in the
+                                       # cabinet's shadow, not lit plinth (plinth and tiles can share one colour cast) -
+                                       # and the photo's other plinths agree: edge k's depth / column height is nearer
+                                       # their median than the lower edge's (no other plinth: no change). Engine default
+                                       # off; the kitchens pack turns it on (_floor_joints_end_at, add_plinths pass 2)
+    "jt_dl": 6.0,                      # L units: a joint is a thin line this much darker than the row around it
+    "jt_shear": 1.0,                   # px along the run per px down: joint lean searched (+-45 deg off the normal)
+    "jt_keep": 0.5,                    # the joint's darkness in the band above j >= this x its darkness under j
+    "jt_end": 0.35,                    # ... and in the plinth's upper half <= this x its darkness in that band
+    "jt_min": 2,                       # joints that do so (one tile joint alone can be a plinth board seam)
+    "jt_hp_px": 15,                    # px: the row's local mean for the darkness of a line
+    "jt_nms_px": 8,                    # px: two joints closer than this are one
     # T9j (owner review of the T9i sheet, output/T9i_plinth_ends_20261221/review/QUESTIONS.md)
     "seam_gap_keep": False,            # a floor line that is no thin dark gap moves up, parallel, onto the dark plinth-
     "seam_gap_up": 0.3,                # floor gap within this x plinth height above (own_075348: the shadow's edge)
@@ -777,6 +791,90 @@ def _trace_fit(R, offs, ts, f0, f1, base, c, r_exp=None):
     return n0, n1, out
 
 
+def _floor_joints_end_at(lab, p, q, nrm, ts, k0, k1, j0, j1, W, H, c, occ):
+    """T9q r3 (ruler-app T-142, owner's high-angle demo): do the floor's tile joints run on up through the band between
+    edge k and the lower edge j and end at k? Then that band is floor (in the cabinet's shadow) and k is the plinth-
+    floor edge, not shading on the plinth - even when plinth and tiles share one colour cast, which the colour test
+    of shadow_over cannot tell apart (high-angle photo: plinth Lab a/b 134/142, tiles 135/146).
+    The band is resampled along edge k (row r = px below k, column = px along the run). A joint is a thin line
+    >= jt_dl darker than its row (local mean over jt_hp_px), leaning up to jt_shear px per px off the normal. Joints
+    are found under j (rows dmax+2 .. dmax+max(8, dmax/2)); one counts when its line, carried up at the same lean,
+    is still >= jt_keep x as dark in the band (rows 3 .. dmin-3), still a line (>= jt_dl) through the lower edge
+    itself (rows j-2 .. j+2: the joint passes under the shadow's end) and fades in the plinth's upper half (offsets
+    cp_skip .. half of k's depth: <= jt_end x its darkness in the band). A shadow on the plinth (hp08, own_hob_low)
+    has no tile joints in the band; a plinth board seam runs on into the plinth. True when >= jt_min joints count.
+    Plinth boards with seams of their own (hp08, hp1509: the seams show in the lit lower part only, the shadow under
+    the doors hides them above) can pass this test, so add_plinths (pass 2) also asks the photo's other plinths.
+    Returns (bool, report)."""
+    Ln = float(np.hypot(*(q - p)))
+    n = max(int(Ln * (ts[-1] - ts[0])), 8)
+    tq = np.linspace(ts[0], ts[-1], n)
+    tt = (tq - tq[0]) / max(tq[-1] - tq[0], 1e-9)
+    ek = k0 + (k1 - k0) * tt
+    dj = (j0 + (j1 - j0) * tt) - ek
+    dmin, dmax = float(dj.min()), float(dj.max())
+    if dmin - 6.0 < 2.0 or float(ek.max()) * 0.5 < c["cp_skip_px"] + 2.0:
+        return False, {"skipped": "band too thin"}
+    r = np.arange(np.floor(c["cp_skip_px"] - float(ek.max())), dmax + max(8.0, 0.5 * dmax) + 1e-9, 1.0)
+    rr, oo = r[:, None], ek[None, :] + r[:, None]           # px below k, px below the top line
+    djc = dj[None, :]
+    band = {"A": (oo >= c["cp_skip_px"]) & (oo <= np.maximum(c["cp_skip_px"] + 2.0, 0.5 * ek[None, :])),
+            "B": (rr >= 3.0) & (rr <= djc - 3.0),
+            "J": (rr >= djc - 2.0) & (rr <= djc + 2.0),
+            "C": (rr >= djc + 2.0) & (rr <= djc + np.maximum(8.0, 0.5 * djc))}
+    P = (p[None, None] + tq[None, :, None] * (q - p)[None, None]
+         + (ek[None, :, None] + r[:, None, None]) * nrm[None, None])
+    v = _sample_lab(lab, P.astype(np.float32))[..., 0].astype(np.float32)
+    ok = _inside(P, W, H, c["border_px"]) & (oo >= c["cp_skip_px"])
+    if occ is not None:
+        xi = np.clip(np.rint(P[..., 0]).astype(int), 0, W - 1)
+        yi = np.clip(np.rint(P[..., 1]).astype(int), 0, H - 1)
+        ok &= occ[yi, xi] == 0
+    m = ok.astype(np.float32)
+    k_ = (int(c["jt_hp_px"]) | 1, 1)
+    mean = cv2.blur(v * m, k_) / np.maximum(cv2.blur(m, k_), 1e-6)
+    d = np.where(ok, np.maximum(0.0, mean - v), 0.0).astype(np.float32)
+    r_ref = float(np.mean(r[band["C"].any(1)]))
+    xs = np.arange(n, dtype=np.float32)
+    my = np.repeat(np.arange(len(r), dtype=np.float32)[:, None], n, 1)
+    shears = np.arange(-c["jt_shear"], c["jt_shear"] + 1e-9, 0.1)
+    R = {b: np.full((len(shears), n), np.nan) for b in band}
+    for i_s, sh in enumerate(shears):
+        mx = (xs[None, :] + sh * (r[:, None] - r_ref)).astype(np.float32)
+        for b, Mb in band.items():
+            Mb = Mb.astype(np.float32)
+            Vb = Mb * m
+            want = cv2.remap(Mb, mx, my, cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT, borderValue=0).sum(0)
+            got = cv2.remap(Vb, mx, my, cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+            dsum = (cv2.remap(d * Vb, mx, my, cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT, borderValue=0)).sum(0)
+            cnt = got.sum(0)
+            R[b][i_s] = np.where((cnt >= 2) & (cnt >= 0.5 * want), dsum / np.maximum(cnt, 1), np.nan)
+    rc = np.nanmax(np.where(np.isfinite(R["C"]), R["C"], -1.0), 0)
+    w_ = int(c["jt_nms_px"])
+    joints, found = [], 0
+    for x in range(n):
+        if rc[x] < c["jt_dl"] or rc[x] < rc[max(0, x - w_):x + w_ + 1].max():
+            continue
+        found += 1
+        # one straight line through both bands: of the leans that still fit the joint under j (>= 0.7 x its best
+        # darkness there), the one darkest in the band; the plinth's upper half is read on that same line
+        best = None
+        for i_s in np.where(R["C"][:, x] >= 0.7 * rc[x])[0]:
+            rb = R["B"][i_s, max(0, x - 1):x + 2]
+            ra = R["A"][i_s, max(0, x - 1):x + 2]
+            rj = R["J"][i_s, max(0, x - 1):x + 2]
+            if np.isfinite(rb).any() and np.isfinite(ra).any() and np.isfinite(rj).any() \
+                    and (best is None or np.nanmax(rb) > best[0]):
+                best = (float(np.nanmax(rb)), float(np.nanmax(ra)), float(np.nanmax(rj)))
+        if best is None:
+            continue
+        rb, ra, rj = best
+        if rb >= c["jt_keep"] * rc[x] and rj >= c["jt_dl"] and ra <= c["jt_end"] * rb:
+            joints.append([x, round(float(rc[x]), 1), round(rb, 1), round(ra, 1), round(rj, 1)])
+    out = {"under_j": found, "end_at_k": len(joints), "joints": joints[:8]}
+    return len(joints) >= c["jt_min"], out
+
+
 def _select_t9e(rep, run, p, q, u, nrm, hm, e0, e1, oi, sc_, base, best, R, offs, ts, lab, occ, W, H, c):
     """Owner point 2 (the bottom edge lies on the plinth-floor seam, not down in the tiles, not halfway up).
     Candidate floor lines are the TRUE local peaks of the seam response over the heights (a peak at the end of the
@@ -847,6 +945,23 @@ def _select_t9e(rep, run, p, q, u, nrm, hm, e0, e1, oi, sc_, base, best, R, offs
             return False
         return bool(min(m[0] for m in mid) <= min(na[0], nb[0]) - c["shade_dl"])
 
+    def joints_end(k, j):
+        """T9q r3 (floor_joints): the floor's tile joints end at edge k - it is the plinth-floor edge, never shading."""
+        if not c.get("floor_joints") or not c.get("_jt_others"):
+            return False
+        yes, info = _floor_joints_end_at(lab, p, q, nrm, ts, float(e0[k]), float(e1[k]), float(e0[j]), float(e1[j]),
+                                         W, H, c, occ)
+        # the run's other plinths (pass 1 of add_plinths): the plinth is one height in mm, so its depth over the column
+        # height is about the same on every run - edge k must be nearer their median ratio than edge j
+        med = float(np.median(c["_jt_others"]))
+        rk, rj = (e0[k] + e1[k]) / 2 / hm, (e0[j] + e1[j]) / 2 / hm
+        info["others_ratio"] = round(med, 3)
+        info["ratio_k_j"] = [round(float(rk), 3), round(float(rj), 3)]
+        yes = bool(yes and abs(np.log(max(rk, 1e-6) / med)) < abs(np.log(max(rj, 1e-6) / med)))
+        rep.setdefault("floor_joints", []).append(dict(info, edge_px=round(float((e0[k] + e1[k]) / 2), 1),
+                                                       lower_px=round(float((e0[j] + e1[j]) / 2), 1), kept=yes))
+        return yes
+
     rep["edges_px"] = [round(float((e0[x] + e1[x]) / 2), 1) for x in peaks]
     if peaks:
         k = peaks[0]
@@ -857,14 +972,17 @@ def _select_t9e(rep, run, p, q, u, nrm, hm, e0, e1, oi, sc_, base, best, R, offs
                 break
             j = max(later, key=lambda x: sc_[x])
             if sc_[j] >= c["shade_ratio"] * sc_[k] and step(j) * step(k) > 0:
-                shaded.append(round(float((e0[k] + e1[k]) / 2), 1))
-                k = j
-                continue
+                if not joints_end(k, j):
+                    shaded.append(round(float((e0[k] + e1[k]) / 2), 1))
+                    k = j
+                    continue
+                break
             nxt = next((x for x in later if shadow_over(k, x)), None)
             if nxt is not None:
-                shaded.append(round(float((e0[k] + e1[k]) / 2), 1))
-                k = nxt
-                continue
+                if not joints_end(k, nxt):
+                    shaded.append(round(float((e0[k] + e1[k]) / 2), 1))
+                    k = nxt
+                    continue
             break
         rep["shading_edges_skipped_px"] = shaded
     else:
@@ -3240,7 +3358,7 @@ def add_plinths(spec, img, cfg=None):
             rep["runs"].append({"parts": [x["f"]["id"] for x in run], "accepted": False,
                                 "reason": "appliance on its own (stands on the floor)"})
             continue
-        r = search_floor(run, Lw, occ, W, H, c, lab)
+        r = search_floor(run, Lw, occ, W, H, c, lab)        # floor_joints asks the other runs: pass 2 below
         if not r["accepted"] and r.get("reason", "").startswith("wrong map line") and c.get("realign"):
             # T9h: never drop it - re-align the top to the photo's door bottom, then find the floor again
             top = realign_top(run, Lw, occ, c)
@@ -3256,6 +3374,21 @@ def add_plinths(spec, img, cfg=None):
         rep["runs"].append(r)
         if r["accepted"]:
             accepted.append((run, r))
+    if c.get("floor_joints") and c["geometry"] == "T9e" and len(accepted) > 1:
+        # T9q r3 pass 2: a run whose first edge was skipped as shading is searched again, with the depth ratios of the
+        # photo's other accepted runs (pass 1) - its edge is kept only when tile joints end at it AND they agree
+        out = []
+        for i, (run, r) in enumerate(accepted):
+            others = [x["height_ratio"] for jx, (_, x) in enumerate(accepted) if jx != i and x.get("height_ratio")]
+            if r.get("shading_edges_skipped_px") and not r.get("realigned") and not r.get("wall_line") and others:
+                r2 = search_floor(run, Lw, occ, W, H, dict(c, _jt_others=others), lab)
+                if r2["accepted"] and any(f.get("kept") for f in r2.get("floor_joints", [])):
+                    rep["runs"][rep["runs"].index(r)] = r2
+                    r = r2
+                elif r2.get("floor_joints"):
+                    r["floor_joints"] = r2["floor_joints"]
+            out.append((run, r))
+        accepted = out
     if c.get("wall_line") and len(accepted) > 1:          # T9k: broken map bottom lines along one wall
         new_acc = _wall_line(accepted, Lw, occ, W, H, c, lab)
         for (_, r_old), (_, r_new) in zip(accepted, new_acc):

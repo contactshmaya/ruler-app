@@ -197,3 +197,5 @@ byte for byte. The app runs `edge_refine` from `cloud/edge_step.py` (its own gua
 T-132 A r2: `edge_refine.py` replaced by Ruler T13 r2 `7d67e5d` (SHA-256 `242ce2bc14c78fe9cded68c4918579278e9a81bc65469415e8fc461c6dbdae35`, copy = source): the outside level is the first dip's own dark run (075445 U5 left side). No threshold changed.
 
 T-132 A r3 (CTO rule, dishwasher end): `plinth.py` replaced by Ruler T9q r2 `bd3fab8` (SHA-256 `9de9da610ce61e2d46fe0871eb6761948f9aa7cb43fd9a7d6394109e0493075a`, copy = source): `appliance_door_end` (pack on). `../tests/test_plinth_appliance_end_t132.py` = Ruler `tests/test_plinth_appliance_end.py` (imports only).
+
+T-142 (owner's high-angle demo points 1, 2, 7): `plinth.py` replaced by Ruler T9q r3 + r3b `9db3e7c` (SHA-256 `3dd88349ab48083f91249eb1b9c76bef2b4d68c767a5454bec56b52a6c0fce24`, copy = source): `floor_joints` (pack on) - an edge is not skipped as shading when the floor's tile joints run on up through the band under it and end at it and the photo's other plinths agree on the depth. `../tests/test_plinth_floor_joints_t142.py` = Ruler `tests/test_plinth_floor_joints.py` (imports only).
