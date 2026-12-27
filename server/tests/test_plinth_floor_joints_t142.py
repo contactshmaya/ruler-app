@@ -113,6 +113,35 @@ class FloorJointsSyntheticTest(unittest.TestCase):
         self.assertTrue(np.all(np.abs(_bottom(new) - 342) <= 2), self._run(rep))
 
 
+    def _gap_scene(self, gap=True):
+        """T9q r3c: a 6 px plinth face (under the edge search's 0.03 x 290 px start), its thin dark gap with the floor
+        (306-308), the floor in the cabinet's deep shadow to 318, lighter shadow to 342, lit floor; joints from 308."""
+        spec = _spec()
+        spec["lines"]["T"] = [[0, 10], [600, 10]]
+        img = _shared_cast()
+        img[10:300, 100:500] = 150
+        img[300:306, 100:500] = 60
+        img[306:318, 100:500] = 62
+        if gap:
+            img[306:308, 100:500] = 36
+        img[318:342, 100:500] = 72
+        for x in range(40, 600, 90):
+            img[308:, x:x + 2] = np.clip(img[308:, x:x + 2].astype(int) - 22, 0, 255)
+        return spec, img
+
+    def test_bottom_moves_up_onto_the_plinths_dark_gap(self):  # owner's eye on T-142: light patches at the foot
+        spec, img = self._gap_scene()
+        new, rep = PL.add_plinths(spec, img, JT)
+        self.assertTrue(np.all(np.abs(_bottom(new) - 306.5) <= 1.5), self._run(rep))
+        self.assertIn("moved_px", rep["plinths"][0]["joint_gap"])
+        new0, _ = PL.add_plinths(spec, img, ON)
+        self.assertTrue(np.all(np.abs(_bottom(new0) - 342) <= 2))                 # off: the T9q behaviour
+
+    def test_no_dark_gap_keeps_the_edge(self):
+        spec, img = self._gap_scene(gap=False)
+        new, rep = PL.add_plinths(spec, img, JT)
+        self.assertTrue(np.all(np.abs(_bottom(new) - 318) <= 2), self._run(rep))
+
 @unittest.skipUnless(os.path.exists(PHOTO) and os.path.exists(AGENT), "owner's high-angle photo not on this machine")
 class HighAnglePhotoTest(unittest.TestCase):
     """T-139 points 1, 2, 7 on the owner's photo (agent map from the T-139 run, $0): the sink-run plinth (PL2-PL4)
@@ -155,6 +184,23 @@ class HighAnglePhotoTest(unittest.TestCase):
         y = self._y_bottom(self.new, "PL3", 1200.0)
         self.assertLessEqual(y, 1252.0, y)
         self.assertGreaterEqual(y, 1228.0, y)
+
+    def test_sink_run_bottom_on_the_photos_dark_gap(self):     # owner's eye on T-142 (T-139 points 2, 7)
+        pl = next(p for p in self.pr["plinths"] if p["parts"][0] == "B6")
+        self.assertIn("moved_px", pl.get("joint_gap", {}), pl)
+        L = cv2.cvtColor(self.img, cv2.COLOR_BGR2LAB)[..., 0].astype(np.float32)
+        Q = quads(self.new)
+        off = []
+        for pid in ("PL3", "PL4"):
+            tl, tr, br, bl = (np.asarray(x, float) for x in Q[pid])
+            for t in np.linspace(0.1, 0.9, 9):
+                a, b = tl + t * (tr - tl), bl + t * (br - bl)
+                if b[1] > self.img.shape[0] - 12 or b[0] > 1531.0:      # the run's own fronts (B11: T-143)
+                    continue
+                d = (b - a) / np.linalg.norm(b - a)
+                prof = [cv2.getRectSubPix(L, (1, 1), tuple((b + o * d).astype(np.float32)))[0, 0] for o in range(-6, 7)]
+                off.append(int(np.argmin(prof)) - 6)
+        self.assertLessEqual(max(abs(x) for x in off), 2, off)                  # the thin dark gap, not the floor
 
     def test_hob_run_unchanged(self):
         self.assertEqual(self._run(self.pr, "B2")["height_px"], self._run(self.pr0, "B2")["height_px"])

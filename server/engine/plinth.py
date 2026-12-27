@@ -950,6 +950,18 @@ def _select_t9e(rep, run, p, q, u, nrm, hm, e0, e1, oi, sc_, base, best, R, offs
             return False
         return bool(min(m[0] for m in mid) <= min(na[0], nb[0]) - c["shade_dl"])
 
+    jt_hit = [False]
+
+    def gap_depth(a0, a1):
+        """dark_gap's measure: how much the darkest row (within +-1 px) lies below both sides (3-6 px away)."""
+        a0, a1 = np.float64(a0), np.float64(a1)
+        mid = [_region(lab, p, q, nrm, ts, a0, a1, o, o, W, H, c, occ) for o in (-1, 0, 1)]
+        na = _region(lab, p, q, nrm, ts, a0, a1, -6, -3, W, H, c, occ)
+        nb = _region(lab, p, q, nrm, ts, a0, a1, 3, 6, W, H, c, occ)
+        if na is None or nb is None or any(m is None for m in mid):
+            return -1.0
+        return float(min(na[0], nb[0]) - min(m[0] for m in mid))
+
     def joints_end(k, j):
         """T9q r3 (floor_joints): the floor's tile joints end at edge k - it is the plinth-floor edge, never shading."""
         if not c.get("floor_joints") or not c.get("_jt_others"):
@@ -963,6 +975,7 @@ def _select_t9e(rep, run, p, q, u, nrm, hm, e0, e1, oi, sc_, base, best, R, offs
         info["others_ratio"] = round(med, 3)
         info["ratio_k_j"] = [round(float(rk), 3), round(float(rj), 3)]
         yes = bool(yes and abs(np.log(max(rk, 1e-6) / med)) < abs(np.log(max(rj, 1e-6) / med)))
+        jt_hit[0] = jt_hit[0] or yes
         rep.setdefault("floor_joints", []).append(dict(info, edge_px=round(float((e0[k] + e1[k]) / 2), 1),
                                                        lower_px=round(float((e0[j] + e1[j]) / 2), 1), kept=yes))
         return yes
@@ -1007,6 +1020,27 @@ def _select_t9e(rep, run, p, q, u, nrm, hm, e0, e1, oi, sc_, base, best, R, offs
                     rep["seam_gap_up_px"] = float(dd)
                     f0, f1 = f0 + dd, f1 + dd
                     break
+        if jt_hit[0] and not dark_gap(f0, f1):
+            # T9q r3c (ruler-app T-142 owner's eye: light patches at the plinth's foot): the tile joints showed the band
+            # under the kept edge is floor - and they show it up to the plinth's own thin dark gap with the floor, which
+            # can lie above the edge search's range (ratio_min_t9e) and above seam_gap_keep's reach: the darkest such
+            # gap above the edge (each end on its own, perspective kept: _parallel), dark_gap's test (shade_dl) and
+            # _judge unchanged. Only recorded here (rep["joint_gap"]["line"]): the ends, corners and top snap are
+            # still found on the edge; _joint_gap_bottoms moves the finished bottom line up onto it, as floor_clamp
+            best_g = None
+            lo = max(c["min_plinth_px"], c["cp_skip_px"] + 4.0)
+            for a0 in np.arange(lo, f0 - 2.0 + 1e-9, 1.0):
+                for a1 in np.arange(lo, f1 - 2.0 + 1e-9, 1.0):
+                    if not _parallel(a0, a1, r_exp, c) or abs((a1 - a0) - (f1 - f0)) > 2 * c["tilt_px"] + 1e-9:
+                        continue
+                    dg = gap_depth(a0, a1)
+                    if dg >= c["shade_dl"] and (best_g is None or dg > best_g[0]) \
+                            and not _judge(R, offs, ts, a0, a1, base, c)[0]:
+                        best_g = (dg, float(a0), float(a1))
+            if best_g is not None:
+                rep["joint_gap"] = {"from_px": [round(f0, 1), round(f1, 1)], "to_px": [best_g[1], best_g[2]],
+                                    "depth_L": round(best_g[0], 1),
+                                    "line": [(p + best_g[1] * nrm).round(2).tolist(), (q + best_g[2] * nrm).round(2).tolist()]}
     why, ch, sup, vis = _judge(R, offs, ts, f0, f1, base, c)
     em = (f0 + f1) / 2
     mu_p = _region(lab, p, q, nrm, ts, np.float64(0), np.float64(0), c["cp_skip_px"],
@@ -3413,6 +3447,37 @@ def _floor_clamp(new, out, lab, W, H, c):
 
 
 
+def _joint_gap_bottoms(new, out, accepted, c):
+    """T9q r3c (ruler-app T-142, owner's eye): a plinth whose run kept its edge by the floor joints and found the
+    plinth's thin dark gap with the floor above it (_select_t9e rep["joint_gap"]) gets its finished bottom line moved
+    up onto that gap - after the ends, corners, top snap and floor_clamp, which keep working on the edge, as floor_clamp
+    does (a split plinth once over its span; never down; ends, corners and the top line not touched)."""
+    Q = _quads(new)
+    spans = _split_spans(new, Q)
+    fr = {f["id"]: f for f in new["fronts"]}
+    for run, r in accepted:
+        g = r.get("joint_gap")
+        o = next((x for x in out if r["parts"][0] in x["parts"] and not x.get("split_from")), None)
+        if not g or o is None or o["id"] not in Q:
+            continue
+        pid = o["id"]
+        q = spans[pid][0] if pid in spans else np.asarray(Q[pid], float)
+        tl, tr, br, bl = q
+        A, B = (np.asarray(x, float) for x in g["line"])
+        pa, pb = _seg_x(tl, bl, A, B), _seg_x(tr, br, A, B)
+        if pa is None or pb is None:
+            continue
+        s0 = float((pa - tl) @ (bl - tl) / max((bl - tl) @ (bl - tl), 1e-9))
+        s1 = float((pb - tr) @ (br - tr) / max((br - tr) @ (br - tr), 1e-9))
+        if not (0.0 < s0 < 1.0 and 0.0 < s1 < 1.0):
+            o["joint_gap"] = {"skipped": "gap not inside the plinth at both ends"}
+            continue
+        bname = fr[pid]["sides"][2] if pid in fr else pid + "_b"
+        new["lines"][bname] = _line_through(pa, pb, 0.25)
+        o["joint_gap"] = {"moved_px": round(float(max((1 - s0) * np.hypot(*(bl - tl)), (1 - s1) * np.hypot(*(br - tr)))), 1),
+                          "depth_L": g["depth_L"]}
+
+
 def add_plinths(spec, img, cfg=None):
     """Returns (new_spec, report). spec is not changed. With cfg["enabled"] false: unchanged copy, empty report."""
     c = dict(DEFAULTS)
@@ -3572,5 +3637,7 @@ def add_plinths(spec, img, cfg=None):
         _corner_part_clip(new, out, c)
     if c.get("floor_clamp"):                         # T9o (T-113 c)
         _floor_clamp(new, out, lab, W, H, c)
+    if c.get("floor_joints"):                        # T9q r3c (T-142 owner's eye)
+        _joint_gap_bottoms(new, out, accepted, c)
     rep["plinths"] = out
     return new, rep

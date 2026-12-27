@@ -13,7 +13,7 @@ from engine import plinth  # noqa: E402
 from engine.rulepack import load_pack  # noqa: E402
 from tests.test_engine_sync_t029 import kitchen_map, kitchen_with_handles  # noqa: E402
 
-SOURCE_SHA = "b053cd1978f0fb6eaa6ed929cd95e6257c83c10e0af98d7f4a587cba6f585ae1"   # Ruler c82948f:engine/plinth.py (LF; T-143 T9q r4 border run-on, was 9db3e7c 3dd88349..., T-142 T9q r3/r3b floor joints, was bd3fab8 9de9da61..., T-132 A r3 T9q appliance door end, was 4716934 2bf9e161..., T9q wall recess, was 995bb1a dfd40b07..., T-113 sync T9p r7, was fef619d 24f6fc63..., was f2356d6 1299f9e3..., was a813052 992a527c..., 22dd676 2f81a5b9..., 5fe3c31 6147281e..., 880c36e 57b9fe0e..., was 0ec1d5a a49f1a59..., 36d5bda f43b4b8a...)
+SOURCE_SHA = "0fed35df1b522ad0c0b6bb28c37f1ea3ed52b42f54ce76ce0c1bd204aacbeb5b"   # Ruler e70d2c1:engine/plinth.py (LF; T-142 owner's eye T9q r3c joint-gap bottom, was c82948f b053cd19..., T-143 T9q r4 border run-on, was 9db3e7c 3dd88349..., T-142 T9q r3/r3b floor joints, was bd3fab8 9de9da61..., T-132 A r3 T9q appliance door end, was 4716934 2bf9e161..., T9q wall recess, was 995bb1a dfd40b07..., T-113 sync T9p r7, was fef619d 24f6fc63..., was f2356d6 1299f9e3..., was a813052 992a527c..., 22dd676 2f81a5b9..., 5fe3c31 6147281e..., 880c36e 57b9fe0e..., was 0ec1d5a a49f1a59..., 36d5bda f43b4b8a...)
 T9K_FLAGS = ("end_rules", "occlusion_trim", "seam_gap_keep", "tall_by_neighbour", "ajar_door_ends", "reach_object",
              "wall_line", "corner_top", "corner_bay",
              "ajar_nearest", "end_colour_trim", "end_seam", "open_bay_band",   # + T9l (T-085 sync)
