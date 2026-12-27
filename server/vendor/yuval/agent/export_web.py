@@ -2116,6 +2116,8 @@ def _ruler_finish(after, before, fronts_s, keep_s, rep, fo_s=None):
         lb = cv2.cvtColor(before, cv2.COLOR_BGR2GRAY).astype(int)
         drop = RULER_EDGE["drop"]
         inner = cv2.erode(f8, np.ones((7, 7), np.uint8)) > 0
+        if before.shape == out.shape:                  # RULER-APP (T-133 Patch 2): painted pixels only, as in patch 3:
+            inner &= np.any(out != before, axis=2)     # an occluder's photo must not lift ref / col (075445 r4d rim)
         wsum = cv2.blur(inner.astype(np.float32), (15, 15))                            # paint luma nearby
         ref = cv2.blur(np.where(inner, la, 0).astype(np.float32), (15, 15)) / np.maximum(wsum, 1e-3)
         # RULER-APP (D-115): the fill is the local paint colour (mean of the front's own inner paint), not an inpaint

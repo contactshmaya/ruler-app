@@ -67,5 +67,28 @@ class TestShadePaintedOnly(unittest.TestCase):
         self.assertGreater(rep.get("shade_line_px", 0), 0)
 
 
+class TestEdgeFinishPaintedOnly(unittest.TestCase):
+    """T-133 Patch 2: the edge finish (_ruler_finish, patch 2) measures the local paint (ref luma, fill colour) over
+    painted pixels only. Before, a light occluder kept as photo inside the paint union lifted ref, so the paint at a
+    front's rim counted as "dark" and was refilled with the light mean (own_075445 r4d: 89 -> 127-129)."""
+
+    def test_rim_keeps_paint_beside_light_occluder(self):
+        from cloud.providers import _yuval_engine
+        _yuval_engine()
+        import export_web
+        before = np.full((100, 100, 3), PHOTO, np.uint8)
+        fronts = np.zeros((100, 100), bool)
+        fronts[20:80, 20:80] = True
+        after = before.copy()
+        after[fronts] = PAINT
+        after[26:80, 20:80] = before[26:80, 20:80]      # a light occluder (photo) just under the front's top rim
+        rep = {}
+        out = export_web._ruler_finish(after, before, fronts, None, rep, None)
+        self.assertNotIn("edge_error", rep)
+        rim = out[20:24, 30:70].astype(int)
+        self.assertLessEqual(int(np.abs(rim - PAINT).max()), 3, f"rim {rim.min()}-{rim.max()}")
+        self.assertTrue(np.array_equal(out[30:80, 20:80], before[30:80, 20:80]))   # the occluder stays photo
+
+
 if __name__ == "__main__":
     unittest.main()
