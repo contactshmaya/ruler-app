@@ -169,6 +169,11 @@ DEFAULTS = {
     "jt_min": 2,                       # joints that do so (one tile joint alone can be a plinth board seam)
     "jt_hp_px": 15,                    # px: the row's local mean for the darkness of a line
     "jt_nms_px": 8,                    # px: two joints closer than this are one
+    "border_run_on": False,            # T9q r4 (ruler-app T-143, owner's high-angle demo points 5, 6): where the front beyond
+                                       # an end is cut by the photo's edge (its bottom edge on the photo frame, so its own
+                                       # run is refused as outside the photo), the plinth runs on under it to its visible
+                                       # end - the photo frame - instead of stopping flush at that front as at an
+                                       # appliance (_border_run_on). Engine default off; the kitchens pack turns it on
     # T9j (owner review of the T9i sheet, output/T9i_plinth_ends_20261221/review/QUESTIONS.md)
     "seam_gap_keep": False,            # a floor line that is no thin dark gap moves up, parallel, onto the dark plinth-
     "seam_gap_up": 0.3,                # floor gap within this x plinth height above (own_075348: the shadow's edge)
@@ -1937,6 +1942,8 @@ def _vertical_ends(pls, verts, c):
             snap = (c["snap_kept"] if act == "kept" else c["snap_photo"]) * _ph(pl, s)
             if pl.ends[side].get("end_type") in ("appliance", "wall", "set_back", "object"):
                 snap = 0.0                           # T9i: the end rule placed it; only the side's direction is used
+            if pl.ends[side].get("run_on"):
+                snap = 0.0                           # T9q r4: run on to the frame / visible end, never back to a side
             anchor = pl.top(s)
             p, d, snapped = _vertical_line(verts, anchor, pl, s, snap, c)
             s_new = _s_on_top(pl, p, d)
@@ -2098,6 +2105,69 @@ def _reach_object(lab, pl, s_e, sgn, mu_p, W, H, c):
     return s_o
 
 
+def _on_frame(q, W, H, bd):
+    """T9q r3: the part's bottom edge (corners 3, 2) lies on one edge of the photo frame (within bd + 1 px)."""
+    a, b = q[3], q[2]
+    lim = bd + 1.0
+    return bool((a[1] >= H - 1 - lim and b[1] >= H - 1 - lim) or (a[0] <= lim and b[0] <= lim)
+                or (a[0] >= W - 1 - lim and b[0] >= W - 1 - lim))
+
+
+def _border_run_on(lab, parts, pl, side, s_e, nb, mu_p, W, H, c):
+    """T9q r4 (ruler-app T-143): the front nb beyond this end is a floor-row front of the run's rows cut by the photo
+    edge (its bottom edge on the frame). The plinth runs on outward along its own top and floor lines under that front
+    while the visible part of the band (the end rules' band samples that lie inside the photo) keeps the plinth's
+    colour (within end_de of the plinth just inside this end); it ends where its top line leaves the photo, at the
+    front's far side, at a floor-standing appliance of the map (never inside it), or - when the band turns off the
+    plinth's colour for setback_out x plinth height (>= 6 px) - at that visible end. Returns (s, info) or None."""
+    q_nb = next((q for fid, typ, kind, q in parts if fid == nb[0]), None)
+    if q_nb is None or nb[1] in c["standalone_types"] or nb[1] in ("panel", "plinth") \
+            or not _on_frame(q_nb, W, H, c["border_px"]):
+        return None
+    sgn = -1.0 if side == 0 else 1.0
+    far = max(float((x - pl.T0) @ pl.u) * sgn for x in q_nb)          # the front's far side along the top line
+    others = [x for x in parts if x[0] != nb[0]]                       # the cut front itself stands over the band
+    step = c["end_step_px"]
+    hm = pl.hm
+    k_out = max(6, int(round(c["setback_out"] * min(_ph(pl, s_e), c["end_band_cap"] * hm))))
+    s, off, seen, why = s_e, 0, 0, "frame"
+    while True:
+        s_n = s + sgn * step
+        t = pl.top(s_n)
+        if not (0.0 <= t[0] <= W - 1 and 0.0 <= t[1] <= H - 1):
+            s = s_n
+            break                                                      # the top line leaves the photo
+        if s_n * sgn > far:
+            why = "front's far side"
+            break
+        st = _stopper(others, pl, s_n, bridge=True)
+        if st is not None and not st[1] and st[0] not in pl.r.get("parts", []):
+            why = "appliance %s" % st[0]
+            break
+        f = pl.floor(s_n)
+        h = float(np.linalg.norm(f - t))
+        d = (f - t) / max(h, 1e-9)
+        h = min(h, c["end_band_cap"] * hm)
+        pts = np.array([t + a * h * d for a in (0.3, 0.45, 0.6, 0.75)])
+        ok = _inside(pts, W, H, c["border_px"])
+        if ok.any():
+            col = np.median(_sample_lab(lab, pts[ok][None])[0], 0)
+            seen += 1
+            if np.linalg.norm(col - mu_p) > c["end_de"]:
+                off += 1
+                if off >= k_out:
+                    s = s_n - sgn * step * (off - 1)
+                    why = "visible end"
+                    break
+            else:
+                off = 0
+        s = s_n
+    run = float((s - s_e) * sgn)
+    if run < 2 * step or (why == "frame" and seen < 3):
+        return None
+    return float(s), {"run_on": why, "run_on_px": round(run, 1), "beyond": "front %s cut by the photo edge" % nb[0]}
+
+
 def _end_rules(pls, parts, verts, lab, W, H, c):
     """T9i (owner review INTEG 2026-12-21, rules 1-6). Every free end (not a corner, not already ended by an object in
     front, an open cabinet or a crossing plinth):
@@ -2190,6 +2260,13 @@ def _end_rules(pls, parts, verts, lab, W, H, c):
             o_mid = 0.5 * (o1 + o2)
             nb = _end_part_beyond(parts, pl, s_e + sgn * max(3.0, 0.5 * n_out), side, o_mid)
             etype = None
+            if nb is not None and c.get("border_run_on"):
+                ro = _border_run_on(lab, parts, pl, side, s_e, nb, mu_p, W, H, c)
+                if ro is not None and (ro[0] - pl.s[1 - side]) * sgn >= 4 * step:
+                    info.update(ro[1])
+                    pl.s[side] = ro[0]
+                    pl.ends[side] = dict(e, end_type="frame", **info)
+                    continue
             if nb is not None:
                 # a side / end panel right beyond the end is the cabinet's own outer side: the run ends in the open
                 # (hp15, owner rule 3); a front, unit or appliance of the map stands there: flush (rules 2, 8)
