@@ -13,13 +13,14 @@ from engine import plinth  # noqa: E402
 from engine.rulepack import load_pack  # noqa: E402
 from tests.test_engine_sync_t029 import kitchen_map, kitchen_with_handles  # noqa: E402
 
-SOURCE_SHA = "1299f9e3acb759f2f910b49fbbdb9b00190c126805b2048cb8c2123c35120fe3"   # Ruler f2356d6:engine/plinth.py (LF; T-113 sync T9o, was a813052 992a527c..., 22dd676 2f81a5b9..., 5fe3c31 6147281e..., 880c36e 57b9fe0e..., was 0ec1d5a a49f1a59..., 36d5bda f43b4b8a...)
+SOURCE_SHA = "24f6fc636af59185d677166278ab9bf3e1d21bdb2bcdfc506da669a0b2801df6"   # Ruler fef619d:engine/plinth.py (LF; T-113 sync T9p r6, was f2356d6 1299f9e3..., was a813052 992a527c..., 22dd676 2f81a5b9..., 5fe3c31 6147281e..., 880c36e 57b9fe0e..., was 0ec1d5a a49f1a59..., 36d5bda f43b4b8a...)
 T9K_FLAGS = ("end_rules", "occlusion_trim", "seam_gap_keep", "tall_by_neighbour", "ajar_door_ends", "reach_object",
              "wall_line", "corner_top", "corner_bay",
              "ajar_nearest", "end_colour_trim", "end_seam", "open_bay_band",   # + T9l (T-085 sync)
              "end_local_colour", "line_bay",                                  # + T9m (T-097 sync)
              "panel_corner", "top_below_parts",                               # + T9n (T-104 sync)
-             "floor_clamp")                                                   # + T9o (T-113 sync)
+             "floor_clamp",                                                   # + T9o (T-113 sync)
+             "floor_gap", "corner_part_clip", "top_snap", "bay_floor")        # + T9p (T-113 follow-up sync)
 
 
 class TestPlinthSyncT082(unittest.TestCase):
@@ -27,7 +28,7 @@ class TestPlinthSyncT082(unittest.TestCase):
         with open(plinth.__file__, "rb") as f:
             data = f.read().replace(b"\r\n", b"\n")
         self.assertEqual(hashlib.sha256(data).hexdigest(), SOURCE_SHA)
-        self.assertEqual(plinth.__version__, "T9o")   # T-113 sync (was T9n, T9m, T9l, T9k)
+        self.assertEqual(plinth.__version__, "T9p")   # T-113 follow-up sync (was T9o, T9n, T9m, T9l, T9k)
 
     def test_pack_has_the_settings_rule_on(self):
         """Deliberate intent change (T-085 flag on, 2026-12-25, after the owner's eye and Vera passed r2 de13e98):
@@ -55,11 +56,29 @@ class TestPlinthSyncT082(unittest.TestCase):
         new, rep = plinth.add_plinths(m, img, dict(load_pack("kitchens")["plinth_rule"], enabled=True))
         added = [f for f in new["fronts"] if f.get("type") == "plinth"]
         self.assertEqual([f["id"] for f in added], ["PL1"])
-        self.assertEqual(added[0]["source"], "plinth_rule T9o")   # T-113 sync (was T9n, T9m, T9l, T9k)
+        self.assertEqual(added[0]["source"], "plinth_rule T9p")   # T-113 follow-up sync (was T9o, T9n, T9m, T9l, T9k)
         for s in added[0]["sides"]:
             self.assertRegex(s, r"^PL\d+_[tblr]$")
             self.assertIn(s, new["lines"])
         self.assertEqual({k: v for k, v in new["lines"].items() if k in m["lines"]}, m["lines"])   # never moves a line
+
+
+class TestPostStepsSyncT113(unittest.TestCase):
+    """T-113 follow-up sync (Ruler T9p r6 fef619d): engine/map_post.py and the new engine/thin_panel.py are the Ruler
+    files byte for byte; the app pack runs thin_panel (on) before the plinth rule."""
+    SHAS = {"map_post": "f18238c78015359a67a49d17b8dd9fa583d799c51dfc79d0d06fe4a09584fff3",   # Ruler fef619d (LF)
+            "thin_panel": "19ff1c77aa30d38ad45f0690959b63da26af7317491250c9ac91cb0b180b6aa3"}  # Ruler fef619d (LF)
+
+    def test_copies_are_the_ruler_files(self):
+        import importlib
+        for name, sha in self.SHAS.items():
+            mod = importlib.import_module("engine." + name)
+            with open(mod.__file__, "rb") as f:
+                data = f.read().replace(b"\r\n", b"\n")
+            self.assertEqual(hashlib.sha256(data).hexdigest(), sha, name)
+
+    def test_pack_runs_thin_panel(self):
+        self.assertIs(load_pack("kitchens")["thin_panel"]["enabled"], True)
 
 
 if __name__ == "__main__":

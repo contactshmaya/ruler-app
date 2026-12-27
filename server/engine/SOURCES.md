@@ -97,6 +97,26 @@ open bay the plinth follows the photo's band - continues in one pass, or stops a
 | `../packs/kitchens/rules.json` | `plinth_rule` of `Ruler/packs/kitchens/rules.json` (pack T9l, `0ec1d5a`) | – (only this block) | the T9l settings copied (`ajar_nearest`, `end_colour_trim`, `end_seam`, `open_bay_band`) with `_doc_t9l`; **`enabled` stays false** |
 | `../tests/test_plinth_t9l_t085.py` | `Ruler/tests/test_plinth_t9l.py` (`0ec1d5a`) | – | imports only: `from tools import quads` -> `from engine.quads import quads`; the harness comment |
 
+## T-113 follow-up (2026-12-27): plinth sync T9p r6 (floor gap, corner clip, top snap, bay floor, thin panel)
+
+Copied 2026-12-27 from the Ruler engine repo, branch `t113-followup-geom`, commit `fef619d` (base `69113b1`; made in
+Ruler first, no app-only divergence). T9p: the floor clamp takes the thin dark plinth-floor gap (`floor_gap`); a part's
+slanted bottom at a corner joint moves the joint's top (`corner_part_clip`); the plinth top snaps to the bottom line of
+the fronts on it, split at a front's side where those bottoms differ, pieces keep the parent's `run` (`top_snap`; the
+renderer lights a run as one, e771615); the open-bay joint judges with the photo's floor line (`bay_floor`); r6: a split
+plinth is clamped and measured over its whole span. New `engine/thin_panel.py` (r2, owner point 10): a thin "panel" in
+the gap between two fronts is dropped, run by `map_post` before the plinth rule. `cloud/plinths.py` (app code, not a
+copy) passes `thin_panel` to `post_map` when the pack has it on, and its guard accepts exactly the panels that step
+reports as dropped.
+
+| File here | Source | Source SHA-256 at copy | Changes in this copy |
+|---|---|---|---|
+| `plinth.py` | `Ruler/engine/plinth.py` (T9p r6, `fef619d`; replaces the T9o copy) | `24f6fc636af59185d677166278ab9bf3e1d21bdb2bcdfc506da669a0b2801df6` | none (copy SHA-256 = source, LF; `tests/test_engine_sync_t082.py` pins it, version T9p, source tag `plinth_rule T9p`) |
+| `map_post.py` | `Ruler/engine/map_post.py` (`fef619d`; replaces the T11 copy) | `f18238c78015359a67a49d17b8dd9fa583d799c51dfc79d0d06fe4a09584fff3` | none (pinned in `tests/test_plinths_live_t085.py` and `tests/test_engine_sync_t082.py`) |
+| `thin_panel.py` (new) | `Ruler/engine/thin_panel.py` (T9p r2, `fef619d`) | `19ff1c77aa30d38ad45f0690959b63da26af7317491250c9ac91cb0b180b6aa3` | none (pinned in `tests/test_engine_sync_t082.py`) |
+| `../packs/kitchens/rules.json` | `plinth_rule` + `thin_panel` of `Ruler/packs/kitchens/rules.json` (pack T9p r6, `fef619d`) | – (only these blocks) | `floor_gap`, `corner_part_clip`, `top_snap`, `bay_floor` (true) with `_doc_t9p*`; `thin_panel` block (on); the app's `pack_version` stays its own |
+| `../tests/test_plinth_t9p_t113.py`, `../tests/test_thin_panel_t113.py` | `Ruler/tests/test_plinth_t9p.py`, `Ruler/tests/test_thin_panel.py` (`fef619d`) | – | imports only: `from tools import quads` -> `from engine.quads import quads`; the harness comment |
+
 ## T-113 c (2026-12-26): plinth sync T9o (plinth bottom never below the floor line found in the photo)
 
 Copied 2026-12-26 from the Ruler engine repo, branch `t113-plinth-light-depth`, commit `f2356d6` (base T9n `a813052`;

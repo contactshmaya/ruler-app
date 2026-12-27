@@ -1,4 +1,4 @@
-__version__ = "T9o"
+__version__ = "T9p"
 """Plinth rule (D-173 rule 4, owner 2026-12-19 "Yes, start plinths"): add the plinth (toe-kick) strips to a map.
 
 A deterministic post-step on a finished map (agent or hand), $0, pure numpy / OpenCV, no network. It never moves,
@@ -204,6 +204,31 @@ DEFAULTS = {
     "floor_min_move": 6.0,             # px (or 0.08 x plinth height): a smaller gap is left alone (the thin dark seam gap, T9j)
     "floor_edge": 1.5,                 # the seam's colour step >= this x the step at the current bottom (and >= floor_de)
     "floor_min_h": 0.25,               # the seam lies >= this share of the plinth's height below its top
+    "floor_gap": False,                # T9p (T-113 follow-up, owner point 4, own_075318 PL1): when the clamp moves a
+                                       # bottom onto a line that is no thin dark gap (the edge of the floor's shadow), the
+                                       # nearest thin dark plinth-floor gap above it (within seam_gap_up x the plinth
+                                       # height, darker than both sides by shade_dl, as T9j) is the floor line. Pack on
+    "floor_gap_support": 0.5,          # T9p: ... and darker so on >= this share of the columns (scattered dark rows of a
+                                       # texture or a figure in front are no gap: hp15 old PL2 reaches 0.27)
+    "corner_part_clip": False,         # T9p r2 (T-113 follow-up, owner point 9, own_075418): a map part (a side panel)
+                                       # whose slanted bottom edge crosses a plinth's top line near a corner joint covers
+                                       # part of the plinth's quad (lit from the part's face: a light triangle) - the
+                                       # shared joint's top point moves to that crossing, its bottom point (the real
+                                       # corner, D-266) stays. Up to corner_clip_reach x plinth height from the joint,
+                                       # joint lean <= corner_max_lean_deg. Pack on
+    "corner_clip_reach": 1.0,
+    "bay_floor": False,                # T9p r5 (T-113 follow-up, owner point 3, own_075318): the open-bay joint
+                                       # (line_bay) is judged with the floor line found in the photo (floor_seam) where
+                                       # a plinth's own floor line lies below it. Pack on
+    "top_snap": False,                 # T9p r4 (T-113 follow-up, owner point 1, own_075318 PL2): the plinth's top line
+                                       # snaps to the bottom line of the fronts standing on it (bottom along the top
+                                       # within join_deg, corners within max(join_tol_min_px, top_snap_near x plinth
+                                       # height)); where their bottoms are not one line (within top_below_tol + 1 px),
+                                       # the plinth is split at that front's side, each piece on its own fronts' line -
+                                       # no strip between fronts and plinth, no top inside a part (T9n). Pack on
+    "top_snap_near": 0.25,
+    "top_snap_max": 0.2,               # x plinth height: a larger move at a piece's end is a wrong line, not a sliver
+    "top_snap_min_len": 40.0,          # px: a piece shorter than this -> no split, nothing changes
     "corner_bay_min_len": 0.2,         # (bay part >= this x column height)             # 1.5 px) up to this x the plinth height below it
 }
 
@@ -2206,6 +2231,46 @@ def _ajar_door_ends(pls, parts, ajar, lab, W, H, c):
 
 
 def _line_bay(pls, parts, verts, lab, W, H, c):
+    """T9m line bay; T9p r5 (T-113 follow-up, owner point 3, own_075318: "the plinth should continue under the three
+    open shelves"): with bay_floor, a plinth whose floor line lies below the floor line found in the photo
+    (floor_seam, as the T9o clamp - own_075318 PL1 was 41-52 px deep in the floor's shadow) is judged with that floor
+    line here, for the same-line test and the band colours; the floor lines are put back afterwards (the clamp moves
+    them for good later). All the T9m tests stay: no map part on the band (an appliance, a door: no bay), plinth colour
+    across the gap, within corner_bay_reach."""
+    if not c.get("bay_floor"):
+        return _line_bay_t9m(pls, parts, verts, lab, W, H, c)
+    saved = [(pl, pl.F0.copy(), pl.F1.copy()) for pl in pls]
+    moved = set()
+    for pl in pls:
+        q = _quad_of(pl).astype(float)
+        fs = floor_seam(lab, q, c, W, H)
+        if not fs["found"]:
+            continue
+        tl, tr, br, bl = q
+        s0, s1 = min(fs["s"][0], 1.0), min(fs["s"][1], 1.0)
+        if max((1 - s0) * np.hypot(*(bl - tl)), (1 - s1) * np.hypot(*(br - tr))) <= max(c["floor_min_move"],
+                                                                                       0.08 * fs["h_px"]):
+            continue
+        A, B = tl + s0 * (bl - tl), tr + s1 * (br - tr)
+        a0, a1 = pl.s
+        if a1 - a0 < 1.0:
+            continue
+        pl.F0 = A + (0.0 - a0) / (a1 - a0) * (B - A)
+        pl.F1 = A + (pl.L - a0) / (a1 - a0) * (B - A)
+        moved.add(id(pl))
+    try:
+        _line_bay_t9m(pls, parts, verts, lab, W, H, c)
+    finally:
+        for pl, f0, f1 in saved:
+            if pl in pls:
+                pl.F0, pl.F1 = f0, f1
+    for pl in pls:
+        for e in pl.ends:
+            if e.get("action") == "line_bay" and id(pl) in moved:
+                e["bay_floor"] = True
+
+
+def _line_bay_t9m(pls, parts, verts, lab, W, H, c):
     """T9m (T-097, own_hob_low PL1 / PL2): two plinths on one straight line with an open bay between them (no map
     part on the band there, so neither run covers it and the corner bay rule never meets them - their lines do not
     cross). The band across the gap is the plinth (nearer one of the two plinths' own colours at the gap than the floor
@@ -2642,6 +2707,214 @@ def _wall_line(accepted, Lw, occ, W, H, c, lab):
     return out
 
 
+# ---------------------------------------------------------------- T9p r4 (T-113 point 1): top meets the fronts
+def _top_snap(new, out, c, next_id):
+    """T9p r4: each plinth's top line moves onto the bottom line of the map fronts standing on it (type front, not a
+    plinth / appliance; bottom edge within join_deg of the top line, both bottom corners within max(join_tol_min_px,
+    top_snap_near x plinth height) of it, above it, over the plinth's span). Fronts in a row whose bottoms are one line
+    (the same map line, or both corners within top_below_tol + 1 px of the group's line) form one group; with several
+    groups the plinth is split at the side line of the first front of each next group (one bottom line, the original
+    ends kept). Each piece's top = its group's line. Nothing changes when a piece's end moves more than top_snap_max x
+    the plinth height or a piece is shorter than top_snap_min_len. Reports out[i]["top_snap"]; new pieces are appended
+    to out with "split_from"."""
+    if not c.get("top_snap"):
+        return
+    from engine.harness import quads
+    Q = quads(new)
+    fr = {f["id"]: f for f in new["fronts"]}
+    parts = [f["id"] for f in new["fronts"] if f.get("type", "front") == "front" and f.get("kind") != "plinth"
+             and f["id"] in Q]
+    for o in list(out):
+        pid = o["id"]
+        if pid not in Q:
+            continue
+        q = np.asarray(Q[pid], float)
+        tl, tr, br, bl = q
+        ph = 0.5 * (np.hypot(*(bl - tl)) + np.hypot(*(br - tr)))
+        L = float(np.hypot(*(tr - tl)))
+        if L < 1.0:
+            continue
+        u = (tr - tl) / L
+        nrm = np.array([-u[1], u[0]])
+        if nrm[1] < 0:
+            nrm = -nrm                                   # pointing down (into the plinth)
+        lt = max(c["join_tol_min_px"], c["top_snap_near"] * ph)
+        on = []
+        for fid in parts:
+            pq = np.asarray(Q[fid], float)
+            a, b = pq[3], pq[2]
+            e = b - a
+            if np.hypot(*e) < 1.0:
+                continue
+            ang = np.degrees(np.arccos(np.clip(abs(e @ u) / np.hypot(*e), -1, 1)))
+            if ang > c["join_deg"] or any(abs(float((p - tl) @ nrm)) > lt for p in (a, b)):
+                continue
+            if float((np.mean(pq, 0) - tl) @ nrm) >= 0:  # the part must stand above the line
+                continue
+            s0, s1 = sorted((float((a - tl) @ u), float((b - tl) @ u)))
+            if min(s1, L) - max(s0, 0.0) < 0.5 * (s1 - s0):
+                continue
+            on.append((s0, s1, fid, a, b))
+        if not on:
+            continue
+        on.sort()
+        groups = []
+        for s0, s1, fid, a, b in on:
+            if groups:
+                g = groups[-1]
+                ga, gb = g["line"]
+                same = fr[fid]["sides"][2] == g["name"]
+                if not same:
+                    d = max(abs(_y_at(ga, gb, p[0]) - p[1]) for p in (a, b)) if abs(gb[0] - ga[0]) > 1e-6 else 1e9
+                    same = d <= c["top_below_tol"] + 1.0
+                if same:
+                    g["ids"].append(fid)
+                    g["s1"] = max(g["s1"], s1)
+                    continue
+            nm = fr[fid]["sides"][2]
+            groups.append({"ids": [fid], "s0": s0, "s1": s1, "name": nm,
+                           "line": tuple(np.asarray(new["lines"][nm], float)), "first": fid})
+        # the pieces: boundaries at the side line of each next group's first front
+        tname = fr[pid]["sides"][0]
+        cuts = []
+        for g in groups[1:]:
+            fq = np.asarray(Q[g["first"]], float)
+            cuts.append((fq[0], fq[3]))                  # its left side (TL -> BL) in photo order
+        sides_lr = [fr[pid]["sides"][3], fr[pid]["sides"][1]]
+        if tl[0] > tr[0]:
+            continue                                     # plinths are stored left -> right; skip anything else
+        # end points of each piece on the current top line
+        xs = [tl[0]] + [float(_seg_cross(tl, tr, ca, cb)[0][0]) for ca, cb in cuts] + [tr[0]]
+        if any(xs[i + 1] - xs[i] < c["top_snap_min_len"] for i in range(len(xs) - 1)):
+            o["top_snap"] = {"skipped": "piece shorter than top_snap_min_len"}
+            continue
+        moves = []
+        for i, g in enumerate(groups):
+            ga, gb = g["line"]
+            for x in (xs[i], xs[i + 1]):
+                moves.append(abs(_y_at(ga, gb, x) - _y_at(tl, tr, x)))
+        if max(moves) > c["top_snap_max"] * ph:
+            o["top_snap"] = {"skipped": f"move {max(moves):.1f} px > top_snap_max x height"}
+            continue
+        if max(moves) <= 0.5:
+            continue
+        # write: piece 0 keeps pid, the others get new ids; joints are copies of the fronts' side lines
+        bname = fr[pid]["sides"][2]
+        right0 = sides_lr[1]
+        prev_joint = None
+        ids = []
+        for i, g in enumerate(groups):
+            ga, gb = g["line"]
+            if i == 0:
+                pc, tn = pid, tname
+            else:
+                pc = next_id()
+                tn = pc + "_t"
+            new["lines"][tn] = _line_through(np.asarray(ga), np.asarray(gb), 0.25)
+            if i + 1 < len(groups):
+                jn = f"{pc}_j"
+                ca, cb = cuts[i]
+                new["lines"][jn] = _line_through(np.asarray(ca), np.asarray(cb), 0.5)
+                rside = jn
+            else:
+                rside = right0
+            lside = sides_lr[0] if i == 0 else prev_joint
+            sides = [tn, rside, bname, lside]
+            if i == 0:
+                fr[pid]["sides"] = sides
+            else:
+                f0 = fr[pid]
+                nf = {k: v for k, v in f0.items() if k not in ("id", "sides")}
+                nf.update(id=pc, sides=sides, split_from=pid)        # "run" stays the parent's: one plinth, one light
+                new["fronts"].append(nf)
+                fr[pc] = nf
+                out.append({"id": pc, "parts": list(g["ids"]), "ends": [], "corner": [False, False],
+                            "split_from": pid})
+            prev_joint = rside
+            ids.append(pc)
+        o["top_snap"] = {"pieces": ids, "fronts": [g["ids"] for g in groups],
+                         "max_move_px": round(float(max(moves)), 1)}
+
+
+# ---------------------------------------------------------------- T9p r2 (T-113 point 9): corner joint under a part
+def _seg_cross(a, b, c_, d):
+    """Intersection of the lines a-b and c_-d, with its share t along a-b (None, None for parallel lines)."""
+    r, s_ = b - a, d - c_
+    den = float(r[0] * s_[1] - r[1] * s_[0])
+    if abs(den) < 1e-9:
+        return None, None
+    t = float(((c_ - a)[0] * s_[1] - (c_ - a)[1] * s_[0]) / den)
+    return a + t * r, t
+
+
+def _corner_part_clip(new, out, c):
+    """T9p r2: for each corner joint line shared by two plinths, the map part (type front, not a plinth) that overlaps
+    either plinth's quad most (>= half of (0.25 x plinth height)^2 px), with its bottom edge crossing that plinth's top
+    line at an angle (> join_deg; a bottom along the top line is top_below_parts' case) within corner_clip_reach x
+    the plinth height of the joint and above the plinth: the joint line moves to run from that crossing down to the
+    plinths' bottom corner (unchanged). Kept only when both quads stay convex and the joint leans <=
+    corner_max_lean_deg. Reports out[i]["corner_clip"]."""
+    if not c.get("corner_part_clip"):
+        return
+    from engine.harness import quads
+    Q = quads(new)
+    pids = {o["id"] for o in out if o["id"] in Q}
+    fr = {f["id"]: f for f in new["fronts"]}
+    owners = {}
+    for pid in pids:
+        sd = fr[pid]["sides"]
+        for k in (1, 3):
+            owners.setdefault(sd[k], []).append((pid, k))
+    parts = [f["id"] for f in new["fronts"] if f.get("type", "front") == "front" and f.get("kind") != "plinth"
+             and f["id"] in Q]
+    rep_by = {o["id"]: o for o in out}
+    for name, own in owners.items():
+        if len(own) != 2:
+            continue
+        best = None
+        for pid, k in own:
+            q = np.asarray(Q[pid], float)
+            tl, tr, br, bl = q
+            ph = 0.5 * (np.hypot(*(bl - tl)) + np.hypot(*(br - tr)))
+            top_a, top_b = tl, tr
+            jt = tl if k == 3 else tr                   # the plinth's top point on the joint
+            u = (tr - tl) / max(np.hypot(*(tr - tl)), 1e-9)
+            for fid in parts:
+                pq = np.asarray(Q[fid], float)
+                area, _ = cv2.intersectConvexConvex(pq.astype(np.float32), q.astype(np.float32))
+                if area < 0.5 * (0.25 * ph) ** 2:
+                    continue
+                e = pq[2] - pq[3]
+                ang = np.degrees(np.arccos(np.clip(abs(e @ u) / max(np.hypot(*e), 1e-9), -1, 1)))
+                if ang <= c["join_deg"]:
+                    continue
+                J, t = _seg_cross(top_a, top_b, pq[3], pq[2])
+                if J is None or not 0.0 <= t <= 1.0:
+                    continue
+                d = float(np.hypot(*(J - jt)))
+                if d > c["corner_clip_reach"] * ph or float(np.mean(pq[:, 1])) >= J[1]:
+                    continue
+                if best is None or area > best[0]:
+                    best = (float(area), pid, k, fid, J, d)
+        if best is None:
+            continue
+        area, pid, k, fid, J, d = best
+        q = np.asarray(Q[pid], float)
+        Cb = q[3] if k == 3 else q[2]                  # the bottom corner on the joint (stays)
+        v = J - Cb
+        lean = float(np.degrees(np.arctan2(abs(v[0]), abs(v[1]) + 1e-9)))
+        if lean > c["corner_max_lean_deg"]:
+            continue
+        old = new["lines"][name]
+        new["lines"][name] = _line_through(Cb, J, 0.5)
+        if not all(_convex(new["lines"], fr[p]["sides"]) for p, _ in own):
+            new["lines"][name] = old
+            continue
+        for p, _ in own:
+            rep_by[p]["corner_clip"] = {"part": fid, "overlap_px": round(area, 1), "joint_top": J.round(1).tolist(),
+                                        "moved_px": round(d, 1), "lean_deg": round(lean, 1)}
+
+
 # ---------------------------------------------------------------- T9o (T-113 c): never below the floor line
 def floor_seam(lab, quad, c, W, H):
     """The floor line found in the photo under one plinth quad [TL, TR, BR, BL]: per sample column, the plinth colour
@@ -2714,23 +2987,95 @@ def floor_seam(lab, quad, c, W, H):
         out["reason"] = "column seams do not agree on one line"
         return out
     s0, s1 = a + b * 0.0, a + b * 1.0
+    if c.get("floor_gap"):
+        hl, hr = max(np.hypot(*(bl - tl)), 1.0), max(np.hypot(*(br - tr)), 1.0)
+        if max((1 - min(s0, 1.0)) * hl, (1 - min(s1, 1.0)) * hr) > max(c["floor_min_move"], 0.08 * hgt):
+            dd = _floor_gap(lab, q, s0, s1, hgt, c, W, H)
+            if dd:
+                s0, s1 = s0 + dd / hl, s1 + dd / hr
+                out["gap_up_px"] = round(float(dd), 1)
     out.update(found=True, s=(round(float(s0), 4), round(float(s1), 4)),
                line=[(tl + s0 * (bl - tl)).round(1).tolist(), (tr + s1 * (br - tr)).round(1).tolist()])
     return out
 
 
-def floor_paint_px(spec, img):
+def _floor_gap(lab, q, s0, s1, hgt, c, W, H):
+    """T9p (point 4): the floor line found by floor_seam at shares s0 / s1 of the quad's left / right sides. If it is
+    no thin dark gap, the nearest one above it - shifted parallel along the sides by dd px, up to seam_gap_up x the
+    plinth height and never above floor_min_h - whose darkest row (+-1 px) lies below both sides (3-6 px away) by
+    shade_dl (T9j's test, medians along the line), and so on >= floor_gap_support of the columns. Returns dd (< 0)
+    or None."""
+    tl, tr, br, bl = q
+    hl, hr = max(np.hypot(*(bl - tl)), 1.0), max(np.hypot(*(br - tr)), 1.0)
+    ts = np.linspace(0.05, 0.95, int(c["floor_cols"]) * 2)
+    top = tl[None] + ts[:, None] * (tr - tl)[None]
+    bot = bl[None] + ts[:, None] * (br - bl)[None]
+
+    def row(o):                                 # L along the line shifted o px (NaN outside the photo)
+        sv0, sv1 = s0 + o / hl, s1 + o / hr
+        P = top + (sv0 + ts * (sv1 - sv0))[:, None] * (bot - top)
+        v = _sample_lab(lab, P[None].astype(np.float32))[0][:, 0].astype(float)
+        v[~_inside(P, W, H, c["border_px"])] = np.nan
+        return v
+
+    def dark(dd):
+        mid = np.array([row(dd + o) for o in (-1, 0, 1)])
+        na = np.array([row(dd + o) for o in (-6, -5, -4, -3)])
+        nb = np.array([row(dd + o) for o in (3, 4, 5, 6)])
+        ok = np.isfinite(mid).all(0) & np.isfinite(na).all(0) & np.isfinite(nb).all(0)
+        if ok.mean() < c["visible"]:
+            return False
+        mid, na, nb = mid[:, ok], na[:, ok], nb[:, ok]
+        # along the line (medians, T9j's test) and on enough of its columns (texture or a figure in front gives
+        # scattered dark rows: hp15 old PL2)
+        line = min(float(np.median(m)) for m in mid) <= min(float(np.median(na)), float(np.median(nb))) - c["shade_dl"]
+        cols = mid.min(0) <= np.minimum(np.median(na, 0), np.median(nb, 0)) - c["shade_dl"]
+        return bool(line and cols.mean() >= c["floor_gap_support"])
+
+    if dark(0.0):
+        return None
+    for dd in np.arange(-2.0, -max(4.0, c["seam_gap_up"] * hgt) - 1e-9, -1.0):
+        if min(s0 + dd / hl, s1 + dd / hr) < c["floor_min_h"]:
+            break
+        if dark(dd):
+            return float(dd)
+    return None
+
+
+def _split_spans(spec, Q):
+    """T9p r6: {parent id: (whole-span quad, [parent + piece ids, left -> right])} for plinths top_snap split. The
+    pieces share the parent's bottom line, so the span is TL / BL of the leftmost piece, TR / BR of the rightmost."""
+    kids = {}
+    for f in spec["fronts"]:
+        if f.get("type") == "plinth" and f.get("split_from") and f["id"] in Q:
+            kids.setdefault(f["split_from"], []).append(f["id"])
+    res = {}
+    for pid, ks in kids.items():
+        if pid not in Q:
+            continue
+        ids = sorted([pid] + ks, key=lambda i: float(np.asarray(Q[i], float)[0][0]))
+        a, b = np.asarray(Q[ids[0]], float), np.asarray(Q[ids[-1]], float)
+        res[pid] = (np.array([a[0], b[1], b[2], a[3]]), ids)
+    return res
+
+
+def floor_paint_px(spec, img, cfg=None):
     """New check (T-113): paint on floor = plinth polygon area below the floor line found in the photo, per plinth
-    (px; None where no floor line is found). {plinth id: px or None}."""
+    (px; None where no floor line is found). {plinth id: px or None}. cfg: plinth_rule settings over DEFAULTS (T9p:
+    a pack's floor_gap finds the floor line on the thin dark gap; DEFAULTS = the T9o check). T9p r6: a top_snap split
+    plinth is one plinth here - measured over its whole span under the parent's id (its pieces share one bottom
+    line; a short piece alone takes any band in the plinth for floor)."""
     c = dict(DEFAULTS)
+    c.update(cfg or {})
     Q = _quads(spec)
+    spans = _split_spans(spec, Q)
     lab = _lab(img)
     H, W = img.shape[:2]
     res = {}
     for f in spec["fronts"]:
-        if f.get("type") != "plinth" or f["id"] not in Q:
+        if f.get("type") != "plinth" or f["id"] not in Q or f.get("split_from"):
             continue
-        q = np.asarray(Q[f["id"]], float)
+        q = spans[f["id"]][0] if f["id"] in spans else np.asarray(Q[f["id"]], float)
         fs = floor_seam(lab, q, c, W, H)
         if not fs["found"]:
             res[f["id"]] = None
@@ -2745,22 +3090,30 @@ def floor_paint_px(spec, img):
 
 def _floor_clamp(new, out, lab, W, H, c):
     """T9o: each plinth's bottom line moves up onto the floor line found in the photo where it lies below it by more
-    than floor_min_move (never down; ends, corners and the top line are not touched). Reports per plinth."""
+    than floor_min_move (never down; ends, corners and the top line are not touched). Reports per plinth. T9p r6: a
+    top_snap split plinth is clamped once, over its whole span (_split_spans), and the shared bottom line is written
+    from that; a piece is never clamped on its own (a piece's clamp tilted the shared line from its short span or
+    wrote a bottom line no part used)."""
     Q = _quads(new)
+    spans = _split_spans(new, Q)
+    fr = {f["id"]: f for f in new["fronts"]}
     for o in out:
         pid = o["id"]
-        if pid not in Q:
+        if pid not in Q or o.get("split_from") or fr.get(pid, {}).get("split_from"):
             continue
-        q = np.asarray(Q[pid], float)
+        q = spans[pid][0] if pid in spans else np.asarray(Q[pid], float)
         fs = floor_seam(lab, q, c, W, H)
-        rep = {k: fs[k] for k in ("found", "reason", "support", "cols", "s") if k in fs}
+        rep = {k: fs[k] for k in ("found", "reason", "support", "cols", "s", "gap_up_px") if k in fs}
+        if pid in spans:
+            rep["span"] = spans[pid][1]
         if fs["found"]:
             tl, tr, br, bl = q
             s0, s1 = min(fs["s"][0], 1.0), min(fs["s"][1], 1.0)
             gap = max((1 - s0) * np.hypot(*(bl - tl)), (1 - s1) * np.hypot(*(br - tr)))
             if gap > max(c["floor_min_move"], 0.08 * fs["h_px"]):
                 a, b = tl + s0 * (bl - tl), tr + s1 * (br - tr)
-                new["lines"][pid + "_b"] = _line_through(a, b, 0.25)
+                bname = fr[pid]["sides"][2] if pid in fr else pid + "_b"
+                new["lines"][bname] = _line_through(a, b, 0.25)
                 rep["moved_px"] = round(float(gap), 1)
         o["floor_clamp"] = rep
 
@@ -2900,6 +3253,10 @@ def add_plinths(spec, img, cfg=None):
             out[-1]["top_down"] = pl.top_down
     for run, r in accepted:
         r["id"] = next((o["id"] for o in out if r["parts"][0] in o["parts"]), None)
+    if c.get("top_snap"):                            # T9p r4 (T-113 point 1)
+        _top_snap(new, out, c, next_id)
+    if c.get("corner_part_clip"):                    # T9p r2 (T-113 point 9)
+        _corner_part_clip(new, out, c)
     if c.get("floor_clamp"):                         # T9o (T-113 c)
         _floor_clamp(new, out, lab, W, H, c)
     rep["plinths"] = out

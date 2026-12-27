@@ -1,4 +1,4 @@
-__version__ = "T11"
+__version__ = "T9p"
 """Map post-steps after the auto map (T9d, D-179 "plinth rule on", D-173 point 4): the one place where the pack's
 map rules run on a fresh agent map, before the map is saved for the carpenter. $0, no network, pure numpy / OpenCV.
 
@@ -8,7 +8,9 @@ map rules run on a fresh agent map, before the map is saved for the carpenter. $
 Order (each step only when its pack switch is on):
   0. near_edge    (engine/near_edge.py:snap_near_edges) - kitchens: ON since T11 (D-173 rule 1: near edge of a band)
   1. bottom_snap  (engine/bottom_snap.py:snap_bottoms)  - kitchens: OFF (false bs06 plinths, T9b)
-  2. plinth_rule  (engine/plinth.py:add_plinths)        - kitchens: ON since T9d (D-179)
+  2. thin_panel   (engine/thin_panel.py:drop_thin_panels) - kitchens: ON since T9p r2 (T-113 point 10: a thin "panel"
+                  in the gap between two fronts is dropped)
+  3. plinth_rule  (engine/plinth.py:add_plinths)        - kitchens: ON since T9d (D-179)
 
 Guards (the map is returned unchanged, with the reason in the report):
   - checked map: a map the owner or the carpenter has checked ("owner_checked", "carpenter_checked" or
@@ -90,7 +92,8 @@ def post_map(spec, img, pack):
     bs = (pack or {}).get("bottom_snap") or {}
     pl = (pack or {}).get("plinth_rule") or {}
     ne = (pack or {}).get("near_edge") or {}
-    if not (bs.get("enabled") or pl.get("enabled") or ne.get("enabled")):
+    tp = (pack or {}).get("thin_panel") or {}
+    if not (bs.get("enabled") or pl.get("enabled") or ne.get("enabled") or tp.get("enabled")):
         rep["skipped"] = "no map rule on in the pack"
         return new, rep
     if map_checked(spec):
@@ -103,6 +106,10 @@ def post_map(spec, img, pack):
     if bs.get("enabled"):
         from engine.bottom_snap import snap_bottoms
         new, r = snap_bottoms(new, img, bs)
+        rep["steps"].append(r)
+    if tp.get("enabled"):
+        from engine.thin_panel import drop_thin_panels
+        new, r = drop_thin_panels(new, img.shape, tp, img)
         rep["steps"].append(r)
     if pl.get("enabled"):
         if spec.get("no_plinth") or spec.get("tile_plinth"):
