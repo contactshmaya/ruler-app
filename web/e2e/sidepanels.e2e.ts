@@ -81,7 +81,7 @@ for (const lang of LANGS) {
       await side.fill(String(SIDE_PRICE[lang]));
       await expect(page.locator('[data-save="saved"]')).toBeVisible();
       await side.scrollIntoViewIfNeeded();
-      await shot('side_settings_tablet');
+      await shot('side_settings_tablet_r2');
 
       const r = page.request;
       const p = await r.post(`${API}/projects`, { headers: auth, data: { title: lang === 'he' ? 'מטבח פנלים' : 'Panels kitchen', training_consent: false } });
@@ -129,7 +129,7 @@ for (const lang of LANGS) {
       // targets ≥ 44 pt
       expect((await count().boundingBox())!.height).toBeGreaterThanOrEqual(44);
       await card().scrollIntoViewIfNeeded();
-      await shot('side_price_tablet');
+      await shot('side_price_tablet_r2');
     });
 
     test('3. phone (390 pt): the line fits the screen, no sideways scroll', async () => {
@@ -142,22 +142,25 @@ for (const lang of LANGS) {
       expect(box.x).toBeGreaterThanOrEqual(0);
       expect(box.x + box.width).toBeLessThanOrEqual(PHONE.width);
       expect((await count().boundingBox())!.height).toBeGreaterThanOrEqual(44);
-      await shot('side_price_phone');
+      await shot('side_price_phone_r2');
       await page.setViewportSize(TABLET);
     });
 
     test('4. the customer\'s estimate shows the line (tablet and phone)', async () => {
       await btn('quote.price.showCustomer').click();
       await expect(page).toHaveURL(new RegExp(`#/jobs/${job}/quote/estimate$`));
-      const row = page.locator('table.ledger.big tr').filter({ hasText: t('quote.price.side.title') });
+      // r2 (owner's eye 1): the customer never saw the photos: the short name, count × price under it; no long name
+      const row = page.locator('table.ledger.big tr').filter({ hasText: t('quote.estimate.sideLine') });
       await expect(row).toHaveCount(1);
+      await expect(row).toContainText(t('quote.price.side.why', { n: 2, each: '' }).trim());
+      await expect(page.locator('table.ledger.big')).not.toContainText(t('quote.price.side.title'));
       expect(num(await row.locator('td.v').innerText())).toBe(2 * SIDE_PRICE[lang]);
       await row.scrollIntoViewIfNeeded();
-      await shot('side_estimate_tablet');
+      await shot('side_estimate_tablet_r2');
       await page.setViewportSize(PHONE);
       await row.scrollIntoViewIfNeeded();
       await noSideways('estimate');
-      await shot('side_estimate_phone');
+      await shot('side_estimate_phone_r2');
       await page.setViewportSize(TABLET);
     });
   });

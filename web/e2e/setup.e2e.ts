@@ -189,9 +189,9 @@ for (const lang of LANGS) {
       await btn('setup.skip').click();
       // T-130: the side panel price (blank = not set); typed and kept
       await count(8, 10); await q(7);
-      await expect(page.getByRole('textbox', { name: exact(t('quote.settings.sidePanel')) })).toHaveValue('');
-      await page.getByRole('textbox', { name: exact(t('quote.settings.sidePanel')) }).fill('140');
-      await eachSize('price_7b_sidepanel');
+      await expect(page.getByRole('textbox', { name: exact(t('quote.price.side.each')) })).toHaveValue('');
+      await page.getByRole('textbox', { name: exact(t('quote.price.side.each')) }).fill('140');
+      await eachSize('price_7b_sidepanel_r2');
       await btn('setup.next').click();
       await count(9, 10); await q(8);
       await page.getByRole('textbox', { name: exact(t('quote.settings.profit')) }).fill('20');

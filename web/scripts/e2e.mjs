@@ -232,4 +232,4 @@ const pw = spawnSync(process.execPath, [cli, 'test', '--config', 'playwright.con
   cwd: web, stdio: 'inherit', env: envs.playwright(process.env),
 });
 stop();
-process.exit(pw.status ?? 1);
+process.exit(pw.status ?? 1);

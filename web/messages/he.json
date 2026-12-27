@@ -681,7 +681,7 @@
         "hinges": "צירים: משתמשים בקיימים או חדשים?",
         "delivery": "אריזה והובלה",
         "install": "התקנה",
-        "sidePanel": "פנלי צד שלא רואים בתמונות",
+        "sidePanel": "פנלי צד שלא בתמונות",
         "profit": "הרווח שלכם",
         "tax": "אחוז המס"
       }
@@ -797,7 +797,7 @@
       "reuseHinges": "משתמשים בקיימים",
       "newHinges": "צירים שקטים",
       "perDoor": "{{cur}} לדלת",
-      "sidePanel": "פנל צד שלא בתמונות",
+      "sidePanel": "פנלי צד שלא בתמונות",
       "perSidePanel": "{{cur}} לפנל צד",
       "handles": "ידיות",
       "reuseHandles": "משתמשים בקיימות",
@@ -1009,6 +1009,7 @@
       "more": "מחיר"
     },
     "estimate": {
+      "sideLine": "פנלי צד",
       "taxNotIncluded": "לא כולל {{tax}}",
       "vatNotIncluded": "לא כולל {{tax}}",
       "titleCalc": "אומדן מקדמי – חידוש חזיתות מטבח",

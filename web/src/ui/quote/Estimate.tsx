@@ -121,7 +121,7 @@ export default function Estimate({ job, title, s, q, kind, fronts, maps, photos,
                         : <Row key={i} cls="strong" k={t('quote.estimate.packageLine')} v={f.money(l.amount, cur)}
                           why={t('quote.estimate.packageWhy', { n: fronts.filter((x) => x.cls === 'quoted').length, material: material?.name ?? '' })} />)
                       : l.kind === 'extra' ? <Row key={i} k={l.label} v={f.money(l.amount, cur)} />
-                      : l.kind === 'sidePanels' ? <Row key={i} k={t('quote.price.side.title')} why={t('quote.price.side.why', { n: l.count, each: f.money(l.each, cur) })} v={f.money(l.amount, cur)} />
+                      : l.kind === 'sidePanels' ? <Row key={i} k={t('quote.estimate.sideLine')} why={t('quote.price.side.why', { n: l.count, each: f.money(l.each, cur) })} v={f.money(l.amount, cur)} />
                       : <Row key={i} k={kind === 'calculated' && q.calc.discount?.kind === 'percent' ? t('quote.estimate.discountPct', { pct: q.calc.discount.value }) : t('quote.estimate.discount')} v={f.money(l.amount, cur)} />)}
                     {/* no tax row at an explicit 0 % or a rate not set (T-019 r5), and then no Subtotal either: one total (r6 F2; core taxDisplay) */}
                     {taxDisplay(view.tax, qc).customerSubtotal && <Row cls="sub" k={beforeTaxText(t, taxDisplay(view.tax, qc), tax)} v={f.money(view.beforeTax, cur)} />}

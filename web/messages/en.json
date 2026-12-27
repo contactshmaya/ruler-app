@@ -681,7 +681,7 @@
         "hinges": "Hinges: reuse or new?",
         "delivery": "Packing and delivery",
         "install": "Installation",
-        "sidePanel": "Side panels the photos miss",
+        "sidePanel": "Side panels not in the photos",
         "profit": "Your profit",
         "tax": "Tax rate"
       }
@@ -797,7 +797,7 @@
       "reuseHinges": "Reuse existing",
       "newHinges": "Soft-close hinges",
       "perDoor": "{{cur}} per door",
-      "sidePanel": "Side panel not in the pictures",
+      "sidePanel": "Side panels not in the photos",
       "perSidePanel": "{{cur}} per side panel",
       "handles": "Handles",
       "reuseHandles": "Reuse existing",
@@ -927,7 +927,7 @@
       "amount": "Price",
       "addExtra": "Add extra",
       "side": {
-        "title": "Side panels not in the pictures",
+        "title": "Side panels not in the photos",
         "hint": "Straight-on photos miss the side panels, so add them here.",
         "count": "Side panels",
         "each": "Price per side panel",
@@ -1009,6 +1009,7 @@
       "more": "Price"
     },
     "estimate": {
+      "sideLine": "Side panels",
       "taxNotIncluded": "Tax not included",
       "vatNotIncluded": "{{tax}} not included",
       "titleCalc": "Preliminary estimate – kitchen front renewal",
