@@ -45,7 +45,10 @@ def run(img, faces=(), people=(), patches=False):
     padded = [PB.pad_box(b, img.shape[1], img.shape[0], PB.FACE_PAD_FRAC) for b in faces]
     ctx = [mock.patch.object(PB, "find_faces_yunet", return_value=padded),
            mock.patch.object(PB, "find_people_yolox", return_value=list(people)),
-           mock.patch.object(PB, "find_rects", return_value=[])]
+           mock.patch.object(PB, "find_rects", return_value=[]),
+           # T-140 C: the fake faces sit on synthetic patches with no skin colour; these tests measure how a FOUND face
+           # is blurred, so the face colour check is off here (it has its own tests in test_blur_objects_t140.py)
+           mock.patch.object(PB, "FACE_COLOUR_CHECK", False)]
     # T-117: the busy-patch step is gone, so the old switch for it (`patches`) has nothing left to turn off
     for c in ctx:
         c.start()

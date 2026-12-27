@@ -24,6 +24,7 @@ What is found (each box is pixelated and then heavily blurred, `blur_region`, th
   like every box, by PAD_FRAC. Plus the Haar cascades (frontal + profile) in `cv2.data.haarcascades` ONLY IF the
   installed wheel has them; the pinned opencv-contrib-python-headless 5.0.0.93 ships none (its `cv2/data/` holds
   only `__init__.py`);
+- (T-140 C, owner D-304) a colour check on each YuNet face (FACE_COLOUR_CHECK, see below);
 - rectangle candidates for framed or printed photos, papers / bills and screens (see the heuristics below);
 - (removed, T-117 / owner D-270) busy patches: a grid step that blurred every cell full of fine detail. It covered
   93-100 % of most base fronts' top edges (T-114) and large parts of counters and windows (T-075). No replacement:
@@ -41,6 +42,17 @@ closed edge outline whose bounding box it fills well (RECT_MIN_FILL), and it is 
 3. PLAINER AROUND: the edge density inside is ≥ RECT_INNER_VS_RING times the density of a ring around the box
    (RECT_RING_FRAC of its size), so a patch of busy texture (a tiled wall, a dish rack) is not taken as a photo.
 Boxes are grown by PAD_FRAC before blurring (a photo's edge or a person's arm is not left sharp).
+
+Face colour check (T-140 C, owner D-304; switch FACE_COLOUR_CHECK, a non-secret setting in code, ON). YuNet also
+finds drawn faces (chef figures on tiles: scores 0.66-0.87, as high as real faces 0.60-0.90, so no score separates
+them) and objects (a pot). A YuNet face whose raw box lies at least FACE_HELD_SHARE inside a found frame (rectangle
+step) or a found person (YOLOX) is kept unchecked. Any other face is checked on its core (the raw box less FACE_CORE
+on each side): it is dropped as art / an object when its share of skin-coloured pixels (YCrCb box FACE_SKIN_CR x
+FACE_SKIN_CB) is below FACE_SKIN_MIN OR its mean HSV saturation is below FACE_SAT_MIN. Bench (26 photos, T-140): no
+real face lost, all 8 drawn chef figures and the pot dropped. KNOWN RISK (owner informed, tests in
+tests/test_blur_objects_t140.py): a black-and-white photo of a person whose frame the rectangle step misses, and a
+dim, colour-poor real face whose body YOLOX misses, lose their blur (a sepia photo and a dim warm-lit face keep it). FACE_COLOUR_CHECK = False gives the blur as it
+was before T-140 C, exactly. The YuNet score threshold is unchanged.
 
 Faces and people: soft, fitted face / head blur only (T-072, owner decision D-234: "blur the faces, not whole
 people"). The detectors are unchanged and `detect()` still returns the whole person boxes (every check that uses
@@ -95,6 +107,15 @@ YUNET_SCORE = 0.6              # lower than the zoo demo's 0.9: a missed face co
 YUNET_NMS = 0.3                # YuNet's own duplicate suppression (IoU)
 YUNET_TOP_K = 5000
 FACE_PAD_FRAC = 0.25           # a face box covers eyes to chin; grow it by this share on every side (hair, ears)
+
+# -- face colour check (T-140 C, owner D-304). Switch: True = on (owner's yes 2026-12-27), False = the blur as before.
+FACE_COLOUR_CHECK = True
+FACE_HELD_SHARE = 0.5          # a face with >= this share of its raw box inside a found frame / person is not checked
+FACE_CORE = 0.2                # the checked core: the raw face box less this share on each side (eyes, nose, cheeks)
+FACE_SKIN_CR = (135, 180)      # skin colour box in YCrCb (OpenCV 8-bit), Cr range ...
+FACE_SKIN_CB = (85, 135)       # ... and Cb range
+FACE_SKIN_MIN = 0.5            # skin share of the core below this = not a face (bench: real >= 0.97, art 0-0.75)
+FACE_SAT_MIN = 40.0            # mean HSV saturation (0-255) of the core below this = not a face (bench: real >= 54)
 
 # -- faces (Haar, only if the wheel ships the files)
 FACE_CASCADES = ("haarcascade_frontalface_default.xml", "haarcascade_profileface.xml")
@@ -160,10 +181,12 @@ class BlurReport:
     faces_checked: bool        # True when the face detector ran (YuNet always runs; without it the blur raises)
     dropped: int = 0           # T-117: picture / paper boxes left out by the size caps
     blurred_ppm: int = 0       # T-117: fully blurred share of the photo, parts per million (an int: safe to log)
+    art_faces: int = 0         # T-140 C: YuNet faces dropped by the colour check (0 when FACE_COLOUR_CHECK is off)
 
     def as_log(self) -> str:
         return (f"people={self.people} faces={self.faces} rects={self.rects} patches={self.patches} blurred={self.blurred} "
-                f"faces_checked={int(self.faces_checked)} ms={self.ms} dropped={self.dropped} ppm={self.blurred_ppm}")
+                f"faces_checked={int(self.faces_checked)} ms={self.ms} dropped={self.dropped} ppm={self.blurred_ppm} "
+                f"art_faces={self.art_faces}")
 
 
 # ---------------------------------------------------------------- blur (moved here from scripts/bench_blur.py)
@@ -328,6 +351,49 @@ def find_faces_yunet(rgb: np.ndarray) -> list:
     det = load_yunet()
     H, W = rgb.shape[:2]
     return [pad_box(b, W, H, FACE_PAD_FRAC) for b in yunet_boxes(det, cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))]
+
+
+# ---------------------------------------------------------------- face colour check (T-140 C, owner D-304)
+def raw_face_box(b) -> tuple[float, float, float, float]:
+    """The detector's raw box inside a face box grown by FACE_PAD_FRAC (same centre)."""
+    x, y, w, h = b
+    k = 1.0 + 2.0 * FACE_PAD_FRAC
+    rw, rh = w / k, h / k
+    return (x + (w - rw) / 2.0, y + (h - rh) / 2.0, rw, rh)
+
+
+def share_inside(a, b) -> float:
+    """The share of box a's area that lies inside box b."""
+    ix = max(0.0, min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0]))
+    iy = max(0.0, min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1]))
+    return ix * iy / a[2] / a[3] if a[2] > 0 and a[3] > 0 else 0.0
+
+
+def face_colour(rgb: np.ndarray, raw) -> tuple[float, float]:
+    """(skin share, mean HSV saturation) of the core of a raw face box (FACE_CORE cut off each side)."""
+    x, y, w, h = raw
+    H, W = rgb.shape[:2]
+    x0, y0 = max(0, int(x + FACE_CORE * w)), max(0, int(y + FACE_CORE * h))
+    x1, y1 = min(W, int(x + (1.0 - FACE_CORE) * w)), min(H, int(y + (1.0 - FACE_CORE) * h))
+    roi = np.ascontiguousarray(rgb[y0:max(y0, y1), x0:max(x0, x1)])
+    if roi.size == 0:
+        return 1.0, 255.0                                   # nothing to measure: keep the face (fail safe)
+    ycc = cv2.cvtColor(roi, cv2.COLOR_RGB2YCrCb)
+    cr, cb = ycc[..., 1], ycc[..., 2]
+    skin = ((cr >= FACE_SKIN_CR[0]) & (cr <= FACE_SKIN_CR[1]) & (cb >= FACE_SKIN_CB[0]) & (cb <= FACE_SKIN_CB[1]))
+    return float(skin.mean()), float(cv2.cvtColor(roi, cv2.COLOR_RGB2HSV)[..., 1].mean())
+
+
+def face_is_art(rgb: np.ndarray, face, rects, people) -> bool:
+    """True = drop this YuNet face (a padded box): not held by a found frame / person, and its core has too little
+    skin colour (< FACE_SKIN_MIN) or too little colour at all (saturation < FACE_SAT_MIN)."""
+    raw = raw_face_box(face)
+    if raw[2] <= 0 or raw[3] <= 0:
+        return False
+    if any(share_inside(raw, q) >= FACE_HELD_SHARE for q in list(rects) + list(people)):
+        return False
+    skin, sat = face_colour(rgb, raw)
+    return skin < FACE_SKIN_MIN or sat < FACE_SAT_MIN
 
 
 class PersonModelError(RuntimeError):
@@ -674,10 +740,15 @@ def detect(rgb: np.ndarray) -> dict:
     ypeople = find_people_yolox(rgb)          # same for the person model (T-039c)
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
     hfaces, _haar = find_faces(gray)
-    faces = merge_duplicates(list(yfaces) + list(hfaces))
+    rects = find_rects(gray)
     people = list(ypeople)                    # T-140: YOLOX only (the HOG people detector is gone)
-    return {"person": people, "face": faces, "rect": find_rects(gray), "patch_mask": np.zeros(gray.shape[:2], bool),
-            "patch": [], "faces_checked": True}
+    art = []
+    if FACE_COLOUR_CHECK:                     # T-140 C (owner D-304): drawn faces / objects out, real faces kept
+        art = [f for f in yfaces if face_is_art(rgb, f, rects, people)]
+        yfaces = [f for f in yfaces if f not in art]
+    faces = merge_duplicates(list(yfaces) + list(hfaces))
+    return {"person": people, "face": faces, "rect": rects, "patch_mask": np.zeros(gray.shape[:2], bool),
+            "patch": [], "faces_checked": True, "art_faces": len(art)}
 
 
 def ellipse_full_mask(e, W: int, H: int) -> np.ndarray:
@@ -736,4 +807,5 @@ def blur_for_provider(rgb: np.ndarray) -> tuple[np.ndarray, BlurReport]:
     return out, BlurReport(people=len(found["person"]), faces=len(found["face"]), rects=len(boxes),
                            patches=0, blurred=len(boxes) + soft,
                            ms=int(round(1000 * (time.perf_counter() - t0))),
-                           faces_checked=bool(found["faces_checked"]), dropped=dropped, blurred_ppm=int(round(frac * 1e6)))
+                           faces_checked=bool(found["faces_checked"]), dropped=dropped, blurred_ppm=int(round(frac * 1e6)),
+                           art_faces=int(found.get("art_faces", 0)))

@@ -141,7 +141,9 @@ class TestMerge(unittest.TestCase):
         rng = np.random.default_rng(3)
         img[700:820, 1480:1580] = rng.integers(0, 256, size=(120, 100, 3), dtype=np.uint8)   # a busy 'face' area
         face = (1490, 710, 80, 100)
-        with mock.patch.object(PB, "find_faces_yunet", return_value=[PB.pad_box(face, 1800, 1200, PB.FACE_PAD_FRAC)]):
+        # T-140 C: a noise patch has no skin colour; this test measures how a FOUND face is blurred (check off here)
+        with mock.patch.object(PB, "find_faces_yunet", return_value=[PB.pad_box(face, 1800, 1200, PB.FACE_PAD_FRAC)]), \
+                mock.patch.object(PB, "FACE_COLOUR_CHECK", False):
             out, rep = PB.blur_for_provider(img)
         self.assertGreaterEqual(rep.faces, 1)
         self.assertTrue(rep.faces_checked)
@@ -153,6 +155,7 @@ class TestMerge(unittest.TestCase):
     def test_faces_merge_with_haar_boxes(self):
         y = [(10, 10, 50, 50)]
         with mock.patch.object(PB, "find_faces_yunet", return_value=y), \
+                mock.patch.object(PB, "FACE_COLOUR_CHECK", False), \
                 mock.patch.object(PB, "find_faces", return_value=([(12, 12, 50, 50), (300, 300, 40, 40)], True)):
             found = PB.detect(np.zeros((600, 800, 3), np.uint8))
         self.assertEqual(len(found["face"]), 2)                             # the same face once, the other kept
