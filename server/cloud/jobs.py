@@ -258,6 +258,7 @@ class JobRunner:
                     raise JobFailed(ApiError("JOB_FAILED", attempts=n))
                 self.sleep(0.5 * 2 ** i)
         straighten = job.params.get("mode") == "straighten"
+        render_info = info if isinstance(info, dict) else {}
         info = {}
         if straighten:
             # T-023: after the step-1 bleed check (step 2 may change pixels outside the fronts, D-176). Not shown
@@ -275,6 +276,14 @@ class JobRunner:
             log.info("job %s render dropped: photo deleted meanwhile", job.id)
             raise JobFailed(ApiError("NOT_FOUND"))
         res = {"map_version": mv.version, "color": job.params["color"], "painted_px": int(mask.sum()), "bleed_pct": 0.0}
+        wt = render_info.get("worktop_band")
+        if isinstance(wt, dict) and (wt.get("trimmed") or wt.get("refused")):
+            # T-144: every front the worktop band trimmed, with the trimmed height (the map's top line - and so the
+            # quoted size - is still too high; T-145 reads this), and a flag where the guard refused (nothing changed)
+            res["worktop_band"] = {"trimmed": wt.get("trimmed") or [],
+                                   "refused": [{"id": r.get("id"), "why": r.get("why")} for r in wt.get("refused") or []]}
+            if wt.get("refused"):
+                res["flags"] = ["worktop_band_refused"]
         if straighten:
             # D-176: step 2 may change pixels outside the fronts, so the 0.00 % bleed rule (and its number) is not
             # claimed for this image. The step-1 image it started from passed the bleed assert above.

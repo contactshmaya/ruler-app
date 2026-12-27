@@ -35,6 +35,10 @@ Render
   gap centre, with the gap's width) reaches the engine only through the allow-list (`engine_seam_gaps`: a line of the
   map, 0 < gap_px <= SEAM_GAP_CAP_PX, the line still where the step put it). Within gap_px / 2 of that line the render
   keeps the photo (`keep_seam_gaps`): each front is painted up to its own side of the gap.
+- Both engines, T-144 (the D-288 twin, "the worktop wins"): where a top-row base front's top line runs over the
+  worktop's lip, the photo stays in that band (`keep_worktop`, engine/worktop_band.py; guarded, cut downward only,
+  inside the front; the map and the quote are not changed). The info lists each trimmed front with its trimmed height
+  and each front the guard refused (`worktop_band`); the job result carries both.
 - `FakeRenderEngine` – $0 flat recolour inside the front quads (keeps the photo's light), for tests and staging.
 Every engine returns (out_bgr, paint_mask, info); the job runner refuses the render if any pixel outside the mask
 changed (engine/qa.assert_no_bleed, app-CLAUDE §0).
@@ -208,7 +212,9 @@ class FakeRenderEngine:
             rec_bgr = cv2.cvtColor(rec.astype(np.uint8), cv2.COLOR_LAB2BGR)
             out[mask] = rec_bgr[mask]
         out, mask, hidden_px = keep_hidden(image_bgr, out, mask, map_doc)
-        return out, mask, {"painted_px": int(mask.sum()), "fronts": len(q), "hidden_px": hidden_px}
+        out, mask, wt_px, wt = keep_worktop(image_bgr, out, mask, map_doc)   # T-144: the worktop wins
+        return out, mask, {"painted_px": int(mask.sum()), "fronts": len(q), "hidden_px": hidden_px,
+                           "worktop_px": wt_px, "worktop_band": wt}
 
 
 class OffRenderEngine:
@@ -926,6 +932,27 @@ def keep_hidden(image_bgr, out, mask, map_doc):
     return out, mask & ~hid, int(hid.sum())
 
 
+def keep_worktop(image_bgr, out, mask, map_doc):
+    """T-144 (the D-288 twin): the worktop wins - where a top-row base front's top line runs over the worktop's lip,
+    the photo stays in that band (engine/worktop_band.py: cut downward only, inside the front, guarded). Only pixels
+    already in the mask go back to the photo, so the bleed check is unchanged. The map is not changed (the quoted size
+    stays: T-145). Returns (out, mask, px kept as photo, report {"trimmed": [...], "refused": [...]})."""
+    from engine.worktop_band import worktop_band
+    try:
+        keep, rep = worktop_band(image_bgr, map_doc, paints)
+    except (KeyError, TypeError, ValueError, IndexError, np.linalg.LinAlgError):
+        log.warning("worktop band step failed; render unchanged")
+        return out, mask, 0, {"trimmed": [], "refused": [{"id": None, "why": "error"}]}
+    if keep is None:
+        return out, mask, 0, rep
+    band = keep & mask
+    if not band.any():
+        return out, mask, 0, rep
+    out = out.copy()
+    out[band] = image_bgr[band]
+    return out, mask & ~band, int(band.sum()), rep
+
+
 def _yuval_render_job(args):
     return _yuval_engine().render_job(args)
 
@@ -1283,10 +1310,11 @@ class YuvalRenderEngine:
         out, strip_px = strip_edges(image_bgr, out, mask, areas[2], areas[1], sd=sd)   # t010-strip: strip edges
         out, mask, hidden_px = keep_hidden(image_bgr, out, mask, map_doc)
         out, mask, gap_px = keep_seam_gaps(image_bgr, out, mask, map_doc)   # T-128: the photo's gap stays
+        out, mask, wt_px, wt = keep_worktop(image_bgr, out, mask, map_doc)   # T-144: the worktop wins
         info = {k: r.get(k) for k in ("engine", "handles", "seconds", "raw_diff_outside", "warning")}
         info.update(painted_px=int(mask.sum()), d47_clipped_px=int(wide.sum()), edge_cut_px=int(far.sum()),
                     hidden_px=hidden_px, cover_px=cover_px, edge_soft_px=soft_px, edge_lift_px=lift_px, edge_strip_px=strip_px, occluder_px=occ_px,
-                    seam_gap_px=gap_px)
+                    seam_gap_px=gap_px, worktop_px=wt_px, worktop_band=wt)
         return out, mask, info
 
 
