@@ -557,9 +557,9 @@ export default function SimApp({ maker }: { maker: string }) {
           {current.error && <p role="alert" className="mt-2 text-sm text-red-800">{reasonOf(new EngineError(current.error, 0)).text}</p>}
         </div>
         <div className="flex min-w-0 flex-col gap-3 pland:flex-1">
-          <Strip title={t('sim.result.models')} items={cfg.models} selected={model} lang={lang} testId="sim-models" codeOf={shownModelCode}
+          <Strip title={t('sim.result.models')} items={cfg.models} selected={model} lang={lang} testId="sim-models"
             onPick={(c) => flash.tap(`model:${c}`, model && `model:${model}`, current.mapped ? current.outlines.length : 0, () => setModel(c))}
-            swatch={(m: SimModel) => <span className="text-[var(--sim-primary)]"><DoorIcon profile={m.profile} /></span>} />
+            codeOf={shownModelCode} swatch={(m: SimModel) => <span className="text-[var(--sim-primary)]"><DoorIcon profile={m.profile} /></span>} />
           <Strip title={t('sim.result.colours')} items={cfg.colours} selected={colour} lang={lang} testId="sim-colours"
             onPick={(c) => { retry(c); flash.tap(`colour:${c}`, colour && `colour:${colour}`, current.mapped ? current.outlines.length : 0, () => setColour(c)); }}
             swatch={(c: SimColour) => <span className="h-8 w-8 shrink-0 rounded-full border border-black/15 bg-cover bg-center" style={chipStyle(c)} />} />
