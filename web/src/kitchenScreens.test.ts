@@ -73,10 +73,12 @@ describe('the Kitchen screen\'s "best photo" uses the job\'s scales (Vera P1 not
   });
 });
 
-describe('one kind letter everywhere (owner\'s eye P1b FIX 3: "Dr", never "DR" on the Kitchen chips)', () => {
-  it('the Kitchen chips use the quote\'s kind letters (the drawing legend\'s); no second set of letters', async () => {
+describe('the Kitchen chips: the number alone (T-137 b; before: "7Dr", owner\'s eye P1b FIX 3)', () => {
+  it('no kind letters on the chip; the kind in words (the aria label); no second set of letters', async () => {
     const code = (readFileSync(new URL('./ui/shell/Kitchen.tsx', import.meta.url), 'utf8') as string);
-    expect(code).toMatch(/t\(`quote\.kindShort\.\$\{f\.kind\}`\)/);
+    expect(code).toContain("<span className=\"num\">{kf?.gid}{q ? '?' : ''}</span>");
+    expect(code).not.toMatch(/quote\.kindShort/);
+    expect(code).toMatch(/kind: t\(`shell\.kitchen\.kind\.\$\{f\.kind\}`\)/);
     expect(code).not.toMatch(/shell\.kitchen\.letter/);
     for (const lang of ['en', 'he']) {
       await i18next.changeLanguage(lang);

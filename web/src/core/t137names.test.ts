@@ -10,6 +10,7 @@ import { frontLabels, jobFronts, type PhotoMap } from './quoteFlow';
 import { addFront, deleteFront, joinFronts, splitFront } from './ops';
 import { EngineError, type CloudClient, type Photo, type Project } from './cloud';
 import { createQuoteStore, type QuoteBackend } from './quoteStore';
+import { featuresOf } from './edition';
 
 type R = [id: string, x0: number, y0: number, x1: number, y1: number, extra?: Record<string, unknown>];
 function mk(rects: R[]): MapSpec {
@@ -61,6 +62,13 @@ describe('one name per front, from one photo up', () => {
     const ed = editorNumbers(a.map, 'a', doc);
     expect(ed.get('F1')).toBe('3');
     expect(withKitchenNumbers([a, b], doc)[0]!.gids!.F1).toBe(3);
+  });
+});
+
+describe('who sees numbers (moved from frontIds.test.ts; displayIds is gone, the editor uses editorNumbers)', () => {
+  it('only the carpenter version hides map ids', () => {
+    expect(featuresOf('carpenter').numberIds).toBe(true);
+    expect(featuresOf('internal').numberIds).toBe(false);
   });
 });
 
