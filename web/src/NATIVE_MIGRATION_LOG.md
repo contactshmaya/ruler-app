@@ -24,6 +24,7 @@
 | `adapters/storage.ts` | storage: localStorage for small device values (request ids, feedback outbox, quote saves that report a full or blocked storage); native: AsyncStorage / MMKV. |
 | `main.tsx` | navigation: mounts into the DOM with react-dom; native: AppRegistry / Expo root component. |
 | `ui/App.tsx` | navigation: window keyboard shortcuts (undo / redo / nudge); native: on-screen buttons only (already present). |
+| `ui/App.tsx` | layout: ResizeObserver + scroll on the phone tool strip (chevron shown while it overflows); native: FlatList onContentSizeChange / onScroll |
 | `ui/App.tsx` | keyboard: window keydown (Escape closes the phone menu); native: back gesture closes the sheet |
 | `ui/App.tsx` | navigation: window beforeunload (warn before closing with unsent edits); native: app-state listener |
 | `ui/App.tsx` | keyboard: window keydown shortcuts (owner feedback hp03); native: hardware-keyboard commands (UIKeyCommand / onKeyDown) |

@@ -8,7 +8,7 @@ import { useTranslation } from 'react-i18next';
 import { useStore } from 'zustand';
 import {
   FolderOpen, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CircleCheck, CircleHelp, Columns2, Combine, Copy, Crosshair, Droplet, Equal, Eye, EyeOff, Flag,
-  EllipsisVertical, Languages, Layers, Magnet, Maximize, MessageSquare, MousePointer2, RectangleHorizontal, Redo2, RotateCcw, Rows2, Rows3,
+  ChevronRight, EllipsisVertical, Languages, Layers, Magnet, Maximize, MessageSquare, MousePointer2, RectangleHorizontal, Redo2, RotateCcw, Rows2, Rows3,
   PanelBottom, PaintBucket, Ruler, Scaling, SlidersHorizontal, Split, SquarePlus, Trash2, Undo2, X, ZoomIn,
 } from 'lucide-react';
 import { MAP_SOURCES, type Api, type MapSource } from '../core/api';
@@ -37,19 +37,33 @@ const SWATCHES: readonly (readonly [string, string])[] = [['#4f7a6a', 'green'], 
 
 /** `tight`: icon only on an upright tablet under 1024 px (T-050 F1: the top bar stays two rows); the label stays the accessible name. */
 /** `quiet` (T-111 r2, review fix): a switch shown on by an outline, not the solid yellow of the active tool. */
-function Btn(p: { on?: boolean; disabled?: boolean; onClick: () => void; label: string; children?: React.ReactNode; small?: boolean; ltr?: boolean; tight?: boolean; quiet?: boolean }) {
+/** `iconOnPhone` (T-135): icon only on a phone (the label stays the accessible name) and the name shown on a long press. */
+function Btn(p: { on?: boolean; disabled?: boolean; onClick: () => void; label: string; children?: React.ReactNode; small?: boolean; ltr?: boolean; tight?: boolean; quiet?: boolean; iconOnPhone?: boolean }) {
+  const [tip, setTip] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const longed = useRef(false);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const press = p.iconOnPhone ? {
+    onPointerDown: () => { longed.current = false; clearTimeout(timer.current); timer.current = setTimeout(() => { longed.current = true; setTip(true); }, 500); },
+    onPointerUp: () => { clearTimeout(timer.current); if (longed.current) timer.current = setTimeout(() => setTip(false), 1500); },
+    onPointerCancel: () => { clearTimeout(timer.current); setTip(false); },
+    onPointerLeave: () => { if (!longed.current) { clearTimeout(timer.current); setTip(false); } },
+    onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
+  } : {};
   return (
     <button
       type="button"
       aria-pressed={p.on}
       disabled={p.disabled}
-      onClick={p.onClick}
+      onClick={() => { if (longed.current) { longed.current = false; return; } p.onClick(); }}
       title={p.label}
-      className={`flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-lg px-3 font-medium
+      {...press}
+      className={`flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-lg px-3 font-medium ${p.iconOnPhone ? 'relative phone:px-0' : ''} ${p.small ? 'phone:px-1' : ''}
         ${p.small ? 'text-xs' : 'text-sm'} ${p.on && !p.quiet ? 'bg-amber-400 text-slate-900' : 'bg-slate-700 text-slate-100'} ${p.on && p.quiet ? 'ring-2 ring-inset ring-amber-400' : ''} disabled:opacity-40`}
     >
       {p.children}
-      <span dir={p.ltr ? 'ltr' : undefined} className={p.tight ? 'ntab:sr-only' : undefined}>{p.label}</span>
+      <span dir={p.ltr ? 'ltr' : undefined} className={p.tight ? 'ntab:sr-only' : p.iconOnPhone ? 'phone:sr-only' : undefined}>{p.label}</span>
+      {tip && <span role="tooltip" className="pointer-events-none absolute bottom-full end-0 z-30 mb-1 whitespace-nowrap rounded bg-black/85 px-2 py-1 text-xs text-white">{p.label}</span>}
     </button>
   );
 }
@@ -59,7 +73,7 @@ function RailBtn(p: { on?: boolean; disabled?: boolean; onClick: () => void; lab
   return (
     <button type="button" aria-pressed={p.on} disabled={p.disabled} onClick={p.onClick} title={p.label}
       className={`flex min-h-14 w-full flex-col items-center justify-center gap-0.5 rounded-lg px-1 text-[11px] leading-tight font-medium
-        phone:shrink-0 phone:whitespace-nowrap pport:w-auto pport:min-w-16 phone:px-2 ${p.on ? 'bg-amber-400 text-slate-900' : 'bg-slate-700 text-slate-100'} disabled:opacity-40`}>
+        phone:shrink-0 phone:whitespace-nowrap pland:px-2 pport:w-auto pport:min-w-[calc((100vw-86px)/4.5)] pport:px-1 ${p.on ? 'bg-amber-400 text-slate-900' : 'bg-slate-700 text-slate-100'} disabled:opacity-40`}>
       {p.children}
       <span className="text-center">{p.label}</span>
     </button>
@@ -100,6 +114,24 @@ export function EditorScreen({ api, store, edition, onBack, title, extra, lean =
   // T-048 phone (index.css variants: pport = upright phone < 600 px, pland = sideways ≤ 520 px high and ≤ 950 px wide, phone = either): the "more" menu (language, help, feedback) and the details sheet under the photo
   const [menu, setMenu] = useState(false);
   const [sheet, setSheet] = useState(false);
+  // T-135: the phone's tool strip shows 4½ tiles; a chevron at its end edge scrolls it (owner's eye: it read as cut off)
+  const strip = useRef<HTMLDivElement>(null);
+  const [stripMore, setStripMore] = useState<{ over: boolean; end: boolean }>({ over: false, end: false });
+  useEffect(() => {
+    const el = strip.current;
+    if (!el) return;
+    const check = () => {
+      const over = el.scrollWidth > el.clientWidth + 1;
+      const end = Math.abs(el.scrollLeft) + el.clientWidth >= el.scrollWidth - 2;
+      setStripMore((o) => (o.over === over && o.end === end ? o : { over, end }));
+    };
+    check();
+    // @NATIVE_MIGRATION layout: ResizeObserver + scroll on the phone tool strip (chevron shown while it overflows); native: FlatList onContentSizeChange / onScroll
+    const ro = new ResizeObserver(check);
+    ro.observe(el);
+    el.addEventListener('scroll', check, { passive: true });
+    return () => { ro.disconnect(); el.removeEventListener('scroll', check); };
+  }, [lean]);
   useEffect(() => { if (s.selectedFront || s.selectedLine) setSheet(true); }, [s.selectedFront, s.selectedLine]);
   useEffect(() => {
     if (!menu) return;
@@ -260,8 +292,8 @@ export function EditorScreen({ api, store, edition, onBack, title, extra, lean =
             onClick={() => setMenu(false)}>
           {s.kitchen && <span className="px-1 text-xs text-slate-300 big:hidden">{t(`save.${s.saveState}`)} · {t('top.edits', { n: s.edits, count: s.edits })} · {t('undoSteps', { n: s.past.length, count: s.past.length })}</span>}
           <Btn onClick={() => setLang(lang === 'he' ? 'en' : 'he')} label={t('lang.other')}><Languages size={18} /></Btn>
-          {/* T-135: on a phone the view bar's switches live here (as in the lean review screen, T-111 r2): in the bar they
-              ran off the screen's edge at 375 / 390 px, and a second bar row would take the photo's height */}
+          {/* T-135: on a phone the view bar's switches are here too (as in the lean review screen, T-111 r2): precise and
+              colour preview only here (in the bar they ran off the screen's edge), the two drag modes also in the bar */}
           <div className="contents big:hidden">
             <Btn quiet={lean} on={s.snapOn} onClick={() => s.set({ snapOn: !s.snapOn })} label={t('opt.snap')}><Magnet size={18} /></Btn>
             <Btn quiet={lean} on={s.rowMode} onClick={() => s.set({ rowMode: !s.rowMode })} label={t('opt.rowMode')}><Rows3 size={18} /></Btn>
@@ -281,9 +313,11 @@ export function EditorScreen({ api, store, edition, onBack, title, extra, lean =
       {/* T-050 upright tablet under 1024 px (ntab): the tool column at the start, the photo over the details panel */}
       <div className="flex min-h-0 flex-1 pport:flex-col ntab:grid ntab:grid-cols-[auto_minmax(0,1fr)] ntab:grid-rows-[minmax(0,1fr)_auto]">
         {/* ---- tool rail (start side): the quick tools ---- */}
-        {/* T-048 phone portrait: a bottom strip that scrolls sideways, under the photo and the details sheet; landscape: the side column scrolls */}
+        {/* T-048 phone portrait: a bottom strip that scrolls sideways, under the photo and the details sheet; landscape: the side column scrolls.
+            T-135: portrait shows 4½ tiles (the half tile says "more") and a chevron at the end edge that scrolls the strip */}
         <nav className="no-select flex w-20 shrink-0 flex-col gap-1.5 border-e border-slate-700 p-1.5
-          ntab:row-span-2 ntab:overflow-y-auto pport:order-2 pport:w-full pport:flex-row pport:overflow-x-auto pport:border-e-0 pport:border-t pport:pe-6 pport:ed-fade-x pland:w-auto pland:min-w-20 pland:overflow-y-auto pland:pb-6 pland:ed-fade-y" aria-label={t('rail.title')}>
+          ntab:row-span-2 ntab:overflow-y-auto pport:order-2 pport:w-full pport:flex-row pport:border-e-0 pport:border-t pland:w-auto pland:min-w-20 pland:overflow-y-auto pland:pb-6 pland:ed-fade-y" aria-label={t('rail.title')}>
+          <div ref={strip} data-rail-strip className="contents pport:flex pport:min-w-0 pport:flex-1 pport:flex-row pport:gap-1.5 pport:overflow-x-auto">
           <div className="contents big:hidden">
             <RailBtn on={sheet} onClick={() => setSheet((x) => !x)} label={t('rail.details')}><PanelBottom size={20} /></RailBtn>
           </div>
@@ -299,6 +333,14 @@ export function EditorScreen({ api, store, edition, onBack, title, extra, lean =
           <RailBtn disabled={!front} onClick={s.remove} label={t('front.delete')}><Trash2 size={20} /></RailBtn>
           <div className="mt-auto" />
           {!lean && <RailBtn on={advanced} onClick={() => { if (!advanced) setSheet(true); setAdvanced((x) => !x); }} label={t('adv.button')}><SlidersHorizontal size={20} /></RailBtn>}
+          </div>
+          {stripMore.over && (
+            <button type="button" data-rail-more aria-label={t('rail.scroll')} title={t('rail.scroll')} disabled={stripMore.end}
+              onClick={() => strip.current?.scrollBy({ left: (lang === 'he' ? -1 : 1) * strip.current.clientWidth * 0.75, behavior: 'smooth' })}
+              className="hidden min-h-11 w-11 shrink-0 items-center justify-center self-stretch rounded-lg bg-slate-600 text-slate-100 disabled:opacity-40 pport:flex">
+              <ChevronRight size={22} className="rtl-flip" />
+            </button>
+          )}
         </nav>
 
         {/* ---- photo + view bar ---- */}
@@ -320,24 +362,23 @@ export function EditorScreen({ api, store, edition, onBack, title, extra, lean =
               </div>
             )}
           </div>
-          {/* T-135: on a phone the bar holds the whole-photo button and the zoom row only, in one row that is seen whole (the
-              switches went to the top bar's menu); it wraps rather than scrolling, so the colour chips are never cut either.
+          {/* T-135: on a phone the bar holds the whole-photo button, the zoom row and the two drag modes (icon only), in one row
+              that is seen whole (precise and colour preview went to the top bar's menu, the modes are there too); it wraps rather than scrolling, so the colour chips are never cut either.
               The narrow upright tablet keeps its one scrolling row (T-050) */}
           <footer className="no-select flex flex-wrap items-center gap-1.5 border-t border-slate-700 px-2 py-1.5
-            phone:[&_span]:whitespace-nowrap
-            ntab:flex-nowrap ntab:overflow-x-auto ntab:[&>*]:shrink-0 ntab:[&_span]:whitespace-nowrap ntab:pe-6 ed-fade-x">
+            phone:gap-1 phone:[&_span]:whitespace-nowrap
+            ntab:flex-nowrap ntab:overflow-x-auto ntab:[&>*]:shrink-0 ntab:[&_span]:whitespace-nowrap ntab:pe-6 ntab:ed-fade-x">
             <Btn small disabled={!s.map} onClick={() => { s.set({ inspect: null }); setFit((x) => x + 1); }} label={t('tool.fit')}><Maximize size={16} /></Btn>
             <span className="flex items-center gap-1" role="group" aria-label={t('view.inspect')}>
-              <ZoomIn size={16} className="text-slate-400" />
+              <ZoomIn size={16} className="text-slate-400 max-[369px]:hidden" />
               {INSPECT_MARGINS.map((m) => (
                 <Btn small key={m} on={s.inspect === m} disabled={!front}
                   onClick={() => s.set({ inspect: s.inspect === m ? null : m })} label={t('view.margin', { pct: Math.round(m * 100) })} ltr />
               ))}
             </span>
-            <span className="contents phone:hidden">
-              <Btn small quiet={lean} on={s.snapOn} onClick={() => s.set({ snapOn: !s.snapOn })} label={t('opt.snap')}><Magnet size={16} /></Btn>
-              <Btn small quiet={lean} on={s.rowMode} onClick={() => s.set({ rowMode: !s.rowMode })} label={t('opt.rowMode')}><Rows3 size={16} /></Btn>
-            </span>
+            {/* T-135 r2 (owner's eye): the two drag modes stay in sight on a phone too, icon only (name on a long press) */}
+            <Btn small iconOnPhone quiet={lean} on={s.snapOn} onClick={() => s.set({ snapOn: !s.snapOn })} label={t('opt.snap')}><Magnet size={16} /></Btn>
+            <Btn small iconOnPhone quiet={lean} on={s.rowMode} onClick={() => s.set({ rowMode: !s.rowMode })} label={t('opt.rowMode')}><Rows3 size={16} /></Btn>
             {!lean && <span className="contents phone:hidden"><Btn small on={s.precise} disabled={!s.map} onClick={() => s.setPrecise(!s.precise)} label={t('opt.precise')}><Crosshair size={16} /></Btn></span>}
             {!lean && <span className="contents phone:hidden"><Btn small on={s.preview} onClick={() => s.set({ preview: !s.preview })} label={t('opt.preview')}>
               {s.preview ? <Eye size={16} /> : <EyeOff size={16} />}

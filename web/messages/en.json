@@ -294,7 +294,8 @@
     "title": "Tools",
     "select": "Select",
     "details": "Details",
-    "more": "More"
+    "more": "More",
+    "scroll": "More tools"
   },
   "adv": {
     "button": "Advanced",

@@ -427,8 +427,10 @@ for (const lang of LANGS) {
     // "Snap to photo", "Move whole row", …) ran off the screen's edge: the last chips were cut in half under the fade.
     // Every control of the view bar and the top bar (and, on a phone, of its open menu, where the bar's switches went) is
     // now seen WHOLE (its box is not cut by the screen, a scrolling strip or the fade), ≥ 44 px, and no two overlap –
-    // phone 375 / 390 and the tablets. The tool strip keeps its sideways scroll with the fade (T-048 r3, owner's eye
-    // FIX 1): ten tools cannot sit in one row at 390 px, and a second row would take the photo's height (test 4).
+    // phone 375 / 390 and the tablets. The tool strip keeps its sideways scroll (ten tools cannot sit in one row at 390 px,
+    // and a second row would take the photo's height, test 4).
+    // r2 (owner's eye FIX): on a phone the two drag modes stay in the view bar, icon only, 44 px+, yellow when on, the name
+    // on a long press; the bar is one row; the tool strip shows a clear part of its 5th tile and a chevron that scrolls it.
     test('6. T-135: every editor control seen whole, ≥ 44 px, none overlapping (375, 390, tablets), with and without a front', async () => {
       const m = ((await (await page.request.get(`${API}/photos/${photo}/map`, { headers: auth })).json()) as { map: MapJson }).map;
       const cs = corners(m, m.fronts[0]!.id);
@@ -447,7 +449,9 @@ for (const lang of LANGS) {
             await settle();
           }
           const more = page.getByRole('button', { name: exact(t('rail.more')) });
-          if (menu) { await more.click(); await expect(btn('opt.snap')).toBeVisible(); await expect(btn('opt.rowMode')).toBeVisible(); await settle(); }
+          const head = page.locator('header').first();
+          const inHead = (key: string) => head.getByRole('button', { name: exact(t(key)) });
+          if (menu) { await more.click(); for (const k of ['opt.snap', 'opt.rowMode', 'opt.precise', 'opt.preview']) await expect(inHead(k)).toBeVisible(); await settle(); }
           await shot(`editor_bar${picked ? '_front' : ''}${menu ? '_menu' : ''}`, size);
           const bars = await page.evaluate(() => {
             const vw = innerWidth, vh = innerHeight;
@@ -495,7 +499,65 @@ for (const lang of LANGS) {
             }
           }
           expect.soft(hits, `${where}: overlapping controls`).toEqual([]);
-          if (menu) { await page.keyboard.press('Escape'); await expect(btn('opt.snap')).toBeHidden(); }
+          if (phone && !menu) {
+            const bar = page.locator('footer').first();
+            const tops = await bar.evaluate((b) => [...b.querySelectorAll('button')].filter((x) => x.getBoundingClientRect().height > 1)
+              .map((x) => Math.round(x.getBoundingClientRect().top)));
+            expect.soft(Math.max(...tops) - Math.min(...tops), `${where}: the view bar is one row`).toBeLessThanOrEqual(4);
+            for (const key of ['opt.snap', 'opt.rowMode']) {
+              const b = bar.getByRole('button', { name: exact(t(key)) });
+              await expect.soft(b, `${where}: ${key} in the view bar`).toBeVisible();
+              const r = (await b.boundingBox())!;
+              expect.soft(Math.min(r.width, r.height), `${where}: ${key} size`).toBeGreaterThanOrEqual(44);
+              expect.soft(r.width, `${where}: ${key} icon only`).toBeLessThanOrEqual(48);
+              // on = the app's yellow; a tap flips it and the colour follows; a second tap puts it back
+              const look = async () => ({ on: (await b.getAttribute('aria-pressed')) === 'true', bg: await b.evaluate((x) => getComputedStyle(x).backgroundColor) });
+              const a0 = await look();
+              await b.click();
+              const a1 = await look();
+              expect.soft(a1.on, `${where}: ${key} toggles`).toBe(!a0.on);
+              expect.soft(a1.bg, `${where}: ${key} on / off look differ`).not.toBe(a0.bg);
+              const yellow = a0.on ? a0.bg : a1.bg;
+              const [rr, gg, bb] = (yellow.match(/[\d.]+/g) ?? []).map(Number);
+              if (yellow.startsWith('rgb')) expect.soft(rr! > 200 && gg! > 150 && bb! < 100, `${where}: ${key} on is yellow (${yellow})`).toBe(true);
+              else expect.soft(yellow, `${where}: ${key} on colour`).toMatch(/oklch|rgb|color/);
+              await b.click();
+              expect.soft((await look()).on, `${where}: ${key} back as it was`).toBe(a0.on);
+              // a long press shows the name and does not flip the mode
+              const before = (await look()).on;
+              await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2);
+              await page.mouse.down();
+              await expect.soft(bar.getByRole('tooltip').filter({ hasText: t(key) }), `${where}: ${key} name on a long press`).toBeVisible();
+              await page.mouse.up();
+              expect.soft((await look()).on, `${where}: ${key} a long press does not toggle`).toBe(before);
+              await expect(bar.getByRole('tooltip')).toBeHidden({ timeout: 5_000 });
+            }
+            // the tool strip: it overflows, its first cut tile shows a clear part (30–80 %), the chevron is seen and scrolls it
+            const strip = page.locator('[data-rail-strip]');
+            // from the strip's start, the scroll at rest (a smooth scroll of an earlier pass may still run)
+            const still = async () => { let a = -1; for (;;) { const b = await strip.evaluate((el) => el.scrollLeft); if (b === a) return; a = b; await page.waitForTimeout(150); } };
+            await still();
+            await strip.evaluate((el) => { el.scrollLeft = 0; });
+            await settle();
+            const s0 = await strip.evaluate((el) => {
+              const q = el.getBoundingClientRect();
+              const part = [...el.querySelectorAll('button')].map((b) => b.getBoundingClientRect())
+                .map((r) => (Math.min(r.right, q.right) - Math.max(r.left, q.left)) / r.width).find((v) => v < 0.99);
+              return { over: el.scrollWidth > el.clientWidth + 1, x: el.scrollLeft, part: part ?? 1 };
+            });
+            expect.soft(s0.over, `${where}: the tool strip overflows here`).toBe(true);
+            expect.soft(s0.part, `${where}: the cut tile's seen part`).toBeGreaterThanOrEqual(0.3);
+            expect.soft(s0.part, `${where}: the cut tile's seen part`).toBeLessThanOrEqual(0.8);
+            const chev = page.locator('[data-rail-more]');
+            await expect.soft(chev, `${where}: the strip's chevron`).toBeVisible();
+            const cr = (await chev.boundingBox())!;
+            expect.soft(Math.min(cr.width, cr.height), `${where}: chevron size`).toBeGreaterThanOrEqual(44);
+            await chev.click();
+            await expect.poll(() => strip.evaluate((el) => Math.abs(el.scrollLeft)), { message: `${where}: the chevron scrolls the strip` }).toBeGreaterThan(Math.abs(s0.x) + 20);
+            await still();
+            await strip.evaluate((el) => { el.scrollLeft = 0; });
+          }
+          if (menu) { await page.keyboard.press('Escape'); await expect(inHead('opt.snap')).toBeHidden(); }
           if (picked) {
             await page.getByRole('button', { name: t('front.deselect') }).click();
             const details = page.getByRole('button', { name: exact(t('rail.details')) });
