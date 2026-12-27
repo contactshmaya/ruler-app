@@ -1,4 +1,4 @@
-__version__ = "T9p"
+__version__ = "T9q"
 """Plinth rule (D-173 rule 4, owner 2026-12-19 "Yes, start plinths"): add the plinth (toe-kick) strips to a map.
 
 A deterministic post-step on a finished map (agent or hand), $0, pure numpy / OpenCV, no network. It never moves,
@@ -148,6 +148,11 @@ DEFAULTS = {
     "end_band_cap": 0.06,              # x column height: deepest band sample for the end rules (ref plinths 0.024-0.06)
     "end_one_object_de": 20.0,         # Lab dE: strip and band beyond the end within this = one object (appliance)
     "wall_gap": 0.07,                  # x plinth height (~ 8 mm, the skirting tile) short of the wall line
+    "wall_recess": False,              # T9q (ruler-app T-132 A): a wall end also stops where the RECESSED plinth meets
+                                       # the wall seen from the camera (_wall_recess_px), not at the door plane's line
+    "recess_ratio": 0.5,               # plinth set-back behind the door face / plinth height (~ 50-60 mm behind a
+                                       # 100-120 mm plinth; the low end, so the end is never pulled in too far)
+    "recess_focal_35mm": 26.0,         # 35 mm-equivalent focal length of a phone's main camera (no EXIF on the work image)
     # T9j (owner review of the T9i sheet, output/T9i_plinth_ends_20261221/review/QUESTIONS.md)
     "seam_gap_keep": False,            # a floor line that is no thin dark gap moves up, parallel, onto the dark plinth-
     "seam_gap_up": 0.3,                # floor gap within this x plinth height above (own_075348: the shadow's edge)
@@ -2137,13 +2142,35 @@ def _end_rules(pls, parts, verts, lab, W, H, c):
             elif etype == "appliance":
                 s_new = s_e
             else:
-                s_new = s_e - sgn * c["wall_gap"] * ph
+                gap = c["wall_gap"] * ph
+                if c.get("wall_recess"):
+                    rec = _wall_recess_px(pl, s_e, sgn, _ph(pl, s_e), W, H, c)   # the plinth's own height
+                    info["wall_recess_px"] = round(rec, 1)
+                    gap += rec
+                s_new = s_e - sgn * gap
                 info["wall_gap_px"] = round(float(c["wall_gap"] * ph), 1)
             info["setback_px"] = round(float((s_e - s_new) * sgn), 1)
             if (s_new - pl.s[1 - side]) * sgn < 4 * step:
                 continue
             pl.s[side] = float(s_new)
             pl.ends[side] = dict(e, end_type=etype, **info)
+
+
+def _wall_recess_px(pl, s_e, sgn, ph, W, H, c):
+    """T9q (ruler-app T-132 A, owner's Formex demo point 2: "the plinth runs into the wall at the right end"): how far
+    a recessed plinth's end at a wall lies inside the cabinet side line s_e, seen from the camera (px along the top
+    line, >= 0). The cabinet side is in the door plane (depth Z); the plinth stands recess_ratio x its own height
+    further back, at the wall (depth Z + r). A point further back moves toward the depth vanishing point, the
+    principal point for fronts seen straight on: p' = p + (c - p) * r / (Z + r). The plinth seen in the photo is the
+    recessed one, so Z + r = f h / ph and r / (Z + r) = recess_ratio * ph / f, with f from recess_focal_35mm (phone
+    main camera) on the photo's diagonal. Only the part of (c - p) pointing into the run counts: with the principal
+    point beyond this end (camera level with or past the wall) the end stays at the skirting gap. Capped at
+    setback_max x ph."""
+    f = c["recess_focal_35mm"] / 43.27 * float(np.hypot(W, H))
+    k = c["recess_ratio"] * ph / max(f, 1e-6)
+    cpt = np.array([(W - 1) / 2.0, (H - 1) / 2.0])
+    inward = float(np.dot(cpt - pl.top(s_e), pl.u)) * (-sgn)     # > 0: the principal point lies inside the run
+    return float(min(max(0.0, k * inward), c["setback_max"] * ph))
 
 
 def _ajar_end(lab, parts, ajar, pl, side, W, H, c):

@@ -13,14 +13,15 @@ from engine import plinth  # noqa: E402
 from engine.rulepack import load_pack  # noqa: E402
 from tests.test_engine_sync_t029 import kitchen_map, kitchen_with_handles  # noqa: E402
 
-SOURCE_SHA = "dfd40b070ac3dfeb40263ef9643dcf21b7681b31c59d3a608bf3777c0c5d325e"   # Ruler 995bb1a:engine/plinth.py (LF; T-113 sync T9p r7, was fef619d 24f6fc63..., was f2356d6 1299f9e3..., was a813052 992a527c..., 22dd676 2f81a5b9..., 5fe3c31 6147281e..., 880c36e 57b9fe0e..., was 0ec1d5a a49f1a59..., 36d5bda f43b4b8a...)
+SOURCE_SHA = "2bf9e16128bfb1d298177cddf8348d084486f445c78063eb4de58cb7a2f02d91"   # Ruler 4716934:engine/plinth.py (LF; T-132 A T9q wall recess, was 995bb1a dfd40b07..., T-113 sync T9p r7, was fef619d 24f6fc63..., was f2356d6 1299f9e3..., was a813052 992a527c..., 22dd676 2f81a5b9..., 5fe3c31 6147281e..., 880c36e 57b9fe0e..., was 0ec1d5a a49f1a59..., 36d5bda f43b4b8a...)
 T9K_FLAGS = ("end_rules", "occlusion_trim", "seam_gap_keep", "tall_by_neighbour", "ajar_door_ends", "reach_object",
              "wall_line", "corner_top", "corner_bay",
              "ajar_nearest", "end_colour_trim", "end_seam", "open_bay_band",   # + T9l (T-085 sync)
              "end_local_colour", "line_bay",                                  # + T9m (T-097 sync)
              "panel_corner", "top_below_parts",                               # + T9n (T-104 sync)
              "floor_clamp",                                                   # + T9o (T-113 sync)
-             "floor_gap", "corner_part_clip", "top_snap", "bay_floor")        # + T9p (T-113 follow-up sync; bay_run is OFF, r7b)
+             "floor_gap", "corner_part_clip", "top_snap", "bay_floor",         # + T9p (T-113 follow-up sync; bay_run is OFF, r7b)
+             "wall_recess")                                                   # + T9q (T-132 A)
 
 
 class TestPlinthSyncT082(unittest.TestCase):
@@ -28,7 +29,7 @@ class TestPlinthSyncT082(unittest.TestCase):
         with open(plinth.__file__, "rb") as f:
             data = f.read().replace(b"\r\n", b"\n")
         self.assertEqual(hashlib.sha256(data).hexdigest(), SOURCE_SHA)
-        self.assertEqual(plinth.__version__, "T9p")   # T-113 follow-up sync (was T9o, T9n, T9m, T9l, T9k)
+        self.assertEqual(plinth.__version__, "T9q")   # T-132 A (was T9p, T9o, T9n, T9m, T9l, T9k)
 
     def test_pack_has_the_settings_rule_on(self):
         """Deliberate intent change (T-085 flag on, 2026-12-25, after the owner's eye and Vera passed r2 de13e98):
@@ -57,7 +58,7 @@ class TestPlinthSyncT082(unittest.TestCase):
         new, rep = plinth.add_plinths(m, img, dict(load_pack("kitchens")["plinth_rule"], enabled=True))
         added = [f for f in new["fronts"] if f.get("type") == "plinth"]
         self.assertEqual([f["id"] for f in added], ["PL1"])
-        self.assertEqual(added[0]["source"], "plinth_rule T9p")   # T-113 follow-up sync (was T9o, T9n, T9m, T9l, T9k)
+        self.assertEqual(added[0]["source"], "plinth_rule T9q")   # T-132 A (was T9p, T9o, T9n, T9m, T9l, T9k)
         for s in added[0]["sides"]:
             self.assertRegex(s, r"^PL\d+_[tblr]$")
             self.assertIn(s, new["lines"])
@@ -69,7 +70,8 @@ class TestPostStepsSyncT113(unittest.TestCase):
     files byte for byte; the app pack runs thin_panel (on) before the plinth rule."""
     SHAS = {"map_post": "b18eca0f36d9ebb116e04b1cfe9b1a3c822a56dbc0d39d11e91d0250a79662b4",   # Ruler T12 4ba3ea9 (LF; T-128, was fef619d f18238c7...)
             "thin_panel": "19ff1c77aa30d38ad45f0690959b63da26af7317491250c9ac91cb0b180b6aa3",  # Ruler fef619d (LF)
-            "seam_gap": "4732b32710c18b7a2213de92e38369a4a1e95d1bf11d6aede5c912f3ac0e67d3"}    # Ruler T12 r2 793637b (LF; T-128 r2 dark core, was 4ba3ea9 2143f886...)
+            "seam_gap": "4732b32710c18b7a2213de92e38369a4a1e95d1bf11d6aede5c912f3ac0e67d3",    # Ruler T12 r2 793637b (LF; T-128 r2 dark core, was 4ba3ea9 2143f886...)
+            "edge_refine": "8c1de2f4888884b0bfa46bc361eff053e6cf8363f321940f364ae34a312275db"}  # Ruler T13 4716934 (LF; T-132 A, new)
 
     def test_copies_are_the_ruler_files(self):
         import importlib
@@ -81,6 +83,9 @@ class TestPostStepsSyncT113(unittest.TestCase):
 
     def test_pack_runs_thin_panel(self):
         self.assertIs(load_pack("kitchens")["thin_panel"]["enabled"], True)
+
+    def test_pack_runs_edge_refine(self):
+        self.assertIs(load_pack("kitchens")["edge_refine"]["enabled"], True)    # T-132 A (cloud/edge_step.py)
 
     def test_pack_runs_seam_gap(self):
         self.assertIs(load_pack("kitchens")["seam_gap"]["enabled"], True)     # T-128 (D-286)

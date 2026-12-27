@@ -179,3 +179,17 @@ that end (`end_local_colour`), and two plinths on one straight line with an open
 ignores a front's `behind` entry naming a plinth (used by `build_mask` and `reference_region`). The rest of the copy
 stays T10b, so its SHA-256 is not the Ruler file's (it was not pinned before either). `cloud/providers.hidden_mask` uses
 `recessed_ids` the same way. No pinned file (`plinth.py`, `map_post.py`, `thin_panel.py`, `seam_gap.py`) changed.
+
+## T-132 A (2026-12-27): near-edge refinement per front (Ruler T13) + recess-aware plinth wall end (Ruler T9q)
+
+Made in Ruler first on branch `t132a-near-edge` (worktree `Ruler-wt/t9k`, from `9b025de`), commit `4716934`; copied
+byte for byte. The app runs `edge_refine` from `cloud/edge_step.py` (its own guard) BEFORE the plinth step; Ruler's
+`map_post.py` is unchanged (pinned SHA unchanged), so the step is not part of `post_map`.
+
+| File here | Source | Source SHA-256 at copy | Changes in this copy |
+|---|---|---|---|
+| `edge_refine.py` (new) | `Ruler/engine/edge_refine.py` (T13, `4716934`) | `8c1de2f4888884b0bfa46bc361eff053e6cf8363f321940f364ae34a312275db` | none (copy SHA-256 = source, LF; pinned in `tests/test_engine_sync_t082.py`) |
+| `plinth.py` | `Ruler/engine/plinth.py` (T9q, `4716934`; replaces the T9p r7 copy) | `2bf9e16128bfb1d298177cddf8348d084486f445c78063eb4de58cb7a2f02d91` | none (copy SHA-256 = source, LF) |
+| `../packs/kitchens/rules.json` | `plinth_rule` of Ruler's pack (`4716934`) + the app's own `edge_refine` block | – | `plinth_rule.wall_recess` true + `_doc_t9q`; `edge_refine.enabled` **true** here (Ruler: false, its map_post does not run it) |
+| `../tests/test_plinth_wall_recess_t132.py` | `Ruler/tests/test_plinth_wall_recess.py` (`4716934`) | – | imports only (`engine.quads`, `tests.test_plinth_t9i_t085`) |
+| `../tests/test_edge_refine_t132.py` | app's own (its `TestEdgeRefineEngine` = Ruler `tests/test_edge_refine.py`) | – | plus the guard, step and job tests |

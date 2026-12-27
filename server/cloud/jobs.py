@@ -25,6 +25,7 @@ from .providers import (BlurFailed, ConsentMissing, MapProvider, NotConfigured, 
                         RenderTimeout, has_provider_consent, included_glass_painted)
 from .repo import Job, Repo
 from .storage import Storage
+from .edge_step import EdgeStep
 from .plinths import PlinthStep
 from .straighten import OffStraightener
 
@@ -54,10 +55,12 @@ class JobFailed(Exception):
 
 class JobRunner:
     def __init__(self, *, repo: Repo, storage: Storage, spend, map_provider: MapProvider,
-                 render_engine: RenderEngine, settings, clock, sleep=time.sleep, straightener=None, plinth_step=None):
+                 render_engine: RenderEngine, settings, clock, sleep=time.sleep, straightener=None, plinth_step=None,
+                 edge_step=None):
         self.repo, self.storage, self.spend = repo, storage, spend
         self.map_provider, self.render_engine, self.s = map_provider, render_engine, settings
         self.straightener = straightener or OffStraightener()          # T-023 "align fronts" (cloud/straighten.py)
+        self.edge_step = edge_step or EdgeStep()                        # T-132 A: pack edge_refine (cloud/edge_step.py)
         self.plinth_step = plinth_step or PlinthStep()                  # T-085: pack plinth_rule (cloud/plinths.py)
         self.clock, self.sleep = clock, sleep
         self._jobs = ThreadPoolExecutor(max_workers=max(1, settings.job_workers), thread_name_prefix="job")
@@ -210,6 +213,7 @@ class JobRunner:
             doc = validate_map(res.map)
         except MapInvalid:
             raise JobFailed(ApiError("PROVIDER_DOWN"))
+        doc, _einfo = self.edge_step.apply(doc, img)                    # T-132 A: $0, before the plinth step
         doc, pinfo = self.plinth_step.apply(doc, img)                   # T-085: $0, keeps the agent map on any problem
         v = self._retry(self.repo.save_map, job.user_id, photo.id, "auto", doc, None)
         out = {"map_version": v.version, "fronts": len(doc["fronts"])}
