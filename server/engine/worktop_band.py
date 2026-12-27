@@ -334,6 +334,7 @@ def measure_front(lab, q, occ, scale):
     info.update(cut_px_max=round(float(cut.max()), 1), cut_px_median=round(float(np.median(cut)), 1),
                 cut_view_px_max=round(float(cut.max() / scale), 1))
     info["_poly"] = np.vstack([Pf - UP_PX * Uf, (Pf + cut[:, None] * Uf)[::-1]])
+    info["_cut"], info["_xs"] = cut, (Pf + 0.5 * cut[:, None] * Uf)[:, 0]
     return "trim", info
 
 
@@ -430,11 +431,16 @@ def worktop_band(image_bgr, map_doc, paints=None, any_group=False):
             cv2.fillPoly(others, [np.round(np.asarray(qg) * 16).astype(np.int32)], 1, cv2.LINE_8, 4)
     for fid, cut, info in cuts:
         cut &= others == 0
+        pre = cut.sum(axis=0)
         cut &= ~face_shown(lab, cut, info["_face"], info["_top"], scale)
         keep |= cut
-        rep["trimmed"].append({"id": fid, "trimmed_height_px": info["cut_px_max"],
-                               "trimmed_height_median_px": info["cut_px_median"],
-                               "trimmed_height_view_px": info["cut_view_px_max"],
+        # the trimmed height AFTER the paint-back: the fitted cut at each point along the top line, less the rows
+        # painted back in that pixel column
+        xs = np.clip(np.round(info["_xs"]).astype(int), 0, W - 1)
+        hts = np.maximum(info["_cut"] - (pre - cut.sum(axis=0))[xs], 0.0)
+        rep["trimmed"].append({"id": fid, "trimmed_height_px": round(float(hts.max()), 1),
+                               "trimmed_height_median_px": round(float(np.median(hts)), 1),
+                               "trimmed_height_view_px": round(float(hts.max() / scale), 1),
                                "lip_height_px": info["band_px_max"], "lip_height_median_px": info["band_px_median"],
                                "method": info["method"],
                                "agree": info["agree"], "rms_px": info["rms_px"], "cut_px": int(cut.sum())})
