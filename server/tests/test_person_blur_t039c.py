@@ -159,8 +159,7 @@ class TestMerge(unittest.TestCase):
         body = (1460, 310, 180, 380)
         # T-072 (D-234): a person's HEAD is blurred, not the whole body. (T-117: the busy-patch step, which this test
         # used to switch off so only the person path was measured, is gone.)
-        with mock.patch.object(PB, "find_people_yolox", return_value=[body]), \
-                mock.patch.object(PB, "find_people", return_value=[]):
+        with mock.patch.object(PB, "find_people_yolox", return_value=[body]):
             out, rep = PB.blur_for_provider(img)
         self.assertGreaterEqual(rep.people, 1)
         head = (slice(310, 390), slice(1510, 1590))                         # top of the body box, 80 × 80 px
@@ -170,9 +169,9 @@ class TestMerge(unittest.TestCase):
         fronts = (slice(160, 600), slice(210, 1390))
         self.assertTrue(np.array_equal(out[fronts], img[fronts]))           # fronts untouched
 
-    def test_yolox_and_hog_boxes_both_kept(self):
-        with mock.patch.object(PB, "find_people_yolox", return_value=[(10, 10, 100, 200)]), \
-                mock.patch.object(PB, "find_people", return_value=[(20, 20, 100, 200)]):
+    def test_yolox_boxes_are_the_people(self):
+        # T-140 (owner D-299): the HOG people detector is gone; the person boxes are YOLOX's, all of them
+        with mock.patch.object(PB, "find_people_yolox", return_value=[(10, 10, 100, 200), (20, 20, 100, 200)]):
             found = PB.detect(np.zeros((600, 800, 3), np.uint8))
         self.assertEqual(found["person"], [(10, 10, 100, 200), (20, 20, 100, 200)])
 

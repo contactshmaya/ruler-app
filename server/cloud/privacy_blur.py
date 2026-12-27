@@ -6,12 +6,14 @@ The stored photo and the editor image are never touched. `cloud/ai_provider.py` 
 nothing when this module raises (fail closed, job reason BLUR_FAILED, $0).
 
 What is found (each box is pixelated and then heavily blurred, `blur_region`, the T-026 bench method):
-- people: OpenCV's built-in HOG people detector (`HOGDescriptor_getDefaultPeopleDetector`), plus (T-039c) the YOLOX-S
-  object detector (`cv2.dnn`, model `server/models/object_detection_yolox_2022nov.onnx` from the official opencv_zoo,
+- people: (T-039c) the YOLOX-S object detector (`cv2.dnn`, model `server/models/object_detection_yolox_2022nov.onnx` from the official opencv_zoo,
   Apache-2.0, source and hash in `server/models/SOURCES.md`), COCO class "person" only, score ≥ YOLOX_SCORE, own NMS.
   It finds whole bodies with no visible face (a person seen from behind). Like YuNet it ALWAYS runs and fails closed:
   read once (lazily), SHA-256 must equal YOLOX_SHA256, the net is built from those verified bytes; missing / changed /
-  unloadable → PersonModelError → BLUR_FAILED, nothing sent, $0. Its boxes join the HOG ones (padded by PAD_FRAC);
+  unloadable → PersonModelError → BLUR_FAILED, nothing sent, $0. Its boxes are padded by PAD_FRAC. (T-140, owner D-299:
+  OpenCV's HOG people detector is gone. On the 26-photo bench it found no real person and 5 objects – a coffee
+  machine, a chair, a window, counter items, a chandelier – whose head discs blurred appliance tops; YOLOX finds the
+  whole bodies, a person seen from behind included);
 - faces (T-039b): the YuNet face detector (`cv2.FaceDetectorYN`, model `server/models/face_detection_yunet_2023mar.onnx`
   from the official opencv_zoo, MIT, source and hash in `server/models/SOURCES.md`). It ALWAYS runs: the model file is
   read once (lazily), its SHA-256 must equal YUNET_SHA256, and the detector is built from those verified bytes (no
@@ -46,7 +48,7 @@ person detection keeps it). Only what `blur_for_provider` blurs for them changed
 - each face box (YuNet / Haar, grown by FACE_PAD_FRAC only, T-117 r3; a box cut by the photo's edge is extended past
   it, `beyond_edges`) → the ellipse inscribed in it, radii × FACE_ELLIPSE_GROW; the detector's raw box lies wholly
   inside (its corners at 0.94 of the radius);
-- each person box (YOLOX / HOG, grown by PAD_FRAC) → its head (`head_region`): a disc at the top of an upright box,
+- each person box (YOLOX, grown by PAD_FRAC) → its head (`head_region`): a disc at the top of an upright box,
   generous on purpose (when unsure, more of the head, never the whole body); a box wider than tall (crouching, lying,
   cut by the photo's edge) has no known head position, so the ellipse around the whole box is blurred;
 - the ellipse is blurred at full strength (the same irreversible `blur_region`), and a soft edge (SOFT_FEATHER_FRAC)
@@ -73,11 +75,6 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-
-# -- people (HOG)
-HOG_WORK_SIDE = 800            # long side the HOG detector runs at (people in kitchen photos are large)
-HOG_SCALE_STEP = 1.05          # image pyramid step
-HOG_MIN_WEIGHT = 0.5           # SVM score below this = not a person (kitchen edges give weak hits)
 
 # -- people (YOLOX-S, T-039c; always runs, fail closed)
 YOLOX_PATH = Path(__file__).resolve().parent.parent / "models" / "object_detection_yolox_2022nov.onnx"
@@ -241,26 +238,6 @@ def _unscale(b, s: float) -> tuple[int, int, int, int]:
 
 
 # ---------------------------------------------------------------- detectors
-_HOG = None
-
-
-def find_people(gray: np.ndarray) -> list:
-    global _HOG
-    if _HOG is None:
-        hog = cv2.HOGDescriptor()
-        hog.setSVMDetector(cv2.HOGDescriptor_getDefaultPeopleDetector())
-        _HOG = hog
-    small, s = _scaled(gray, HOG_WORK_SIDE)
-    if small.shape[0] < 128 or small.shape[1] < 64:
-        return []
-    rects, weights = _HOG.detectMultiScale(small, winStride=(8, 8), padding=(8, 8), scale=HOG_SCALE_STEP)
-    out = []
-    for r, wt in zip(rects, np.ravel(weights) if len(rects) else []):
-        if float(wt) >= HOG_MIN_WEIGHT:
-            out.append(_unscale(r, s))
-    return merge_duplicates(out)
-
-
 def face_cascades() -> list:
     """The cascades the installed wheel ships (an empty list in opencv-contrib-python-headless 5.0.0.93)."""
     base = getattr(getattr(cv2, "data", None), "haarcascades", "") or ""
@@ -698,7 +675,7 @@ def detect(rgb: np.ndarray) -> dict:
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
     hfaces, _haar = find_faces(gray)
     faces = merge_duplicates(list(yfaces) + list(hfaces))
-    people = list(ypeople) + list(find_people(gray))   # both kept: their union is blurred (near-copies merge at 0.9 later)
+    people = list(ypeople)                    # T-140: YOLOX only (the HOG people detector is gone)
     return {"person": people, "face": faces, "rect": find_rects(gray), "patch_mask": np.zeros(gray.shape[:2], bool),
             "patch": [], "faces_checked": True}
 

@@ -45,7 +45,6 @@ def run(img, faces=(), people=(), patches=False):
     padded = [PB.pad_box(b, img.shape[1], img.shape[0], PB.FACE_PAD_FRAC) for b in faces]
     ctx = [mock.patch.object(PB, "find_faces_yunet", return_value=padded),
            mock.patch.object(PB, "find_people_yolox", return_value=list(people)),
-           mock.patch.object(PB, "find_people", return_value=[]),
            mock.patch.object(PB, "find_rects", return_value=[])]
     # T-117: the busy-patch step is gone, so the old switch for it (`patches`) has nothing left to turn off
     for c in ctx:
