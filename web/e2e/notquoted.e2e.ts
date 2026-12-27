@@ -3,8 +3,9 @@
 //   Editor: a selected door shows "In quote / Not in quote / Not a front"; "Not in quote" opens the reason, "Not our
 //   work" picked (the old look: not painted); "Can't be measured in this photo" is saved on the engine as
 //   quote false + not_quoted paint_only (painted, not priced); back to "Not our work" saves not_replaced.
-//   Quote: the price step and the customer's estimate list "Fronts to measure on site: 1" with no price; the price
-//   does not change with it (a paint-only front is never priced).
+//   Quote (CTO 12-27): the carpenter's price step shows a reminder "Painted but not priced: N fronts cut by the photo
+//   edge…" only when N > 0 - not a price line, not in the total; the customer's estimate (and its print) has no such
+//   line until T-131 part 2; the total is the same with "not our work" or "can't be measured".
 //   Tablet (1366 × 1024) and phone (390 × 844): every reason button is a ≥ 44 px target and nothing scrolls sideways.
 // Screenshots for the owner's eye go to RULER_E2E_SHOTS/T-131 when set (demo data only).
 import { randomUUID } from 'node:crypto';
@@ -142,7 +143,23 @@ for (const lang of LANGS) {
       await expect.poll(mark, { timeout: 15_000 }).toEqual([false, 'paint_only']);
     });
 
-    test('3. quote (tablet): the price step and the estimate list "fronts to measure on site: 1", not priced', async () => {
+    const openPrice = async () => {
+      await at(`#/jobs/${job}/quote/price`);
+      const pad = page.getByRole('group', { name: t('quote.gate.pad') });
+      await expect(pad.or(btn('quote.price.showCustomer'))).toBeVisible();
+      if (await pad.isVisible()) await typePin(page, PIN);
+      await expect(btn('quote.price.showCustomer')).toBeVisible();
+    };
+    const reminder = () => page.locator('[data-painted-not-priced]');
+    const customerHasNoLine = async () => {
+      for (const k of ['quote.paintedNotPriced', 'quote.paintedNotPriced_one']) {
+        const head = t(k, { n: 1, count: 1 }).split(':')[0]!;
+        await expect(page.getByText(head, { exact: false })).toHaveCount(0);
+      }
+      await expect(reminder()).toHaveCount(0);
+    };
+
+    test('3. quote (tablet): the price step reminds (N = 1), not a price line; the customer estimate has no such line', async () => {
       await at(`#/jobs/${job}/quote/scale`);
       await expect(page.getByRole('heading', { name: exact(t('quote.scale.step1')) })).toBeVisible();
       await page.locator(`svg.scale-svg polygon[data-front]:not([data-front="${door}"])`).first().click({ force: true });
@@ -152,38 +169,37 @@ for (const lang of LANGS) {
       await btn('quote.scale.next').click();
       await expect(page).toHaveURL(new RegExp(`#/jobs/${job}/quote/price$`));
       await typePin(page, PIN);
-      const line = page.locator('[data-measure-on-site]');
-      await expect(line).toHaveAttribute('data-measure-on-site', '1');
-      await expect(line).toContainText(t('quote.measureOnSite', { n: 1 }));
-      await expect(line).toContainText(t('quote.measureOnSiteNoPrice'));
+      await expect(reminder()).toHaveAttribute('data-painted-not-priced', '1');
+      await expect(reminder()).toHaveText(t('quote.paintedNotPriced_one', { n: 1 }));   // msg() has no plurals: the _one text itself
+      await expect(reminder()).toHaveAttribute('role', 'note');
+      await expect(page.locator('[data-quote-list] [data-painted-not-priced]')).toHaveCount(0);   // not a line of the price list
       await noSideways('price tablet');
-      await shot('quote_price_measure-on-site', TABLET, '[data-measure-on-site]');
+      await shot('quote_price_painted-not-priced', TABLET, '[data-painted-not-priced]');
       await btn('quote.price.showCustomer').click();
       await expect(page).toHaveURL(new RegExp(`#/jobs/${job}/quote/estimate$`));
-      const row = page.locator('tr.measure-on-site');
-      await expect(row).toHaveCount(1);
-      await expect(row).toContainText(t('quote.measureOnSite', { n: 1 }));
-      await expect(row.locator('td.v')).toHaveText(t('quote.measureOnSiteNoPrice'));
-      await shot('quote_estimate_measure-on-site', TABLET, 'tr.measure-on-site');
+      await expect(page.locator('tr.total-row')).toBeVisible();
+      await customerHasNoLine();
+      await shot('quote_estimate_no-line', TABLET);
     });
 
-    test('4. the price does not change with the paint-only front; "not our work" hides the line', async () => {
+    test('4. "not our work": no reminder on the price step (N = 0); the total is the same either way', async () => {
       const total = async () => (await page.locator('tr.total-row td.v').textContent())!.trim();
-      const withLine = await total();
-      await at(`#/jobs/${job}/photo/${photo}/map`);
+      const withPaintOnly = await total();
       await selectDoor();
       await reason('notReplaced').click();
       await expect.poll(mark, { timeout: 15_000 }).toEqual([false, 'not_replaced']);
+      await openPrice();
+      await expect(reminder()).toHaveCount(0);
       await at(`#/jobs/${job}/quote/estimate`);
       await expect(page.locator('tr.total-row')).toBeVisible();
-      await expect(page.locator('tr.measure-on-site')).toHaveCount(0);
-      expect(await total()).toBe(withLine);
+      expect(await total()).toBe(withPaintOnly);
+      await customerHasNoLine();
       await selectDoor();
       await reason('paintOnly').click();
       await expect.poll(mark, { timeout: 15_000 }).toEqual([false, 'paint_only']);
     });
 
-    test('5. phone (390 × 844): the reason toggle and the quote line fit, ≥ 44 px targets, no sideways scroll', async () => {
+    test('5. phone (390 × 844): the reason toggle and the reminder fit, ≥ 44 px targets, no sideways scroll', async () => {
       await page.setViewportSize(PHONE);
       await selectDoor();
       await expect(reason('paintOnly')).toHaveAttribute('aria-checked', 'true');
@@ -195,18 +211,15 @@ for (const lang of LANGS) {
       await shot('editor_reason_not-ours', PHONE, '[data-not-quoted-reason]');
       await reason('paintOnly').click();
       await expect.poll(mark, { timeout: 15_000 }).toEqual([false, 'paint_only']);
-      await at(`#/jobs/${job}/quote/price`);
-      const pad = page.getByRole('group', { name: t('quote.gate.pad') });
-      await expect(pad.or(btn('quote.price.showCustomer'))).toBeVisible();
-      if (await pad.isVisible()) await typePin(page, PIN);
-      const line = page.locator('[data-measure-on-site]');
-      await expect(line).toHaveAttribute('data-measure-on-site', '1', { timeout: 15_000 });
+      await openPrice();
+      await expect(reminder()).toHaveAttribute('data-painted-not-priced', '1', { timeout: 15_000 });
       await noSideways('price phone');
-      await shot('quote_price_measure-on-site', PHONE, '[data-measure-on-site]');
+      await shot('quote_price_painted-not-priced', PHONE, '[data-painted-not-priced]');
       await at(`#/jobs/${job}/quote/estimate`);
-      await expect(page.locator('tr.measure-on-site')).toHaveCount(1);
+      await expect(page.locator('tr.total-row')).toBeVisible();
+      await customerHasNoLine();
       await noSideways('estimate phone');
-      await shot('quote_estimate_measure-on-site', PHONE, 'tr.measure-on-site');
+      await shot('quote_estimate_no-line', PHONE);
     });
   });
 }

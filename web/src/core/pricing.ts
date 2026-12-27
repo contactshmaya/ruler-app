@@ -163,9 +163,10 @@ export type { QuoteClass };
 export type PricedKind = 'door' | 'drawer' | 'panel' | 'plinth';
 export interface QuotedFront { id: string; kind: PricedKind; widthMm: number; heightMm: number; cls: QuoteClass }
 
-/** T-131 part 1: how many fronts the quote lists as "to measure on site" - the paint-only ones (painted, can't be
- *  measured in their photo). A count line only: never priced. */
-export const measureOnSiteCount = (fronts: readonly { cls: QuoteClass }[]): number => fronts.filter((f) => f.cls === 'paintOnly').length;
+/** T-131 part 1 (CTO 12-27): how many fronts are painted but not priced (paint-only: cut by the photo edge / can't be
+ *  measured in their photo). The carpenter's price step shows a reminder when > 0; never priced, never in the total,
+ *  and not on the customer's estimate until T-131 part 2 links the same front across photos. */
+export const paintedNotPricedCount = (fronts: readonly { cls: QuoteClass }[]): number => fronts.filter((f) => f.cls === 'paintOnly').length;
 
 /** The class the quote uses by default: the editor's D-96 class of the front (classes.ts). */
 export const defaultClass: (f: Front) => QuoteClass = quoteClass;

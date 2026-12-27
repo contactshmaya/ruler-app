@@ -67,7 +67,8 @@ describe('D-96 classes', () => {
     for (const lang of [en, he] as Record<string, any>[]) {
       for (const k of ['notQuoted', 'why', 'hintNotReplaced', 'hintPaintOnly']) expect(lang.quoteClass[k]).toBeTruthy();
       for (const r of NOT_QUOTED_REASONS) expect(lang.quoteClass.reason[r]).toBeTruthy();
-      expect(lang.quote.measureOnSite).toContain('{{n}}');
+      expect(lang.quote.paintedNotPriced).toContain('{{n}}');
+      expect(lang.quote.paintedNotPriced_one).toBeTruthy();
     }
   });
 

@@ -5,7 +5,7 @@ import { useMemo, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, ChevronLeft, CircleCheck, Plus, RotateCcw, Ruler, Trash2, PenLine } from 'lucide-react';
 import { go } from '../../adapters/nav';
-import { measureOnSiteCount, sidePanelLine, type ExtraLine, type PricingSettings } from '../../core/pricing';
+import { paintedNotPricedCount, sidePanelLine, type ExtraLine, type PricingSettings } from '../../core/pricing';
 import {
   calcQuote, frontLabels, oneNumberCheck, quoteCountry, quoteCurrency, quoteUnits, suggestedDays, taxDisplay, tileCheck, type JobFront, type JobQuote, type PhotoMap, type QuoteSettings,
 } from '../../core/quoteFlow';
@@ -36,7 +36,7 @@ export default function Price({ job, s, q, fronts, maps, update }:
   const side = sidePanelLine(ps, q.calc);   // T-130: side panels not in the pictures (count × price per side panel)
 
   const quoted = fronts.filter((x) => x.cls === 'quoted');
-  const toMeasure = measureOnSiteCount(fronts);
+  const notPriced = paintedNotPricedCount(fronts);
   const n = (k: string) => quoted.filter((x) => x.kind === k).length;
   const others = quoted.length - n('door') - n('drawer');
   const material = ps.materials.find((m) => m.id === ps.activeMaterial);
@@ -103,19 +103,18 @@ export default function Price({ job, s, q, fronts, maps, update }:
                     {m.name} · <span className="num">{f.rate(m.ratePerArea, ps.areaUnit, cur)}</span></button>
                 ))}
               </div>
+              {/* T-131 part 1 (CTO 12-27): a reminder for the carpenter only - not a price line, not in the total, not on the
+                  customer's estimate (until part 2 links fronts across photos) */}
+              {notPriced > 0 && (
+                <div className="banner banner-info" role="note" data-painted-not-priced={notPriced}><AlertTriangle size={20} />
+                  <div className="banner-text">{t('quote.paintedNotPriced', { n: notPriced, count: notPriced })}</div></div>
+              )}
               <div className="list" data-quote-list="">
                 <div className="li static"><span className="kind k-door">{t('quote.kindShort.door')}</span>
                   <div className="vstack" style={{ gap: 0 }}><span className="t">{t('quote.price.inQuote', { n: quoted.length })}</span>
                     <span className="s">{t('quote.price.detail', { doors: n('door'), drawers: n('drawer'), other: others })}</span></div>
                   <span className="spacer" />{/* T-044: «≈ n unit» runs in the page direction (as Scale / Measure), so ≈ comes first in Hebrew too */}
                   {ledger && <span className="estv wh" dir={i18n.dir()} data-price-area="">≈ {f.area(ledger.area)} {unit}</span>}</div>
-                {/* T-131 part 1: fronts painted but not measurable in their photo - counted, never priced */}
-                {toMeasure > 0 && (
-                  <div className="li static" data-measure-on-site={toMeasure}><Ruler size={20} />
-                    <div className="vstack" style={{ gap: 0 }}><span className="t">{t('quote.measureOnSite', { n: toMeasure })}</span>
-                      <span className="s">{t('quote.measureOnSiteWhy')}</span></div>
-                    <span className="spacer" /><span className="chip">{t('quote.measureOnSiteNoPrice')}</span></div>
-                )}
                 <div className="li static"><span className="kind k-other">{t('quote.kindShort.other')}</span>
                   <span className="t">{t('quote.price.notReplaced', { n: fronts.filter((x) => x.cls === 'notReplaced').length })}</span></div>
                 {maps.map((pm) => {
