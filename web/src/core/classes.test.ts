@@ -69,6 +69,7 @@ describe('D-96 classes', () => {
       for (const r of NOT_QUOTED_REASONS) expect(lang.quoteClass.reason[r]).toBeTruthy();
       expect(lang.quote.paintedNotPriced).toContain('{{n}}');
       expect(lang.quote.paintedNotPriced_one).toBeTruthy();
+      expect(lang.quoteClass.hintPaintOnly).not.toMatch(/measure on site|למדידה באתר/);   // r2: no such quote line any more
     }
   });
 

@@ -348,7 +348,7 @@
       "paintOnly": "Can't be measured in this photo"
     },
     "hintNotReplaced": "Not painted and not priced: the client keeps it, or it is not part of the job.",
-    "hintPaintOnly": "Painted for the look, not priced (cut off by the photo, too angled or hidden). The quote lists it under fronts to measure on site.",
+    "hintPaintOnly": "Painted for the look, not priced (cut off by the photo, too angled or hidden). Check its size on site or in another photo.",
     "hint": "Not a front: an appliance or other part – never painted or priced."
   },
   "glass": {
