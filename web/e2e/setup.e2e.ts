@@ -32,11 +32,18 @@ for (const lang of LANGS) {
     const count = (n: number, of: number) => expect(page.locator('[data-step-count]')).toHaveText(t('setup.stepOf', { n, of }));
     /** The page never scrolls sideways and every wizard button is a full touch target (>= 44 px). */
     async function layoutOk() {
-      const r = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, vw: innerWidth,
-        small: [...document.querySelectorAll('form.wizard button')].map((b) => b.getBoundingClientRect())
-          .filter((b) => b.width > 0 && (b.height < 44 || b.width < 44)).length }));
+      const r = await page.evaluate(() => {
+        const bs = [...document.querySelectorAll<HTMLElement>('form.wizard button')].filter((b) => b.getBoundingClientRect().width > 0);
+        return { sw: document.documentElement.scrollWidth, vw: innerWidth,
+          small: bs.filter((b) => { const x = b.getBoundingClientRect(); return x.height < 44 || x.width < 44; }).length,
+          // T-123 r2 (owner's eye 1-2): no label cut off, every foot arrow at full size (20 px) on every screen size
+          clipped: bs.filter((b) => b.scrollWidth > b.clientWidth + 1).map((b) => b.textContent),
+          arrows: [...document.querySelectorAll('form.wizard .wz-foot svg')].map((s) => Math.round(s.getBoundingClientRect().width)) };
+      });
       expect(r.sw).toBeLessThanOrEqual(r.vw);
       expect(r.small).toBe(0);
+      expect(r.clipped).toEqual([]);
+      for (const w of r.arrows) expect(w).toBe(20);
     }
     /** Every size: layout checked, and a shot when asked (the same state in each size). */
     async function eachSize(name: string) {
@@ -100,6 +107,12 @@ for (const lang of LANGS) {
       await count(3, 3);
       const colours = page.getByRole('radiogroup', { name: t('setup.job.colourQ') });
       await expect(colours.getByRole('radio')).toHaveCount(6);
+      // T-123 r2 (owner's eye 3): the tick on dark colours (white ring), then cream as before
+      for (const dark of ['navy', 'grey']) {
+        await colours.getByRole('radio', { name: t(`swatch.${dark}`) }).click();
+        await expect(colours.locator(`[aria-checked="true"] .choice-tick`)).toBeVisible();
+        await eachSize(`job_3_colour_${dark}`);
+      }
       await colours.getByRole('radio', { name: t('swatch.cream') }).click();
       await expect(colours.locator('.choice-tick')).toHaveCount(1);
       await eachSize('job_3_colour');

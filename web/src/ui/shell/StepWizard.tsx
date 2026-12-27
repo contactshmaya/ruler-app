@@ -39,7 +39,7 @@ export interface GridOption<T extends string> { id: T; label: string; sub?: stri
 export function ChoiceGrid<T extends string>({ value, options, onChange, label, testId }:
   { value: T | null; options: GridOption<T>[]; onChange: (v: T) => void; label: string; testId: string }) {
   return (
-    <div className="choice-grid" role="radiogroup" aria-label={label} data-testid={testId}>
+    <div className={`choice-grid n${options.length}`} role="radiogroup" aria-label={label} data-testid={testId}>
       {options.map((o) => {
         const on = o.id === value;
         return (
