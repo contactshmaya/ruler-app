@@ -338,8 +338,6 @@
   "quoteClass": {
     "title": "הצעת מחיר וצביעה",
     "quoted": "בהצעת המחיר",
-    "paintOnly": "לצבוע, לא לתמחר",
-    "notReplaced": "הלקוח משאיר",
     "notFront": "לא חזית",
     "notQuoted": "לא בהצעת המחיר",
     "why": "למה לא בהצעת המחיר?",
@@ -915,7 +913,6 @@
       "material": "חומר",
       "inQuote": "{{n}} חזיתות בהצעה",
       "detail": "{{doors}} דלתות, {{drawers}} מגירות, {{other}} אחרים",
-      "paintOnly": "{{n}} צבע בלי הצעה",
       "notReplaced": "{{n}} לא מחליפים",
       "onMap": "במפה",
       "scaleRow": "קנה מידה: {{label}} = {{mm}} מ״מ",

@@ -338,8 +338,6 @@
   "quoteClass": {
     "title": "Quote and paint",
     "quoted": "In quote",
-    "paintOnly": "Paint, don't quote",
-    "notReplaced": "Client keeps it",
     "notFront": "Not a front",
     "notQuoted": "Not in quote",
     "why": "Why not in the quote?",
@@ -915,7 +913,6 @@
       "material": "Material",
       "inQuote": "{{n}} fronts in the quote",
       "detail": "{{doors}} doors, {{drawers}} drawers, {{other}} other",
-      "paintOnly": "{{n}} paint only",
       "notReplaced": "{{n}} not replaced",
       "onMap": "On the map",
       "scaleRow": "Scale: {{label}} = {{mm}} mm",
