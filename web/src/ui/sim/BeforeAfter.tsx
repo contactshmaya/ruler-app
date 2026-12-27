@@ -25,7 +25,7 @@ export function BeforeAfter({ before, after, label, beforeText, afterText, busy,
       <div className="relative w-full cursor-zoom-in overflow-hidden rounded-xl bg-black/5 pport:-mx-4 pport:w-[calc(100%+2rem)] pport:max-w-none pport:rounded-none" role="button" tabIndex={0} data-testid="sim-picture"
         aria-label={t('sim.result.full')} onClick={() => setFull(true)}
         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setFull(true); } }}>
-        <img src={before} alt={beforeText} className="block h-auto max-h-[58dvh] w-full object-contain pland:max-h-[70dvh]" draggable={false} />
+        <img src={before} alt={beforeText} className="block h-auto max-h-[58dvh] w-full object-contain pland:max-h-[70dvh] big:landscape:max-h-[50dvh]" draggable={false} />
         {after && (
           <img src={after} alt={afterText} data-testid="sim-after" draggable={false}
             className="absolute inset-0 block h-full w-full object-contain" style={{ clipPath: rtl ? `inset(0 ${pos}% 0 0)` : `inset(0 0 0 ${pos}%)` }} />

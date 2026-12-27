@@ -55,3 +55,10 @@ describe('T-141 light chips and wrapping rows', () => {
     expect(strip).not.toMatch(/overflow-x-auto/);
   });
 });
+
+describe('T-141 owner\'s eye r2: the result fits the landscape tablet', () => {
+  it('the picture is a little lower on a landscape tablet, so the two buttons stay in view', () => {
+    const ba = (import.meta.glob(['./ui/sim/BeforeAfter.tsx'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>)['./ui/sim/BeforeAfter.tsx']!;
+    expect(ba).toMatch(/big:landscape:max-h-\[50dvh\]/);
+  });
+});

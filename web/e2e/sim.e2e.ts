@@ -195,6 +195,13 @@ for (const lang of LANGS) {
       await expect(page.getByTestId('sim-colours').getByRole('button', { name: /AC09/ })).toHaveAttribute('aria-pressed', 'true');
       await expect(page.getByTestId('sim-save')).toBeEnabled({ timeout: 30_000 });          // AC09's render is in
       await formexShot(page, lang, w, h, '2-result-AC09');
+      if (w > h) {                    // T-141 owner's eye r2: on the landscape tablet both buttons are whole without scrolling
+        for (const id of ['sim-save', 'sim-send']) {
+          const b = await page.getByTestId(id).boundingBox();
+          expect(b, id).not.toBeNull();
+          expect(b!.y + b!.height, `${id} bottom edge`).toBeLessThanOrEqual(h);
+        }
+      }
       const text = await page.getByTestId('sim-root').innerText();
       for (const hidden of ['AC07', 'AC11']) expect(text).not.toContain(hidden);
       expect(text).not.toMatch(/\u20aa|\$|price|מחיר/i);
