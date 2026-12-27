@@ -681,6 +681,7 @@
         "hinges": "Hinges: reuse or new?",
         "delivery": "Packing and delivery",
         "install": "Installation",
+        "sidePanel": "Side panels the photos miss",
         "profit": "Your profit",
         "tax": "Tax rate"
       }
@@ -796,6 +797,8 @@
       "reuseHinges": "Reuse existing",
       "newHinges": "Soft-close hinges",
       "perDoor": "{{cur}} per door",
+      "sidePanel": "Side panel not in the pictures",
+      "perSidePanel": "{{cur}} per side panel",
       "handles": "Handles",
       "reuseHandles": "Reuse existing",
       "handleBudget": "Budget per front",
@@ -838,6 +841,9 @@
       "ONE_NUMBER_MISSING": "No price yet",
       "DISCOUNT_INVALID": "The discount is not valid",
       "EXTRA_INVALID": "A line amount is not valid",
+      "SIDE_PANELS_INVALID": "The side panel count is not valid",
+      "SIDE_PANEL_PRICE_INVALID": "The side panel price is not valid",
+      "SIDE_PANEL_PRICE_MISSING": "Side panels need a price per side panel",
       "SCALE": "No scale yet",
       "FRONT_SHAPE": "A front on the map has no closed shape",
       "OTHER": "A setting is not valid"
@@ -920,6 +926,13 @@
       "desc": "Description",
       "amount": "Price",
       "addExtra": "Add extra",
+      "side": {
+        "title": "Side panels not in the pictures",
+        "hint": "Straight-on photos miss the side panels, so add them here.",
+        "count": "Side panels",
+        "each": "Price per side panel",
+        "why": "{{n}} × {{each}}"
+      },
       "removeLine": "Remove line",
       "discountPay": "Discount and payments",
       "discount": "Discount",

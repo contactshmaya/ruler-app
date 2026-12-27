@@ -183,6 +183,11 @@ function SettingsBody() {
               {s.hardware.handlePerFront !== null && <NumField label={t('quote.settings.handles')} unit={t('quote.settings.perFrontUnit', { cur })} width={56}
                 value={s.hardware.handlePerFront} onChange={(v) => save({ hardware: { ...s.hardware, handlePerFront: v ?? 0 } })} />}
             </Frow>
+            {/* T-130: optional (blank = not set); used by the price step's "side panels not in the pictures" line */}
+            <Frow label={t('quote.settings.sidePanel')}>
+              <NumField label={t('quote.settings.sidePanel')} unit={t('quote.settings.perSidePanel', { cur })} width={72}
+                value={s.sidePanelPrice ?? null} onChange={(v) => save({ sidePanelPrice: v })} />
+            </Frow>
           </div>
 
           <h3 className="section-h">{t('quote.settings.margins')}</h3>

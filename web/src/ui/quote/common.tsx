@@ -558,7 +558,7 @@ export function ActionBar({ children }: { children: ReactNode }) {
 export function ErrorList({ codes }: { codes: string[] }) {
   const { t } = useTranslation();
   const known = ['MATERIAL_MISSING', 'MATERIAL_RATE_INVALID', 'TOO_MANY_MATERIALS', 'PAYMENTS_COUNT', 'PAYMENTS_NOT_100',
-    'ONE_NUMBER_MISSING', 'DISCOUNT_INVALID', 'EXTRA_INVALID'];
+    'ONE_NUMBER_MISSING', 'DISCOUNT_INVALID', 'EXTRA_INVALID', 'SIDE_PANELS_INVALID', 'SIDE_PANEL_PRICE_INVALID', 'SIDE_PANEL_PRICE_MISSING'];
   const keys = [...new Set(codes.map((c) => {
     const base = c.split(/[:@]/)[0]!;
     if (known.includes(base)) return base;

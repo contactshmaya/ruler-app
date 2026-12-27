@@ -110,6 +110,11 @@ export default function SettingsSetup({ s, save, onDone }:
         <NumField label={t('quote.settings.install')} unit={t('quote.settings.perFrontUnit', { cur })} width={96} value={i.rate}
           onChange={(v) => set('install', { mode: 'perFront', rate: v ?? 0 })} /></label>}
     </>;
+  } else if (step === 'sidePanel') {
+    // T-130: the price of one side panel the photos miss (blank = not set; used by the price step's side panels line)
+    body = <label className="field"><span>{t('quote.settings.sidePanel')}</span>
+      <NumField label={t('quote.settings.sidePanel')} unit={t('quote.settings.perSidePanel', { cur })} width={96}
+        value={shown(flow, 'sidePanel')} onChange={(v) => set('sidePanel', v)} /></label>;
   } else if (step === 'profit') {
     body = <label className="field"><span>{t('quote.settings.profit')}</span>
       <NumField label={t('quote.settings.profit')} unit="%" width={72} value={shown(flow, 'profit')} onChange={(v) => set('profit', v ?? 0)} /></label>;

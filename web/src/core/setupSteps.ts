@@ -51,11 +51,12 @@ export type PriceSetupValues = {
   hinges: number | null;                      // hardware.hingesPerDoor: null = reuse
   delivery: PricingSettings['delivery'];
   install: PricingSettings['install'];
+  sidePanel: number | null;                   // T-130: sidePanelPrice, null = not set
   profit: number;
   tax: number | null;                         // tax.ratePct: null = not set
 };
 export const PRICE_STEPS: readonly StepDef<keyof PriceSetupValues>[] = (
-  ['kind', 'method', 'material', 'handles', 'hinges', 'delivery', 'install', 'profit', 'tax'] as const
+  ['kind', 'method', 'material', 'handles', 'hinges', 'delivery', 'install', 'sidePanel', 'profit', 'tax'] as const
 ).map((id) => ({ id, skippable: true }));
 
 /** The steps' start values: what the settings hold now (a skipped step keeps exactly this). */
@@ -63,7 +64,7 @@ export function priceSetupStart(s: QuoteSettings): PriceSetupValues {
   const m = s.materials[0];
   return {
     kind: s.defaultKind, method: s.perFrontFee, material: { name: m?.name ?? '', ratePerArea: m?.ratePerArea ?? 0 },
-    handles: s.hardware.handlePerFront, hinges: s.hardware.hingesPerDoor, delivery: s.delivery, install: s.install,
+    handles: s.hardware.handlePerFront, hinges: s.hardware.hingesPerDoor, delivery: s.delivery, install: s.install, sidePanel: s.sidePanelPrice ?? null,
     profit: s.profitPct, tax: s.tax.ratePct,
   };
 }
@@ -85,6 +86,7 @@ export function priceSetupPatch<K extends keyof PriceSetupValues>(s: QuoteSettin
     case 'hinges': return { hardware: { ...s.hardware, hingesPerDoor: v as number | null } };
     case 'delivery': return { delivery: v as PricingSettings['delivery'] };
     case 'install': return { install: v as PricingSettings['install'] };
+    case 'sidePanel': return { sidePanelPrice: v as number | null };   // T-130
     case 'profit': return { profitPct: v as number };
     case 'tax': return { tax: { ...s.tax, ratePct: v as number | null } };
     default: return {};

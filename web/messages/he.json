@@ -681,6 +681,7 @@
         "hinges": "צירים: משתמשים בקיימים או חדשים?",
         "delivery": "אריזה והובלה",
         "install": "התקנה",
+        "sidePanel": "פנלי צד שלא רואים בתמונות",
         "profit": "הרווח שלכם",
         "tax": "אחוז המס"
       }
@@ -796,6 +797,8 @@
       "reuseHinges": "משתמשים בקיימים",
       "newHinges": "צירים שקטים",
       "perDoor": "{{cur}} לדלת",
+      "sidePanel": "פנל צד שלא בתמונות",
+      "perSidePanel": "{{cur}} לפנל צד",
       "handles": "ידיות",
       "reuseHandles": "משתמשים בקיימות",
       "handleBudget": "תקציב לחזית",
@@ -838,6 +841,9 @@
       "ONE_NUMBER_MISSING": "חסר מחיר",
       "DISCOUNT_INVALID": "ההנחה לא תקינה",
       "EXTRA_INVALID": "סכום שורה לא תקין",
+      "SIDE_PANELS_INVALID": "מספר פנלי הצד לא תקין",
+      "SIDE_PANEL_PRICE_INVALID": "מחיר פנל הצד לא תקין",
+      "SIDE_PANEL_PRICE_MISSING": "לפנלי צד צריך מחיר לפנל צד",
       "SCALE": "חסר קנה מידה",
       "FRONT_SHAPE": "חזית במפה בלי צורה סגורה",
       "OTHER": "ערך לא תקין בהגדרות"
@@ -920,6 +926,13 @@
       "desc": "תיאור",
       "amount": "מחיר",
       "addExtra": "הוסף תוספת",
+      "side": {
+        "title": "פנלי צד שלא בתמונות",
+        "hint": "בצילום ישר מלפנים לא רואים את פנלי הצד, לכן הוסף אותם כאן.",
+        "count": "פנלי צד",
+        "each": "מחיר לפנל צד",
+        "why": "{{n}} × {{each}}"
+      },
       "removeLine": "הסר שורה",
       "discountPay": "הנחה ותשלומים",
       "discount": "הנחה",

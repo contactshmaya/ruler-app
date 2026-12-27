@@ -10,8 +10,9 @@
 //   profit   = max((base + buffer) × profit %, minimum profit)
 //   package  = base + buffer + profit, rounded to the nearest 10   (D-114.3; the rounding goes to profit)
 //   extras   = Σ manual lump sums (no buffer, no profit)
+//   side     = side panels not in the pictures × price per side panel (T-130): a lump sum like the extras
 //   discount = on the package only, never on the extras            (D-114.1)
-//   before tax = package − discount + extras;  tax by mode (add / included / none);  schedule = % of the total
+//   before tax = package − discount + extras + side;  tax by mode (add / included / none);  schedule = % of the total
 //   A discount that takes profit below the floor is allowed, with a carpenter-only warning (D-114.4).
 //
 // No prices are built in: every money figure comes from the carpenter's settings.
@@ -118,6 +119,9 @@ export interface PricingSettings {
   payments: Milestone[];              // 2–4, adding up to 100 %
   allowancePct: number;               // measurement-error allowance (D-112)
   roundTo: number;                    // package rounding unit (D-114.3)
+  /** T-130: the price of one side panel the photos do not show (straight-on photos miss the end panels). Optional and
+   * skippable: missing / null = not set (settings saved before T-130 have none). */
+  sidePanelPrice?: number | null;
 }
 
 /** Defaults decided by the owner; everything else (all money) is the carpenter's. */
@@ -134,6 +138,18 @@ export interface ProjectQuote {
   discount?: Discount | null;
   mode?: 'detailed' | 'oneNumber';
   oneNumber?: number;                 // D-91: the price before tax for the whole job (open default, see oneNumber below)
+  /** T-130: side panels not in the pictures, counted by the carpenter; missing = 0 (jobs saved before T-130). */
+  sidePanels?: number;
+}
+
+/** T-130: the "side panels not in the pictures" line: count × price per side panel (the job's price, else the
+ * settings'). A price not set counts as 0 here; computeQuote refuses a count above 0 without a price. */
+export interface SidePanelLine { count: number; each: number; amount: number }
+export const sidePanelCount = (p: Pick<ProjectQuote, 'sidePanels'>): number => p.sidePanels ?? 0;
+export function sidePanelLine(s: Pick<PricingSettings, 'sidePanelPrice'>, p: Pick<ProjectQuote, 'sidePanels'>): SidePanelLine {
+  const count = sidePanelCount(p);
+  const each = s.sidePanelPrice ?? 0;
+  return { count, each, amount: money(count * each) };
 }
 
 // ---------- fronts ----------
@@ -270,12 +286,14 @@ export interface InternalBreakdown {
   discount: number;
   profitAfterDiscount: number;
   extras: number;
+  sidePanels: SidePanelLine;   // T-130: a lump sum like the extras (amount 0 when the count is 0)
   warnings: Warning[];         // carpenter only
 }
 
 export type CustomerLine =
   | { kind: 'package'; amount: number }
   | { kind: 'extra'; label: string; amount: number }
+  | { kind: 'sidePanels'; count: number; each: number; amount: number }   // T-130, only when the count is > 0
   | { kind: 'discount'; amount: number };   // negative, only when > 0
 
 export interface CustomerView {
@@ -325,6 +343,11 @@ function checkSettings(s: PricingSettings, p: ProjectQuote): string[] {
   if (s.payments.some((m) => !(m.pct >= 0))) e.push('PAYMENTS_PCT_INVALID');
   if (Math.abs(s.payments.reduce((a, m) => a + m.pct, 0) - 100) > 1e-9) e.push('PAYMENTS_NOT_100');
   for (const x of p.extras ?? []) if (!(x.amount >= 0)) e.push('EXTRA_INVALID');
+  // T-130: a whole count ≥ 0; a price, when set, ≥ 0; a count above 0 needs a price
+  const sp = sidePanelCount(p);
+  if (!(Number.isInteger(sp) && sp >= 0)) e.push('SIDE_PANELS_INVALID');
+  if (s.sidePanelPrice != null && !(s.sidePanelPrice >= 0)) e.push('SIDE_PANEL_PRICE_INVALID');
+  else if (sp > 0 && s.sidePanelPrice == null) e.push('SIDE_PANEL_PRICE_MISSING');
   const d = p.discount;
   if (d && (!(d.value >= 0) || (d.kind === 'percent' && d.value > 100))) e.push('DISCOUNT_INVALID');
   if (p.mode === 'oneNumber' && !(p.oneNumber !== undefined && p.oneNumber >= 0)) e.push('ONE_NUMBER_MISSING');
@@ -362,6 +385,7 @@ export function computeQuote(defaults: PricingSettings, fronts: QuotedFront[], p
   const packageRaw = money(base + buffer + profitRaw);
   const extrasList = project.extras ?? [];
   const extras = money(extrasList.reduce((a, x) => a + x.amount, 0));
+  const side = sidePanelLine(s, project);
   const warnings: Warning[] = [];
   const oneNumber = project.mode === 'oneNumber';
 
@@ -381,13 +405,15 @@ export function computeQuote(defaults: PricingSettings, fronts: QuotedFront[], p
     const d = project.discount;
     if (d) discount = d.kind === 'amount' ? money(d.value) : pct(pkg, d.value);
     if (discount > pkg) { discount = pkg; warnings.push('discountOverPackage'); }
-    beforeTax = money(pkg - discount + extras);
+    beforeTax = money(pkg - discount + extras + side.amount);
     lines.push({ kind: 'package', amount: pkg });
+    if (side.count > 0) lines.push({ kind: 'sidePanels', ...side });
     for (const x of extrasList) lines.push({ kind: 'extra', label: x.label, amount: money(x.amount) });
     if (discount > 0) lines.push({ kind: 'discount', amount: -discount });
   }
   // profit left for the carpenter on the package (extras are lump sums outside buffer and profit)
-  const profit = money(pkg - base - buffer - (oneNumber ? extras : 0));
+  // T-130: in one-number mode the side panels are inside the number, as the extras
+  const profit = money(pkg - base - buffer - (oneNumber ? extras + side.amount : 0));
   const profitAfterDiscount = money(profit - discount);
   if (profitAfterDiscount < s.minProfit) warnings.push('belowMinProfit');
   if (profitAfterDiscount + buffer < 0) warnings.push('belowCost');
@@ -401,7 +427,7 @@ export function computeQuote(defaults: PricingSettings, fronts: QuotedFront[], p
       fronts: { quoted: quoted.length, doors, drawers, panels: count('panel'), plinths: count('plinth'),
         paintOnly: fronts.filter((f) => f.cls === 'paintOnly').length },
       material, hardware, delivery, install, installDays, base, buffer, profitByPct, floorApplied,
-      rounding: oneNumber ? 0 : money(pkg - packageRaw), profit, package: pkg, discount, profitAfterDiscount, extras, warnings,
+      rounding: oneNumber ? 0 : money(pkg - packageRaw), profit, package: pkg, discount, profitAfterDiscount, extras, sidePanels: side, warnings,
     },
     customer: { mode: oneNumber ? 'oneNumber' : 'detailed', lines, beforeTax,
       tax: { label: s.tax.label, ratePct: s.tax.ratePct, mode: s.tax.mode, amount: tax }, total, payments,

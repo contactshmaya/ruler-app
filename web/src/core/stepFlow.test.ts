@@ -145,11 +145,12 @@ describe('first-run pricing steps', () => {
     expect(setupPending({ ...base(), setup: 'done' })).toBe(false);
   });
 
-  it('nine skippable questions; the start values are the settings as they are', () => {
-    expect(PRICE_STEPS.map((s) => s.id)).toEqual(['kind', 'method', 'material', 'handles', 'hinges', 'delivery', 'install', 'profit', 'tax']);
+  it('ten skippable questions (T-130: the side panel price after installation); the start values are the settings as they are', () => {
+    expect(PRICE_STEPS.map((s) => s.id)).toEqual(['kind', 'method', 'material', 'handles', 'hinges', 'delivery', 'install', 'sidePanel', 'profit', 'tax']);
     expect(PRICE_STEPS.every((s) => s.skippable)).toBe(true);
     const v = priceSetupStart(base());
-    expect(v).toMatchObject({ kind: 'calculated', method: null, material: { name: '', ratePerArea: 0 }, handles: null, hinges: null, profit: 0, tax: 18 });
+    expect(v).toMatchObject({ kind: 'calculated', method: null, material: { name: '', ratePerArea: 0 }, handles: null, hinges: null, sidePanel: null, profit: 0, tax: 18 });
+    expect(priceSetupStart({ ...base(), sidePanelPrice: 140 }).sidePanel).toBe(140);
   });
 
   it('skipping every step changes nothing (each value stays the old default)', () => {
@@ -167,6 +168,8 @@ describe('first-run pricing steps', () => {
     expect(priceSetupPatch(s, 'hinges', null, 'm1')).toEqual({ hardware: { hingesPerDoor: null, handlePerFront: null } });
     expect(priceSetupPatch(s, 'delivery', { mode: 'percentOfMaterial', pct: 4 }, 'm1')).toEqual({ delivery: { mode: 'percentOfMaterial', pct: 4 } });
     expect(priceSetupPatch(s, 'install', { mode: 'perFront', rate: 80 }, 'm1')).toEqual({ install: { mode: 'perFront', rate: 80 } });
+    expect(priceSetupPatch(s, 'sidePanel', 140, 'm1')).toEqual({ sidePanelPrice: 140 });
+    expect(priceSetupPatch(s, 'sidePanel', null, 'm1')).toEqual({ sidePanelPrice: null });
     expect(priceSetupPatch(s, 'profit', 20, 'm1')).toEqual({ profitPct: 20 });
     expect(priceSetupPatch(s, 'tax', null, 'm1')).toEqual({ tax: { ...s.tax, ratePct: null } });
   });

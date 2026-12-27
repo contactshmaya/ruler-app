@@ -636,7 +636,8 @@ export function oneNumberCheck(one: QuoteResult, detailed: QuoteResult, minProfi
   const cost = money(i.base + i.buffer);
   const w = i.warnings;
   return {
-    cost, extras: i.extras, costAndExtras: money(i.base + i.extras), profit: i.profitAfterDiscount, floor: minProfit,
+    // T-130: the side panels line counts with the extras (a lump sum inside the one number)
+    cost, extras: money(i.extras + i.sidePanels.amount), costAndExtras: money(i.base + i.extras + i.sidePanels.amount), profit: i.profitAfterDiscount, floor: minProfit,
     state: w.includes('belowCost') ? 'belowCost' : w.includes('belowMinProfit') ? 'belowFloor' : 'ok',
     detailedBeforeTax: detailed.ok ? detailed.customer.beforeTax : null,
   };

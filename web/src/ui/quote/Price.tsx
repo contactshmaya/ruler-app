@@ -5,7 +5,7 @@ import { useMemo, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, ChevronLeft, CircleCheck, Plus, RotateCcw, Ruler, Trash2, PenLine } from 'lucide-react';
 import { go } from '../../adapters/nav';
-import type { ExtraLine, PricingSettings } from '../../core/pricing';
+import { sidePanelLine, type ExtraLine, type PricingSettings } from '../../core/pricing';
 import {
   calcQuote, frontLabels, oneNumberCheck, quoteCountry, quoteCurrency, quoteUnits, suggestedDays, taxDisplay, tileCheck, type JobFront, type JobQuote, type PhotoMap, type QuoteSettings,
 } from '../../core/quoteFlow';
@@ -33,6 +33,7 @@ export default function Price({ job, s, q, fronts, maps, update }:
   const setOv = (o: Partial<PricingSettings>) => setCalc({ override: { ...ov, ...o } });
   const extras = q.calc.extras ?? [];
   const setExtras = (xs: ExtraLine[]) => setCalc({ extras: xs });
+  const side = sidePanelLine(ps, q.calc);   // T-130: side panels not in the pictures (count × price per side panel)
 
   const quoted = fronts.filter((x) => x.cls === 'quoted');
   const n = (k: string) => quoted.filter((x) => x.kind === k).length;
@@ -160,6 +161,23 @@ export default function Price({ job, s, q, fronts, maps, update }:
               </div>
             </section>
 
+            {/* T-130: a ready line for the side panels the straight-on photos do not show (price from the settings,
+                changeable for this job); it reaches the quote only when the count is above 0 */}
+            <section className="card vstack" data-side-panels="">
+              <h2>{t('quote.price.side.title')}</h2>
+              <p className="muted side-hint" style={{ margin: 0 }}>{t('quote.price.side.hint')}</p>
+              <div className="ov">
+                <Ov label={t('quote.price.side.count')} changed={false}>
+                  <NumField label={t('quote.price.side.count')} width={56} step="int" value={side.count}
+                    onChange={(v) => setCalc({ sidePanels: v ?? 0 })} /></Ov>
+                <Ov label={t('quote.price.side.each')} changed={ov.sidePanelPrice !== undefined}>
+                  <NumField label={t('quote.price.side.each')} unit={f.sign(cur)} width={80} value={ps.sidePanelPrice ?? null}
+                    onChange={(v) => setOv({ sidePanelPrice: v })} /></Ov>
+                {side.count > 0 && <div className="field"><span>{t('quote.price.amount')}</span>
+                  <span className="num side-amount" data-side-amount="">{f.money(side.amount, cur)}</span></div>}
+              </div>
+            </section>
+
             <section className="card vstack">
               <h2>{t('quote.price.extras')}</h2>
               {extras.map((x, i) => (
@@ -207,6 +225,7 @@ export default function Price({ job, s, q, fronts, maps, update }:
                   <Row k={t('quote.price.l.profit')} why={(ledger.floorApplied ? t('quote.price.l.profitFloor', { pct: ps.profitPct, v: f.money(ledger.profitByPct) }) : t('quote.price.l.profitWhy', { pct: ps.profitPct, v: f.money(ledger.profitByPct) }))} v={f.money(ledger.profit - ledger.rounding)} />
                   <Row cls="pkg" k={t('quote.price.l.package')} why={ps.roundTo > 0 ? t('quote.price.l.packageWhy', { raw: f.money(ledger.package - ledger.rounding), unit: f.whole(ps.roundTo, cur) }) : undefined} v={f.money(ledger.package)} />
                   {ledger.discount > 0 && <Row k={q.calc.discount?.kind === 'percent' ? t('quote.price.l.discountPct', { pct: q.calc.discount.value }) : t('quote.price.l.discount')} v={f.money(-ledger.discount)} />}
+                  {ledger.sidePanels.count > 0 && <Row k={t('quote.price.side.title')} why={t('quote.price.side.why', { n: ledger.sidePanels.count, each: f.money(ledger.sidePanels.each, cur) })} v={f.money(ledger.sidePanels.amount)} />}
                   {extras.length > 0 && <Row k={t('quote.price.l.extras', { n: extras.length })} v={f.money(ledger.extras)} />}
                   <Row cls="sub" k={beforeTaxText(t, td, tax)} v={f.money(cust.beforeTax)} />
                   {cust.tax.mode !== 'none' && <Row k={taxRowText(t, cust.tax, tax)} v={f.money(cust.tax.amount)} />}

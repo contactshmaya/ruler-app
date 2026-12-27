@@ -144,54 +144,60 @@ for (const lang of LANGS) {
       await btn('shell.back').click();
     });
 
-    test('4. first pricing settings: nine questions; Next saves, Skip keeps the default; then the full form shows the values', async () => {
+    test('4. first pricing settings: ten questions; Next saves, Skip keeps the default; then the full form shows the values', async () => {
       await btn('quote.settings.open').click();
       await typePin(page, PIN);
       await expect(page.getByRole('heading', { level: 1, name: exact(t('quote.settings.title')) })).toBeVisible();
-      const ids = ['kind', 'method', 'material', 'handles', 'hinges', 'delivery', 'install', 'profit', 'tax'];
+      const ids = ['kind', 'method', 'material', 'handles', 'hinges', 'delivery', 'install', 'sidePanel', 'profit', 'tax'];
       const q = (i: number) => expect(page.getByRole('heading', { level: 2, name: exact(t(`quote.setup.q.${ids[i]}`)) })).toBeVisible();
-      await count(1, 9);
+      await count(1, 10);
       await q(0);
       await expect(page.locator('[data-choice="calculated"] .choice-tick')).toBeVisible();   // the default, ticked
       await eachSize('price_1_kind');
       await btn('setup.skip').click();
-      await count(2, 9); await q(1);
+      await count(2, 10); await q(1);
       await page.locator('[data-choice="fee"]').click();
       await page.getByRole('textbox', { name: exact(t('quote.settings.perFront')) }).fill('12');
       await eachSize('price_2_method');
       await btn('setup.next').click();
-      await count(3, 9); await q(2);
+      await count(3, 10); await q(2);
       await page.getByRole('textbox', { name: exact(t('quote.settings.materialName', { n: 1 })) }).fill(MATERIAL[lang]);
       const unit = t(`quote.settings.perUnit.${lang === 'he' ? 'm2' : 'ft2'}`);
       await page.getByRole('textbox', { name: exact(t('quote.settings.rate', { unit, n: 1 })) }).fill(RATE[lang]);
       await eachSize('price_3_material');
       await btn('setup.next').click();
-      await count(4, 9); await q(3);
+      await count(4, 10); await q(3);
       // a budget chosen and typed, then skipped: handles stay "reuse"
       await page.locator('[data-choice="new"]').click();
       await page.getByRole('textbox', { name: exact(t('quote.settings.handles')) }).fill('99');
       await eachSize('price_4_handles');
       await btn('setup.skip').click();
-      await count(5, 9); await q(4);
+      await count(5, 10); await q(4);
       await eachSize('price_5_hinges');
       // Previous: back on handles, which show the old default again (the skipped draft is gone)
       await btn('setup.back').click();
-      await count(4, 9);
+      await count(4, 10);
       await expect(page.locator('[data-choice="reuse"]')).toHaveAttribute('aria-checked', 'true');
       await btn('setup.next').click();
-      await count(5, 9);
+      await count(5, 10);
       await btn('setup.skip').click();
-      await count(6, 9); await q(5);
+      await count(6, 10); await q(5);
       await eachSize('price_6_delivery');
       await btn('setup.skip').click();
-      await count(7, 9); await q(6);
+      await count(7, 10); await q(6);
       await eachSize('price_7_install');
       await btn('setup.skip').click();
-      await count(8, 9); await q(7);
+      // T-130: the side panel price (blank = not set); typed and kept
+      await count(8, 10); await q(7);
+      await expect(page.getByRole('textbox', { name: exact(t('quote.settings.sidePanel')) })).toHaveValue('');
+      await page.getByRole('textbox', { name: exact(t('quote.settings.sidePanel')) }).fill('140');
+      await eachSize('price_7b_sidepanel');
+      await btn('setup.next').click();
+      await count(9, 10); await q(8);
       await page.getByRole('textbox', { name: exact(t('quote.settings.profit')) }).fill('20');
       await eachSize('price_8_profit');
       await btn('setup.next').click();
-      await count(9, 9); await q(8);
+      await count(10, 10); await q(9);
       await eachSize('price_9_tax');
       await btn('setup.finish').click();
       // the full form, with what was kept and the defaults of what was skipped
@@ -200,6 +206,7 @@ for (const lang of LANGS) {
       await expect(page.getByRole('textbox', { name: exact(t('quote.settings.materialName', { n: 1 })) })).toHaveValue(MATERIAL[lang]);
       await expect(page.getByRole('textbox', { name: exact(t('quote.settings.perFront')) })).toHaveValue('12');
       await expect(page.getByRole('textbox', { name: exact(t('quote.settings.profit')) })).toHaveValue('20');
+      await expect(page.getByRole('textbox', { name: exact(t('quote.settings.sidePanel')) })).toHaveValue('140');
       await expect(page.getByRole('radiogroup', { name: t('quote.settings.handles') }).getByRole('radio', { name: t('quote.settings.reuseHandles') }))
         .toHaveAttribute('aria-checked', 'true');
       await expect(page.getByRole('radiogroup', { name: t('quote.settings.type') }).getByRole('radio', { name: t('quote.settings.calculated') }))
@@ -215,7 +222,7 @@ for (const lang of LANGS) {
       await expect(page.getByRole('textbox', { name: exact(t('quote.settings.materialName', { n: 1 })) })).toHaveValue(MATERIAL[lang]);
       await expect(wizard()).toHaveCount(0);
       await btn('quote.setup.open').click();
-      await count(1, 9);
+      await count(1, 10);
       await expect(page.getByRole('textbox', { name: exact(t('quote.settings.materialName', { n: 1 })) })).toHaveCount(0);
       await page.setViewportSize(PHONE);
       await layoutOk();
