@@ -422,5 +422,88 @@ for (const lang of LANGS) {
       }
       await page.setViewportSize(PHONE);
     });
+
+    // T-135 (owner's eye on T-132 B): on a 375 / 390 phone the view bar under the photo (whole photo, the zoom row,
+    // "Snap to photo", "Move whole row", …) ran off the screen's edge: the last chips were cut in half under the fade.
+    // Every control of the view bar and the top bar (and, on a phone, of its open menu, where the bar's switches went) is
+    // now seen WHOLE (its box is not cut by the screen, a scrolling strip or the fade), ≥ 44 px, and no two overlap –
+    // phone 375 / 390 and the tablets. The tool strip keeps its sideways scroll with the fade (T-048 r3, owner's eye
+    // FIX 1): ten tools cannot sit in one row at 390 px, and a second row would take the photo's height (test 4).
+    test('6. T-135: every editor control seen whole, ≥ 44 px, none overlapping (375, 390, tablets), with and without a front', async () => {
+      const m = ((await (await page.request.get(`${API}/photos/${photo}/map`, { headers: auth })).json()) as { map: MapJson }).map;
+      const cs = corners(m, m.fronts[0]!.id);
+      const mid: [number, number] = [cs.reduce((s, q) => s + q[0], 0) / cs.length, cs.reduce((s, q) => s + q[1], 0) / cs.length];
+      for (const size of [{ width: 375, height: 812 }, PHONE, ...TABLETS]) {
+        await page.setViewportSize(size);
+        await openEditor();
+        const phone = size.width < 600;
+        for (const [picked, menu] of [[false, false], [true, false], ...(phone ? [[false, true]] : [])] as [boolean, boolean][]) {
+          const where = `editor ${sizeName(size)}${picked ? ' + front' : ''}${menu ? ' + menu' : ''}`;
+          if (picked) {
+            const box = (await page.locator('canvas.editor-canvas').boundingBox())!;
+            const at = fitToScreen(box, mid);
+            await page.mouse.click(at[0], at[1]);
+            await expect(page.getByRole('button', { name: t('front.deselect') })).toBeVisible();
+            await settle();
+          }
+          const more = page.getByRole('button', { name: exact(t('rail.more')) });
+          if (menu) { await more.click(); await expect(btn('opt.snap')).toBeVisible(); await expect(btn('opt.rowMode')).toBeVisible(); await settle(); }
+          await shot(`editor_bar${picked ? '_front' : ''}${menu ? '_menu' : ''}`, size);
+          const bars = await page.evaluate(() => {
+            const vw = innerWidth, vh = innerHeight;
+            const out: { what: string; full: { x: number; y: number; w: number; h: number }; cut: string }[] = [];
+            const zones = ['header', 'footer'].map((s) => document.querySelector(s)).filter((z): z is Element => !!z);
+            for (const z of zones) {
+              for (const el of z.querySelectorAll('button, select, input:not([type=hidden]), [role=button]')) {
+                const st = getComputedStyle(el);
+                if (st.display === 'none' || st.visibility === 'hidden' || (el as HTMLElement).offsetParent === null) continue;
+                const r = el.getBoundingClientRect();
+                if (r.width < 1 || r.height < 1) continue;
+                const cut: string[] = [];
+                if (r.left < -1 || r.top < -1 || r.right > vw + 1 || r.bottom > vh + 1) cut.push('screen');
+                for (let a = el.parentElement; a; a = a.parentElement) {
+                  const as = getComputedStyle(a);
+                  if (as.overflowX !== 'visible' || as.overflowY !== 'visible') {
+                    const q = a.getBoundingClientRect();
+                    if (r.left < q.left - 1 || r.top < q.top - 1 || r.right > q.right + 1 || r.bottom > q.bottom + 1) cut.push(`strip ${a.tagName.toLowerCase()}`);
+                  }
+                  // a fade mask over the strip's last 24 px: the control must end before it
+                  if (as.maskImage && as.maskImage !== 'none') {
+                    const q = a.getBoundingClientRect();
+                    const rtl = getComputedStyle(a).direction === 'rtl';
+                    const vertical = as.maskImage.includes('to bottom');
+                    const under = vertical ? r.bottom > q.bottom - 24 + 1 : rtl ? r.left < q.left + 24 - 1 : r.right > q.right - 24 + 1;
+                    if (under) cut.push(`fade ${a.tagName.toLowerCase()}`);
+                  }
+                }
+                const text = ((el as HTMLElement).innerText || '').replace(/\s+/g, ' ').trim();
+                out.push({ what: text || el.getAttribute('aria-label') || el.tagName, full: { x: r.left, y: r.top, w: r.width, h: r.height }, cut: cut.join(', ') });
+              }
+            }
+            return out;
+          });
+          expect.soft(bars.length, `${where}: controls found`).toBeGreaterThan(5);
+          expect.soft(bars.filter((b) => b.cut).map((b) => `«${b.what}» cut by ${b.cut}`), `${where}: controls not seen whole`).toEqual([]);
+          expect.soft(bars.filter((b) => Math.min(b.full.w, b.full.h) < 44).map((b) => `«${b.what}» ${Math.round(b.full.w)}×${Math.round(b.full.h)}`),
+            `${where}: targets under 44 px`).toEqual([]);
+          const hits: string[] = [];
+          for (let i = 0; i < bars.length; i++) {
+            for (let k = i + 1; k < bars.length; k++) {
+              const a = bars[i]!.full, b = bars[k]!.full;
+              const box = (q: typeof a) => ({ x: q.x, y: q.y, width: q.w, height: q.h });
+              if (meet(box(a), box(b))) hits.push(`«${bars[i]!.what}» × «${bars[k]!.what}»`);
+            }
+          }
+          expect.soft(hits, `${where}: overlapping controls`).toEqual([]);
+          if (menu) { await page.keyboard.press('Escape'); await expect(btn('opt.snap')).toBeHidden(); }
+          if (picked) {
+            await page.getByRole('button', { name: t('front.deselect') }).click();
+            const details = page.getByRole('button', { name: exact(t('rail.details')) });
+            if (await details.isVisible() && (await details.getAttribute('aria-pressed')) === 'true') await details.click();
+          }
+        }
+      }
+      await page.setViewportSize(PHONE);
+    });
   });
 }

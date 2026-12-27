@@ -260,10 +260,16 @@ export function EditorScreen({ api, store, edition, onBack, title, extra, lean =
             onClick={() => setMenu(false)}>
           {s.kitchen && <span className="px-1 text-xs text-slate-300 big:hidden">{t(`save.${s.saveState}`)} · {t('top.edits', { n: s.edits, count: s.edits })} · {t('undoSteps', { n: s.past.length, count: s.past.length })}</span>}
           <Btn onClick={() => setLang(lang === 'he' ? 'en' : 'he')} label={t('lang.other')}><Languages size={18} /></Btn>
-          {lean && <div className="contents big:hidden">
-            <Btn quiet on={s.snapOn} onClick={() => s.set({ snapOn: !s.snapOn })} label={t('opt.snap')}><Magnet size={18} /></Btn>
-            <Btn quiet on={s.rowMode} onClick={() => s.set({ rowMode: !s.rowMode })} label={t('opt.rowMode')}><Rows3 size={18} /></Btn>
-          </div>}
+          {/* T-135: on a phone the view bar's switches live here (as in the lean review screen, T-111 r2): in the bar they
+              ran off the screen's edge at 375 / 390 px, and a second bar row would take the photo's height */}
+          <div className="contents big:hidden">
+            <Btn quiet={lean} on={s.snapOn} onClick={() => s.set({ snapOn: !s.snapOn })} label={t('opt.snap')}><Magnet size={18} /></Btn>
+            <Btn quiet={lean} on={s.rowMode} onClick={() => s.set({ rowMode: !s.rowMode })} label={t('opt.rowMode')}><Rows3 size={18} /></Btn>
+            {!lean && <Btn on={s.precise} disabled={!s.map} onClick={() => s.setPrecise(!s.precise)} label={t('opt.precise')}><Crosshair size={18} /></Btn>}
+            {!lean && <Btn on={s.preview} onClick={() => s.set({ preview: !s.preview })} label={t('opt.preview')}>
+              {s.preview ? <Eye size={18} /> : <EyeOff size={18} />}
+            </Btn>}
+          </div>
           <Btn tight onClick={() => setHelp(true)} label={t('help.button')}><CircleHelp size={18} /></Btn>
           <Btn tight onClick={() => { fbOnce.open(); setFbBusy(false); setFeedback(''); }} label={t('feedback.button')}><MessageSquare size={18} /></Btn>
           </div>
@@ -314,8 +320,11 @@ export function EditorScreen({ api, store, edition, onBack, title, extra, lean =
               </div>
             )}
           </div>
+          {/* T-135: on a phone the bar holds the whole-photo button and the zoom row only, in one row that is seen whole (the
+              switches went to the top bar's menu); it wraps rather than scrolling, so the colour chips are never cut either.
+              The narrow upright tablet keeps its one scrolling row (T-050) */}
           <footer className="no-select flex flex-wrap items-center gap-1.5 border-t border-slate-700 px-2 py-1.5
-            phone:flex-nowrap phone:overflow-x-auto phone:[&>*]:shrink-0 phone:[&_span]:whitespace-nowrap phone:pe-6
+            phone:[&_span]:whitespace-nowrap
             ntab:flex-nowrap ntab:overflow-x-auto ntab:[&>*]:shrink-0 ntab:[&_span]:whitespace-nowrap ntab:pe-6 ed-fade-x">
             <Btn small disabled={!s.map} onClick={() => { s.set({ inspect: null }); setFit((x) => x + 1); }} label={t('tool.fit')}><Maximize size={16} /></Btn>
             <span className="flex items-center gap-1" role="group" aria-label={t('view.inspect')}>
@@ -325,14 +334,14 @@ export function EditorScreen({ api, store, edition, onBack, title, extra, lean =
                   onClick={() => s.set({ inspect: s.inspect === m ? null : m })} label={t('view.margin', { pct: Math.round(m * 100) })} ltr />
               ))}
             </span>
-            <span className={lean ? 'contents phone:hidden' : 'contents'}>
+            <span className="contents phone:hidden">
               <Btn small quiet={lean} on={s.snapOn} onClick={() => s.set({ snapOn: !s.snapOn })} label={t('opt.snap')}><Magnet size={16} /></Btn>
               <Btn small quiet={lean} on={s.rowMode} onClick={() => s.set({ rowMode: !s.rowMode })} label={t('opt.rowMode')}><Rows3 size={16} /></Btn>
             </span>
-            {!lean && <Btn small on={s.precise} disabled={!s.map} onClick={() => s.setPrecise(!s.precise)} label={t('opt.precise')}><Crosshair size={16} /></Btn>}
-            {!lean && <Btn small on={s.preview} onClick={() => s.set({ preview: !s.preview })} label={t('opt.preview')}>
+            {!lean && <span className="contents phone:hidden"><Btn small on={s.precise} disabled={!s.map} onClick={() => s.setPrecise(!s.precise)} label={t('opt.precise')}><Crosshair size={16} /></Btn></span>}
+            {!lean && <span className="contents phone:hidden"><Btn small on={s.preview} onClick={() => s.set({ preview: !s.preview })} label={t('opt.preview')}>
               {s.preview ? <Eye size={16} /> : <EyeOff size={16} />}
-            </Btn>}
+            </Btn></span>}
             {!lean && s.preview && SWATCHES.map(([c, name]) => (
               <button key={c} type="button" aria-label={t(`swatch.${name}`)} aria-pressed={s.previewColor === c} data-swatch={name}
                 onClick={() => flash.tap(c, s.previewColor, paintTargetIds(s.map).length, () => store.getState().set({ previewColor: c }))}
