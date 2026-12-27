@@ -29,12 +29,26 @@ from tests.test_auto_map_live_t039 import photo_on_wall  # noqa: E402
 W, H = 1800, 1200
 
 
+def skin_texture(rng, h: int, w: int) -> np.ndarray:
+    """A busy, skin-coloured patch (h × w × 3, RGB uint8): random grey levels mapped onto a skin tone ramp, so every
+    pixel passes the T-140 C face colour check (skin colour and saturation) the way a real face does. The ramp keeps
+    the three channels close (R > G > B by a little), so the patch is as busy as the old grey noise patch.
+    Every level: Cr 136-143, Cb 113-125, saturation 46-255."""
+    g = rng.integers(0, 256, size=(h, w, 1)).astype(np.float64)
+    return np.clip(np.round(np.concatenate([16 + 0.94 * g, 0.9 * g, 0.82 * g], axis=2)), 0, 255).astype(np.uint8)
+
+
 def scene(faces=(), bodies=(), seed=11):
-    """The synthetic kitchen with a random (busy) patch in every face / body box. RGB."""
+    """The synthetic kitchen with a random (busy) patch in every body box and a busy skin-coloured one in every face
+    box (T-140 C: production runs the face colour check, so the fake faces look like real ones). RGB."""
     img = photo_on_wall()
     rng = np.random.default_rng(seed)
-    for x, y, w, h in list(bodies) + list(faces):
+    for x, y, w, h in bodies:
         img[y:y + h, x:x + w] = rng.integers(0, 256, size=(h, w, 3), dtype=np.uint8)
+    for x, y, w, h in faces:
+        x0, y0 = max(0, x), max(0, y)
+        x1, y1 = min(img.shape[1], x + w), min(img.shape[0], y + h)
+        img[y0:y1, x0:x1] = skin_texture(rng, y1 - y0, x1 - x0)
     return img
 
 
@@ -45,10 +59,7 @@ def run(img, faces=(), people=(), patches=False):
     padded = [PB.pad_box(b, img.shape[1], img.shape[0], PB.FACE_PAD_FRAC) for b in faces]
     ctx = [mock.patch.object(PB, "find_faces_yunet", return_value=padded),
            mock.patch.object(PB, "find_people_yolox", return_value=list(people)),
-           mock.patch.object(PB, "find_rects", return_value=[]),
-           # T-140 C: the fake faces sit on synthetic patches with no skin colour; these tests measure how a FOUND face
-           # is blurred, so the face colour check is off here (it has its own tests in test_blur_objects_t140.py)
-           mock.patch.object(PB, "FACE_COLOUR_CHECK", False)]
+           mock.patch.object(PB, "find_rects", return_value=[])]
     # T-117: the busy-patch step is gone, so the old switch for it (`patches`) has nothing left to turn off
     for c in ctx:
         c.start()

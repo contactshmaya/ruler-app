@@ -21,6 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from cloud import privacy_blur as PB  # noqa: E402
 from cloud import sim as SIM  # noqa: E402
 from tests.test_auto_map_live_t039 import photo_on_wall  # noqa: E402
+from tests.test_face_only_blur_t072 import skin_texture  # noqa: E402
 
 PIC = (slice(215, 275), slice(1470, 1550))        # inside the framed picture of photo_on_wall()
 STRIP = (slice(620, 680), slice(300, 700))        # the busy clutter strip of busy_scene()
@@ -40,10 +41,7 @@ def detail(a):
 def fakes(img, faces=(), people=(), rects=None):
     padded = [PB.pad_box(b, img.shape[1], img.shape[0], PB.FACE_PAD_FRAC) for b in faces]
     ctx = [mock.patch.object(PB, "find_faces_yunet", return_value=padded),
-           mock.patch.object(PB, "find_people_yolox", return_value=list(people)),
-           # T-140 C: the fake faces sit on synthetic patches with no skin colour; these tests measure how a FOUND face
-           # is blurred, so the face colour check is off here (it has its own tests in test_blur_objects_t140.py)
-           mock.patch.object(PB, "FACE_COLOUR_CHECK", False)]
+           mock.patch.object(PB, "find_people_yolox", return_value=list(people))]
     if rects is not None:
         ctx.append(mock.patch.object(PB, "find_rects", return_value=list(rects)))
     return ctx
@@ -81,7 +79,7 @@ class TestFacesAlways(unittest.TestCase):
         img = photo_on_wall()
         face = (500, 150, 520, 640)                                         # ~ 15 % of the photo before padding
         rng = np.random.default_rng(4)
-        img[150:790, 500:1020] = rng.integers(0, 256, size=(640, 520, 3), dtype=np.uint8)
+        img[150:790, 500:1020] = skin_texture(rng, 640, 520)                # T-140 C: a skin-coloured (real-looking) face
         out, rep = run(img, faces=[face], rects=[])
         self.assertLess(detail(out[150:790, 500:1020]), 0.05 * detail(img[150:790, 500:1020]))
         self.assertGreater(rep.blurred_ppm, PB.CAP_TOTAL_FRAC * 1e6)        # faces alone past the total: still blurred
@@ -90,6 +88,9 @@ class TestFacesAlways(unittest.TestCase):
         # r3 (CTO): faces are outside the 4 % / 8 % caps; a framed picture is still blurred within its own cap
         img = photo_on_wall()
         faces = [(100, 150, 400, 480), (560, 150, 400, 480)]                # ~ 2 × 9 % of the photo
+        rng = np.random.default_rng(6)
+        for x, y, w, h in faces:                                            # T-140 C: skin-coloured, like real faces
+            img[y:y + h, x:x + w] = skin_texture(rng, h, w)
         out, rep = run(img, faces=faces, rects=[(1450, 200, 120, 90)])
         self.assertGreater(rep.blurred_ppm, PB.CAP_TOTAL_FRAC * 1e6)        # faces alone past 8 % …
         self.assertEqual((rep.rects, rep.dropped), (1, 0))                 # … and the picture is still taken

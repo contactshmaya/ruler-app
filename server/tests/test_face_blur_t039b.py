@@ -25,6 +25,7 @@ from cloud.ai_provider import AgentMapProvider  # noqa: E402
 from cloud.providers import BlurFailed  # noqa: E402
 from tests import test_ai_provider as T  # noqa: E402 – helpers only
 from tests.test_auto_map_live_t039 import CONSENT, capturing, photo_on_wall  # noqa: E402
+from tests.test_face_only_blur_t072 import skin_texture  # noqa: E402
 
 SMOKE_MAX_MS = 4000            # real YuNet on one blank 2016 × 1512 image (measured 0.6–1.3 s on the dev PC)
 
@@ -139,11 +140,9 @@ class TestMerge(unittest.TestCase):
     def test_found_faces_are_blurred(self):
         img = photo_on_wall()
         rng = np.random.default_rng(3)
-        img[700:820, 1480:1580] = rng.integers(0, 256, size=(120, 100, 3), dtype=np.uint8)   # a busy 'face' area
+        img[700:820, 1480:1580] = skin_texture(rng, 120, 100)              # a busy, skin-coloured 'face' (T-140 C)
         face = (1490, 710, 80, 100)
-        # T-140 C: a noise patch has no skin colour; this test measures how a FOUND face is blurred (check off here)
-        with mock.patch.object(PB, "find_faces_yunet", return_value=[PB.pad_box(face, 1800, 1200, PB.FACE_PAD_FRAC)]), \
-                mock.patch.object(PB, "FACE_COLOUR_CHECK", False):
+        with mock.patch.object(PB, "find_faces_yunet", return_value=[PB.pad_box(face, 1800, 1200, PB.FACE_PAD_FRAC)]):
             out, rep = PB.blur_for_provider(img)
         self.assertGreaterEqual(rep.faces, 1)
         self.assertTrue(rep.faces_checked)
@@ -154,10 +153,11 @@ class TestMerge(unittest.TestCase):
 
     def test_faces_merge_with_haar_boxes(self):
         y = [(10, 10, 50, 50)]
+        img = np.zeros((600, 800, 3), np.uint8)
+        img[10:60, 10:60] = skin_texture(np.random.default_rng(2), 50, 50)  # T-140 C: a skin-coloured face
         with mock.patch.object(PB, "find_faces_yunet", return_value=y), \
-                mock.patch.object(PB, "FACE_COLOUR_CHECK", False), \
                 mock.patch.object(PB, "find_faces", return_value=([(12, 12, 50, 50), (300, 300, 40, 40)], True)):
-            found = PB.detect(np.zeros((600, 800, 3), np.uint8))
+            found = PB.detect(img)
         self.assertEqual(len(found["face"]), 2)                             # the same face once, the other kept
 
 
