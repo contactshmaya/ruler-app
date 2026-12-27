@@ -153,7 +153,9 @@ for (const lang of LANGS) {
       const row = page.locator('table.ledger.big tr').filter({ hasText: t('quote.estimate.sideLine') });
       await expect(row).toHaveCount(1);
       await expect(row).toContainText(t('quote.price.side.why', { n: 2, each: '' }).trim());
-      await expect(page.locator('table.ledger.big')).not.toContainText(t('quote.price.side.title'));
+      // neither customer table (the lines, the payments) carries the carpenter's long name
+      await expect(page.locator('table.ledger.big')).toHaveCount(2);
+      await expect(page.locator('table.ledger.big').filter({ hasText: t('quote.price.side.title') })).toHaveCount(0);
       expect(num(await row.locator('td.v').innerText())).toBe(2 * SIDE_PRICE[lang]);
       await row.scrollIntoViewIfNeeded();
       await shot('side_estimate_tablet_r2');
