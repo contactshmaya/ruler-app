@@ -5,6 +5,7 @@
 // to a carpenter" (stored only). Hebrew RTL first, phone first. Never any price. Every text from messages/{he,en}.json.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Lock } from 'lucide-react';
 import { appConfig } from '../../adapters/config';
 import { cloudHttp } from '../../adapters/cloudHttp';
 import { fetchImageUrl, releaseImageUrl } from '../../adapters/authImage';
@@ -67,6 +68,7 @@ function Btn(p: { onClick?: () => void; children: React.ReactNode; kind?: 'main'
 function Strip<T extends { code: string; name: { he: string; en: string } }>(p: {
   title: string; items: T[]; selected: string | null; lang: SimLang; onPick: (code: string) => void; swatch: (x: T) => React.ReactNode; testId: string;
   locked?: boolean;   // T-124: the wait screen's strips lock once the paint begins
+  lockedText?: string;   // T-124 r2: the visible word beside the title while locked
 }) {
   // T-109: on a phone the strip scrolls sideways; keep the selected chip fully in view, with a margin, on open, after a
   // change and when the strip changes size (swatch pictures or fonts loaded, screen turned). Relative scrolling only,
@@ -94,7 +96,13 @@ function Strip<T extends { code: string; name: { he: string; en: string } }>(p: 
   }, [p.selected, p.lang, n]);
   return (
     <section className="min-w-0">
-      <h2 className="mb-1 text-sm font-semibold opacity-80">{p.title}</h2>
+      <h2 className="mb-1 flex items-center gap-2 text-sm font-semibold opacity-80">{p.title}
+        {p.locked && p.lockedText && (
+          <span className="inline-flex items-center gap-1 rounded-full bg-black/5 px-2 py-0.5 text-xs font-medium" data-testid={`${p.testId}-locked`}>
+            <Lock size={12} aria-hidden="true" />{p.lockedText}
+          </span>
+        )}
+      </h2>
       <div ref={row} className="flex gap-2 overflow-x-auto pb-1" data-testid={p.testId}>
         {p.items.map((x) => (
           <button key={x.code} type="button" onClick={() => p.onPick(x.code)} aria-pressed={p.selected === x.code} disabled={p.locked}
@@ -480,7 +488,7 @@ export default function SimApp({ maker }: { maker: string }) {
     const open = simChoiceOpen(stage);
     const pick = (set: (c: string) => void) => (c: string) => { if (!choiceLock.current) set(c); };
     body = (
-      <div className="mx-auto flex w-full max-w-md flex-col gap-4 px-4 pt-10" data-testid="sim-working">
+      <div className="mx-auto flex w-full max-w-md flex-col gap-4 px-4 pt-10 big:max-w-5xl" data-testid="sim-working">
         <div className="flex flex-col gap-4" role="status">
         <h1 className="text-xl font-bold">{t('sim.working.title')}</h1>
         <ol className="flex flex-col gap-2">
@@ -508,9 +516,9 @@ export default function SimApp({ maker }: { maker: string }) {
         {/* T-124 (D-276 c): choose while the photo uploads and maps; locked once the paint begins */}
         <section className="flex min-w-0 flex-col gap-3 pb-6" data-testid="sim-wait-choice" data-open={open ? 'true' : 'false'}>
           <p className="text-sm font-medium" data-testid="sim-wait-choice-line">{t(simChoiceKey(stage))}</p>
-          <Strip title={t('sim.result.models')} items={cfg.models} selected={model} lang={lang} testId="sim-wait-models" locked={!open}
+          <Strip title={t('sim.result.models')} items={cfg.models} selected={model} lang={lang} testId="sim-wait-models" locked={!open} lockedText={t('sim.working.locked')}
             onPick={pick(setModel)} swatch={(m: SimModel) => <span className="text-[var(--sim-primary)]"><DoorIcon profile={m.profile} /></span>} />
-          <Strip title={t('sim.result.colours')} items={cfg.colours} selected={colour} lang={lang} testId="sim-wait-colours" locked={!open}
+          <Strip title={t('sim.result.colours')} items={cfg.colours} selected={colour} lang={lang} testId="sim-wait-colours" locked={!open} lockedText={t('sim.working.locked')}
             onPick={pick(setColour)} swatch={(c: SimColour) => <span className="h-8 w-8 shrink-0 rounded-full border border-black/15 bg-cover bg-center" style={chipStyle(c)} />} />
         </section>
       </div>

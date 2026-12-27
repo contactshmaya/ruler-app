@@ -195,4 +195,8 @@ describe('T-124 (D-276 c): the visitor picks model and colour while the photo up
       expect(s as string).not.toMatch(/%|\d/);
     }
   });
+  it('r2: the locked strips carry a short visible word in he + en', () => {
+    expect(get(en, 'sim.working.locked')).toBe('Locked');
+    expect(get(he, 'sim.working.locked')).toBe('נעול');
+  });
 });

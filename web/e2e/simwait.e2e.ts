@@ -186,6 +186,22 @@ for (const lang of LANGS) {
       const models = page.getByTestId('sim-wait-models').getByRole('button');
       const colours = page.getByTestId('sim-wait-colours').getByRole('button');
       const codeOf = async (b: Locator) => (await b.locator('span[dir="ltr"]').innerText()).trim();
+      /** T-124 r2 (owner's eye): on the tablet every option of both strips is whole, inside the strip and the window. */
+      async function allOptionsInView() {
+        if (w < 1000) return;
+        for (const id of ['sim-wait-models', 'sim-wait-colours']) {
+          const strip = page.getByTestId(id);
+          expect(await strip.evaluate((el) => el.scrollWidth - el.clientWidth), `${id} does not scroll`).toBeLessThanOrEqual(1);
+          const sb = (await strip.boundingBox())!;
+          const btns = strip.getByRole('button');
+          for (let i = 0; i < await btns.count(); i++) {
+            const b = (await btns.nth(i).boundingBox())!;
+            expect(b.x, `${id} #${i} start`).toBeGreaterThanOrEqual(Math.max(0, sb.x) - 0.5);
+            expect(b.x + b.width, `${id} #${i} end`).toBeLessThanOrEqual(Math.min(w, sb.x + sb.width) + 0.5);
+            expect(b.y + b.height, `${id} #${i} bottom`).toBeLessThanOrEqual(h);
+          }
+        }
+      }
 
       // upload: the strips are there and open, with the "choose while you wait" line; a first pick
       await expect(wait).toHaveAttribute('data-stage', 'upload');
@@ -193,6 +209,8 @@ for (const lang of LANGS) {
       await expect(page.getByTestId('sim-wait-choice-line')).toHaveText(msg(lang, 'sim.working.choose'));
       await expect(models).toHaveCount(4);
       await expect(colours).toHaveCount(6);
+      await expect(page.getByTestId('sim-wait-models-locked')).toHaveCount(0);
+      await allOptionsInView();
       await expect(models.first()).toHaveAttribute('aria-pressed', 'true');
       await models.nth(2).click();
       await colours.nth(3).click();
@@ -221,6 +239,8 @@ for (const lang of LANGS) {
       await expect(choice).toHaveAttribute('data-open', 'false');
       await expect(page.getByTestId('sim-wait-choice-line')).toHaveText(msg(lang, 'sim.working.chosen'));
       for (const b of [models.nth(0), colours.nth(0)]) await expect(b).toBeDisabled();
+      for (const id of ['sim-wait-models-locked', 'sim-wait-colours-locked']) await expect(page.getByTestId(id)).toHaveText(msg(lang, 'sim.working.locked'));
+      await allOptionsInView();
       await shot(page, lang, w, h, '2_choice_locked_painting', 'T-124');   // before the forced tap scrolls the strip
       await colours.nth(0).click({ force: true });
       await expect(colours.nth(5)).toHaveAttribute('aria-pressed', 'true');

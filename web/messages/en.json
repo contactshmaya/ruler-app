@@ -1206,7 +1206,8 @@
       "paint": "Painting",
       "slow": "This is taking a little longer. Meanwhile you can see examples.",
       "choose": "While you wait, pick a model and colour – we'll paint your choice.",
-      "chosen": "Painting your choice"
+      "chosen": "Painting your choice",
+      "locked": "Locked"
     },
     "result": {
       "models": "Model",
