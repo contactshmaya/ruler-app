@@ -8,7 +8,7 @@ import { useTranslation } from 'react-i18next';
 import { useStore } from 'zustand';
 import {
   FolderOpen, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CircleCheck, CircleHelp, Columns2, Combine, Copy, Crosshair, Droplet, Equal, Eye, EyeOff, Flag,
-  ChevronRight, EllipsisVertical, Languages, Layers, Magnet, Maximize, MessageSquare, MousePointer2, RectangleHorizontal, Redo2, RotateCcw, Rows2, Rows3,
+  ChevronRight, EllipsisVertical, MoveHorizontal, Languages, Layers, Magnet, Maximize, MessageSquare, MousePointer2, RectangleHorizontal, Redo2, RotateCcw, Rows2,
   PanelBottom, PaintBucket, Ruler, Scaling, SlidersHorizontal, Split, SquarePlus, Trash2, Undo2, X, ZoomIn,
 } from 'lucide-react';
 import { MAP_SOURCES, type Api, type MapSource } from '../core/api';
@@ -65,6 +65,16 @@ function Btn(p: { on?: boolean; disabled?: boolean; onClick: () => void; label: 
       <span dir={p.ltr ? 'ltr' : undefined} className={p.tight ? 'ntab:sr-only' : p.iconOnPhone ? 'phone:sr-only' : undefined}>{p.label}</span>
       {tip && <span role="tooltip" className="pointer-events-none absolute bottom-full end-0 z-30 mb-1 whitespace-nowrap rounded bg-black/85 px-2 py-1 text-xs text-white">{p.label}</span>}
     </button>
+  );
+}
+
+/** T-135 r3 (owner's eye): "Move whole row" = arrows over a row (three stacked lines read as a list / menu next to ⋮). */
+function RowMoveIcon({ size }: { size: number }) {
+  return (
+    <span className="flex flex-col items-center leading-none" aria-hidden="true">
+      <MoveHorizontal size={size - 2} strokeWidth={2.25} />
+      <RectangleHorizontal size={size - 4} className="-mt-1" />
+    </span>
   );
 }
 
@@ -296,7 +306,7 @@ export function EditorScreen({ api, store, edition, onBack, title, extra, lean =
               colour preview only here (in the bar they ran off the screen's edge), the two drag modes also in the bar */}
           <div className="contents big:hidden">
             <Btn quiet={lean} on={s.snapOn} onClick={() => s.set({ snapOn: !s.snapOn })} label={t('opt.snap')}><Magnet size={18} /></Btn>
-            <Btn quiet={lean} on={s.rowMode} onClick={() => s.set({ rowMode: !s.rowMode })} label={t('opt.rowMode')}><Rows3 size={18} /></Btn>
+            <Btn quiet={lean} on={s.rowMode} onClick={() => s.set({ rowMode: !s.rowMode })} label={t('opt.rowMode')}><RowMoveIcon size={18} /></Btn>
             {!lean && <Btn on={s.precise} disabled={!s.map} onClick={() => s.setPrecise(!s.precise)} label={t('opt.precise')}><Crosshair size={18} /></Btn>}
             {!lean && <Btn on={s.preview} onClick={() => s.set({ preview: !s.preview })} label={t('opt.preview')}>
               {s.preview ? <Eye size={18} /> : <EyeOff size={18} />}
@@ -378,7 +388,7 @@ export function EditorScreen({ api, store, edition, onBack, title, extra, lean =
             </span>
             {/* T-135 r2 (owner's eye): the two drag modes stay in sight on a phone too, icon only (name on a long press) */}
             <Btn small iconOnPhone quiet={lean} on={s.snapOn} onClick={() => s.set({ snapOn: !s.snapOn })} label={t('opt.snap')}><Magnet size={16} /></Btn>
-            <Btn small iconOnPhone quiet={lean} on={s.rowMode} onClick={() => s.set({ rowMode: !s.rowMode })} label={t('opt.rowMode')}><Rows3 size={16} /></Btn>
+            <Btn small iconOnPhone quiet={lean} on={s.rowMode} onClick={() => s.set({ rowMode: !s.rowMode })} label={t('opt.rowMode')}><RowMoveIcon size={16} /></Btn>
             {!lean && <span className="contents phone:hidden"><Btn small on={s.precise} disabled={!s.map} onClick={() => s.setPrecise(!s.precise)} label={t('opt.precise')}><Crosshair size={16} /></Btn></span>}
             {!lean && <span className="contents phone:hidden"><Btn small on={s.preview} onClick={() => s.set({ preview: !s.preview })} label={t('opt.preview')}>
               {s.preview ? <Eye size={16} /> : <EyeOff size={16} />}

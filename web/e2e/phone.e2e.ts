@@ -532,6 +532,16 @@ for (const lang of LANGS) {
               expect.soft((await look()).on, `${where}: ${key} a long press does not toggle`).toBe(before);
               await expect(bar.getByRole('tooltip')).toBeHidden({ timeout: 5_000 });
             }
+            // r3 (owner's eye): a shot with both modes OFF (grey, not yellow), then both back as they were
+            if (!picked) {
+              const modes = ['opt.snap', 'opt.rowMode'].map((k) => bar.getByRole('button', { name: exact(t(k)) }));
+              const was = await Promise.all(modes.map(async (b) => (await b.getAttribute('aria-pressed')) === 'true'));
+              for (const [i, b] of modes.entries()) if (was[i]) await b.click();
+              for (const b of modes) await expect(b).toHaveAttribute('aria-pressed', 'false');
+              await settle();
+              await shot('editor_bar_off', size);
+              for (const [i, b] of modes.entries()) if (was[i]) await b.click();
+            }
             // the tool strip: it overflows, its first cut tile shows a clear part (30–80 %), the chevron is seen and scrolls it
             const strip = page.locator('[data-rail-strip]');
             // from the strip's start, the scroll at rest (a smooth scroll of an earlier pass may still run)
