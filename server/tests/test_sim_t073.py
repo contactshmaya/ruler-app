@@ -179,16 +179,17 @@ class SimHiddenColourTest(SimCase):
         self.assertEqual((r.status_code, r.json()["reason"]), (422, "COLOR_INVALID"))
         self.assertEqual(self.render(pid, colour="P318").status_code, 202)
 
-    def test_formex_shows_10_colours_without_ac07_and_ac11_and_opens_on_ac09(self):
+    def test_formex_shows_13_colours_without_ac07_ac11_ac16_and_opens_on_ac09(self):
         m = SIM.load_makers()["formex"]
         codes = [c["code"] for c in m["colours"]]
-        self.assertEqual(len(codes), 10)
-        for hidden in ("AC07", "AC11"):              # AC11: the site's picture is AC01's; AC07: grey until T-078
+        self.assertEqual(len(codes), 13)             # T-141 (D-301): 10 + AC15, AC17, AC18
+        # AC11: the site's picture is AC01's; AC07: grey until T-078; AC16: T-141, shown only after its render checks
+        for hidden in ("AC07", "AC11", "AC16"):
             self.assertNotIn(hidden, codes)
             self.assertNotIn(hidden, json.dumps(SIM.public_maker(m)))
         self.assertEqual(m["lead_colour"], "AC09")
         raw = json.loads((SERVER / "sim" / "makers" / "formex.json").read_text(encoding="utf-8"))
-        self.assertEqual(sorted(c["code"] for c in raw["colours"] if c.get("hidden")), ["AC07", "AC11"])   # kept
+        self.assertEqual(sorted(c["code"] for c in raw["colours"] if c.get("hidden")), ["AC07", "AC11", "AC16"])   # kept
 
     def test_lead_colour_is_a_shown_colour_and_reaches_the_app(self):
         cfg = self.v.get("/api/v1/sim/demo").json()

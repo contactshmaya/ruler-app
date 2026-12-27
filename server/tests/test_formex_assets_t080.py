@@ -101,7 +101,8 @@ class FormexCommittedFilesTest(unittest.TestCase):
 class FormexServedBehindTheCodeTest(SimCase):
     def test_right_code_serves_the_exact_bytes(self):
         m = manifest()
-        for name in sorted({m["logo"]} | {c["image"] for c in m["colours"] if not c.get("hidden")}):
+        # T-141: a shown colour may have no picture (AC15 / AC17 / AC18: the app draws the chip from the hex)
+        for name in sorted({m["logo"]} | {c["image"] for c in m["colours"] if not c.get("hidden") and c.get("image")}):
             with self.subTest(name):
                 r = self.v.get(f"/api/v1/sim/formex/assets/{name}")
                 self.assertEqual(r.status_code, 200)

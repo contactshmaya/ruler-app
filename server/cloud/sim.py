@@ -97,6 +97,16 @@ REGIONS = ("north", "centre", "south")
 EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,189}\.[^@\s]{2,63}$")
 PHONE = re.compile(r"^\+?[0-9][0-9 \-]{6,18}[0-9]$")
 
+# T-141 (D-301): a model's profile -> the painter's (style, handles), passed per render job. flat = slab with the
+# engine's default handles (as before: nothing passed); frame = shaker 65 mm with no handle in the picture (D-287);
+# handleless = slab with the integrated finger pull; groove = not built yet, slab as before.
+PROFILE_LOOK = {"flat": ("slab", None), "frame": ("shaker", "none"), "handleless": ("slab", "integrated"),
+                "groove": ("slab", None)}
+
+
+def profile_look(profile: str) -> tuple[str, str | None]:
+    return PROFILE_LOOK.get(profile, ("slab", None))
+
 
 # ---------------------------------------------------------------- maker config
 class MakerInvalid(ValueError):
@@ -921,7 +931,7 @@ def add_sim_routes(app: FastAPI, sim: Sim, errors: dict, login_ok_key: str) -> N
             sim.counts.take(owner, "renders", d, sim.limit(m, "renders"), "SIM_RENDERS_DAILY", resets)
             job = Job(new_id(), owner, "render", rid, fp, ph.id,
                       {"color": colour["hex"], "map_version": mv.version, "colour_code": colour["code"],
-                       "model_code": model["code"], "sim": m["id"]}, created_at=sim.clock())
+                       "model_code": model["code"], "sim": m["id"], **_look_params(model)}, created_at=sim.clock())
             job, _ = sim.repo.add_job_or_existing(job)
         sim.runner.submit(job)
         return sim.job_out(job, sim.left(m, owner).renders)
@@ -998,6 +1008,13 @@ def add_sim_routes(app: FastAPI, sim: Sim, errors: dict, login_ok_key: str) -> N
         if not p.is_file():
             raise ApiError("NOT_FOUND")
         return Response(p.read_bytes(), media_type="image/jpeg", headers=JPEG_HEADERS)
+
+
+def _look_params(model: dict) -> dict:
+    """T-141: the render job's style + handles for its model; none for the as-before look (flat / groove), so those jobs
+    are exactly the old ones."""
+    style, handles = profile_look(model["profile"])
+    return {} if (style, handles) == ("slab", None) else {"style": style, "handles": handles}
 
 
 GALLERY_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")

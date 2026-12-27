@@ -24,6 +24,22 @@
         "en": "CleanTech Acryl"
       },
       "profile": "flat"
+    },
+    {
+      "code": "SHAKER",
+      "name": {
+        "he": "שייקר",
+        "en": "Shaker"
+      },
+      "profile": "frame"
+    },
+    {
+      "code": "HANDLELESS",
+      "name": {
+        "he": "ידית שקועה",
+        "en": "Handleless"
+      },
+      "profile": "handleless"
     }
   ],
   "colours": [
@@ -136,6 +152,39 @@
       },
       "hex": "#655C4B",
       "image": "ac14.jpg"
+    },
+    {
+      "code": "AC15",
+      "name": {
+        "he": "ביסטרו",
+        "en": "Bistro"
+      },
+      "hex": "#A19E95"
+    },
+    {
+      "code": "AC16",
+      "name": {
+        "he": "רוזמרין",
+        "en": "Rosemary"
+      },
+      "hex": "#414D43",
+      "hidden": true
+    },
+    {
+      "code": "AC17",
+      "name": {
+        "he": "קפה",
+        "en": "Coffee"
+      },
+      "hex": "#BEA795"
+    },
+    {
+      "code": "AC18",
+      "name": {
+        "he": "גרייז'",
+        "en": "Greige"
+      },
+      "hex": "#F3E9D4"
     }
   ],
   "lead_colour": "AC09",

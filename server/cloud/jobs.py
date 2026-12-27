@@ -8,6 +8,7 @@
 - Fail closed on money: a paid call that timed out or crashed is settled as failed at its estimate (assume charged).
 - Logs: job id, kind, status, reason, attempts, ms – never image bytes, maps, names or URLs.
 """
+import functools
 import logging
 import threading
 import time
@@ -231,6 +232,12 @@ class JobRunner:
         if isinstance(trace, list) and trace:
             job.params = {**(job.params or {}), "agent_trace": trace}
 
+    def _render_fn(self, job: Job):
+        """T-141: the engine's render with the job's own style + handles (sim designs, D-301). A job without them (every
+        job before T-141, the app's jobs, flat sim models) calls the engine exactly as before: slab, default handles."""
+        look = {k: job.params[k] for k in ("style", "handles") if job.params.get(k)}
+        return functools.partial(self.render_engine.render, **look) if look else self.render_engine.render
+
     def _render(self, job: Job) -> dict:
         photo, img = self._photo(job)
         ver = job.params.get("map_version")
@@ -242,7 +249,7 @@ class JobRunner:
         n = self.s.job_retries + 1
         for i in range(n):
             try:
-                out, mask, info = self._timed(self.render_engine.render, self.s.render_timeout_s, img, doc,
+                out, mask, info = self._timed(self._render_fn(job), self.s.render_timeout_s, img, doc,
                                               job.params["color"])
                 assert_no_bleed(img, out, mask)                              # hard refusal (app-CLAUDE §0)
                 break

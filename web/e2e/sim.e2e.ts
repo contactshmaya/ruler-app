@@ -164,8 +164,9 @@ for (const lang of LANGS) {
   });
 }
 
-// D-236 / CTO 2026-12-24: the Formex demo maker: its own page, 10 colours (AC07 + AC11 hidden), opens on AC09, never a
-// price; noindex.
+// D-236 / CTO 2026-12-24: the Formex demo maker: its own page, opens on AC09, never a price; noindex. T-141 (D-301): 13
+// colours (AC07, AC11, AC16 hidden; AC15 / AC17 / AC18 have no picture: hex chips) and three designs (flat, Shaker,
+// Handleless).
 // Its logo and swatch pictures are local demo files (git-ignored): without them the page shows the name and hex chips.
 for (const lang of LANGS) {
   for (const { w, h } of [SIZES[0], SIZES[2]]) {
@@ -176,9 +177,11 @@ for (const lang of LANGS) {
       const r = await page.request.get(`${API}/sim/formex`, { headers: { 'X-Sim-Code': CODE } });
       expect(r.status()).toBe(200);
       expect(r.headers()['x-robots-tag']).toBe('noindex, nofollow');
-      const cfg = (await r.json()) as { colours: { code: string }[] };
-      for (const hidden of ['AC07', 'AC11']) expect(cfg.colours.map((c) => c.code)).not.toContain(hidden);
-      expect(cfg.colours).toHaveLength(10);
+      const cfg = (await r.json()) as { colours: { code: string; image: string | null }[]; models: { profile: string }[] };
+      for (const hidden of ['AC07', 'AC11', 'AC16']) expect(cfg.colours.map((c) => c.code)).not.toContain(hidden);
+      expect(cfg.colours).toHaveLength(13);
+      expect(cfg.colours.filter((c) => ['AC15', 'AC17', 'AC18'].includes(c.code)).map((c) => c.image)).toEqual([null, null, null]);
+      expect(cfg.models.map((m) => m.profile)).toEqual(['flat', 'frame', 'handleless']);
       await enter(page, lang, false, 'formex');
       await noSideScroll(page);
       await formexShot(page, lang, w, h, '1-landing');
@@ -186,12 +189,13 @@ for (const lang of LANGS) {
       await page.getByTestId('sim-file').setInputFiles(PHOTO);
       await page.getByTestId('sim-agree').click();
       await expect(page.getByTestId('sim-after')).toBeVisible({ timeout: 60_000 });
-      await expect(page.getByTestId('sim-colours').getByRole('button')).toHaveCount(10);
+      await expect(page.getByTestId('sim-colours').getByRole('button')).toHaveCount(13);
+      await expect(page.getByTestId('sim-models').getByRole('button')).toHaveCount(3);
       await expect(page.getByTestId('sim-colours').getByRole('button', { name: /AC09/ })).toHaveAttribute('aria-pressed', 'true');
       await expect(page.getByTestId('sim-save')).toBeEnabled({ timeout: 30_000 });          // AC09's render is in
       await formexShot(page, lang, w, h, '2-result-AC09');
       const text = await page.getByTestId('sim-root').innerText();
-      for (const hidden of ['AC07', 'AC11']) expect(text).not.toContain(hidden);
+      for (const hidden of ['AC07', 'AC11', 'AC16']) expect(text).not.toContain(hidden);
       expect(text).not.toMatch(/\u20aa|\$|price|מחיר/i);
       await page.getByTestId('sim-colours').getByRole('button', { name: /AC02/ }).click();
       await expect(page.getByTestId('sim-colours').getByRole('button', { name: /AC02/ })).toHaveAttribute('aria-pressed', 'true');
@@ -200,6 +204,16 @@ for (const lang of LANGS) {
       await sliderReadsFromTheStart(page, lang, 30);
       await noSideScroll(page);
       await formexShot(page, lang, w, h, '3-result-AC02');
+      // T-141: the new designs and the drawn chips (AC15 / AC17 / AC18 at the strip's end)
+      await page.getByTestId('sim-models').getByRole('button').nth(1).click();
+      await expect(page.getByTestId('sim-models').getByRole('button').nth(1)).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.getByTestId('sim-save')).toBeEnabled({ timeout: 30_000 });
+      await page.getByTestId('sim-colours').getByRole('button', { name: /AC17/ }).click();
+      await expect(page.getByTestId('sim-colours').getByRole('button', { name: /AC17/ })).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.getByTestId('sim-save')).toBeEnabled({ timeout: 30_000 });
+      await page.getByTestId('sim-models').scrollIntoViewIfNeeded();
+      await noSideScroll(page);
+      await formexShot(page, lang, w, h, '4-shaker-AC17');
       await context.close();
     });
   }

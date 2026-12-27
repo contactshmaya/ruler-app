@@ -117,6 +117,7 @@ class MapProvider(Protocol):
 class RenderEngine(Protocol):
     name: str
     ready: bool
+    # T-141: an engine may also take style= / handles= (keyword only, sent only when the job has a design)
     def render(self, image_bgr: np.ndarray, map_doc: dict, color_hex: str) -> tuple[np.ndarray, np.ndarray, dict]: ...
 
 
@@ -194,7 +195,7 @@ def included_glass_painted(map_doc: dict) -> dict:
 class FakeRenderEngine:
     name, ready = "fake", True
 
-    def render(self, image_bgr, map_doc, color_hex):
+    def render(self, image_bgr, map_doc, color_hex, style=None, handles=None):   # T-141: design ignored (colour only)
         H, W = image_bgr.shape[:2]
         mask = np.zeros((H, W), np.uint8)
         q = quads({"lines": map_doc["lines"], "fronts": [f for f in map_doc["fronts"] if paints(f)]})
@@ -220,7 +221,7 @@ class FakeRenderEngine:
 class OffRenderEngine:
     name, ready = "off", False
 
-    def render(self, image_bgr, map_doc, color_hex):
+    def render(self, image_bgr, map_doc, color_hex, style=None, handles=None):
         raise NotConfigured("RENDER_ENGINE=off")
 
 
@@ -1092,6 +1093,10 @@ class YuvalRenderEngine:
     style, quality, grow, margin = "slab", 95, 3, 16    # grow 3 px = D-47 (fronts + named extra areas + 3 px)
     EDGE_OUT_PX = 1                                     # D-115: paint may go 1 px past a front's edge, no further
     target = staticmethod(_yuval_render_job)            # tests swap in a stand-in
+    # T-141 (D-301): the designs a job may ask for. Style: slab | shaker (65 mm frame). Handles: None (the engine's
+    # default, as before) | "none" | "integrated" (the routed finger pull, slab only). Anything else is refused.
+    STYLES = ("slab", "shaker")
+    HANDLES = (None, "none", "integrated")
 
     def __init__(self, timeout_s: float = 90.0, assets=None, self_test: bool | None = None):
         self.timeout_s = float(timeout_s)
@@ -1233,9 +1238,9 @@ class YuvalRenderEngine:
             | (cv2.dilate(named.astype(np.uint8), np.ones((g, g), np.uint8)) > 0)
         return lim & self.d47_mask(shape, map_path, (fronts, named, q))
 
-    def _one(self, tmp, map_name, color_hex, W, deadline):
-        return _run_child(self.target, (tmp, color_hex, self.style, W, self.quality, self.grow, self.margin,
-                                        map_name, None), deadline, self.child_extra_env())
+    def _one(self, tmp, map_name, color_hex, W, deadline, style=None, handles=None):
+        return _run_child(self.target, (tmp, color_hex, style or self.style, W, self.quality, self.grow, self.margin,
+                                        map_name, handles), deadline, self.child_extra_env())
 
     def _checked(self, r, image_bgr):
         out, mask = r.get("after_raw"), r.get("paint_mask")
@@ -1249,7 +1254,10 @@ class YuvalRenderEngine:
             raise RuntimeError("render size changed")
         return out, mask.astype(bool)
 
-    def render(self, image_bgr, map_doc, color_hex):
+    def render(self, image_bgr, map_doc, color_hex, style=None, handles=None):
+        """style / handles (T-141): one job's design; None = slab with the engine's default handles (as before)."""
+        if style not in (None,) + self.STYLES or handles not in self.HANDLES:
+            raise ValueError("unknown render style or handles")
         deadline = time.monotonic() + self.timeout_s
         H, W = image_bgr.shape[:2]
         cov = covered_by_painted(map_doc, image_bgr.shape)
@@ -1272,8 +1280,8 @@ class YuvalRenderEngine:
             if not _YUVAL_LOCK.acquire(timeout=max(0.0, deadline - time.monotonic())):
                 raise RenderTimeout("render queue")
             try:
-                r = self._one(tmp, "map_final.json", color_hex, W, deadline)
-                r2 = self._one(tmp, "map_cover.json", color_hex, W, deadline) if cov is not None else None
+                r = self._one(tmp, "map_final.json", color_hex, W, deadline, style, handles)
+                r2 = self._one(tmp, "map_cover.json", color_hex, W, deadline, style, handles) if cov is not None else None
             finally:
                 _YUVAL_LOCK.release()
         out, mask = self._checked(r, image_bgr)
@@ -1312,6 +1320,10 @@ class YuvalRenderEngine:
         out, mask, gap_px = keep_seam_gaps(image_bgr, out, mask, map_doc)   # T-128: the photo's gap stays
         out, mask, wt_px, wt = keep_worktop(image_bgr, out, mask, map_doc)   # T-144: the worktop wins
         info = {k: r.get(k) for k in ("engine", "handles", "seconds", "raw_diff_outside", "warning")}
+        if style or handles:
+            info.update(style=style or self.style, handles_asked=handles)
+            if r.get("warning"):                         # e.g. the engine fell back from shaker to slab (export_web)
+                log.warning("render design %s/%s: engine warning", style or self.style, handles)
         info.update(painted_px=int(mask.sum()), d47_clipped_px=int(wide.sum()), edge_cut_px=int(far.sum()),
                     hidden_px=hidden_px, cover_px=cover_px, edge_soft_px=soft_px, edge_lift_px=lift_px, edge_strip_px=strip_px, occluder_px=occ_px,
                     seam_gap_px=gap_px, worktop_px=wt_px, worktop_band=wt)

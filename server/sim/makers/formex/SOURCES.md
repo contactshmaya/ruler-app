@@ -44,9 +44,17 @@ Notes: English colour names are our translation. Colours are taken from the matt
 D-236). The large images are the same photos at higher resolution and give the same colours (within 1 level), so the
 site's own pictures set the limit: AC07 "black" reads #4C4C4A, as shown on Formex's site; **AC07 is hidden** (`"hidden": true`, CTO 2026-12-24): it renders mid grey until T-078 (dark-colour render fix) passes. The demo opens on AC09 (`lead_colour`) and shows 10 colours. **AC01 and AC11 are one identical picture on the site**
 (thumbnail and large image byte-identical; the group page's own alt tags pair 1950 = AC01, 1984 = AC11), so AC11 "snow"
-cannot be told apart from AC01 "antique white" here. **AC11 is hidden** (`"hidden": true` in formex.json; CTO 2026-12-24): the site uses AC01's picture for it, so the demo shows 11 colours. AC10 and AC14 are flat
+cannot be told apart from AC01 "antique white" here. **AC11 is hidden** (`"hidden": true` in formex.json; CTO 2026-12-24): the site uses AC01's picture for it, so the demo shows 10 colours (12 in the file, AC07 and AC11 hidden; corrected under T-141, it said 11). AC10 and AC14 are flat
 fills (the same colour in every half of the image): stable. Only the CleanTech Acryl group was used; it is one flat model
 here (the renderer paints colour only). No prices were read or stored.
+
+## T-141 (D-301): three more colours, no new pictures
+
+AC15 Bistro #A19E95, AC17 Coffee #BEA795 and AC18 Greige #F3E9D4 are shown, AC16 Rosemary #414D43 is in the file but
+hidden. Their codes, Hebrew names and hex values come from the shade library we already hold (Yuval's colour library,
+`colors/library.json` in the render assets, flat fills); English names are our translation. **Nothing was fetched from
+formex.co.il and no picture was added**: these colours have no `image`, so the app fills their chip with the hex
+(CSS). The committed set below is unchanged (logo + 10 pictures). Before T-141 the demo showed 10 colours; after it, 13.
 
 ## D-240: committed for the live demo (owner approval D-240, 2026-12-24; T-080)
 
