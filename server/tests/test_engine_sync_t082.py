@@ -13,7 +13,7 @@ from engine import plinth  # noqa: E402
 from engine.rulepack import load_pack  # noqa: E402
 from tests.test_engine_sync_t029 import kitchen_map, kitchen_with_handles  # noqa: E402
 
-SOURCE_SHA = "2bf9e16128bfb1d298177cddf8348d084486f445c78063eb4de58cb7a2f02d91"   # Ruler 4716934:engine/plinth.py (LF; T-132 A T9q wall recess, was 995bb1a dfd40b07..., T-113 sync T9p r7, was fef619d 24f6fc63..., was f2356d6 1299f9e3..., was a813052 992a527c..., 22dd676 2f81a5b9..., 5fe3c31 6147281e..., 880c36e 57b9fe0e..., was 0ec1d5a a49f1a59..., 36d5bda f43b4b8a...)
+SOURCE_SHA = "9de9da610ce61e2d46fe0871eb6761948f9aa7cb43fd9a7d6394109e0493075a"   # Ruler bd3fab8:engine/plinth.py (LF; T-132 A r3 T9q appliance door end, was 4716934 2bf9e161..., T9q wall recess, was 995bb1a dfd40b07..., T-113 sync T9p r7, was fef619d 24f6fc63..., was f2356d6 1299f9e3..., was a813052 992a527c..., 22dd676 2f81a5b9..., 5fe3c31 6147281e..., 880c36e 57b9fe0e..., was 0ec1d5a a49f1a59..., 36d5bda f43b4b8a...)
 T9K_FLAGS = ("end_rules", "occlusion_trim", "seam_gap_keep", "tall_by_neighbour", "ajar_door_ends", "reach_object",
              "wall_line", "corner_top", "corner_bay",
              "ajar_nearest", "end_colour_trim", "end_seam", "open_bay_band",   # + T9l (T-085 sync)
@@ -21,7 +21,7 @@ T9K_FLAGS = ("end_rules", "occlusion_trim", "seam_gap_keep", "tall_by_neighbour"
              "panel_corner", "top_below_parts",                               # + T9n (T-104 sync)
              "floor_clamp",                                                   # + T9o (T-113 sync)
              "floor_gap", "corner_part_clip", "top_snap", "bay_floor",         # + T9p (T-113 follow-up sync; bay_run is OFF, r7b)
-             "wall_recess")                                                   # + T9q (T-132 A)
+             "wall_recess", "appliance_door_end")                             # + T9q (T-132 A, r3)
 
 
 class TestPlinthSyncT082(unittest.TestCase):

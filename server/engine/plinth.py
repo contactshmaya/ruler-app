@@ -152,6 +152,8 @@ DEFAULTS = {
                                        # the wall seen from the camera (_wall_recess_px), not at the door plane's line
     "recess_ratio": 0.5,               # plinth set-back behind the door face / plinth height (~ 50-60 mm behind a
                                        # 100-120 mm plinth; the low end, so the end is never pulled in too far)
+    "appliance_door_end": False,       # T9q (T-132 A, CTO rule): an appliance end stops at the photo's visible plinth end,
+                                       # else under the end door's outer edge, never beyond it
     "recess_focal_35mm": 26.0,         # 35 mm-equivalent focal length of a phone's main camera (no EXIF on the work image)
     # T9j (owner review of the T9i sheet, output/T9i_plinth_ends_20261221/review/QUESTIONS.md)
     "seam_gap_keep": False,            # a floor line that is no thin dark gap moves up, parallel, onto the dark plinth-
@@ -2102,7 +2104,18 @@ def _end_rules(pls, parts, verts, lab, W, H, c):
                 # T9j (owner T9i crop 4, bs06 old): the plinth runs on past the cabinet side, in its own colour, up
                 # to an object standing on the floor (a tall unit's side panel): that is the corner - flush with it
                 s_o = _reach_object(lab, pl, s_e, sgn, mu_p, W, H, c)
-                if s_o is not None:
+                nb_o = None
+                if s_o is not None and c.get("appliance_door_end"):
+                    for k_ in range(2, max(3, n_out) + 1):      # just past the object's start (end_out_min)
+                        nb_o = _end_part_beyond(parts, pl, s_o + sgn * float(k_), side, o_mid)
+                        if nb_o is not None:
+                            break
+                if nb_o is not None and nb_o[1] == "appliance":
+                    # T9q (T-132 A, CTO rule): the object reached is an appliance of the map (a dishwasher seen
+                    # frontally, the band dark up to it): the appliance end rule below, never past the door's edge
+                    etype, nb = "appliance", nb_o
+                    info["beyond"] = "appliance %s past the cabinet side" % nb_o[0]
+                elif s_o is not None:
                     info["reached_object_px"] = round(float((s_o - s_e) * sgn), 1)
                     info["beyond"] = "object down to the floor past the cabinet side"
                     if (s_o - pl.s[1 - side]) * sgn >= 4 * step:
@@ -2141,6 +2154,19 @@ def _end_rules(pls, parts, verts, lab, W, H, c):
                     info["setback"] = "default %.2f x plinth height" % c["setback_default"]
             elif etype == "appliance":
                 s_new = s_e
+                if c.get("appliance_door_end"):
+                    # T9q (ruler-app T-132 A, CTO rule): the plinth ends at the cabinet side where the photo shows it
+                    # (the visible plinth end, inside the end found so far); where it does not (a frontal view, the
+                    # band dark up to the appliance) it ends under the end door's outer edge, never beyond it
+                    s_d = _door_edge_s(parts, pl, side)
+                    if vis_in is not None and vis_in > 0.5:
+                        s_new = vis
+                        info["appliance_end"] = "photo"
+                    elif s_d is not None:
+                        s_new = s_d if (s_e - s_d) * sgn > 0 else s_e
+                        info["appliance_end"] = "door edge"
+                    if s_d is not None and (s_new - s_d) * sgn > 0:
+                        s_new = s_d                      # never beyond the door's outer edge
             else:
                 gap = c["wall_gap"] * ph
                 if c.get("wall_recess"):
@@ -2154,6 +2180,24 @@ def _end_rules(pls, parts, verts, lab, W, H, c):
                 continue
             pl.s[side] = float(s_new)
             pl.ends[side] = dict(e, end_type=etype, **info)
+
+
+def _door_edge_s(parts, pl, side):
+    """T9q: s on the plinth's top line of the run's end front's outer side (the outermost of the run's own parts at
+    this end), or None."""
+    own = set(pl.r.get("parts", []))
+    best = None
+    for fid, typ, kind, q in parts:
+        if fid not in own:
+            continue
+        a, b = (q[1], q[2]) if side == 1 else (q[0], q[3])
+        x = _seg_x(np.asarray(a, float), np.asarray(b, float), pl.T0, pl.T1)
+        if x is None:
+            continue
+        s_ = float(np.dot(x - pl.T0, pl.u))
+        if best is None or (s_ > best if side == 1 else s_ < best):
+            best = s_
+    return best
 
 
 def _wall_recess_px(pl, s_e, sgn, ph, W, H, c):
