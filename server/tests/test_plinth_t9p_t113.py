@@ -457,13 +457,15 @@ class BayFloor(unittest.TestCase):
         self.assertEqual(pls[0]["run"], right["id"])                     # the run of the plinth it continues
         self.assertEqual({p.get("run") for p in rep["plinths"]}, {right["id"]})
 
-    def test_3_6_bay_run_off_keeps_own_runs_pack_on(self):
+    def test_3_6_bay_run_off_keeps_own_runs_pack_off(self):
         new, rep = self._add(_two_runs(), bay_floor=True, bay_run=False)
         pls = [f for f in new["fronts"] if f.get("type") == "plinth"]
         self.assertEqual(sorted(f["run"] for f in pls), sorted(f["id"] for f in pls))
         self.assertFalse(PL.DEFAULTS["bay_run"])
         from engine.rulepack import load_pack
-        self.assertTrue(load_pack("kitchens")["plinth_rule"]["bay_run"])
+        # r7b, deliberate intent change (not a loosening): the pack turns bay_run OFF after the app renders - a shared
+        # run kept two boards' photo difference (own_hob_low PL1 44 vs PL2 62); 3.5 still proves the switch works
+        self.assertFalse(load_pack("kitchens")["plinth_rule"]["bay_run"])
 
     def test_3_2_off_bay_stays_open(self):
         new, rep = self._add(_two_runs(), bay_floor=False)

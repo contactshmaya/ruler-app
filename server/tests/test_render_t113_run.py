@@ -113,6 +113,40 @@ class TestBayColumnsUnderTheRun(unittest.TestCase):
         assert_no_bleed(self.img, self.out, self.mask)
 
 
+class TestBayMeetsItsNeighbours(unittest.TestCase):
+    """T-113 follow-up r7b (own_075318 PL1, and own_hob_low after r7): the plinth carried through the open bay is its
+    own plinth (own run, own divisor - a shared run made two separate boards keep their photo difference: own_hob_low
+    PL1 44 vs PL2 62). Its bay columns (no front above) are capped at a level ramped between the plinth light on the
+    covered columns at each side - its own under the door, the next plinth's beyond the joint - so it meets both
+    without a step. K1 x 100-501 (B1 above x 100-301, open bay x 301-501), K2 x 501-700 its own run. Fails on edd8384:
+    the bay is K1's alone, uncapped."""
+
+    @classmethod
+    def setUpClass(cls):
+        img, m = plinth_case()
+        img[Y0:Y1, X0:X1] = (22, 36, 50)
+        img[Y0:Y1, 301:501] = (60, 95, 130)                         # the kick in the open bay: more light
+        m["fronts"] = [f for f in m["fronts"] if f["id"] not in ("B2", "B3")]
+        cls.img, cls.map = img, _split(m, run_b="K2")               # K1 | K2 at x 501, separate runs
+        cls.out, cls.mask, _ = YuvalRenderEngine().render(cls.img, cls.map, GRAPHITE)
+        band = cls.out[Y0 + 6:Y1 - 6]
+        cls.col = np.array([float(np.median(_L(band[:, x]))) for x in range(cls.out.shape[1])])
+
+    def test_4_bay_not_lighter_than_beside(self):
+        c = self.col
+        bay = float(np.median(c[320:480]))
+        beside = max(float(np.median(c[120:280])), float(np.median(c[520:680])))
+        self.assertLessEqual(bay, beside + 1.0, (bay, beside))
+
+    def test_5_no_step_at_the_joint_or_the_bay_edge(self):
+        c = self.col
+        self.assertLess(abs(float(np.median(c[488:498])) - float(np.median(c[504:514]))), 2.0)   # joint K1 | K2
+        self.assertLess(abs(float(np.median(c[288:298])) - float(np.median(c[304:314]))), 2.0)   # door | bay
+
+    def test_zero_bleed(self):
+        assert_no_bleed(self.img, self.out, self.mask)
+
+
 class TestEngineMapKeepsRun(unittest.TestCase):
     def test_run_on_plinths_only(self):
         from cloud.providers import engine_map

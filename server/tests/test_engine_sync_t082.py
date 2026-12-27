@@ -20,7 +20,7 @@ T9K_FLAGS = ("end_rules", "occlusion_trim", "seam_gap_keep", "tall_by_neighbour"
              "end_local_colour", "line_bay",                                  # + T9m (T-097 sync)
              "panel_corner", "top_below_parts",                               # + T9n (T-104 sync)
              "floor_clamp",                                                   # + T9o (T-113 sync)
-             "floor_gap", "corner_part_clip", "top_snap", "bay_floor", "bay_run")   # + T9p (T-113 follow-up sync)
+             "floor_gap", "corner_part_clip", "top_snap", "bay_floor")        # + T9p (T-113 follow-up sync; bay_run is OFF, r7b)
 
 
 class TestPlinthSyncT082(unittest.TestCase):
@@ -37,6 +37,7 @@ class TestPlinthSyncT082(unittest.TestCase):
         self.assertTrue(p["enabled"])
         for k in T9K_FLAGS:
             self.assertIs(p[k], True, k)
+        self.assertIs(p["bay_run"], False)            # T9p r7b: a shared run kept two boards' photo difference
 
     def test_off_leaves_the_map(self):
         """The rule can still be turned off: the pack's settings with enabled false add nothing, even on a map with

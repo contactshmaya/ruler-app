@@ -1255,13 +1255,16 @@ PLINTH_JOINT_PX = 6
 # unchanged. False = each piece on its own (T-113 b).
 RULER_PLINTH_RUN_LIGHT = True
 
-# RULER-APP (T-113 follow-up r7, owner's eye on the synced render, own_075318: the plinth carried through the open
+# RULER-APP (T-113 follow-up r7b, owner's eye on the synced render, own_075318: the plinth carried through the open
 # shelf bay came out 92 vs 70 beside the drawer-run plinth and lighter than the fronts above - the photo's kick in the
-# bay is lit more and only the fronts' level capped it): in a plinth run of several pieces (Ruler T9p: split pieces,
-# and since r7 a plinth carried across an open bay joins the run it continues), the columns with no painted front
-# directly above take the run's light under its fronts (median, over the columns that have one) as their cap. Runs
-# without such columns, and plinths alone in their run, are unchanged. False = r6 behaviour.
+# bay is lit more and only the fronts' level capped it): a recoloured plinth's columns with no painted front directly
+# above (an open bay) are capped at a level ramped along x between the plinth light on the covered columns at each
+# side (median of the nearest BAY_CAP_COLS columns; its own under a door or the next plinth's beyond a joint, any
+# plinth in the same row; a plinth with no front above at all gives all its columns), so the bay meets both without a step; one side only -> that side's level. Columns under a
+# front, plinths with none uncovered and plinths with no front above at all (T-113 b's rule) are unchanged. (r7 first lit the bay plinth with the next plinth's run; a
+# shared divisor made separate boards keep their photo difference, own_hob_low PL1 44 vs PL2 62.) False = r6.
 RULER_PLINTH_BAY_CAP = True
+BAY_CAP_COLS = 30
 
 
 def _plinth_top_sample(Yw, core, poly, x0, y0):
@@ -1372,17 +1375,16 @@ def _plinth_shade(recs, Y, win, g, med):
     return rho_own, lev_cap, shade_rep
 
 
-def _front_cols(recs, core, x0, y0):
-    """RULER-APP (T-113 r7): per column of a plinth window, True where a painted front stands directly above (its box
-    spans the column and its bottom lies within 3 plinth heights above the plinth's top there, as _plinth_near)."""
+def _front_cols(quads_, core, x0, y0):
+    """RULER-APP (T-113 r7b): per column of a plinth window, True where a map front stands directly above (painted or
+    kept as photographed; its box spans the column and its bottom lies within 3 plinth heights above the plinth's top
+    there, as _plinth_near). quads_: the fronts' quads."""
     n = core.shape[1]
     out = np.zeros(n, bool)
     rows = np.where(core.any(0), core.argmax(0), -1)
     hgt = core.sum(0)
-    for r in recs:
-        if not r.get("Elevel"):
-            continue
-        q = np.asarray(r["q"], float)
+    for q in quads_:
+        q = np.asarray(q, float)
         qx0, qy0 = q.min(0)
         qx1, qy1 = q.max(0)
         c0, c1 = max(int(np.ceil(qx0)) - x0, 0), min(int(np.floor(qx1)) - x0 + 1, n)
@@ -1410,18 +1412,54 @@ def _plinth_run_shade(img, Y, recs, g, prot, sm, jpx, pieces):
     if core_e.sum() < 4:
         return None, None, None
     _, med = _luma_E(Y[y0:y1, x0:x1], core_e, a, sm, 1.0, jpx)
-    res = _plinth_shade(recs, Y, (x0, y0, x1, y1), g, med)
-    if not RULER_PLINTH_BAY_CAP or res[0] is None:
-        return res
-    cols = _front_cols(recs, core, x0, y0)                       # T-113 r7: the bay columns' cap
-    sel = core_e & cols[None, :]
-    if cols.all() or sel.sum() < 50:
-        return res
-    E, _ = _luma_E(Y[y0:y1, x0:x1], core_e, a, sm, res[0], jpx)
-    ref = float(np.median(E[sel]))
-    if res[1] is not None:
-        ref = min(ref, float(res[1]))
-    return res + ((x0, cols, ref),)
+    return _plinth_shade(recs, Y, (x0, y0, x1, y1), g, med)
+
+
+def _plinth_bay_cap(out, quads_, rep):
+    """RULER-APP (T-113 r7b): see RULER_PLINTH_BAY_CAP. Changes the recoloured plinths' E in place (bay columns only)."""
+    pl = [r for r in out if r.get("mode") is not None]
+    prof = []
+    for r in pl:
+        x0, y0, x1, y1 = r["win"]
+        core = r["a"] > 0.5
+        cols = _front_cols(quads_, core, x0, y0) & core.any(0)
+        src = cols if cols.any() else core.any(0)        # a plinth with no front above: its own light is the side
+        ce = np.array([float(np.median(r["E"][core[:, c], c])) if src[c] else np.nan for c in range(core.shape[1])])
+        prof.append((r, core, cols, src, ce))
+    for r, core, cols, _, _ in prof:
+        x0, y0, x1, y1 = r["win"]
+        bay = core.any(0) & ~cols
+        if not bay.any() or not cols.any():              # a plinth with no front above at all: T-113 b's rule
+            continue
+        h = max(y1 - y0, 8)
+        xs, vs = [], []
+        for r2, c2, _, k2, e2 in prof:
+            a0, b0, a1, b1 = r2["win"]
+            if b1 < y0 - h or b0 > y1 + h or not k2.any():
+                continue
+            idx = np.where(k2)[0]
+            xs.append(idx + a0)
+            vs.append(e2[idx])
+        if not xs:
+            continue
+        xs, vs = np.concatenate(xs), np.concatenate(vs)
+        o = np.argsort(xs)
+        xs, vs = xs[o], vs[o]
+        n_ = BAY_CAP_COLS
+        for c in np.where(bay)[0]:
+            X = x0 + c
+            i = int(np.searchsorted(xs, X))
+            left = (float(xs[i - 1]), float(np.median(vs[max(0, i - n_):i]))) if i > 0 else None
+            right = (float(xs[i]), float(np.median(vs[i:i + n_]))) if i < len(xs) else None
+            if left and right:
+                t = (X - left[0]) / max(right[0] - left[0], 1.0)
+                ref = left[1] + (right[1] - left[1]) * t
+            else:
+                ref = (left or right)[1]
+            col = r["E"][:, c]
+            r["E"][:, c] = np.minimum(col, np.float32(ref))
+        if isinstance(rep.get(r["id"]), dict):
+            rep[r["id"]]["bay_cols"] = int(bay.sum())
 
 
 def _near_rho(recs, RHO, win, shape, g0, pad=60):
@@ -1512,11 +1550,9 @@ def _prepare_extras(img, spec, extras, recs, cfg, Y, lin, occ, RHO, light, info,
                     run_shade[rk] = _plinth_run_shade(img, Y, recs, g, prot, sm, jpx,
                                                       [x for x in extras if x["type"] == "plinth"
                                                        and (x.get("run") or x.get("split_from")) == rk])
-                rho_own, lev_cap, shade_rep = run_shade[rk][:3]
-                bay = run_shade[rk][3] if len(run_shade[rk]) > 3 else None
+                rho_own, lev_cap, shade_rep = run_shade[rk]
                 shade_rep = dict(shade_rep, run=str(rk)) if shade_rep is not None else {"run": str(rk)}
             else:
-                bay = None
                 rho_own, lev_cap, shade_rep = _plinth_shade(recs, Y, (x0, y0, x1, y1), g, med)
             if rho_own is not None:
                 rho_px = rho = rho_own
@@ -1526,14 +1562,6 @@ def _prepare_extras(img, spec, extras, recs, cfg, Y, lin, occ, RHO, light, info,
                 E = np.minimum(E, np.float32(lev_cap)).astype(np.float32)
                 if capped and shade_rep is not None:
                     shade_rep["capped_px"] = capped
-            if RULER_PLINTH_BAY_CAP and bay is not None:                    # T-113 r7: no front above -> the run's
-                bx0, bcols, bref = bay                                      # light under its fronts
-                c0 = x0 - bx0
-                pc = bcols[c0:c0 + (x1 - x0)]
-                if len(pc) == x1 - x0 and not pc.all():
-                    E = np.where(pc[None, :], E, np.minimum(E, np.float32(bref))).astype(np.float32)
-                    if shade_rep is not None:
-                        shade_rep["bay_cols"] = int((~pc).sum())
         rec = dict(id=e.get("id", "x%d" % i), type=e["type"], kind=e.get("kind"), win=(x0, y0, x1, y1), a=a, E=E,
                    rho=rho, g=g, Elevel=float(med / max(rho, 1e-3)), mode=mode)
         if mode is not None:
@@ -1565,6 +1593,9 @@ def _prepare_extras(img, spec, extras, recs, cfg, Y, lin, occ, RHO, light, info,
         rec["noise"] = cv2.GaussianBlur(rng.standard_normal((y1 - y0, x1 - x0)).astype(np.float32), (0, 0), 0.55)
         done[y0:y1, x0:x1] |= core
         out.append(rec)
+    if RULER_PLINTH_BAY_CAP and RULER_PLINTH_OWN_SHADE:              # RULER-APP (T-113 r7b): open-bay columns
+        _plinth_bay_cap(out, [f["quad"] for f in spec["fronts"] if f.get("quad") is not None and
+                              (f.get("type", "front") == "front" or f.get("keep_original"))], rep)   # kept: still a front
     # automatic seams: pixels between two fronts of one group (at most "seams" px apart) that no element covers -
     # the gap or the narrow strip between them keeps its own light, in the new colour
     n = int(cfg.get("seams", 0) or 0)
