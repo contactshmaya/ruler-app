@@ -8,7 +8,11 @@ import { formatDay } from '../../core/dates';
 import type { Country } from '../../core/locale';
 import { jobLabel, jobsOpenFirst, photoCount } from '../../core/shell';
 import { useCountry } from '../quote/common';
-import { signOutAndForget } from '../quote/deps';
+import { canGoBack, canSkip, currentStep, edit, isLast, next, prev, progress, shown, skip, startFlow } from '../../core/stepFlow';
+import { DOOR_MODELS, JOB_COLOURS, JOB_STEPS, jobSetupStart, type DoorModel } from '../../core/setupSteps';
+import { DoorIcon } from '../DoorIcon';
+import { ChoiceGrid, StepWizard } from './StepWizard';
+import { quoteBackend, signOutAndForget } from '../quote/deps';
 import EndMeasuring from '../quote/EndMeasuring';
 import { useMeasurerLock } from '../quote/measurer';
 import { shellStore } from './deps';
@@ -79,24 +83,51 @@ export function JobName({ p }: { p: { title: string; job_number: number } }) {
 export function NewJob() {
   const { t } = useTranslation();
   const s = useStore(shellStore);
-  const [title, setTitle] = useState('');
+  // T-123 (D-276): one question per step – the job's name, its door style, its colour – each may be skipped (no name =
+  // the job number; no style or colour = none chosen, the preview starts with its default colour)
+  const [flow, setFlow] = useState(() => startFlow(JOB_STEPS, jobSetupStart()));
+  const step = currentStep(flow).id;
+  const title = shown(flow, 'name');
 
   // the photo-use tick is asked for on the photo-upload screen, per job (D-156)
-  async function create() {
+  async function create(f: typeof flow) {
+    const title = f.values.name;
     const p = await shellStore.getState().createProject(title);
-    if (p) go({ name: 'photos', job: p.project_id });
+    if (!p) { setFlow({ ...f, done: false }); return; }   // refused: the last step stays, with the reason
+    const look = { model: f.values.model, colour: f.values.colour };
+    if (look.model || look.colour) await quoteBackend.saveJobLook?.(p.project_id, look).catch(() => { /* the job is made; no look kept */ });
+    go({ name: 'photos', job: p.project_id });
   }
+  const moved = (f: typeof flow) => { setFlow(f); if (f.done) void create(f); };
+  const { n, of } = progress(flow);
 
   return (
     <>
       <TopBar title={t('shell.newJob.title')} screen="new-job" onBack={() => go({ name: 'jobs' })} />
       <div className="content">
-        <form className="wrap card vstack" style={{ maxWidth: 560 }} onSubmit={(e) => { e.preventDefault(); void create(); }}>
-          <label className="field"><span>{t('shell.newJob.name')}</span>
-            <input className="input" value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} autoFocus /></label>
-          {s.refusal?.at === 'project' && <ReasonBanner r={s.refusal} />}
-          <button type="submit" className="btn btn-primary btn-lg" disabled={s.busy}>{t('shell.newJob.create')}</button>
-        </form>
+        <div className="wrap wizard-wrap">
+          <StepWizard id={step} n={n} of={of} busy={s.busy}
+            title={t(step === 'name' ? 'setup.job.nameQ' : step === 'model' ? 'setup.job.modelQ' : 'setup.job.colourQ')}
+            canBack={canGoBack(flow)} canSkip={canSkip(flow)} onBack={() => setFlow(prev(flow))}
+            onSkip={() => moved(skip(flow))} onNext={() => moved(next(flow).flow)}
+            nextLabel={isLast(flow) ? t('shell.newJob.create') : undefined}>
+            {step === 'name' && (
+              <label className="field"><span>{t('shell.newJob.name')}</span>
+                <input className="input" value={title} maxLength={120} onChange={(e) => setFlow(edit(flow, 'name', e.target.value))} autoFocus /></label>
+            )}
+            {step === 'model' && (
+              <ChoiceGrid<DoorModel> testId="job-model" label={t('setup.job.modelQ')} value={shown(flow, 'model')}
+                onChange={(m) => setFlow(edit(flow, 'model', m))}
+                options={DOOR_MODELS.map((m) => ({ id: m, label: t(`setup.model.${m}`), picture: <DoorIcon profile={m} size={1.8} /> }))} />
+            )}
+            {step === 'colour' && (
+              <ChoiceGrid testId="job-colour" label={t('setup.job.colourQ')} value={shown(flow, 'colour')}
+                onChange={(c) => setFlow(edit(flow, 'colour', c))}
+                options={JOB_COLOURS.map(([c, name]) => ({ id: c, label: t(`swatch.${name}`), picture: <span className="swatch-fill" style={{ background: c }} /> }))} />
+            )}
+            {isLast(flow) && s.refusal?.at === 'project' && <ReasonBanner r={s.refusal} />}
+          </StepWizard>
+        </div>
       </div>
     </>
   );

@@ -234,6 +234,7 @@ for (const lang of LANGS) {
       await btn('quote.settings.open').click();
       await typePin(page, PIN);
       await expect(page.getByRole('heading', { level: 1, name: exact(t('quote.settings.title')) })).toBeVisible();
+      await btn('quote.setup.all').click();      // T-123: new settings open as steps; this test fills the full form
       await page.getByRole('textbox', { name: exact(t('quote.settings.materialName', { n: 1 })) }).fill(MATERIAL[lang]);
       const unit = t(`quote.settings.perUnit.${lang === 'he' ? 'm2' : 'ft2'}`);
       await page.getByRole('textbox', { name: exact(t('quote.settings.rate', { unit, n: 1 })) }).fill(RATE[lang]);

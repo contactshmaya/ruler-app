@@ -294,3 +294,46 @@
   .shell:has(> .sumbar) > .content, .shell .quote-screen:has(> .sumbar) > .content { padding-block-end: calc(var(--s-4) + var(--sumbar-room)); }
 }
 @media (max-width: 599px) { .shell .sumbar { position: static; } }
+
+/* T-123 (D-276 "Adopt 4"): one question per step. One white card, calm type, the question as the title, choices as a
+   grid of pictures with a small tick on the chosen one; Previous / Skip / Next at the card's foot. */
+.shell .wizard-wrap { max-width: 640px; }
+.shell .wizard { display: flex; flex-direction: column; gap: var(--s-4); padding: var(--s-6); }
+.shell .wz-head { display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap; }
+.shell .wz-count { color: var(--c-text-2); font-size: var(--fs-label); }
+.shell .wz-dots { display: flex; gap: 6px; flex: 1; min-width: 120px; }
+.shell .wz-dots i { flex: 1; height: 4px; border-radius: 2px; background: var(--c-surface-3); }
+.shell .wz-dots i.on { background: var(--c-primary); }
+.shell .wz-q { font-size: var(--fs-headline); line-height: 1.3; }
+.shell .wz-body { display: flex; flex-direction: column; gap: var(--s-4); }
+.shell .wz-foot { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; padding-block-start: var(--s-4);
+  border-block-start: 1px solid var(--c-border); }
+.shell .wz-skip { background: transparent; color: var(--c-text-2); text-decoration: underline; text-underline-offset: 3px; }
+.shell .wz-note { display: flex; justify-content: center; }
+.shell .wz-all { background: transparent; color: var(--c-primary); }
+
+.shell .choice-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: var(--s-3); }
+.shell .choice { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: var(--s-2);
+  min-height: 120px; padding: var(--s-3); border-radius: var(--r-md); border: 1.5px solid var(--c-border); background: var(--c-surface);
+  font: inherit; color: var(--c-text); text-align: center; cursor: pointer; }
+.shell .choice.on { border: 2px solid var(--c-primary); background: var(--c-primary-soft); }
+.shell .choice-pic { display: grid; place-items: center; width: 100%; height: 64px; color: var(--c-text-2); }
+.shell .choice.on .choice-pic { color: var(--c-on-primary-soft); }
+.shell .choice-t { font-size: var(--fs-label); font-weight: 600; line-height: 1.3; }
+.shell .choice-s { font-size: var(--fs-cap); color: var(--c-text-2); }
+.shell .choice-tick { position: absolute; inset-block-start: 8px; inset-inline-end: 8px; display: grid; place-items: center; width: 24px; height: 24px;
+  border-radius: 50%; background: var(--c-primary); color: var(--c-on-primary); }
+.shell .choice-icon { display: grid; place-items: center; }
+.shell .swatch-fill { display: block; width: 100%; max-width: 120px; height: 64px; border-radius: var(--r-sm); border: 1px solid rgba(20,18,14,.15); }
+/* the colour preview's swatches carry the same tick on the chosen colour */
+.shell .swatch { position: relative; display: inline-grid; place-items: center; padding: 0; }
+.shell .swatch-tick { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: #fff; color: var(--c-text);
+  box-shadow: 0 0 0 1px rgba(20,18,14,.25); }
+
+@media (max-width: 599px) {
+  .shell .wizard { padding: var(--s-4); }
+  .shell .wz-q { font-size: var(--fs-title); }
+  .shell .choice-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .shell .wz-foot .btn-lg { padding-inline: var(--s-4); }
+  .shell .wz-foot .btn-primary { flex: 1; }
+}

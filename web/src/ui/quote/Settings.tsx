@@ -5,7 +5,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from 'zustand';
-import { Check, Plus, X } from 'lucide-react';
+import { Check, ListOrdered, Plus, X } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import { MAX_MATERIALS, type PricingSettings, type TaxMode } from '../../core/pricing';
 import { areaUnitOf, FRONTS_PER_DAY, MAX_PAYMENTS, MIN_PAYMENTS, paymentsTotal, saveChip, taxDisplay, type GateMode, type QuoteKind, type QuoteSettings } from '../../core/quoteFlow';
@@ -17,6 +17,8 @@ import { CurText, defaultTexts, NumField, RateField, Seg, SetTaxRateNote, useCou
 import { quoteBackend, quoteStore } from './deps';
 import { BusinessCard } from './Business';
 import DeleteAccount from './DeleteAccount';
+import SettingsSetup from './SettingsSetup';
+import { setupPending } from '../../core/setupSteps';
 import Gate from './Gate';
 import { lockPrice, unlockPrice, usePriceLock } from './lock';
 import './quote.css';
@@ -44,7 +46,10 @@ function SettingsBody() {
   const chip = useStore(quoteStore, (x) => saveChip(x.saveState, x.invalidFields));
   const [countryErr, setCountryErr] = useState<string | null>(null);
   useEffect(() => { void quoteStore.getState().loadSettings(defaultTexts(t)); }, []);   // the texts only seed new settings
-  if (!s) return <div className="content muted">{t('shell.loading')}</div>;
+  // T-123 (D-276): new settings open as one question per step; the form's "Step by step" button opens them again
+  const [steps, setSteps] = useState<boolean | null>(null);
+  useEffect(() => { if (s && steps === null) setSteps(setupPending(s)); }, [s, steps]);
+  if (!s || steps === null) return <div className="content muted">{t('shell.loading')}</div>;
   // a failed save shows on the chip (store saveState), so the error is not thrown on further here
   const save = (p: Partial<QuoteSettings>) => void quoteStore.getState().saveSettings({ ...s, ...p }).catch(() => {});
   const cur = f.sign(s.currency);
@@ -82,7 +87,10 @@ function SettingsBody() {
         {chip === 'saving' && <span className="chip hide-phone" data-save="saving">{t('quote.settings.saveState.saving')}</span>}
         {chip === 'invalid' && <span className="chip chip-warn" role="status" data-save="invalid">{t('quote.settings.saveState.invalid')}</span>}
         {chip === 'failed' && <span className="chip chip-err" role="alert" data-save="failed">{t('quote.settings.saveState.failed')}</span>}
+        {!steps && <button type="button" className="btn btn-outline" data-setup-open="" aria-label={t('quote.setup.open')} onClick={() => setSteps(true)}>
+          <ListOrdered size={20} /><span className="hide-phone">{t('quote.setup.open')}</span></button>}
       </TopBar>
+      {steps ? <div className="content"><SettingsSetup s={s} save={save} onDone={() => setSteps(false)} /></div> : <>
       <div className="content">
         <div className="set">
           <div className="list-card">
@@ -242,7 +250,7 @@ function SettingsBody() {
           <h3 className="section-h">{t('account.title')}</h3>
           <div className="list-card"><DeleteAccount /></div>
         </div>
-      </div>
+      </div></>}
       {newPin && <NewPin onDone={() => setNewPin(false)} />}
       {gateTo && <Gate mode="pin" onCancel={() => setGateTo(null)} onOpen={() => { save({ gate: gateTo }); setGateTo(null); }} />}
     </div>

@@ -13,6 +13,7 @@ import {
 } from './quoteFlow';
 import type { Country } from './locale';
 import { emptyKitchen, sameKitchen, syncKitchen, type KitchenDoc } from './kitchen';
+import type { JobLook } from './setupSteps';
 
 /** T-042 (CTO Q6, app-CLAUDE §6a): the job's kitchen as last edited on this device, and the engine version that edit
  * started from. Kept until the engine has it; a failed sync keeps it and shows the reason. */
@@ -38,6 +39,10 @@ export interface QuoteBackend {
   loadKitchenDraft?(job: string): Promise<KitchenDraft | null>;
   saveKitchenDraft?(job: string, d: KitchenDraft): Promise<void>;
   forgetKitchenDraft?(job: string): Promise<void>;
+  /** T-123: the job's chosen door style and colour (job setup), on the device with the job's quote. Optional: a
+   * backend without it keeps none (the preview starts with the default colour, as before). */
+  loadJobLook?(job: string): Promise<JobLook | null>;
+  saveJobLook?(job: string, look: JobLook): Promise<void>;
 }
 
 export interface QuoteState {
@@ -217,7 +222,8 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
       // T-020: rates saved per ft² before they were canonical load per m² (idempotent; saved by the next edit)
       const s0 = settingsForCountry(withDefaults(saved ? migrateRates(saved) : {}, t, country()), country());
       // T-019 r4/r5: an old negative or unreadable rate loads as not set (the next edit saves); a stored 0 stays 0
-      const s = { ...s0, tax: fixTaxRate(s0.tax) };
+      // T-123: brand-new settings start the first-run steps (core/setupSteps.ts); saved ones keep their mark or none
+      const s: QuoteSettings = { ...s0, tax: fixTaxRate(s0.tax), ...(saved ? {} : { setup: 'pending' as const }) };
       set({ settings: s });
       // T-018: the first defaults are kept at once, so a later country change can't swap the tax under quotes already
       // priced with them (only the currency of new quotes follows the country)

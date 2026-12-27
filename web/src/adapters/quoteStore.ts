@@ -17,6 +17,7 @@ import { createPinStore, type DevicePin, type DevicePinMark, type PinEngine } fr
 const markOf = (m: DevicePinMark) => ({ v: 2, ...(m.pending ? { pending: 1, ...(m.base ? { base: m.base } : {}) } : {}),
   ...(m.codeId ? { id: m.codeId } : {}) });
 import { orphanQuoteKey } from '../core/account';
+import { readLook } from '../core/setupSteps';
 import { deviceKv, deviceKvSave, lastLogin, noteLogin } from './storage';
 
 async function sha256(text: string): Promise<string> {
@@ -94,12 +95,15 @@ export function createDeviceQuoteBackend(user: () => Promise<string | null>, eng
     checkPin: (pin) => pins.checkPin(pin),
     pinWait: () => pins.pinWait(),
     clearPin: () => pins.clearPin(),
-    forgetJob: async (job) => { deviceKv.del(await key(`job.${job}`)); deviceKv.del(await key(`kitchen.${job}`)); },   // T-025 (+ T-042 kitchen copy)
+    forgetJob: async (job) => { deviceKv.del(await key(`job.${job}`)); deviceKv.del(await key(`kitchen.${job}`)); deviceKv.del(await key(`look.${job}`)); },   // T-025 (+ T-042 kitchen copy)
     // T-042 (Q6): the kitchen's device copy until the engine has it (same login prefix: the account delete removes it;
     // T-042 P1b, §6a: the login's end removes it too – ui/quote/deps.ts forgetKitchenCopiesHere)
     loadKitchenDraft: async (job) => read<KitchenDraft>(await key(`kitchen.${job}`)),
     saveKitchenDraft: async (job, k) => deviceKvSave(await key(`kitchen.${job}`), JSON.stringify(k)),
     forgetKitchenDraft: async (job) => deviceKv.del(await key(`kitchen.${job}`)),
+    // T-123: the job's door style and colour from the job setup (same login prefix: the account delete removes it)
+    loadJobLook: async (job) => { const v = read<unknown>(await key(`look.${job}`)); return v === null ? null : readLook(v); },
+    saveJobLook: async (job, look) => deviceKvSave(await key(`look.${job}`), JSON.stringify(look)),
     async forgetJobs() {
       const prefix = await key('job.');
       try {

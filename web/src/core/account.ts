@@ -39,8 +39,8 @@ export const LAST_LOGIN_KEY = 'ruler.lastLogin';
 const QUOTE_PREFIX = 'ruler.quote.';
 const NONE_PREFIX = `${QUOTE_PREFIX}none.`;
 /** First name part of an untied orphan key (the quote store's own names: settings, job.<id>, pin, pinTries, and
- * T-042's kitchen.<id>). */
-const QUOTE_NAMES = new Set(['settings', 'job', 'pin', 'pinTries', 'pinForget', 'kitchen']);   // T-056: pinForget
+ * T-042's kitchen.<id>, T-123's look.<id>). */
+const QUOTE_NAMES = new Set(['settings', 'job', 'pin', 'pinTries', 'pinForget', 'kitchen', 'look']);   // T-056: pinForget; T-123: look
 
 /** The key a quote value goes to when no login is active: tied to the last login if one is known. */
 export function orphanQuoteKey(lastLogin: string | null, name: string): string {

@@ -52,6 +52,9 @@ for (const lang of LANGS) {
       await emailLogin(page, lang, email);
       await firstLoginSetup(page, lang, user);
       await page.getByRole('button', { name: exact(t('shell.jobs.new')) }).click();
+      // T-123: one question per step – no name, no door style, then start the job on the colour step
+      await page.getByRole('button', { name: exact(t('setup.skip')) }).click();
+      await page.getByRole('button', { name: exact(t('setup.skip')) }).click();
       await page.getByRole('button', { name: exact(t('shell.newJob.create')) }).click();
       await expect(page).toHaveURL(/#\/jobs\/[A-Za-z0-9_-]+\/photos$/);
       const job = page.url().match(/#\/jobs\/([A-Za-z0-9_-]+)\/photos$/)![1]!;

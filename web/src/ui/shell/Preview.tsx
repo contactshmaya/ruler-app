@@ -24,10 +24,13 @@ import { paintTargets } from '../../core/tapFlash';
 import { FlashOverlay, useTapFlash } from '../tapFlash';
 import { TurnHint } from '../TurnHint';
 import { SummaryBar } from './SummaryBar';
+import { JOB_COLOURS, startColour, type JobLook } from '../../core/setupSteps';
+import { quoteBackend } from '../quote/deps';
+import { DoorIcon } from '../DoorIcon';
 
-// neutral swatches only (no supplier catalogue colours without permission) – same set as the editor's preview
-const SWATCHES: readonly (readonly [string, string])[] = [['#4F7A6A', 'green'], ['#2F3E4E', 'navy'], ['#E8E4DA', 'cream'],
-  ['#8A6F55', 'brown'], ['#B85C4A', 'brick'], ['#7D8590', 'grey']];
+// neutral swatches only (no supplier catalogue colours without permission) – same set as the editor's preview and the
+// job setup (T-123: core/setupSteps.ts JOB_COLOURS)
+const SWATCHES = JOB_COLOURS;
 
 // one message key per engine "not shown" code (written out, so the i18n test checks each one)
 const NOT_SHOWN_TEXT: Record<NotShownCode, string> = {
@@ -40,6 +43,18 @@ export default function Preview({ job, photo }: { job: string; photo: string }) 
   const { t } = useTranslation();
   const s = useStore(shellStore);
   const [color, setColor] = useState(SWATCHES[0]![0]);
+  // T-123: the door style and colour chosen in the job setup (device); the colour is the preview's first colour
+  const [look, setLook] = useState<JobLook | null>(null);
+  const picked = useRef(false);
+  useEffect(() => {
+    let on = true;
+    void quoteBackend.loadJobLook?.(job).then((l) => {
+      if (!on || !l) return;
+      setLook(l);
+      if (!picked.current) setColor(startColour(l));
+    }, () => { /* none kept: the default colour */ });
+    return () => { on = false; };
+  }, [job]);
   // T-121: a colour tap first flashes the fronts the render paints (quoted + "paint, don't quote"; never "client keeps
   // it" or a part that is not a front), read from the photo's latest map ($0), then the colour is chosen
   const flash = useTapFlash();
@@ -258,9 +273,11 @@ export default function Preview({ job, photo }: { job: string; photo: string }) 
             <div className="swatches" role="group" aria-label={t('shell.preview.colour')}>
               {SWATCHES.map(([c, name]) => (
                 <button key={c} type="button" className="swatch" style={{ background: c }} aria-label={t(`swatch.${name}`)} aria-pressed={color === c}
-                  data-swatch={name} onClick={() => flash.tap(c, color, targets.length, () => setColor(c))} />
+                  data-swatch={name} onClick={() => flash.tap(c, color, targets.length, () => { picked.current = true; setColor(c); })}>
+                  {color === c && <span className="swatch-tick" aria-hidden="true"><Check size={14} strokeWidth={3} /></span>}</button>
               ))}
             </div>
+            {look?.model && <span className="chip" data-job-model={look.model}><DoorIcon profile={look.model} size={0.7} />{t(`setup.model.${look.model}`)}</span>}
             <span className="spacer" />
             {busy && <span className="muted" role="status" data-preview-phase={phase}><span className="spin" /> {phaseText}
               {secs !== null && <> · <span className="num">{t('shell.preview.seconds', { n: secs })}</span></>}</span>}

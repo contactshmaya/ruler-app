@@ -109,6 +109,24 @@ describe('quote store', () => {
     expect(withDefaults({ bufferPct: 3 }, TEXTS)).toMatchObject({ bufferPct: 3, gate: 'pin', allowancePct: 5 });
   });
 
+  it('T-123: brand-new settings start the first-run steps (pending, saved so); saved settings keep their mark or none', async () => {
+    const fresh = setup();
+    expect((await fresh.store.getState().loadSettings(TEXTS)).setup).toBe('pending');
+    expect((fresh.data.get('s') as QuoteSettings).setup).toBe('pending');
+    for (const mark of [undefined, 'done'] as const) {
+      const { store, data } = setup();
+      const old = withDefaults({ profitPct: 20 }, TEXTS);
+      data.set('s', mark ? { ...old, setup: mark } : old);           // an older build's settings have no mark at all
+      expect((await store.getState().loadSettings(TEXTS)).setup).toBe(mark);
+      expect((data.get('s') as QuoteSettings).setup).toBe(mark);
+    }
+    const { store, data } = setup();
+    const s = await store.getState().loadSettings(TEXTS);
+    await store.getState().saveSettings({ ...s, setup: 'done' });
+    expect((await store.getState().loadSettings(TEXTS)).setup).toBe('done');
+    expect((data.get('s') as QuoteSettings).setup).toBe('done');
+  });
+
   it('D-150: a new carpenter starts with a 10 % buffer; saved settings keep their own buffer (also 0)', async () => {
     const fresh = setup();
     expect((await fresh.store.getState().loadSettings(TEXTS)).bufferPct).toBe(10);

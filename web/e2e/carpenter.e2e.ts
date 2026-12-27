@@ -77,6 +77,9 @@ for (const lang of LANGS) {
     test('2. new job → upload a synthetic photo → it is stored and shown', async () => {
       await btn('shell.jobs.new').click();
       await page.getByRole('textbox', { name: t('shell.newJob.name') }).fill(jobName);
+      // T-123: one question per step – the name, then the door style and the colour (left as they are)
+      await btn('setup.next').click();
+      await btn('setup.next').click();
       await btn('shell.newJob.create').click();
       await expect(page).toHaveURL(/#\/jobs\/[A-Za-z0-9_-]+\/photos$/);
       job = page.url().match(/#\/jobs\/([A-Za-z0-9_-]+)\/photos$/)![1]!;
@@ -180,6 +183,7 @@ for (const lang of LANGS) {
       await expect(page.getByRole('heading', { level: 1, name: exact(t('quote.settings.title')) })).toHaveCount(0);
       await typePin(page, PIN);
       await expect(page.getByRole('heading', { level: 1, name: exact(t('quote.settings.title')) })).toBeVisible();
+      await btn('quote.setup.all').click();      // T-123: new settings open as steps; this test fills the full form
       await page.getByRole('textbox', { name: exact(t('quote.settings.business')) }).fill(BUSINESS[lang]);
       await page.getByRole('textbox', { name: exact(t('quote.settings.materialName', { n: 1 })) }).fill(MATERIAL[lang]);
       const unit = t(`quote.settings.perUnit.${lang === 'he' ? 'm2' : 'ft2'}`);

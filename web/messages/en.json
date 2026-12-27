@@ -668,6 +668,23 @@
     }
   },
   "quote": {
+    "setup": {
+      "open": "Step by step",
+      "all": "All settings on one page",
+      "materialName": "Your main material",
+      "rate": "Price per {{unit}}",
+      "q": {
+        "kind": "Which quote do you give most often?",
+        "method": "How do you price the fronts?",
+        "material": "Your main material and its price",
+        "handles": "Handles: reuse or new?",
+        "hinges": "Hinges: reuse or new?",
+        "delivery": "Packing and delivery",
+        "install": "Installation",
+        "profit": "Your profit",
+        "tax": "Tax rate"
+      }
+    },
     "jobSave": {"STORAGE_FULL": "Not saved on this device – no space left. Delete old jobs and stay on this screen until it saves.", "STORAGE_BLOCKED": "Not saved on this device – this window can't save (private window?). Changes are lost when you close it. Open the app in a normal window.", "SAVE_FAILED": "Not saved on this device. Stay on this screen and try again.", "retry": "Try again"},
     "flow": {
       "title": "Quote steps",
@@ -1099,6 +1116,24 @@
       "B": "Base",
       "P": "Panel",
       "G": "Glass"
+    }
+  },
+  "setup": {
+    "stepOf": "Step {{n}} of {{of}}",
+    "back": "Previous",
+    "next": "Next",
+    "skip": "Skip",
+    "finish": "Done",
+    "job": {
+      "nameQ": "What is this job called?",
+      "modelQ": "Which door style?",
+      "colourQ": "Which color?"
+    },
+    "model": {
+      "flat": "Flat",
+      "frame": "Frame",
+      "groove": "Grooved",
+      "handleless": "Handleless"
     }
   },
   "swatch": {

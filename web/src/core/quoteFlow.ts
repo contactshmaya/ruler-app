@@ -32,6 +32,9 @@ export interface QuoteSettings extends PricingSettings {
   currency: Currency;            // T-018: the account country's (core/locale.ts); stamped on each NEW job quote
   exclusions: string[];          // "not included", ticked by default on each new job
   gate: GateMode;
+  /** T-123: 'pending' = made by this build and the first-run steps not finished yet; missing = saved before T-123 (its
+   * carpenter filled the form already) or finished. */
+  setup?: 'pending' | 'done';
 }
 
 /** Texts the defaults need, in the carpenter's language (the UI passes them from web/messages). `taxLabel` = VAT;
