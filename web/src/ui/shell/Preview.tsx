@@ -42,16 +42,17 @@ const NOT_SHOWN_TEXT: Record<NotShownCode, string> = {
 export default function Preview({ job, photo }: { job: string; photo: string }) {
   const { t } = useTranslation();
   const s = useStore(shellStore);
-  const [color, setColor] = useState(SWATCHES[0]![0]);
+  const [color, setColorNow] = useState(SWATCHES[0]![0]);
   // T-123: the door style and colour chosen in the job setup (device); the colour is the preview's first colour
   const [look, setLook] = useState<JobLook | null>(null);
   const picked = useRef(false);
+  const setColor = (c: string) => { picked.current = true; setColorNow(c); };   // the carpenter's own pick wins
   useEffect(() => {
     let on = true;
     void quoteBackend.loadJobLook?.(job).then((l) => {
       if (!on || !l) return;
       setLook(l);
-      if (!picked.current) setColor(startColour(l));
+      if (!picked.current) setColorNow(startColour(l));
     }, () => { /* none kept: the default colour */ });
     return () => { on = false; };
   }, [job]);
@@ -273,7 +274,7 @@ export default function Preview({ job, photo }: { job: string; photo: string }) 
             <div className="swatches" role="group" aria-label={t('shell.preview.colour')}>
               {SWATCHES.map(([c, name]) => (
                 <button key={c} type="button" className="swatch" style={{ background: c }} aria-label={t(`swatch.${name}`)} aria-pressed={color === c}
-                  data-swatch={name} onClick={() => flash.tap(c, color, targets.length, () => { picked.current = true; setColor(c); })}>
+                  data-swatch={name} onClick={() => flash.tap(c, color, targets.length, () => setColor(c))}>
                   {color === c && <span className="swatch-tick" aria-hidden="true"><Check size={14} strokeWidth={3} /></span>}</button>
               ))}
             </div>
