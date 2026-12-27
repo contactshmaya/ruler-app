@@ -110,8 +110,20 @@ describe('every swatch goes through the flash (no hover, no press-and-hold)', ()
     expect(read('./ui/shell/Preview.tsx')).toMatch(/onClick=\{\(\) => flash\.tap\(c, color, targets\.length, \(\) => setColor\(c\)\)\}/);
   });
   it('no hover or long-press handlers on the swatches', () => {
-    for (const f of ['./ui/sim/SimApp.tsx', './ui/App.tsx', './ui/shell/Preview.tsx', './ui/tapFlash.tsx']) {
-      expect(read(f), f).not.toMatch(/onPointerEnter|onMouseEnter|onContextMenu|longPress/);
+    const noHold = /onPointerEnter|onMouseEnter|onContextMenu|longPress/;
+    for (const f of ['./ui/sim/SimApp.tsx', './ui/shell/Preview.tsx', './ui/tapFlash.tsx']) {
+      expect(read(f), f).not.toMatch(noHold);
     }
+    // T-135 (stack fix): App.tsx's generic Btn shows a tool's name on a long press, only with `iconOnPhone` (the snap and
+    // row-move toggles). The rest of App.tsx keeps the whole-file rule, the colour swatches are plain buttons (never Btn)
+    // and no swatch takes iconOnPhone.
+    const app = read('./ui/App.tsx');
+    const btn = /\nfunction Btn\([\s\S]*?\n\}\n/.exec(app.replace(/\r\n/g, '\n'))![0];
+    expect(btn).toMatch(/const press = p\.iconOnPhone \? \{/);
+    expect(app.replace(/\r\n/g, '\n').replace(btn, '\n'), './ui/App.tsx without Btn').not.toMatch(noHold);
+    const swatches = /SWATCHES\.map\([\s\S]*?\n\s*\)\)\}/.exec(app)![0];
+    expect(swatches).toMatch(/onClick=\{\(\) => flash\.tap\(c,/);
+    expect(swatches).not.toMatch(/<Btn|iconOnPhone/);
+    expect(swatches).not.toMatch(noHold);
   });
 });
