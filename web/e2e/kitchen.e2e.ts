@@ -208,7 +208,7 @@ for (const lang of LANGS) {
       expect(await gids(photos[1]!)).toEqual([perPhoto, ...range(perPhoto + 1, 2 * perPhoto - 1)]);
     });
 
-    test('5. P1b (D-211): the quote screens and the drawing PDF name each front by its kitchen number, the code small beside it', async () => {
+    test('5. P1b (D-211), T-137: the quote screens and the drawing PDF name each front by its kitchen number alone', async () => {
       // photo 1's chips on the Kitchen screen: its kitchen numbers (dense after "Renumber")
       const want = await gids(photos[0]!);
       const quoteStep = async (step: string) => {
@@ -220,27 +220,21 @@ for (const lang of LANGS) {
         const texts = await labels.evaluateAll((ls) => ls.map((l) => [l.childNodes[0]?.textContent ?? '', l.querySelector('.fcode')?.textContent ?? '']));
         for (const [num, code] of texts) {
           expect(num).toMatch(/^\d+$/);
-          expect(code).toMatch(/^ · [WTBPG]\d+$/);                         // the photo's code, small, beside it
+          expect(code).toBe('');                                            // T-137: no W/B code beside the number
         }
         expect(texts.map(([num]) => Number(num)).sort((a, b) => a - b)).toEqual(want);
-        expect(await labels.first().evaluate((e) => getComputedStyle(e).direction)).toBe('ltr');   // "7 · B2" in Hebrew too
+        expect(await labels.first().evaluate((e) => getComputedStyle(e).direction)).toBe('ltr');
       };
       // the scale step: the photo's fronts by kitchen number
       await quoteStep('scale');
       await numbered(page.locator('.scale-svg text.fr-label'));
-      // owner's eye P1b FIX 2: the small code on the photo is at least 12 px on screen (its size × the photo's zoom)
-      const codePx = await page.locator('.scale-svg text.fr-label .fcode').evaluateAll((ts) => ts.map((t) =>
-        parseFloat(getComputedStyle(t).fontSize) * ((t as SVGGraphicsElement).ownerSVGElement!.getScreenCTM()!.a)));
-      expect(Math.min(...codePx)).toBeGreaterThanOrEqual(12);
-      // round 2: the code is dark grey (--c-text-2) on a white halo, ≥ 4.5:1 on the light-blue front (WCAG luminance)
-      const codeFill = await page.locator('.scale-svg text.fr-label .fcode').first().evaluate((t) => getComputedStyle(t).fill);
-      expect(codeFill).toBe('rgb(79, 76, 70)');
+      // T-137 (CTO go): the small W/B code beside the number is gone everywhere (owner's eye P1b FIX 2 and round 2
+      // measured that code's size and colour; there is no code left to measure)
+      await expect(page.locator('.fcode')).toHaveCount(0);
       const lum = (rgb: number[]) => {
         const [r, g, b] = rgb.map((v) => { const c = v / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
         return 0.2126 * r + 0.7152 * g + 0.0722 * b;
       };
-      const front = [203, 217, 224];   // the front's blue (18 % #56B4E9) over the synthetic photo, as on screen
-      expect((lum(front) + 0.05) / (lum([79, 76, 70]) + 0.05)).toBeGreaterThanOrEqual(4.5);
       // T-044 (owner's eye P1b round 3): the big number is solid dark (--c-text) on a thin white halo, not a hollow white
       // glyph in a black outline; the halo is ≥ 1 px on screen outside the glyph (half the stroke) and thinner than a stroke
       // of 1/5 of the glyph, so the counters stay open

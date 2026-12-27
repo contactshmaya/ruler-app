@@ -1,5 +1,6 @@
 // One photo's map in the existing editor (carpenter version, D-97), loaded from and saved to the cloud engine.
 import { useEffect, useMemo, useState } from 'react';
+import { useStore } from 'zustand';
 import { useTranslation } from 'react-i18next';
 import { Eye } from 'lucide-react';
 import { saveFeedback } from '../../adapters/feedback';
@@ -7,6 +8,7 @@ import { go } from '../../adapters/nav';
 import { createCloudEditorApi } from '../../core/cloudEditor';
 import { featuresOf } from '../../core/edition';
 import { createEditorStore } from '../../core/store';
+import { editorNumbers } from '../../core/kitchen';
 import { EditorScreen } from '../App';
 import { client, shellStore } from './deps';
 import { useEngineImage } from './parts';
@@ -44,6 +46,13 @@ export default function EditorRoute({ job, photo }: { job: string; photo: string
     if (st.map && st.map !== prev.map && quoteStore.getState().job === job) quoteStore.getState().setMap(photo, st.map);
   }), [ed, job, photo]);
 
+  // T-137: the fronts are named by the job kitchen's numbers – the same as the kitchen view, the quote and the PDF;
+  // until the job's kitchen is read, the numbers a new kitchen of this photo gives (the editor's own fallback)
+  const kitchen = useStore(quoteStore, (x) => (x.job === job && x.kitchen?.order.includes(photo) ? x.kitchen : null));
+  const codes = useStore(quoteStore, (x) => (x.job === job ? x.maps.find((m) => m.photo === photo)?.codes : undefined));
+  const map = useStore(ed.store, (x) => x.map);
+  const numbers = useMemo(() => (kitchen ? editorNumbers(map, photo, kitchen, codes) : undefined), [kitchen, map, photo, codes]);
+
   const back = () => {
     // the map version changed: the processing screen reads it again on open
     go({ name: 'processing', job });
@@ -57,7 +66,7 @@ export default function EditorRoute({ job, photo }: { job: string; photo: string
     );
   }
   return (
-    <EditorScreen api={ed.api} store={ed.store} edition="carpenter" onBack={back}
+    <EditorScreen api={ed.api} store={ed.store} edition="carpenter" onBack={back} numbers={numbers}
       title={n > 0 ? t('shell.photo', { n }) : t('shell.steps.map')}
       extra={<button type="button" className="flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-3 text-sm font-medium text-white"
         onClick={() => go({ name: 'preview', job, photo })}><Eye size={18} /><span>{t('shell.steps.preview')}</span></button>}

@@ -123,16 +123,16 @@ def check_doc(doc: KitchenDoc, photo_ids: set[str]) -> None:
         pair_keys.add(k)
 
 
-# T-042 P1b (D-211, CTO: "one numbering, so no confusion between photos of the same kitchen"): a job has a kitchen once
-# one is saved with two photos or more; then the drawing, its PDFs and the app's quote screens name each front by its
-# kitchen-wide number, with the photo's own code small beside it ("7 · B2"). Same rule as web/src/core/kitchen.ts
-# `hasKitchen`. One photo, or no kitchen saved: the codes alone, as before.
-MIN_KITCHEN_PHOTOS = 2
+# T-042 P1b (D-211, CTO: "one numbering, so no confusion between photos of the same kitchen"); T-137 (CTO go 12-27,
+# Yuval: one front, different names): a job has a kitchen once one is saved, from ONE photo up; the drawing, its PDFs
+# and every app screen then name each front by its kitchen-wide number alone (no W/B code beside it). Same rule as
+# web/src/core/kitchen.ts `hasKitchen`. No kitchen saved (the app saves one when a job opens): the codes, as before.
+MIN_KITCHEN_PHOTOS = 1
 
 
 def photo_numbers(doc: dict | None, photo_id: str) -> dict[str, int] | None:
     """The kitchen numbers of one photo's fronts (map front id → number) from a stored kitchen document, or None when
-    the job has no kitchen (none saved, or fewer than two photos in it) or the photo has no numbered front in it.
+    the job has no kitchen (none saved, or no photo in it) or the photo has no numbered front in it.
     A front drawn after the last save has no number here (the app saves the kitchen before it asks for a PDF)."""
     if not isinstance(doc, dict) or len(doc.get("order") or []) < MIN_KITCHEN_PHOTOS:
         return None

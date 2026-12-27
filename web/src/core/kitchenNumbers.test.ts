@@ -1,6 +1,7 @@
-// T-042 P1b (D-211, CTO: one numbering, "so no confusion between photos of the same kitchen"): once a job has a kitchen
-// the quote's fronts carry their kitchen-wide numbers, listed in that order, a linked front once under its number; a
-// job without one (nothing saved, or one photo) is exactly as before. Synthetic maps only.
+// T-042 P1b (D-211, CTO: one numbering, "so no confusion between photos of the same kitchen"): the quote's fronts carry
+// their kitchen-wide numbers, listed in that order, a linked front once under its number. T-137 (CTO go 12-27): from
+// one photo up, and a job whose kitchen could not be read still shows the numbers a new kitchen would give (no W/B
+// names any more). Synthetic maps only.
 import { describe, expect, it } from 'vitest';
 import type { MapSpec } from './schema';
 import { emptyKitchen, hasKitchen, KITCHEN_MIN_PHOTOS, link, quotePlan, syncKitchen, withKitchenNumbers } from './kitchen';
@@ -25,28 +26,27 @@ const IDS = ['p1', 'p2'];
 const linked = (maps: PhotoMap[]) => link(syncKitchen(emptyKitchen(), maps, IDS), { photo: 'p1', front: 'B' }, { photo: 'p2', front: 'A' });
 const SCALES = { p1: { frontId: 'A', widthMm: 600 }, p2: { frontId: 'B', widthMm: 600 } };
 
-describe('when a job has a kitchen (same rule as the engine: saved, two photos or more)', () => {
-  it('saved with two photos: yes; nothing saved yet, one photo, or not read: no', () => {
+describe('when a job has a kitchen (same rule as the engine: from one photo up, T-137)', () => {
+  it('one photo or more: yes (saved or just numbered on this device); none read: no', () => {
     const doc = linked(two());
-    expect(KITCHEN_MIN_PHOTOS).toBe(2);
-    expect(hasKitchen(doc, 1)).toBe(true);
-    expect(hasKitchen(doc, 0)).toBe(false);                                   // numbered on this device, not saved yet
-    expect(hasKitchen({ ...doc, order: ['p1'] }, 4)).toBe(false);
-    expect(hasKitchen(null, 4)).toBe(false);
+    expect(KITCHEN_MIN_PHOTOS).toBe(1);
+    expect(hasKitchen(doc)).toBe(true);
+    expect(hasKitchen({ ...doc, order: ['p1'] })).toBe(true);
+    expect(hasKitchen({ ...doc, order: [] })).toBe(false);
+    expect(hasKitchen(null)).toBe(false);
   });
 
-  it('no kitchen: the very same maps come back (nothing changes on any screen)', () => {
+  it('kitchen not read: the numbers a new kitchen would give, never the W/B codes as names', () => {
     const maps = two();
-    expect(withKitchenNumbers(maps, linked(maps), 0)).toBe(maps);
-    expect(withKitchenNumbers(maps, null, 3)).toBe(maps);
-    const before = jobFronts(maps, SCALES);
-    expect(before.fronts.map((f) => f.label)).toEqual(before.fronts.map((f) => ({ kind: 'door', code: f.label!.code })));
+    const got = withKitchenNumbers(maps, null);
+    expect(got.map((m) => m.gids)).toEqual([{ A: 1, B: 2, U: 3 }, { A: 4, B: 5, U: 6 }]);
+    expect(jobFronts(got, SCALES).fronts.every((f) => typeof f.label!.gid === 'number')).toBe(true);
   });
 });
 
 describe('kitchen numbers on the quote (D-211)', () => {
   it('each front carries its kitchen number beside its photo code; a linked front has one number in both photos', () => {
-    const maps = withKitchenNumbers(two(), linked(two()), 2);
+    const maps = withKitchenNumbers(two(), linked(two()));
     expect(maps.map((m) => m.gids)).toEqual([{ A: 1, B: 2, U: 3 }, { A: 2, B: 5, U: 6 }]);
     const l1 = frontLabels(maps[0]!.map, null, maps[0]!.gids), l2 = frontLabels(maps[1]!.map, null, maps[1]!.gids);
     expect(l1.get('B')).toEqual({ kind: 'door', code: l1.get('B')!.code, gid: 2 });
@@ -57,7 +57,7 @@ describe('kitchen numbers on the quote (D-211)', () => {
   it('the quote lists a linked front once, under its kitchen number, in kitchen-number order', () => {
     const plain = two();
     const doc = linked(plain);
-    const maps = withKitchenNumbers(plain, doc, 2);
+    const maps = withKitchenNumbers(plain, doc);
     const plan = quotePlan(doc, maps, SCALES);
     const r = jobFronts(maps, SCALES, 'mm', plan.skip, plan.typedW);
     const gids = r.fronts.map((f) => f.label!.gid);
@@ -70,7 +70,7 @@ describe('kitchen numbers on the quote (D-211)', () => {
   });
 
   it('the drawing (Elevation screen) labels follow the same numbers', () => {
-    const maps = withKitchenNumbers(two(), linked(two()), 2);
+    const maps = withKitchenNumbers(two(), linked(two()));
     const wall = { drawn: true, holes: [], base: null, counts: {}, fronts: [
       { id: 'A', label: 'B1', category: 'B', box: [0, 0.5, 0.3, 1] }, { id: 'B', label: 'B2', category: 'B', box: [0.4, 0.5, 0.7, 1] },
       { id: 'U', label: 'W1', category: 'W', box: [0, 0, 0.3, 0.3] }] };

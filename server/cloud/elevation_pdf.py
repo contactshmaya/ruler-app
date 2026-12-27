@@ -165,19 +165,18 @@ class _Doc:
         self.kitchen_handle: dict | None = None      # the map's handle_default
         self.order: dict[str, tuple[float, float, float, float]] = {}   # front id → order w, h (snapped), measured w, h (mm)
         self.typed: set[str] = set()                 # T-020 r2: fronts whose order size is the quote's typed size
-        # T-042 P1b (D-211): the job's kitchen-wide numbers (front id → number), when the job has a kitchen; a front
-        # is then named by its number with the photo's code small beside it ("7 · B2"); empty = as before
+        # T-042 P1b (D-211), T-137: the job's kitchen-wide numbers (front id → number), when the job has a kitchen (from
+        # one photo up); a front is then named by its number alone – the W/B code is no part of its name; empty = the
+        # codes, as before
         self.numbers: dict[str, int] = {}
         # T-042 P1b owner's eye FIX 4: the page's photo number in a job of 2+ photos – its counts are that photo's, so
         # the counts row says «תמונה N» / "Photo N", never «כל המטבח» / "Kitchen" (a customer would read a wrong total)
         self.photo_no: int | None = None
 
     def name(self, w, k) -> str:
-        """A front's name in the sheet's texts: "7 · B2" with a kitchen number, else its code (B2)."""
+        """A front's name in the sheet's texts: its kitchen number ("7", T-137: no code beside it), else its code (B2)."""
         n = self.numbers.get(k)
-        if n is None:
-            return w["label"][k]
-        return f"{LRM if self.lang == 'he' else ''}{n} · {w['label'][k]}"   # LRM: one run in a Hebrew line
+        return w["label"][k] if n is None else str(n)
 
     def name_order(self, w, k):
         """Lists follow the kitchen numbers when there are any, else the code order (label_order)."""
@@ -414,21 +413,10 @@ def handle_not_set(d: _Doc, walls) -> list[str]:
     return [x for _, x in sorted(out)]
 
 
-KCODE_SIZE = 0.65      # T-042 P1b: the photo's code beside a kitchen number, as a share of the number's size
-KCODE_GAP = 0.18       # the space between the number and its code, same unit
-
-
-def kitchen_label(d: _Doc, cx: float, y: float, num: str, code: str, fs: float) -> None:
-    """T-042 P1b (D-211): a front's kitchen number (bold) with the photo's code small and grey beside it, centred at cx
-    as one label. The drawing never mirrors, so it reads "7 · B2" in Hebrew too."""
-    small = f"· {code}"
-    wn = pdfmetrics.stringWidth(num, d.B, fs)
-    ws = pdfmetrics.stringWidth(small, d.R, fs * KCODE_SIZE)
-    x0 = cx - (wn + fs * KCODE_GAP + ws) / 2
-    d.backed("drawString", x0, y, num, d.B, fs)
-    d.c.setFillGray(0.35)
-    d.backed("drawString", x0 + wn + fs * KCODE_GAP, y, small, d.R, fs * KCODE_SIZE)
-    d.c.setFillGray(0)
+def kitchen_label(d: _Doc, cx: float, y: float, num: str, fs: float) -> None:
+    """T-042 P1b (D-211), T-137 (CTO go): a front's kitchen number, bold, centred at cx – its one name, as on every app
+    screen (the photo's W/B code no longer beside it)."""
+    d.backed("drawCentredString", cx, y, num, d.B, fs)
 
 
 def draw_opening(d: _Doc, f: dict, row: str, b, X, Y, S):
@@ -575,9 +563,8 @@ def draw_wall(d: _Doc, w, X, Y, S, fs_max=12):
         num = d.numbers.get(k)
         if num is None:
             fs = max(5.5, min(fs_max, hpt * 0.45, wpt / (0.78 * len(lab) + 0.7)))
-        else:                                                    # T-042 P1b: "7" with "· B2" small beside it
-            unit = pdfmetrics.stringWidth(str(num), d.B, 1) + KCODE_GAP + pdfmetrics.stringWidth(f"· {lab}", d.R, KCODE_SIZE)
-            fs = max(5.5, min(fs_max, hpt * 0.45, wpt * 0.86 / unit))
+        else:                                                    # T-042 P1b / T-137: the kitchen number alone
+            fs = max(5.5, min(fs_max, hpt * 0.45, wpt * 0.86 / pdfmetrics.stringWidth(str(num), d.B, 1)))
         cx, cy = P((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
         od = d.order.get(k) if d.k else None
         cap = d.pair(od[0], od[1]) if od else None             # the order size (snapped estimate; inches: as measured)
@@ -590,7 +577,7 @@ def draw_wall(d: _Doc, w, X, Y, S, fs_max=12):
         if num is None:
             d.backed("drawCentredString", cx, cy - dy, lab, d.B, fs)
         else:
-            kitchen_label(d, cx, cy - dy, str(num), lab, fs)
+            kitchen_label(d, cx, cy - dy, str(num), fs)
         if cap:
             # r3 (CTO): the order size is what the shop cuts – black and one step bigger; the photo's size beside it
             # stays small and grey; an order size from the photo only (not typed) gets ≈ (owner-eye)
@@ -950,7 +937,8 @@ def legend_rows(d: _Doc, walls) -> list[tuple[str, str, str]]:
     order = ["fill_door", "fill_drawer", "fill_kick", "apex", "lift", "cup", "bar", "knob", "profile", "push", "guess"]
     leg = {**d.T["leg"], "cup": d.T["leg"]["cup_in"]} if d.units == "in" else d.T["leg"]      # T-020: "inches from the edge"
     rows = [("mark", m + ("_grip" if m == "fill_drawer" and "grip" in marks else ""), leg[m]) for m in order if m in marks]
-    codes = [("code", c, names[c]) for c in CODES if c in used]
+    # T-137: with kitchen numbers no front carries a code, so the code key goes (it explained the codes on the fronts)
+    codes = [] if d.numbers else [("code", c, names[c]) for c in CODES if c in used]
     note = [("note", "", d.T[CODE_NOTE])] if codes and d.T.get(CODE_NOTE) else []
     return rows + codes + note
 
@@ -1203,8 +1191,8 @@ def render_pdf(A, fronts: list[dict], lang: str, *, title: str, date_text: str, 
     if scale is not None:
         width_mm = float(scale["width_mm"])
         scales, label = wall_scales(A, fronts, scale["front_id"], width_mm)
-        if numbers and scale["front_id"] in numbers:          # T-042 P1b: the measured front by its kitchen number
-            label = f"{LRM if lang == 'he' else ''}{numbers[scale['front_id']]} · {label}"
+        if numbers and scale["front_id"] in numbers:          # T-042 P1b / T-137: the measured front by its number alone
+            label = str(numbers[scale["front_id"]])
         if units == "in":                        # T-020: the typed width in inches, put in after the bidi
             note = T["note_in"]
             item = (T["measured_front_in"].replace("{front}", label), SZ.inches_text(width_mm))

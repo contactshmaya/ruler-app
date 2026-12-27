@@ -113,9 +113,9 @@ class StepCounterTest(unittest.TestCase):
         self.assertGreater(min(p["x0"] for p in w["counters"]), pl[0] + 1e-3)
         self.assertLess(max(p["x1"] for p in w["counters"]), pl[2] - 1e-3)
         self.assertAlmostEqual(w["base"]["floor_y"], pl[3], places=4)    # the mapped plinth is the toe kick
-        # codes as before: the plinth is coded as any base part (rules.cases.json), the door is B2
+        # T-137 (CTO go): the plinth takes no code and no longer pushes the base fronts' numbers – the door is B1
         lab = {f["id"]: f["label"] for f in w["fronts"]}
-        self.assertEqual((lab["PL"], lab["DR"]), ("B1", "B2"))
+        self.assertEqual((lab["PL"], lab["DR"]), ("", "B1"))
 
     def test_one_level_one_piece(self):
         w = self.wall(level_map())
@@ -147,9 +147,10 @@ class StepCounterTest(unittest.TestCase):
             own = [p for p in pieces if p["x0"] - 1e-6 <= cx <= p["x1"] + 1e-6]
             self.assertEqual(len(own), 1, (k, pieces))
             self.assertLessEqual(own[0]["y"], b[1] + 1e-3, (k, own[0], b))
-        # codes in order, left to right (top before bottom in a column); the plinth first, as any base part
-        order = ["PL", "DR", "S1t", "S1b", "K1", "K2", "S2t", "S2b", "DR2"]
-        self.assertEqual([lab[k] for k in order], [f"B{i}" for i in range(1, 10)])
+        # codes in order, left to right (top before bottom in a column); T-137: the plinth has none and pushes nobody
+        order = ["DR", "S1t", "S1b", "K1", "K2", "S2t", "S2b", "DR2"]
+        self.assertEqual([lab[k] for k in order], [f"B{i}" for i in range(1, 9)])
+        self.assertEqual(lab["PL"], "")
         self.assertAlmostEqual(w["base"]["floor_y"], box["PL"][3], places=4)
 
     def test_pdf_draws_the_stepped_map(self):

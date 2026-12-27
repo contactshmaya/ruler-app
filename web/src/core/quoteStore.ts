@@ -103,6 +103,11 @@ export interface QuoteActions {
   whenKitchenSaved(): Promise<void>;
   /** Read the job's kitchen again from the engine (after a conflict, or another device's change). */
   reloadKitchen(): Promise<void>;
+  /** T-137 (CTO go: "a job without a kitchen gets one on open"): the kitchen in memory differs from the engine's (a job
+   * opened for the first time since T-137, a front drawn or removed) and nothing stands in the way (read, no conflict):
+   * it is saved now (one save at a time, the newest wins), so the numbers the screens show are the ones the PDF prints
+   * and the next open reads. Every job screen calls it; a refusal stays on screen as with any kitchen save. */
+  ensureKitchen(): Promise<void>;
 }
 
 /** The field ids of the tax-rate boxes (T-019 r4). */
@@ -309,6 +314,12 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
 
     async whenKitchenSaved() {
       while (kitchenRunning.size) await Promise.allSettled([...kitchenRunning]);
+    },
+
+    async ensureKitchen() {
+      const st = get();
+      if (!st.job || st.loading || !st.kitchen || !st.kitchenDirty || st.kitchenError !== null) return;
+      await get().saveKitchen(st.kitchen);
     },
 
     async reloadKitchen() {

@@ -18,7 +18,7 @@ import type { Front, MapSpec, Pt } from '../../core/schema';
 import type { EditorStore } from '../../core/store';
 import type { Units } from '../../core/numbers';
 import { ReasonBanner } from '../shell/parts';
-import { ActionBar, CodesKey, labelText, OpeningsWarn, quoteWord, RowGuessBar, useSizes } from './common';
+import { ActionBar, labelText, OpeningsWarn, quoteWord, RowGuessBar, useSizes } from './common';
 import { quoteEditors, quoteStore } from './deps';
 import OpeningsPanel, { type ShownSize } from './OpeningsPanel';
 import { useDrawingScale } from './drawingScale';
@@ -132,7 +132,6 @@ function OpeningsBody({ store, pm, q, by, countsInTabs }: { store: EditorStore; 
         <RowGuessBar guess={rowGuess(map)} onSet={(r) => s.setRowType(r)} />
         <FrontsDrawing units={units} map={map} selected={s.selectedFront} label={label} sizeOf={sizeOf} onPick={(id) => s.selectFront(id)}
           fixedWord={t('openings.opening.fixed')} pushWord={t('openings.pushMark')} />
-        <CodesKey codes={[...labels.values()].map((l) => l.code)} />
         {/* T-045 (owner's eye FIX 6): "Set on …" + Undo sits over the drawing card, never over the inspector's buttons */}
         {s.bulkSet && (
           <div className="toast op-toast hstack" role="status">{t('openings.setOn', { list: s.bulkSet.map(label).join(', ') })}<span className="spacer" />

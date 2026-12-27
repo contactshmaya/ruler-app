@@ -180,7 +180,9 @@ describe('measurer lock: a device lock per login (D-131, D-146, T-016c)', () => 
 describe('fronts, labels and counts', () => {
   it('the PDF\'s codes (F17): the engine\'s where given, else the same rules on the photo; appliances get none', () => {
     const l = frontLabels(MAP);
-    expect([...l.values()].every((x) => /^[WBTPG]\d+$/.test(x.code))).toBe(true);
+    // T-137: a plinth has no code (''); every other part has one
+    expect([...l.values()].every((x) => (x.kind === 'plinth' ? x.code === '' : /^[WBTPG]\d+$/.test(x.code)))).toBe(true);
+    expect([...l.values()].some((x) => x.kind === 'plinth')).toBe(true);
     expect(l.get('D1')!.kind).toBe('door');
     expect(l.get('P')).toEqual({ kind: 'panel', code: 'P2' });           // the engine counts the appliance A as P1
     expect(l.has('A')).toBe(false);

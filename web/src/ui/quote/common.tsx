@@ -11,7 +11,6 @@ import { go } from '../../adapters/nav';
 import {
   flowSteps, jobFronts, kindOf, localizeJobQuote, quoteUnits, localizeSettings, type Currency, type DefaultTexts, type FrontLabel, type QuoteKind, type QuoteStep,
   type TaxDisplay, taxRateOf, type TaxRateInput, type JobQuote, type SaveState, type SaveFailReason,
-  CODE_ROWS,
 } from '../../core/quoteFlow';
 import { ROW_TYPES, type RowGuess, type RowType } from '../../core/openings';
 import { rateBoxText, rateToSave, shownArea, shownRate, type AreaUnit, type TaxMode } from '../../core/pricing';
@@ -62,8 +61,10 @@ export function useJobQuote(job: string) {
   // the area in the quote's unit (QuoteRoute, core withQuoteUnits)
   // T-042 P1: each kitchen front once – a front linked across photos is sized from its main photo (core/kitchen.ts)
   const kitchen = mine ? st.kitchen : null;
-  // T-042 P1b (D-211): once the job has a kitchen every quote screen names a front by its kitchen number ("7 · B2")
-  const maps = useMemo(() => withKitchenNumbers(st.maps, kitchen, st.kitchenVersion), [st.maps, kitchen, st.kitchenVersion]);
+  // T-042 P1b (D-211), T-137: every quote screen names a front by its kitchen number alone, from one photo up
+  const maps = useMemo(() => withKitchenNumbers(st.maps, kitchen), [st.maps, kitchen]);
+  // T-137: a job without a saved kitchen gets one when it opens (and a front drawn since is saved with its number)
+  useEffect(() => { if (mine && !st.loading && st.kitchenDirty) void quoteStore.getState().ensureKitchen(); }, [mine, st.loading, st.kitchenDirty, kitchen]);
   // T-044: "Photo N" is the photo's number in the job's photo list (every photo counts, mapped or not), as the engine's PDF
   const photoNo = useMemo(() => photoNumbers(mine ? st.photos.map((x) => x.photo_id) : []), [mine, st.photos]);
   const fronts = useMemo(() => {
@@ -355,41 +356,22 @@ export const taxRowText = (t: TFunction, tax: { ratePct: number | null; mode: Ta
   (tax.ratePct === null ? t('quote.price.l.taxNotSet', { tax: label })
     : tax.mode === 'included' ? t('quote.price.l.taxIncl', { tax: label, pct: tax.ratePct }) : t('quote.price.l.tax', { tax: label, pct: tax.ratePct }));
 
-/** A front's name on every screen: the PDF's code (W1, B1 …; F17), Latin in both languages. */
-/** O3 (interim) + owner's eye F22: in Hebrew the Latin codes get a key, one code per row with its word (a letter is
- * never split from its word), only the codes on this screen. Nothing in English (quote.codesNote is empty there). */
-export function CodesKey({ codes }: { codes: Iterable<string> }) {
-  const { t } = useTranslation();
-  const intro = t('quote.codesNote');
-  const all = [...codes];
-  const letters = CODE_ROWS.split('').filter((c) => all.some((x) => x.startsWith(c)));
-  if (!intro || !letters.length) return null;
-  return (
-    <div className="codes-note">
-      <p>{intro}</p>
-      <ul className="codes-key">{letters.map((c) => <li key={c}><b dir="ltr">{c}</b><span>{t(`quote.codeName.${c}`)}</span></li>)}</ul>
-    </div>
-  );
-}
-
-/** A front's name as plain text (lists, messages, aria labels): its code (B2), or with a kitchen (T-042 P1b, D-211) its
- * kitchen number and the code, "7 · B2", isolated left to right (LRI … PDI) so a Hebrew line never turns it round. */
+/** A front's name as plain text (lists, messages, aria labels). T-137 (CTO go, Yuval: one front had four names): its
+ * kitchen number alone ("7"), the one name of the front on every screen and in the PDF; the W/B code is no part of
+ * it. A front not numbered yet (drawn a moment ago) falls back to its code, else `fallback`. */
 export const labelText = (_t: TFunction, l: FrontLabel | null | undefined, fallback = '') =>
-  (!l ? fallback : l.gid !== undefined ? `\u2066${l.gid} · ${l.code}\u2069` : l.code);
+  (!l ? fallback : l.gid !== undefined ? String(l.gid) : l.code || fallback);
 
-/** T-042 P1b: a front's name on screen – the kitchen number, with the photo's code small beside it; the code alone
- * without a kitchen (as before). Left to right in both languages. */
+/** A front's name on screen: its kitchen number (T-137: no code beside it). */
 export function FrontName({ l, fallback = '' }: { l: FrontLabel | null | undefined; fallback?: string }) {
   if (!l) return <>{fallback}</>;
-  if (l.gid === undefined) return <>{l.code}</>;
-  return <bdi dir="ltr" className="fname" data-gid={l.gid}><b>{l.gid}</b><small className="fcode"> · {l.code}</small></bdi>;
+  if (l.gid === undefined) return <>{l.code || fallback}</>;
+  return <bdi dir="ltr" className="fname" data-gid={l.gid}><b>{l.gid}</b></bdi>;
 }
 
-/** The same inside an SVG <text>: the number, then the code in a smaller tspan. `small`: the code's size against the
- * number (the drawing 0.6; the photo canvas 0.8, owner's eye P1b FIX 2: the code stays ≥ 12 px there). */
-export function SvgFrontName({ l, small = 0.6 }: { l: FrontLabel; small?: number }) {
-  if (l.gid === undefined) return <>{l.code}</>;
-  return <>{l.gid}<tspan className="fcode" fontSize={`${small}em`}> · {l.code}</tspan></>;
+/** The same inside an SVG <text>. */
+export function SvgFrontName({ l }: { l: FrontLabel }) {
+  return <>{l.gid !== undefined ? l.gid : l.code}</>;
 }
 
 /** T-009d: the row the app guessed with no floor cue (core rowGuess): a soft note while nobody set it (warns only,

@@ -1,7 +1,7 @@
 // T-042 P1b: (1) Vera's P1 delta note 2 – the Kitchen screen's "best photo" label gets the job's scales (rendered to
 // markup from the screen's own SizeFrom part, reading the quote store as the screen does); (2) the kitchen numbers'
-// look on the quote screens ("7 · B2", the code small, left to right in Hebrew too; the code alone without a
-// kitchen); (3) app-CLAUDE §6a – the kitchen's device copies go when the login ends, like the map copies, the job
+// look on the quote screens (T-137: the number alone, no W/B code beside it; the code only for a front not yet
+// numbered); (3) app-CLAUDE §6a – the kitchen's device copies go when the login ends, like the map copies, the job
 // quotes stay (D-201). The app's own singletons on a stub device store and a stub fetch. Synthetic maps only.
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -89,16 +89,17 @@ describe('one kind letter everywhere (owner\'s eye P1b FIX 3: "Dr", never "DR" o
 
 describe('a front\'s name on the quote screens (D-211)', () => {
   const t = i18next.t.bind(i18next);
-  it('with a kitchen: the number, the code small beside it, left to right (also in Hebrew)', async () => {
+  it('T-137: the kitchen number alone – no W/B code beside it (also in Hebrew)', async () => {
     for (const lang of ['en', 'he']) {
       await i18next.changeLanguage(lang);
       const html = renderToStaticMarkup(createElement(FrontName, { l: { kind: 'door', code: 'B2', gid: 7 } }));
-      expect(html).toBe('<bdi dir="ltr" class="fname" data-gid="7"><b>7</b><small class="fcode"> · B2</small></bdi>');
+      expect(html).toBe('<bdi dir="ltr" class="fname" data-gid="7"><b>7</b></bdi>');
     }
-    expect(labelText(t, { kind: 'door', code: 'B2', gid: 7 })).toBe('⁦7 · B2⁩');
+    expect(labelText(t, { kind: 'door', code: 'B2', gid: 7 })).toBe('7');
+    expect(labelText(t, { kind: 'plinth', code: '', gid: 9 })).toBe('9');
   });
 
-  it('without a kitchen: the code alone, exactly as before', () => {
+  it('a front not numbered yet (drawn a moment ago): its code, else the fallback', () => {
     expect(renderToStaticMarkup(createElement(FrontName, { l: { kind: 'door', code: 'B2' } }))).toBe('B2');
     expect(labelText(t, { kind: 'door', code: 'B2' })).toBe('B2');
     expect(labelText(t, null, 'F3')).toBe('F3');

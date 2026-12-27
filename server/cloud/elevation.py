@@ -90,12 +90,22 @@ def _r3(v):
     return math.floor(v * 1000 + 0.5) / 1000
 
 
+def _plinth(fm):
+    return fm.get('kind') == 'plinth' or fm.get('type') == 'plinth'
+
+
 def number(walls, fmeta):
+    """Row codes (W1, B2 …), numbered per letter left to right across the walls. Ours (T-137, CTO go): a plinth takes
+    no code ('') and never pushes the base fronts' numbers; the code is the row only, a front's name is its kitchen
+    number (the app's twin: web/src/core/quoteFlow.ts frontCodes, shared cases in schema/rules.cases.json)."""
     cnt = {}
     for w in walls:
         w['label'] = {}
         if not w['drawn']: continue
         for k in sorted(w['boxes'], key=lambda k: (_r3(w['boxes'][k][0]), w['boxes'][k][1])):
+            if _plinth(fmeta.get(k, {})):
+                w['label'][k] = ''
+                continue
             c = w['cat'][k]; cnt[c] = cnt.get(c, 0) + 1
             w['label'][k] = f'{c}{cnt[c]}'
 

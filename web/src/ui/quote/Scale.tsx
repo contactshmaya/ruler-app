@@ -232,7 +232,7 @@ export default function Scale({ job, s, q, maps, photoNo, update, measurer = fal
                   // T-054 r2: the label moves off a tile cross (the point stays where it is)
                   const c = view && pts.length ? labelClear(centroid(qd), pts, view.scale, fs, labelText(t, l, id).length) : centroid(qd);
                   return <text key={`t${id}`} x={c[0]} y={c[1] + fs / 3} fontSize={fs} className="fr-label"
-                    direction={l.gid !== undefined ? 'ltr' : undefined}><SvgFrontName l={l} small={0.8} /></text>;
+                    direction={l.gid !== undefined ? 'ltr' : undefined}><SvgFrontName l={l} /></text>;
                 })}
                 {tl && <line x1={tl[0][0]} y1={tl[0][1]} x2={tl[1][0]} y2={tl[1][1]} className="tile-ln" vectorEffect="non-scaling-stroke" />}
                 {view && pts.map((p, i) => cross(p, view.scale, i, { 'data-tile-cross': String(i) }))}

@@ -1,5 +1,7 @@
 """T-042 P1b (D-211, CTO): once a job has a kitchen, the drawing, its PDFs and their routes name each front by its
-kitchen-wide number with the photo's own code small beside it ("7 · B2"); a job without one stays exactly as before.
+kitchen-wide number; a job without one stays exactly as before.
+T-137 (CTO go 12-27, Yuval: "one front, different names"): the number is the front's ONE name – no W/B code beside it
+any more – and a kitchen counts from one photo up.
 
 Synthetic kitchen only, $0 (fake login, fake map provider, no outside call).
 Run from server/:  .venv/Scripts/python -m unittest tests.test_kitchen_numbers_t042b -v
@@ -41,9 +43,16 @@ class TestPhotoNumbers(unittest.TestCase):
 
     def test_no_kitchen_no_numbers(self):
         self.assertIsNone(kitchen.photo_numbers(None, "p1"))
-        self.assertIsNone(kitchen.photo_numbers(self.doc(["p1"]), "p1"))        # one photo: not a kitchen
+        self.assertIsNone(kitchen.photo_numbers(self.doc([]), "p1"))            # no photo in it: no kitchen
         self.assertIsNone(kitchen.photo_numbers(self.doc(["p1", "p2"]), "p9"))  # a photo with no front in it
-        self.assertEqual(kitchen.MIN_KITCHEN_PHOTOS, 2)
+        self.assertEqual(kitchen.MIN_KITCHEN_PHOTOS, 1)
+
+    def test_one_photo_is_a_kitchen(self):
+        """T-137: from one photo up (before: two) – a one-photo job's fronts carry their numbers too."""
+        d = {"v": 1, "order": ["p1"], "pairs": [],
+             "fronts": [{"gid": 1, "sightings": [{"photo": "p1", "front": "F2"}]},
+                        {"gid": 2, "sightings": [{"photo": "p1", "front": "F1"}]}]}
+        self.assertEqual(kitchen.photo_numbers(d, "p1"), {"F2": 1, "F1": 2})
 
 
 class TestKitchenNumbersPdf(TestLayout):
@@ -58,30 +67,20 @@ class TestKitchenNumbersPdf(TestLayout):
                               font_path=FONT if lang == "he" else None, scale=scale, layout=lay, numbers=numbers)
         return texts, lay
 
-    def test_each_front_by_its_number_with_its_code_beside(self):
-        codes = codes_of(self.m, self.w, self.h)
+    def test_each_front_by_its_number_alone(self):
+        """T-137: the number is the name – no code beside it, no front named by its code, no code key in the legend."""
+        names = dict(TXT["en"]["codes"])
         for lang in ("en", "he"):
             for scale in (None, {"front_id": "F1", "width_mm": 600}):
                 texts, lay = self.render_k(lang, scale=scale)
                 self.check(lay, (lang, bool(scale)))
                 drawing = [b[2] for b in lay["boxes"] if b[0] == "drawing"]
                 for fid, n in NUMBERS.items():
-                    i = drawing.index(str(n))
-                    self.assertEqual(drawing[i + 1], f"· {codes[fid]}", (lang, fid))   # the code small, right after
-                # no front is named by its code alone any more
-                self.assertFalse([t for t in drawing if re.fullmatch(r"[BWTPG]\d+", t)], lang)
-
-    def test_code_is_smaller_than_the_number(self):
-        _, lay = self.render_k("en")
-        boxes = [b for b in lay["boxes"] if b[0] == "drawing"]
-        for i, (_, box, s) in enumerate(boxes):
-            if s == "7":
-                small = boxes[i + 1][1]
-                self.assertLess(small[3] - small[1], box[3] - box[1])
-                self.assertGreater(small[0], box[0])                    # beside it, after the number (left to right)
-                break
-        else:
-            self.fail("number 7 not drawn")
+                    self.assertIn(str(n), drawing, (lang, fid))
+                self.assertFalse([t for t in drawing if t.startswith("·")], lang)          # no "· B2" beside a number
+                self.assertFalse([t for t in texts if re.search(r"(?<![A-Za-z])[BWTPG]\d+\b", t)], (lang, texts))
+                if lang == "en":
+                    self.assertFalse([t for t in texts if t in (names["W"], names["B"])], texts)   # no code key
 
     def test_measured_front_and_warnings_by_number(self):
         m, w, h = opened_map()
@@ -93,12 +92,13 @@ class TestKitchenNumbersPdf(TestLayout):
         for lang in ("en", "he"):
             texts, lay = self.render_k(lang, scale={"front_id": "F1", "width_mm": 600}, m=m)
             self.check(lay, lang)
-            # the measured front by its number; in Hebrew "7 · W1" stays one left-to-right run (never "W1 · 7")
-            name = f"7 · {codes['F1']}"
-            self.assertTrue([t for t in texts if f"{name}: 600" in t or f"{name} = " in t or f"{name}:" in t], (lang, texts))
-            # the guessed fronts listed in kitchen-number order: 3 (F4), 7 (F1), 10 (F5), as one run in Hebrew too
-            want = ", ".join(f"{NUMBERS[k]} · {codes[k]}" for k in ("F4", "F1", "F5"))
-            self.assertTrue([t for t in texts if want in t], (lang, want, texts))
+            # the measured front by its number alone (T-137: no code beside it)
+            # (the Hebrew texts are kept in visual order: "600 :7")
+            self.assertTrue([t for t in texts if "7 = 600" in t or "600 :7" in t], (lang, texts))
+            self.assertFalse([t for t in texts if codes["F1"] in t], (lang, texts))
+            # the guessed fronts listed in kitchen-number order: 3 (F4), 7 (F1), 10 (F5)
+            want = ", ".join(str(NUMBERS[k]) for k in ("F4", "F1", "F5"))
+            self.assertTrue([t for t in texts if (want if lang == "en" else "10 ,7 ,3") in t], (lang, want, texts))   # he: visual order
             self.assertFalse([t for t in texts if "\u200e" in t], lang)       # the mark is never drawn
 
     def test_no_numbers_is_exactly_as_before(self):
@@ -165,13 +165,18 @@ class TestKitchenNumbersApi(ApiCase):
         e = self.a.post(f"/api/v1/photos/{self.photos[0]}/elevation", json={}).json()
         self.assertEqual({f["gid"] for w in e["walls"] for f in w["fronts"]}, {None})
 
-    def test_one_photo_kitchen_stays_as_before(self):
+    def test_one_photo_kitchen_names_fronts_by_number(self):
+        """T-137 (before: a one-photo kitchen kept the codes): one photo is a kitchen; the PDF names its fronts by number."""
         p1, _ = self.photos
         doc = {"v": 1, "order": [p1], "fronts": [{"gid": i, "sightings": [{"photo": p1, "front": f"F{i}"}]} for i in range(1, 9)],
                "pairs": []}
         self.assertEqual(self.a.put(f"/api/v1/projects/{self.pid}/kitchen", json={"base_version": 0, "doc": doc}).status_code, 200)
         shown = self.labels(p1)
-        self.assertEqual(sorted(t for t in shown if re.fullmatch(r"[BWTPG]\d+", t)), sorted(EXPECTED_LABELS))
+        self.assertFalse([t for t in shown if re.fullmatch(r"[BWTPG]\d+", t)], shown)
+        for i in range(1, 9):
+            self.assertIn(str(i), shown)
+        e = self.a.post(f"/api/v1/photos/{p1}/elevation", json={}).json()
+        self.assertEqual({f["id"]: f["gid"] for w in e["walls"] for f in w["fronts"]}, {f"F{i}": i for i in range(1, 9)})
 
     def test_kitchen_numbers_in_the_drawing_and_both_pdfs(self):
         self.save_kitchen(self.photos)
@@ -186,16 +191,16 @@ class TestKitchenNumbersApi(ApiCase):
         for photo, g in ((p1, g1), (p2, g2)):
             shown = self.labels(photo)
             for fid, n in g.items():
-                # the engine's bundled font writes "·" as a subset code, so only the code after it is compared
-                self.assertTrue(any(shown[i] == str(n) and shown[i + 1][1:] == f" {codes[fid]}" for i in range(len(shown) - 1)),
-                                (photo, fid, shown))
+                self.assertIn(str(n), shown, (photo, fid))
+            self.assertFalse([t for t in shown if re.fullmatch(r".?\s?[BWTPG]\d+", t)], (photo, shown))   # no code anywhere
         # the ordering sheet (mm) too, and its measured front by number
         r = self.a.post(f"/api/v1/photos/{p2}/elevation/pdf-mm",
                         json={"lang": "en", "final_quote_signed": True, "scale": {"front_id": "F1", "width_mm": 600}})
         self.assertEqual(r.status_code, 200, r.content)
         shown = pdf_strings(r.content)
         self.assertIn("8", shown)
-        self.assertTrue([t for t in shown if re.search(rf"\b8 . {codes['F1']}\b", t)], shown)
+        self.assertTrue([t for t in shown if re.search(r"\b8 = 600\b", t)], shown)               # measured front: 8
+        self.assertFalse([t for t in shown if codes["F1"] in t], shown)
 
     def test_counts_row_names_the_photo_not_the_kitchen(self):
         """Owner's eye P1b FIX 4: a page of one photo in a job of 2+ photos counts that photo only – its counts row says
@@ -255,6 +260,54 @@ class TestKitchenNumbersApi(ApiCase):
         self.save_kitchen(self.photos)
         r = self.a.post(f"/api/v1/photos/{self.photos[1]}/elevation/pdf", json={"lang": "he"})
         self.assertEqual(r.status_code, 200, r.content)
+
+    def test_pdf_numbers_follow_the_saved_kitchen_after_a_later_edit(self):
+        """T-137: the PDF names each front by the number the app saved; a later edit (a front gone, one drawn: the app
+        keeps every other front's number, web core/kitchen.ts syncKitchen) is a new version, and the PDF follows it –
+        the untouched fronts keep their numbers, the new front has the next free one."""
+        p1, p2 = self.photos
+        v1 = {"v": 1, "order": [p1], "pairs": [],
+              "fronts": [{"gid": i, "sightings": [{"photo": p1, "front": f"F{i}"}]} for i in range(1, 9)]}
+        r = self.a.put(f"/api/v1/projects/{self.pid}/kitchen", json={"base_version": 0, "doc": v1})
+        self.assertEqual(r.status_code, 200, r.content)
+        before = {f["id"]: f["gid"] for w in self.a.post(f"/api/v1/photos/{p1}/elevation", json={}).json()["walls"] for f in w["fronts"]}
+        self.assertEqual(before, {f"F{i}": i for i in range(1, 9)})
+        # the carpenter deletes F3 and draws F9 in the editor; the app saves the kitchen it numbered (9 for F9)
+        m2 = {**self.m, "fronts": [f for f in self.m["fronts"] if f["id"] != "F3"]}
+        f9 = {**[f for f in self.m["fronts"] if f["id"] == "F3"][0], "id": "F9"}
+        m2["fronts"].append(f9)
+        self.assertEqual(self.a.put(f"/api/v1/photos/{p1}/map", json={"map": m2}).status_code, 200)
+        v2 = {**v1, "fronts": [f for f in v1["fronts"] if f["gid"] != 3] + [{"gid": 9, "sightings": [{"photo": p1, "front": "F9"}]}]}
+        r = self.a.put(f"/api/v1/projects/{self.pid}/kitchen", json={"base_version": 1, "doc": v2})
+        self.assertEqual(r.status_code, 200, r.content)
+        after = {f["id"]: f["gid"] for w in self.a.post(f"/api/v1/photos/{p1}/elevation", json={}).json()["walls"] for f in w["fronts"]}
+        self.assertEqual(after, {**{k: v for k, v in before.items() if k != "F3"}, "F9": 9})
+        shown = self.labels(p1)
+        for n in (1, 2, 4, 5, 6, 7, 8, 9):
+            self.assertIn(str(n), shown)
+
+    def test_plinth_has_no_code_and_its_number(self):
+        """T-137: a plinth takes no W/B code (the base doors keep B1.. as without it) and keeps its kitchen number."""
+        p1, _ = self.photos
+        m = {**self.m, "lines": dict(self.m["lines"]), "fronts": list(self.m["fronts"])}
+        base = [f for f in m["fronts"] if f["id"] == "F5"][0]
+        m["fronts"].append({**base, "id": "P1", "type": "plinth", "kind": "plinth"})
+        self.assertEqual(self.a.put(f"/api/v1/photos/{p1}/map", json={"map": m}).status_code, 200)
+        e = self.a.post(f"/api/v1/photos/{p1}/elevation", json={}).json()
+        lab = {f["id"]: f["label"] for w in e["walls"] for f in w["fronts"]}
+        self.assertFalse(lab.get("P1"))
+        self.assertEqual(sorted(v for k, v in lab.items() if v), sorted(EXPECTED_LABELS))   # nobody pushed by it
+        doc = {"v": 1, "order": [p1], "pairs": [],
+               "fronts": [{"gid": i, "sightings": [{"photo": p1, "front": f"F{i}"}]} for i in range(1, 9)]
+               + [{"gid": 9, "sightings": [{"photo": p1, "front": "P1"}]}]}
+        self.assertEqual(self.a.put(f"/api/v1/projects/{self.pid}/kitchen", json={"base_version": 0, "doc": doc}).status_code, 200)
+        e = self.a.post(f"/api/v1/photos/{p1}/elevation", json={}).json()
+        self.assertEqual({f["id"]: f["gid"] for w in e["walls"] for f in w["fronts"]}["P1"], 9)
+        for lang in ("en", "he"):
+            r = self.a.post(f"/api/v1/photos/{p1}/elevation/pdf", json={"lang": lang})
+            self.assertEqual(r.status_code, 200, r.content)
+            if lang == "en":
+                self.assertIn("9", pdf_strings(r.content))
 
     def test_other_user_never_gets_the_numbers(self):
         self.save_kitchen(self.photos)

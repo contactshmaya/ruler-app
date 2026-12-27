@@ -15,7 +15,7 @@ import { whenSaved } from '../../core/store';
 import { client, shellStore } from '../shell/deps';
 import type { Country } from '../../core/locale';
 import { ReasonBanner } from '../shell/parts';
-import { ActionBar, CodesKey, quoteWord, RowGuessBar, SvgFrontName } from './common';
+import { ActionBar, quoteWord, RowGuessBar, SvgFrontName } from './common';
 import { quoteEditors, quoteStore } from './deps';
 
 const FILLS: Fill[] = ['door', 'drawer', 'plinth', 'panel', 'glass', 'other'];
@@ -61,8 +61,8 @@ export default function Elevation({ job, maps, photoNo, kind = 'calculated', mea
     // (Vera, P1b): and a save already on its way is waited for, so a second tap never prints the old numbers
     setPdfBusy(true);
     try {
-      const ks = quoteStore.getState();
-      if (ks.kitchen && ks.kitchenDirty && ks.kitchenVersion > 0) await ks.saveKitchen(ks.kitchen);
+      // T-137: also a job's first kitchen (the PDF names every front by its kitchen number, from one photo up)
+      await quoteStore.getState().ensureKitchen();
       await quoteStore.getState().whenKitchenSaved();
       await downloadPdf();
     } finally { setPdfBusy(false); }
@@ -132,7 +132,6 @@ export default function Elevation({ job, maps, photoNo, kind = 'calculated', mea
                       ])}
                       {d.counters.length > 0 && <><span className="sw sw-counter" aria-hidden="true" /><span>{t('quote.fill.counter')}</span><span /></>}
                     </div>
-                    <CodesKey codes={d.rects.flatMap((r) => (r.label ? [r.label.code] : []))} />
                   </aside>
                 )}
               </div>

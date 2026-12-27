@@ -15,6 +15,7 @@ import { quad } from './geom';
 import { frontKind } from './ops';
 import { cornersOutside } from './quote';
 import { frontLabels, measureKey, type LabelKind, type PhotoMap, type PhotoScale } from './quoteFlow';
+import type { MapSpec } from './schema';
 
 export interface Sighting { photo: string; front: string }
 export interface KitchenFront { gid: number; sightings: Sighting[]; quote_from?: Sighting | null }
@@ -291,22 +292,44 @@ export function sameKitchen(a: KitchenDoc | null | undefined, b: KitchenDoc | nu
 
 // ---------------------------------------------------------------- P1b: kitchen numbers on the quote screens (D-211)
 
-/** A job "has a kitchen" once one is saved on the engine (version ≥ 1) with two photos or more; then the quote screens
- * and the drawing's PDFs name each front by its kitchen number, the photo's code small beside it ("7 · B2"). One photo,
- * or nothing saved yet: the codes alone, exactly as before. Same rule as the engine (server/cloud/kitchen.py
- * MIN_KITCHEN_PHOTOS, photo_numbers). */
-export const KITCHEN_MIN_PHOTOS = 2;
-export const hasKitchen = (doc: KitchenDoc | null | undefined, version: number): doc is KitchenDoc =>
-  !!doc && version > 0 && doc.order.length >= KITCHEN_MIN_PHOTOS;
+/** T-137 (CTO go 12-27, Yuval's note: "the same front has a different name on the map, in the kitchen view and in the
+ * quote"): the kitchen number is the ONE name of a front everywhere – editor, Fix step, kitchen view, quote, measure
+ * sheet, drawing and PDF – from one photo up (before T-137: two photos and a saved kitchen, else the W/B codes). Same
+ * rule as the engine (server/cloud/kitchen.py MIN_KITCHEN_PHOTOS, photo_numbers). The W/B code stays inside (row order,
+ * the engine's drawing), never in a front's name. */
+export const KITCHEN_MIN_PHOTOS = 1;
+export const hasKitchen = (doc: KitchenDoc | null | undefined): doc is KitchenDoc =>
+  !!doc && doc.order.length >= KITCHEN_MIN_PHOTOS;
 
-/** The maps with each front's kitchen number (`PhotoMap.gids`) when the job has a kitchen; otherwise the same maps,
- * untouched. A front with no number yet (drawn after the last renumbering pass) has none and keeps its code alone. */
-export function withKitchenNumbers(maps: PhotoMap[], doc: KitchenDoc | null | undefined, version: number): PhotoMap[] {
-  if (!hasKitchen(doc, version)) return maps;
-  const byPhoto = new Map<string, Record<string, number>>();
-  for (const f of doc.fronts) {
-    for (const s of f.sightings) byPhoto.set(s.photo, { ...byPhoto.get(s.photo), [s.front]: f.gid });
-  }
+/** The numbers a kitchen would hand out to these maps if none were saved yet (`syncKitchen` of an empty kitchen, photos
+ * in the maps' order): what the screens show while the job's kitchen could not be read, and what the editor shows
+ * when it edits a photo without a job (the local editor, the review's Fix step). Front id → number, per photo. */
+export function localNumbers(maps: readonly PhotoMap[]): Map<string, Record<string, number>> {
+  return byPhotoOf(syncKitchen(emptyKitchen(), maps, maps.map((m) => m.photo)));
+}
+
+function byPhotoOf(doc: KitchenDoc): Map<string, Record<string, number>> {
+  const out = new Map<string, Record<string, number>>();
+  for (const f of doc.fronts) for (const s of f.sightings) out.set(s.photo, { ...out.get(s.photo), [s.front]: f.gid });
+  return out;
+}
+
+/** The maps with each front's kitchen number (`PhotoMap.gids`): from the job's kitchen when it was read (saved or
+ * just numbered on this device – the job screens save it at once), else the numbers a new kitchen would give
+ * (`localNumbers`, the screens say why the kitchen could not be read). A front with no number in the kitchen (drawn
+ * a moment ago, before the next sync) has none. */
+export function withKitchenNumbers(maps: PhotoMap[], doc: KitchenDoc | null | undefined): PhotoMap[] {
+  const byPhoto = hasKitchen(doc) ? byPhotoOf(doc) : localNumbers(maps);
   return maps.map((m) => { const g = byPhoto.get(m.photo); return g ? { ...m, gids: g } : m; });
 }
 
+/** The editor's front names (T-137): the job kitchen's numbers of this photo's fronts when the kitchen holds the photo,
+ * else the numbers a new kitchen of this photo alone would give. Appliances and openings get no number (they are
+ * no part of the quote or the kitchen); the editor names those by their kind. */
+export function editorNumbers(map: MapSpec | null | undefined, photo: string, doc?: KitchenDoc | null,
+  codes?: Record<string, string>): Map<string, string> {
+  if (!map) return new Map();
+  const own = doc && hasKitchen(doc) && doc.order.includes(photo) ? byPhotoOf(doc).get(photo) : undefined;
+  const nums = own ?? localNumbers([{ photo, map, w: 0, h: 0, ...(codes ? { codes } : {}) }]).get(photo) ?? {};
+  return new Map(Object.entries(nums).map(([k, v]) => [k, String(v)] as const));
+}

@@ -22,7 +22,7 @@ import { sendOnce } from '../core/feedback';
 import { appliancesOver, floorHints, isPlinth, missingAppliances, pairOf, sizePairs, towerGaps } from '../core/rules';
 import { canSplitSeam, nudgeAxis, seamGap, seamOf, splittableSeams } from '../core/seams';
 import { INSPECT_MARGINS } from '../core/view';
-import { displayIds } from '../core/frontIds';
+import { editorNumbers } from '../core/kitchen';
 import { KIND_TINT } from './draw';
 import { blockPageZoom } from '../adapters/pagezoom';
 import EditorCanvas from './EditorCanvas';
@@ -106,10 +106,13 @@ export interface EditorProps {
   phoneTitle?: string;
   /** T-122: a slim bar under the whole editor (cloud app: the quote's count and the way to the list). */
   footer?: React.ReactNode;
+  /** T-137: the job kitchen's numbers of this photo's fronts (front id → number; cloud app). None: the numbers a new
+   * kitchen of this photo would give (core/kitchen.ts editorNumbers) – the same names the quote and the PDF use. */
+  numbers?: ReadonlyMap<string, string>;
 }
 
 /** The map editor (D-80) on any Api: the local server's kitchens or one photo of a cloud job. */
-export function EditorScreen({ api, store, edition, onBack, title, extra, lean = false, phoneTitle, footer }: EditorProps) {
+export function EditorScreen({ api, store, edition, onBack, title, extra, lean = false, phoneTitle, footer, numbers }: EditorProps) {
   const feat = featuresOf(edition);
   const { t, i18n } = useTranslation();
   const s = useStore(store);
@@ -217,11 +220,18 @@ export function EditorScreen({ api, store, edition, onBack, title, extra, lean =
   const splittable = !!s.map && !!line && canSplitSeam(s.map, line);
   const allSeams = useMemo(() => (s.map ? splittableSeams(s.map).length : 0), [s.map]);
   const axis = s.map && line ? nudgeAxis(s.map, line) : null;
-  // carpenter version: fronts are named by number only (owner's eye 12-16, B2); the internal version keeps map ids
-  const shownIds = useMemo(() => displayIds(s.map), [s.map]);
-  // T-111 r3: the review's Fix step keeps the map codes (U1, B2 …) the review screen shows, not numbers
-  const numbered = feat.numberIds && !lean;
-  const idOf = useCallback((id: string) => (numbered ? shownIds.get(id) ?? id : id), [numbered, shownIds]);
+  // carpenter version: fronts are named by number only (owner's eye 12-16, B2); the internal version keeps map ids.
+  // T-137 (CTO go): the number is the front's kitchen number – the one name on every screen and in the PDF – also in
+  // the review's Fix step (before: the map ids there). Appliances and openings have no number: named by their kind.
+  const shownIds = useMemo(() => numbers ?? editorNumbers(s.map, s.kitchen ?? ''), [numbers, s.map, s.kitchen]);
+  const numbered = feat.numberIds;
+  const idOf = useCallback((id: string) => {
+    if (!numbered) return id;
+    const n = shownIds.get(id);
+    if (n !== undefined) return n;
+    const f = s.map?.fronts.find((x) => x.id === id);
+    return f ? t(kindKey(f)) : id;
+  }, [numbered, shownIds, s.map, t]);
 
   function finish() {
     // owner 2026-12-05: "after approving a kitchen, I can't go back" – a second press reopens it

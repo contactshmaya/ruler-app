@@ -3,7 +3,7 @@
 // (the normal editor; the fix is saved as the edit copy, the draft is never written). Stop and resume: every answer is
 // saved at once by the local server (edit log + the draft's hash), so opening the review again starts at the first
 // map without an answer. Drawing only: the flow is core/review.ts, the photo and the outlines are EditorCanvas.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useStore } from 'zustand';
 import { ArrowLeft, ArrowRight, CircleCheck, Languages, Maximize, MessageSquare, Pause, Pencil, X, ZoomIn, ZoomOut } from 'lucide-react';
@@ -11,6 +11,8 @@ import type { Api } from '../core/api';
 import type { EditorStore } from '../core/store';
 import { sendOnce } from '../core/feedback';
 import { tally, type ReviewStore } from '../core/review';
+import { editorNumbers } from '../core/kitchen';
+import { kindKey } from '../core/glass';
 import { blockPageZoom } from '../adapters/pagezoom';
 import EditorCanvas from './EditorCanvas';
 import { EditorScreen } from './App';
@@ -52,6 +54,10 @@ export default function ReviewScreen({ api, editor, review }: Props) {
   const counts = useMemo(() => tally(r.items), [r.items]);
   const answered = r.items.length - counts.open;
   const photoUrl = useMemo(() => (item ? api.photoUrl(item.id) : null), [item?.id]);   // eslint-disable-line react-hooks/exhaustive-deps
+  // T-137: the same front names as the Fix step's editor (the kitchen numbers a kitchen of this photo would give;
+  // appliances and openings by their kind) – one name per front, never the map ids
+  const nums = useMemo(() => editorNumbers(ed.map, ed.kitchen ?? ''), [ed.map, ed.kitchen]);
+  const idOf = useCallback((id: string) => nums.get(id) ?? (() => { const f = ed.map?.fronts.find((x) => x.id === id); return f ? t(kindKey(f)) : id; })(), [nums, ed.map, t]);
 
   async function sendFeedback() {
     if (!feedback?.trim() || !fbOnce.start()) return;
@@ -154,7 +160,7 @@ export default function ReviewScreen({ api, editor, review }: Props) {
     <div className="relative flex h-full flex-col overflow-hidden bg-slate-900 text-slate-100" data-review={r.phase}>
       {header}
       <main className="relative min-h-0 flex-1">
-        <EditorCanvas store={editor} photoUrl={photoUrl} fitSignal={fit}
+        <EditorCanvas store={editor} photoUrl={photoUrl} fitSignal={fit} idOf={idOf}
           review={{ readOnly: true, onTap: where ? (p) => review.getState().tap(p) : undefined, mark: where ? r.mark : item?.answer === 'wrong' ? item.where : null, zoom, fitFronts: true }} />
         <div data-ed-overlay="badge" className="pointer-events-none absolute start-2 top-2 flex max-w-[60%] flex-col gap-1">
           <span className="w-fit rounded bg-black/60 px-2 py-1 text-xs">{t('label.preview')} · {t('review.local')}</span>

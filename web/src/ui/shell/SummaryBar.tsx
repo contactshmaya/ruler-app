@@ -25,6 +25,9 @@ export function SummaryBar({ job, dark = false, load = false, listStep = 'price'
   const maps = useStore(quoteStore, (x) => x.maps);
   const kitchen = useStore(quoteStore, (x) => x.kitchen);
   useEffect(() => { if (load) void quoteStore.getState().openJob(job, defaultTexts(t)); }, [job, load]);   // eslint-disable-line react-hooks/exhaustive-deps
+  // T-137: the map and preview screens keep the job's kitchen saved too (a new job's first numbers, a front drawn here)
+  const dirty = useStore(quoteStore, (x) => x.kitchenDirty && !x.loading);
+  useEffect(() => { if (load && mine && dirty) void quoteStore.getState().ensureKitchen(); }, [load, mine, dirty, kitchen]);
   const v = mine && quote && settings ? summaryView(maps, kitchen, quote, kindOf(settings, quote)) : null;
   const n = v ? v.n : null;
   const open = () => { if (!(here && showQuoteList())) go({ name: 'quote', job, step: listStep }); };

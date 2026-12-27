@@ -381,8 +381,8 @@ export type LabelKind = 'door' | 'drawer' | 'panel' | 'plinth' | 'glass' | 'othe
  * one naming everywhere, the one the factory and Yuval read). */
 export interface FrontLabel {
   kind: LabelKind; code: string;
-  /** T-042 P1b (D-211): the front's kitchen-wide number when the job has a kitchen (core/kitchen.ts hasKitchen); the
-   * screens then name the front by it, with `code` small beside it ("7 · B2"). */
+  /** T-042 P1b (D-211), T-137: the front's kitchen-wide number – its one name on every screen (core/kitchen.ts
+   * withKitchenNumbers); `code` (W1, B2 …, '' for a plinth) is only the row it sits in, never shown as its name. */
   gid?: number;
 }
 
@@ -429,10 +429,16 @@ export function frontCodes(walls: { boxes: Record<string, CodeBox> }[], fronts: 
     const r3 = (v: number) => Math.floor(v * 1000 + 0.5);
     const bx = (id: string) => w.boxes[id]!;
     const order = [...cat.keys()].sort((a, b) => r3(bx(a)[0]) - r3(bx(b)[0]) || bx(a)[1] - bx(b)[1]);
-    for (const id of order) { const c = cat.get(id)!; n[c] = (n[c] ?? 0) + 1; out.set(id, `${c}${n[c]}`); }
+    for (const id of order) {
+      // T-137 (CTO go): a plinth takes no row code and never pushes the base fronts' numbers (it kept its B before)
+      if (isPlinthMeta(meta[id])) { out.set(id, ''); continue; }
+      const c = cat.get(id)!; n[c] = (n[c] ?? 0) + 1; out.set(id, `${c}${n[c]}`);
+    }
   }
   return out;
 }
+
+const isPlinthMeta = (f: CodeMeta | undefined) => f?.kind === 'plinth' || f?.type === 'plinth';
 
 function classifyWall(box: Map<string, CodeBox>, byId: Record<string, CodeMeta>): Map<string, string> {
   type B = CodeBox;
@@ -473,7 +479,9 @@ export function frontLabels(map: MapSpec, codes?: Record<string, string> | null,
     const k = frontKind(f);
     if (k === 'appliance' || k === 'opening' || !quad(map, f)) continue;
     const gid = gids?.[f.id];
-    out.set(f.id, { kind: labelKind(k), code: codes?.[f.id] ?? fallback.get(f.id) ?? f.id, ...(gid !== undefined ? { gid } : {}) });
+    // T-137: a plinth has no code ('' – the engine sends none for it either)
+    const code = k === 'plinth' ? '' : codes?.[f.id] ?? fallback.get(f.id) ?? f.id;
+    out.set(f.id, { kind: labelKind(k), code, ...(gid !== undefined ? { gid } : {}) });
   }
   return out;
 }
