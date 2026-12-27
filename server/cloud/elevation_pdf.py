@@ -780,18 +780,24 @@ def table_rows(d: _Doc, A):
     T = d.T
     walls = A["walls"]
     rows = []
+    # T-137 (owner's eye): the toe kick has its own column when the page has one (it was counted as a door)
+    plinths = any(w["counts"].get("plinth") for w in walls)
     for i, w in enumerate(walls):
         whole = T["photo_row"].format(n=d.photo_no) if d.photo_no else T["kitchen"]   # FIX 4: one photo's counts
         nm = f"{T['wall']} {wall_name(T, i)}" if len(walls) > 1 else whole
         if not w["drawn"]:
             nm += " " + T["nd"]
         ct, (lo, hi) = w["counts"], w["units"]
-        rows.append([nm, ct["door"], ct["drawer"], ct["panel"], ct["total"], f"{lo}" if lo == hi else f"{lo}–{hi}"])
+        rows.append([nm, ct["door"], ct["drawer"], ct["panel"]] + ([ct.get("plinth", 0)] if plinths else [])
+                    + [ct["total"], f"{lo}" if lo == hi else f"{lo}–{hi}"])
+    n_num = 5 if plinths else 4
     if len(walls) > 1:
-        tot = [whole] + [sum(r[j] for r in rows) for j in range(1, 5)]
+        tot = [whole] + [sum(r[j] for r in rows) for j in range(1, n_num + 1)]
         lo = sum(w["units"][0] for w in walls); hi = sum(w["units"][1] for w in walls)
         tot.append(f"{lo}" if lo == hi else f"{lo}–{hi}"); rows.append(tot)
     hdr, cw = list(T["qty"]), [92, 40, 44, 40, 36, 48]
+    if plinths:                                                  # T-137: a toe kick column, after the panels
+        hdr.insert(4, T["qty_plinth"]); cw.insert(4, 40)
     if d.open:                                                   # elevation (b) §3.3: hinges ("–" on the customer copy)
         hdr += [T["qty_hinges"], T["qty_handles"]]; cw += [40, 40]
         hs, hl = [], []

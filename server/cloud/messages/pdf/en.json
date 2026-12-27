@@ -64,6 +64,7 @@
   "no_scale": "No sizes on this wall: no measured front on it, and none linked by “same size as”.",
   "neutral_title": "Kitchen",
   "fixed": "Fixed",
+  "qty_plinth": "Toe kick",
   "qty_hinges": "Hinges",
   "qty_handles": "Handles",
   "leg": {

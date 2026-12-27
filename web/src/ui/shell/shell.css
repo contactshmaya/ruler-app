@@ -130,7 +130,9 @@
 .shell .swatch { width: var(--t-std); height: var(--t-std); border-radius: var(--r-sm); border: 3px solid var(--c-border); cursor: pointer; }
 .shell .swatch[aria-pressed="true"] { border-color: var(--c-select); outline: 2px solid var(--c-text); }
 /* T-137 (d): locked while a render runs (the tick stays on the colour being painted) */
-.shell .swatch:disabled { cursor: not-allowed; opacity: .55; }
+.shell /* T-137: the colour in the picture / being painted – a line of its own above the swatches */
+.preview-colour-name { flex-basis: 100%; }
+.swatch:disabled { cursor: not-allowed; opacity: .55; }
 .shell .swatch[aria-pressed="true"]:disabled { opacity: 1; }
 
 .shell .scrim { position: fixed; inset: 0; background: rgba(15,14,12,.45); display: grid; place-items: center; z-index: 10; padding: var(--s-4); }

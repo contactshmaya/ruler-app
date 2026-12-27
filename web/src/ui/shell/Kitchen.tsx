@@ -16,7 +16,7 @@ import {
 } from '../../core/kitchen';
 import type { PhotoMap, PhotoScale } from '../../core/quoteFlow';
 import { quoteStore } from '../quote/deps';
-import { defaultTexts } from '../quote/common';
+import { countText, defaultTexts } from '../quote/common';
 import { client } from './deps';
 import { EngineImage, ReasonBanner, Stepper, TopBar } from './parts';
 
@@ -86,6 +86,7 @@ export default function Kitchen({ job }: { job: string }) {
   }
 
   const front = doc && sel ? frontOfSighting(doc, sel) : undefined;
+  const plinths = doc ? doc.fronts.filter((f) => { const s0 = f.sightings[0]; return !!s0 && mapOf.has(s0.photo) && kindOf(s0) === 'plinth'; }).length : 0;
   const left = unchecked(doc);
   const inPair = (s: Sighting) => doc?.pairs.filter((p) => p.status === 'proposed').some((p) =>
     (p.a.photo === s.photo && p.a.front === s.front) || (p.b.photo === s.photo && p.b.front === s.front)) ?? false;
@@ -124,7 +125,9 @@ export default function Kitchen({ job }: { job: string }) {
         <section className="card vstack" aria-labelledby="k-fronts">
           <div className="hstack">
             <h2 id="k-fronts">{t('shell.kitchen.heading')}</h2><span className="spacer" />
-            <span className="muted num" data-k-count={doc.fronts.length}>{t('shell.kitchen.count', { n: doc.fronts.length })}</span>
+            {/* T-137 (owner's eye): the same split as the bar ("16 fronts + 1 toe kick"), never one total beside it */}
+            <span className="muted num" data-k-count={doc.fronts.length} data-k-plinths={plinths}>
+              {countText(t, 'shell.kitchen.count', doc.fronts.length, plinths)}</span>
             <button type="button" className="btn btn-outline" onClick={() => save(renumber(doc, maps))}><ListOrdered size={20} />{t('shell.kitchen.renumber')}</button>
           </div>
           {linking && <div className="banner banner-info" role="status" data-k-linking=""><Link2 size={20} />

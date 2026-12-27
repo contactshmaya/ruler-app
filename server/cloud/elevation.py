@@ -158,15 +158,21 @@ def find_holes(w, fmeta):
 
 
 def counts(w, fmeta):
+    """Ours (T-137 owner's eye): a plinth is counted as a plinth, never as a door (the sheet read "7 doors" for 6 doors
+    and a toe kick). `plinth` is in the result only when the wall has one (a wall without keeps its counts as before)."""
     d = dict(door=0, drawer=0, panel=0, tambour=0)
+    pl = 0
     for k in w['boxes']:
         fm = fmeta[k]; kind = fm.get('kind', 'door')
-        if kind == 'panel' or fm.get('type') == 'appliance': d['panel'] += 1
+        if _plinth(fm): pl += 1
+        elif kind == 'panel' or fm.get('type') == 'appliance': d['panel'] += 1
         elif kind == 'drawer': d['drawer'] += 1
         elif kind == 'tambour': d['tambour'] = d.get('tambour', 0)
         else: d['door'] += 1
     d['tambour'] = sum(1 for k in w['boxes'] if fmeta[k].get('kind') == 'tambour')
-    d['total'] = d['door'] + d['drawer'] + d['panel'] + d['tambour']
+    if pl:
+        d['plinth'] = pl
+    d['total'] = d['door'] + d['drawer'] + d['panel'] + d['tambour'] + pl
     return d
 
 

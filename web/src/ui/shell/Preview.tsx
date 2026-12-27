@@ -298,6 +298,10 @@ export default function Preview({ job, photo }: { job: string; photo: string }) 
             {(render.url ?? base.url) && <ZoomButtons zoom={zm} />}
           </div>
           <div className="card hstack">
+            {/* T-137 (owner's eye): the colour's name above the swatches, on a line of its own – under them it fell
+                below the phone's edge once the 6th swatch wrapped */}
+            {(sw.making ?? sw.picture) && <span className="muted preview-colour-name" data-picture-colour={sw.making ?? sw.picture} data-making={sw.making ? 'true' : undefined}>
+              {sw.making ? t('shell.preview.makingColour', { colour: colourName(sw.making) }) : t('shell.preview.pictureColour', { colour: colourName(sw.picture!) })}</span>}
             <div className="swatches" role="group" aria-label={t('shell.preview.colour')} data-locked={sw.locked ? 'true' : undefined}>
               {SWATCHES.map(([c, name]) => {
                 const on = sw.tick === c.toUpperCase();
@@ -308,12 +312,10 @@ export default function Preview({ job, photo }: { job: string; photo: string }) 
                 );
               })}
             </div>
-            {(sw.making ?? sw.picture) && <span className="muted" data-picture-colour={sw.making ?? sw.picture} data-making={sw.making ? 'true' : undefined}>
-              {sw.making ? t('shell.preview.makingColour', { colour: colourName(sw.making) }) : t('shell.preview.pictureColour', { colour: colourName(sw.picture!) })}</span>}
             {look?.model && <span className="chip" data-job-model={look.model}><DoorIcon profile={look.model} size={0.7} />{t(`setup.model.${look.model}`)}</span>}
             <span className="spacer" />
             {busy && <span className="muted" role="status" data-preview-phase={phase}><span className="spin" /> {phaseText}
-              {secs !== null && <> · <span className="num">{t('shell.preview.seconds', { n: secs })}</span></>}</span>}
+              {secs !== null && <> · <span className="num">{t('shell.preview.seconds', { count: secs })}</span></>}</span>}
             {noMap
               ? <span className="muted" role="status" data-why="notMapped">{t('shell.preview.needMap')}</span>
               : <button type="button" className="btn btn-primary btn-lg" disabled={busy || s.maps[photo] == null || (rd ? !rd.available : false)}

@@ -309,6 +309,35 @@ class TestKitchenNumbersApi(ApiCase):
             if lang == "en":
                 self.assertIn("9", pdf_strings(r.content))
 
+    def test_plinth_counted_as_plinth_not_door(self):
+        """T-137 owner's eye: the counts table read "Doors 7, total 9" for 6 doors + 2 drawers + 1 toe kick. The toe kick
+        has its own column (he + en); a page without one keeps the table as before."""
+        from cloud.elevation_pdf import render_pdf
+        m = {**self.m, "lines": dict(self.m["lines"]), "fronts": list(self.m["fronts"])}
+        y = max(p[1] for ln in m["lines"].values() for p in ln)
+        xs = [p[0] for ln in m["lines"].values() for p in ln]
+        m["lines"].update({"PLt": [[min(xs), y], [max(xs), y]], "PLb": [[min(xs), y + 40], [max(xs), y + 40]],
+                           "PLl": [[min(xs), y], [min(xs), y + 40]], "PLr": [[max(xs), y], [max(xs), y + 40]]})
+        m["fronts"].append({"id": "PL1", "type": "plinth", "kind": "plinth", "sides": ["PLt", "PLr", "PLb", "PLl"]})
+        ct = elevation_json(m, 1800, 1300)["walls"][0]["counts"]
+        ct0 = elevation_json(self.m, 1800, 1200)["walls"][0]["counts"]
+        self.assertNotIn("plinth", ct0)                                            # none: as before
+        # the doors stay the doors of the map without the toe kick; the toe kick is counted once, in the total too
+        self.assertEqual((ct["door"], ct["drawer"], ct.get("plinth"), ct["total"]), (ct0["door"], ct0["drawer"], 1, ct0["total"] + 1))
+        for lang in ("en", "he"):
+            lay = {}
+            render_pdf(analyse_map(m, 1800, 1300), m["fronts"], lang, title="t", date_text="d",
+                       font_path=FONT if lang == "he" else None, layout=lay)
+            table = [b[2] for b in lay["boxes"] if b[0] == "table"]
+            self.assertIn(tx(lang, TXT[lang]["qty_plinth"]), table, (lang, table))
+            i = table.index(tx(lang, TXT[lang]["qty_plinth"]))
+            self.assertIn(str(ct0["door"]), table, (lang, table))
+            self.assertNotIn(str(ct0["door"] + 1), table[i:] if lang == "en" else table, (lang, table))   # never doors + 1
+            lay0 = {}
+            render_pdf(analyse_map(self.m, 1800, 1200), self.m["fronts"], lang, title="t", date_text="d",
+                       font_path=FONT if lang == "he" else None, layout=lay0)
+            self.assertNotIn(tx(lang, TXT[lang]["qty_plinth"]), [b[2] for b in lay0["boxes"] if b[0] == "table"])
+
     def test_other_user_never_gets_the_numbers(self):
         self.save_kitchen(self.photos)
         r = self.b.post(f"/api/v1/photos/{self.photos[0]}/elevation", json={})
