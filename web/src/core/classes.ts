@@ -42,6 +42,19 @@ export function classChoices(f: Front): QuoteClass[] {
   return isPainted(f) && !(glassOn() && isGlass(f)) ? ['quoted', 'paintOnly', 'notReplaced', 'notFront'] : [];
 }
 
+// T-131 part 1 (D-289): the editor shows the classes as "in quote" / "not in quote" / "not a front", and for a front out of
+// the quote a two-choice reason: "not our work" (notReplaced: not painted) or "can't be measured in this photo"
+// (paintOnly: painted, not priced, listed in the quote as "fronts to measure on site"). Stored as before (D-96).
+export type QuoteChoice = 'quoted' | 'notQuoted' | 'notFront';
+export type NotQuotedReason = 'notReplaced' | 'paintOnly';
+export const NOT_QUOTED_REASONS: readonly NotQuotedReason[] = ['notReplaced', 'paintOnly'];
+
+/** The top-level choice a class shows under. */
+export const quoteChoice = (cls: QuoteClass): QuoteChoice => (cls === 'paintOnly' || cls === 'notReplaced' ? 'notQuoted' : cls);
+
+/** The class "not in quote" puts a front in: its reason if it already has one, else "not our work" (old maps' look). */
+export const notQuotedClass = (cls: QuoteClass | null): NotQuotedReason => (cls === 'paintOnly' ? 'paintOnly' : 'notReplaced');
+
 /** Put a door / drawer / panel in a class (quoted, paintOnly, notReplaced). 'notFront' is a kind change (setFrontKind). */
 export function setQuoteClass(map: MapSpec, id: string, cls: Exclude<QuoteClass, 'notFront'>): MapSpec {
   return {

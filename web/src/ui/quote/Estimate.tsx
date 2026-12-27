@@ -10,7 +10,7 @@ import { ArrowLeft, CircleCheck, Eraser, FileSignature, LayoutTemplate, PenLine,
 import { printPage } from '../../adapters/download';
 import { go } from '../../adapters/nav';
 import type { Pt } from '../../core/schema';
-import type { CustomerView } from '../../core/pricing';
+import { measureOnSiteCount, type CustomerView } from '../../core/pricing';
 import {
   calcQuote, canSign, signMissing, type SignStep, dayInputText, dayOf, parseDayInput, paperMissing, paperSnapshot, paymentsTaxNote, signedDay, signMethod, type PaperStep, exclusionsOf, quoteCountry, quoteCurrency, quotedArea, quoteUnits, signSnapshot, simpleQuote, strokesPath, taxDisplay,
   type JobFront, type JobQuote, type PhotoMap, type QuoteKind, type QuoteSettings,
@@ -123,6 +123,9 @@ export default function Estimate({ job, title, s, q, kind, fronts, maps, photos,
                       : l.kind === 'extra' ? <Row key={i} k={l.label} v={f.money(l.amount, cur)} />
                       : l.kind === 'sidePanels' ? <Row key={i} k={t('quote.estimate.sideLine')} why={t('quote.price.side.why', { n: l.count, each: f.money(l.each, cur) })} v={f.money(l.amount, cur)} />
                       : <Row key={i} k={kind === 'calculated' && q.calc.discount?.kind === 'percent' ? t('quote.estimate.discountPct', { pct: q.calc.discount.value }) : t('quote.estimate.discount')} v={f.money(l.amount, cur)} />)}
+                    {/* T-131 part 1: painted fronts that can't be measured in their photo - listed, never priced */}
+                    {measureOnSiteCount(fronts) > 0 && <Row cls="measure-on-site" k={t('quote.measureOnSite', { n: measureOnSiteCount(fronts) })}
+                      why={t('quote.measureOnSiteWhy')} v={t('quote.measureOnSiteNoPrice')} />}
                     {/* no tax row at an explicit 0 % or a rate not set (T-019 r5), and then no Subtotal either: one total (r6 F2; core taxDisplay) */}
                     {taxDisplay(view.tax, qc).customerSubtotal && <Row cls="sub" k={beforeTaxText(t, taxDisplay(view.tax, qc), tax)} v={f.money(view.beforeTax, cur)} />}
                     {taxDisplay(view.tax, qc).customerRow && <Row k={taxRowText(t, view.tax, tax)} v={f.money(view.tax.amount, cur)} />}

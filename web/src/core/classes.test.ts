@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import en from '../../messages/en.json';
 import he from '../../messages/he.json';
 import type { Api } from './api';
-import { classChoices, migrateMap, paintsFront, quoteClass, setQuoteClass } from './classes';
+import { classChoices, migrateMap, NOT_QUOTED_REASONS, notQuotedClass, paintsFront, quoteChoice, quoteClass, setQuoteClass } from './classes';
 import { editionFrom, featuresOf, messageFor } from './edition';
 import { inQuote, partsToCheck } from './quote';
 import { parseMap, type Front, type MapSpec } from './schema';
@@ -45,6 +45,30 @@ describe('D-96 classes', () => {
     expect('quote' in back || 'not_quoted' in back).toBe(false);
     expect(parseMap(p).ok).toBe(true);
     expect(parseMap({ lines: LINES, fronts: [door('A', { not_quoted: 'maybe' as never })] }).ok).toBe(false);
+  });
+
+  it('T-131 part 1: in quote / not in quote / not a front, and the two reasons out of the quote', () => {
+    expect(['quoted', 'paintOnly', 'notReplaced', 'notFront'].map((c) => quoteChoice(c as never)))
+      .toEqual(['quoted', 'notQuoted', 'notQuoted', 'notFront']);
+    expect(NOT_QUOTED_REASONS).toEqual(['notReplaced', 'paintOnly']);            // "not our work" first: the default
+    expect(notQuotedClass('quoted')).toBe('notReplaced');                       // not in quote = not painted (old look)
+    expect(notQuotedClass(null)).toBe('notReplaced');
+    expect(notQuotedClass('paintOnly')).toBe('paintOnly');                      // a reason already set is kept
+    expect(notQuotedClass('notReplaced')).toBe('notReplaced');
+    // old maps: plain quote false keeps today's look (not ours: not painted)
+    expect(quoteClass(door('A', { quote: false }))).toBe('notReplaced');
+    expect(paintsFront(door('A', { quote: false }))).toBe(false);
+    for (const [k, v] of [['notReplaced', 'not_replaced'], ['paintOnly', 'paint_only']] as const) {
+      const m = setQuoteClass({ lines: LINES, fronts: [door('A'), { id: 'P', type: 'panel', kind: 'panel', sides: SIDES }] }, 'P', k);
+      expect(m.fronts[1]).toMatchObject({ quote: false, not_quoted: v });
+      expect(paintsFront(m.fronts[1]!)).toBe(k === 'paintOnly');
+      expect(parseMap(m).ok).toBe(true);
+    }
+    for (const lang of [en, he] as Record<string, any>[]) {
+      for (const k of ['notQuoted', 'why', 'hintNotReplaced', 'hintPaintOnly']) expect(lang.quoteClass[k]).toBeTruthy();
+      for (const r of NOT_QUOTED_REASONS) expect(lang.quoteClass.reason[r]).toBeTruthy();
+      expect(lang.quote.measureOnSite).toContain('{{n}}');
+    }
   });
 
   it('a paint-only front is not listed to check (it is not quoted)', () => {

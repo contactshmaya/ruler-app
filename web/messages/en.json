@@ -92,8 +92,8 @@
     "fillMore": "Keep more",
     "fillLess": "Keep less",
     "fillClear": "Paint it all",
-    "isPaintOnly": "Painted, not quoted (can't be quoted from this photo)",
-    "isNotReplaced": "The client keeps it: not painted, not quoted"
+    "isPaintOnly": "Painted, not quoted: can't be measured in this photo (measure on site)",
+    "isNotReplaced": "Not our work: not painted, not quoted"
   },
   "kind": {
     "door": "Door",
@@ -341,7 +341,15 @@
     "paintOnly": "Paint, don't quote",
     "notReplaced": "Client keeps it",
     "notFront": "Not a front",
-    "hint": "Paint, don't quote: a real front this photo can't price (cut off, distorted, or priced from another photo). Client keeps it: not replaced, so not painted. Not a front: an appliance or other part – never painted or priced."
+    "notQuoted": "Not in quote",
+    "why": "Why not in the quote?",
+    "reason": {
+      "notReplaced": "Not our work",
+      "paintOnly": "Can't be measured in this photo"
+    },
+    "hintNotReplaced": "Not painted and not priced: the client keeps it, or it is not part of the job.",
+    "hintPaintOnly": "Painted for the look, not priced (cut off by the photo, too angled or hidden). The quote lists it under fronts to measure on site.",
+    "hint": "Not a front: an appliance or other part – never painted or priced."
   },
   "glass": {
     "title": "Glass",
@@ -704,6 +712,9 @@
     "estSimple": "Before measuring",
     "estSize": "Estimate",
     "estPhotos": "≈ estimate from the photos",
+    "measureOnSite": "Fronts to measure on site: {{n}}",
+    "measureOnSiteNoPrice": "Not priced",
+    "measureOnSiteWhy": "Painted in the picture; measured and priced after the site visit",
     "mm": "mm",
     "inch": "in",
     "withUnit": "{{label}} ({{unit}})",

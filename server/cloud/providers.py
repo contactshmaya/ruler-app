@@ -11,7 +11,9 @@ Render
 - `YuvalRenderEngine` – Yuval's renderer (D-18, D-105): our copy of `export_web.render_job` under
   server/vendor/yuval/agent/ (SOURCES.md), changed to also return the final array and its paint mask, so the job
   runner runs assert_no_bleed on the array before encoding. Rendered at the photo's own size (no resize), slab,
-  default handles. Glass and fronts left out of the quote are taken out of the map first (owner 2026-11-29, I6).
+  default handles. Glass and fronts left out of the quote are taken out of the map first (owner 2026-11-29, I6),
+  except "paint, don't quote" fronts (not_quoted 'paint_only', T-131: can't be measured in this photo), which are
+  painted; side panels (type "panel") go in as kind "panel" fronts, so they are painted too (T-132 B).
   Textures / colour library from RENDER_ASSETS_DIR (never in git; staging / production: downloaded at start-up from
   the private bucket and checked, cloud/render_assets.py, T-036 – not ready until every file matches). One render at a time, each in its own process
   (the engine keeps module-level caches and switches); a render past its time is stopped and the lock freed.
@@ -279,12 +281,33 @@ def _engine_front(f: dict) -> dict:
     return g
 
 
+def _engine_paints(f: dict) -> bool:
+    """A front `engine_map` hands the engine to paint: not glass, and in the quote - or out of it as "paint, don't
+    quote" (D-96 not_quoted 'paint_only', T-131: "can't be measured in this photo"). Plain quote false ("not our
+    work", old maps' switch) and 'not_replaced' stay out (not painted)."""
+    if "glass" in (f.get("type"), f.get("kind")):
+        return False
+    return f.get("quote", True) is not False or f.get("not_quoted") == "paint_only"
+
+
+def _engine_part(f: dict) -> dict:
+    """T-132 B / T-131: the engine's copy of one front. A side panel (map type "panel") goes to the engine as type
+    "front", kind "panel" - Yuval's engine paints only type "front" (render.py rows, geom.py front filters), and it
+    already paints the agent's end panels that way - so the panel gets the front colour (priced as a panel by the
+    quote, which never reads this copy). A paint-only front loses its quote marks in this copy only (the engine does not
+    price; the quote reads the saved map)."""
+    g = _engine_front(f)
+    if g.get("type") == "panel":
+        g["type"], g["kind"] = "front", "panel"
+    if f.get("quote") is False and f.get("not_quoted") == "paint_only":
+        g.pop("quote", None)
+    return g
+
+
 def engine_map(map_doc: dict, drop=()) -> dict:
-    """The map as the renderer gets it (allow-list above). Fronts that must not be painted (glass, out of the quote)
-    are left out, and so are the fronts in `drop`."""
-    fronts = [_engine_front(f) for f in map_doc["fronts"]
-              if "glass" not in (f.get("type"), f.get("kind")) and f.get("quote", True) is not False
-              and f.get("id") not in drop]
+    """The map as the renderer gets it (allow-list above). Fronts that must not be painted (glass, out of the quote
+    unless paint-only) are left out, and so are the fronts in `drop`. Side panels go in as kind "panel" fronts."""
+    fronts = [_engine_part(f) for f in map_doc["fronts"] if _engine_paints(f) and f.get("id") not in drop]
     out = {k: map_doc[k] for k in ENGINE_TOP_KEYS if k in map_doc}
     out["fronts"] = fronts
     gaps = engine_seam_gaps(map_doc)

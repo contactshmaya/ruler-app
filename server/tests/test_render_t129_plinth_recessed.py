@@ -155,7 +155,9 @@ class TestFrontBehindAPlinth(unittest.TestCase):
 class TestPanelOverAPlinth(unittest.TestCase):
     """T-129 r3 follow-up: a side panel (type "panel") standing over a plinth wins too - the plinth never paints over
     it (render.RULER_PLINTH_UNDER_PANELS) and the overlap is no plinth for PHOTO_BASE (photo_base.plinth_under_fronts).
-    Yuval's engine does not paint a type "panel" part itself, so its overlap with the plinth keeps the photo."""
+    T-132 B: the panel is now painted (engine_map hands it to the engine as a kind "panel" front), so the overlap is the
+    panel's paint, not the photo; that it is the panel's own render, untouched by the plinth, is checked pixel for
+    pixel in tests/test_render_t132_panels.py (test_plinth_never_covers_the_panel)."""
     @classmethod
     def setUpClass(cls):
         cls.img = t091.TestGrainStablePerElement.noisy()
@@ -170,10 +172,16 @@ class TestPanelOverAPlinth(unittest.TestCase):
 
     def test_plinth_not_over_the_panel(self):
         """B1 (100..300 x ..530) over the plinth, away from its sides, above its bottom line (row 530 is the panel's
-        edge pixel, shared with the plinth below): every pixel stays the photo's"""
+        edge pixel, shared with the plinth below): painted as the panel (T-132 B; before: the photo's) - in the paint
+        mask, changed, and down to 2 px above its bottom line (the edge rows hold the front's own edge shade) the same
+        paint as the panel's rows just above the plinth (within 6 levels row mean)"""
         over = box(106, 516, 296, 530)
-        changed = int(np.any(self.out[over] != self.img[over], axis=1).sum())
-        self.assertEqual(changed, 0, "plinth paint over the panel")
+        self.assertTrue(self.mask[over].all())
+        self.assertTrue(np.all(np.any(self.out[over] != self.img[over], axis=1)), "panel overlap not painted")
+        g = self.out.astype(float).mean(2)
+        above = float(g[500:514, 106:296].mean())
+        rows = g[516:528, 106:296].mean(1)
+        self.assertLess(float(np.abs(rows - above).max()), 6.0, np.round(rows - above, 2).tolist())
 
     def test_plinth_still_painted_beside_and_below(self):
         for b in (box(306, 518, 494, 528), box(106, 540, 494, 570)):  # under B3 (a front's paint); the plinth below

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { MapSpec } from './schema';
 import {
-  computeQuote, defaultClass, frontsFromMap, money, QUOTE_METHODS, withinAllowance,
+  computeQuote, defaultClass, frontsFromMap, measureOnSiteCount, money, QUOTE_METHODS, withinAllowance,
   type PricingSettings, type QuotedFront, type QuoteResult,
 } from './pricing';
 import { quoteClass } from './classes';
@@ -359,5 +359,19 @@ describe('package rounding never drops profit under the floor (QA T-014)', () =>
 
   it('otherwise the nearest 10 still applies', () => {
     expect(ok(computeQuote(S, FRONTS, { override: { minProfit: 1040 } })).internal.package).toBe(5220);
+  });
+});
+
+describe('T-131 part 1: fronts to measure on site', () => {
+  it('counts the paint-only fronts only, and the price does not change with them', () => {
+    expect(measureOnSiteCount(FRONTS)).toBe(1);
+    expect(measureOnSiteCount([])).toBe(0);
+    const more = [...FRONTS, fr('X2', 'drawer', 600, 200, 'paintOnly'), fr('X3', 'panel', 600, 700, 'paintOnly')];
+    expect(measureOnSiteCount(more)).toBe(3);
+    const a = ok(computeQuote(S, FRONTS, { extras: EXTRAS }));
+    const b = ok(computeQuote(S, more, { extras: EXTRAS }));
+    expect(b.internal.package).toBe(a.internal.package);              // never priced
+    expect(b.customer.total).toBe(a.customer.total);
+    expect(b.internal.fronts.quoted).toBe(a.internal.fronts.quoted);
   });
 });

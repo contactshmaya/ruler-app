@@ -15,7 +15,7 @@ import { MAP_SOURCES, type Api, type MapSource } from '../core/api';
 import { finishedNow, type EditorStore, type Tool } from '../core/store';
 import { frontKind, SETTABLE_KINDS } from '../core/ops';
 import { inQuote, neverQuoted, partsToCheck, sizeSettled } from '../core/quote';
-import { classChoices, quoteClass } from '../core/classes';
+import { classChoices, NOT_QUOTED_REASONS, notQuotedClass, quoteChoice, quoteClass } from '../core/classes';
 import { glassHintOpen, glassHints, glassIncluded, glassOn, glassToggleFor, isGlass, kindKey, shownKind } from '../core/glass';
 import { featuresOf, messageFor, type Edition } from '../core/edition';
 import { sendOnce } from '../core/feedback';
@@ -499,14 +499,31 @@ export function EditorScreen({ api, store, edition, onBack, title, extra, lean =
                 )}
                 {!isPlinth(front) && <Btn small on={!!front.sink} onClick={s.underSink} label={t('front.underSink')}><Droplet size={16} /></Btn>}
               </div>
-              {/* D-96: door / drawer / panel – quoted, paint don't quote, client keeps it, not a front */}
-              {classChoices(front).length > 0 && (
-                <div className="flex flex-col gap-1" role="group" aria-label={t('quoteClass.title')}>
-                  <div className="grid grid-cols-2 gap-1">
-                    {classChoices(front).map((c) => (
-                      <Btn small key={c} on={cls === c} onClick={() => s.setClass(c)} label={t(`quoteClass.${c}`)} />
-                    ))}
+              {/* D-96 classes, T-131 part 1 (D-289): in quote / not in quote / not a front; out of the quote, a reason:
+                  not our work (not painted) or can't be measured in this photo (painted, "measure on site" in the quote) */}
+              {classChoices(front).length > 0 && cls && (
+                <div className="flex flex-col gap-1" role="group" aria-label={t('quoteClass.title')} data-quote-class="">
+                  <div className="grid grid-cols-3 gap-1">
+                    <Btn small on={cls === 'quoted'} onClick={() => s.setClass('quoted')} label={t('quoteClass.quoted')} />
+                    <Btn small on={quoteChoice(cls) === 'notQuoted'} onClick={() => quoteChoice(cls) !== 'notQuoted' && s.setClass(notQuotedClass(cls))}
+                      label={t('quoteClass.notQuoted')} />
+                    <Btn small onClick={() => s.setClass('notFront')} label={t('quoteClass.notFront')} />
                   </div>
+                  {quoteChoice(cls) === 'notQuoted' && (
+                    <div className="flex flex-col gap-1 rounded border border-slate-600 p-1.5" data-not-quoted-reason="">
+                      <span className="text-xs text-slate-300" id="nq-why">{t('quoteClass.why')}</span>
+                      <div className="grid grid-cols-2 gap-1" role="radiogroup" aria-labelledby="nq-why">
+                        {NOT_QUOTED_REASONS.map((r) => (
+                          <button key={r} type="button" role="radio" aria-checked={cls === r} onClick={() => cls !== r && s.setClass(r)}
+                            className={`flex min-h-11 items-center justify-center rounded-lg px-2 text-center text-xs font-medium
+                              ${cls === r ? 'bg-amber-400 text-slate-900' : 'bg-slate-700 text-slate-100'}`}>
+                            {t(`quoteClass.reason.${r}`)}
+                          </button>
+                        ))}
+                      </div>
+                      <p className="text-xs text-slate-400">{t(cls === 'paintOnly' ? 'quoteClass.hintPaintOnly' : 'quoteClass.hintNotReplaced')}</p>
+                    </div>
+                  )}
                   <p className="text-xs text-slate-400">{t('quoteClass.hint')}</p>
                 </div>
               )}
