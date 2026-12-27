@@ -129,6 +129,9 @@
 .shell .swatches { display: flex; gap: var(--s-2); flex-wrap: wrap; }
 .shell .swatch { width: var(--t-std); height: var(--t-std); border-radius: var(--r-sm); border: 3px solid var(--c-border); cursor: pointer; }
 .shell .swatch[aria-pressed="true"] { border-color: var(--c-select); outline: 2px solid var(--c-text); }
+/* T-137 (d): locked while a render runs (the tick stays on the colour being painted) */
+.shell .swatch:disabled { cursor: not-allowed; opacity: .55; }
+.shell .swatch[aria-pressed="true"]:disabled { opacity: 1; }
 
 .shell .scrim { position: fixed; inset: 0; background: rgba(15,14,12,.45); display: grid; place-items: center; z-index: 10; padding: var(--s-4); }
 .shell .once-notice { display: flex; gap: var(--s-3); align-items: flex-start; margin-block-end: var(--s-4); }

@@ -9,7 +9,7 @@ import { useStore } from 'zustand';
 import { AlignCenterVertical, Check, Palette, PenLine } from 'lucide-react';
 import { go } from '../../adapters/nav';
 import { mappedFirst } from '../../core/photoPick';
-import { previewFitHeight, previewPhase } from '../../core/previews';
+import { previewFitHeight, previewPhase, swatchState, swatchTap } from '../../core/previews';
 import { jobOpen, reasonText } from '../../core/shell';
 import { straightenKey, straightenScreen, type NotShownCode } from '../../core/straighten';
 import { client, flags, shellStore, straightenStore } from './deps';
@@ -45,6 +45,7 @@ export default function Preview({ job, photo }: { job: string; photo: string }) 
   const [color, setColorNow] = useState(SWATCHES[0]![0]);
   // T-123: the door style and colour chosen in the job setup (device); the colour is the preview's first colour
   const [look, setLook] = useState<JobLook | null>(null);
+  const lookRef = useRef<JobLook | null>(null);
   const picked = useRef(false);
   const setColor = (c: string) => { picked.current = true; setColorNow(c); };   // the carpenter's own pick wins
   useEffect(() => {
@@ -52,10 +53,20 @@ export default function Preview({ job, photo }: { job: string; photo: string }) 
     void quoteBackend.loadJobLook?.(job).then((l) => {
       if (!on || !l) return;
       setLook(l);
+      lookRef.current = l;
       if (!picked.current) setColorNow(startColour(l));
     }, () => { /* none kept: the default colour */ });
     return () => { on = false; };
   }, [job]);
+  // T-137 (d): another photo starts from the job's colour, never the pick made on the photo before (its own picture's
+  // colour shows as soon as it has one)
+  const firstPhoto = useRef(photo);
+  useEffect(() => {
+    if (firstPhoto.current === photo) return;
+    firstPhoto.current = photo;
+    picked.current = false;
+    setColorNow(lookRef.current ? startColour(lookRef.current) : SWATCHES[0]![0]);
+  }, [photo]);
   // T-121: a colour tap first flashes the fronts the render paints (quoted + "paint, don't quote"; never "client keeps
   // it" or a part that is not a front), read from the photo's latest map ($0), then the colour is chosen
   const flash = useTapFlash();
@@ -98,7 +109,9 @@ export default function Preview({ job, photo }: { job: string; photo: string }) 
   useEffect(() => { if (flags.straighten) void straightenStore.getState().loadMap(photo); }, [photo]);
   useEffect(() => { if (flags.straighten) straightenStore.getState().noteAsIs(photo, done); }, [photo, done]);
   const mc = st.maps[photo];
-  const key = mc?.version != null ? straightenKey(photo, color, mc.version) : null;
+  // T-137 (d): the colour of the picture on screen (or on its way), the carpenter's pick only before the first preview
+  const shownColour = swatchState({ pv, busy: false, chosen: color }).tick;
+  const key = mc?.version != null ? straightenKey(photo, shownColour, mc.version) : null;
   const sv = straightenScreen({ flag: flags.straighten, server: s.health ? s.health.straighten : null, map: mc,
     asIs: key ? st.asIs[key] : undefined, aligned: key ? st.aligned[key] : undefined, view: key ? st.view[key] : undefined });
   const shownJob = sv.toggle && key ? (sv.shown === 'aligned' ? st.aligned[key]!.job : st.asIs[key]!) : done;
@@ -138,6 +151,20 @@ export default function Preview({ job, photo }: { job: string; photo: string }) 
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
   }, [since]);
+  // T-137 (d) (Yuval: "the marked colour was not the colour in the picture"): the tick is the picture's colour (or the
+  // one being painted); the swatches are locked while a render runs; a tap on another colour starts its render – one
+  // tap, one result; the screen names the colour in the picture
+  const sw = swatchState({ pv, busy, chosen: color });
+  const canRender = !noMap && s.maps[photo] != null && (rd ? rd.available : true);
+  const makePreview = (c: string) => { const at = Date.now(); doneAt.current = null; setSince(at); setNow(at); void s.preview(photo, c); };
+  const colourName = (c: string) => { const sw0 = SWATCHES.find(([h]) => h.toUpperCase() === c.toUpperCase()); return sw0 ? t(`swatch.${sw0[1]}`) : c; };
+  const tapSwatch = (c: string) => {
+    const what = swatchTap(sw, c, canRender);
+    // (the ticked colour of a photo with no preview yet: no flash to show, its render starts at once)
+    if (what === 'render' && c.toUpperCase() === sw.tick) { setColor(c); makePreview(c); }
+    else if (what === 'render') flash.tap(c, sw.tick, targets.length, () => { setColor(c); makePreview(c); });
+    else if (what === 'pick') flash.tap(c, sw.tick, targets.length, () => setColor(c));
+  };
   const phaseText = phase === 'queued' ? t('shell.preview.queued') : phase === 'painting' ? t('shell.preview.running') : t('shell.preview.loading');
   const secs = since !== null ? Math.max(0, Math.floor((now - since) / 1000)) : null;
 
@@ -271,13 +298,18 @@ export default function Preview({ job, photo }: { job: string; photo: string }) 
             {(render.url ?? base.url) && <ZoomButtons zoom={zm} />}
           </div>
           <div className="card hstack">
-            <div className="swatches" role="group" aria-label={t('shell.preview.colour')}>
-              {SWATCHES.map(([c, name]) => (
-                <button key={c} type="button" className="swatch" style={{ background: c }} aria-label={t(`swatch.${name}`)} aria-pressed={color === c}
-                  data-swatch={name} onClick={() => flash.tap(c, color, targets.length, () => setColor(c))}>
-                  {color === c && <span className="swatch-tick" aria-hidden="true"><Check size={14} strokeWidth={3} /></span>}</button>
-              ))}
+            <div className="swatches" role="group" aria-label={t('shell.preview.colour')} data-locked={sw.locked ? 'true' : undefined}>
+              {SWATCHES.map(([c, name]) => {
+                const on = sw.tick === c.toUpperCase();
+                return (
+                  <button key={c} type="button" className="swatch" style={{ background: c }} aria-label={t(`swatch.${name}`)} aria-pressed={on}
+                    disabled={sw.locked} data-swatch={name} onClick={() => tapSwatch(c)}>
+                    {on && <span className="swatch-tick" aria-hidden="true"><Check size={14} strokeWidth={3} /></span>}</button>
+                );
+              })}
             </div>
+            {(sw.making ?? sw.picture) && <span className="muted" data-picture-colour={sw.making ?? sw.picture} data-making={sw.making ? 'true' : undefined}>
+              {sw.making ? t('shell.preview.makingColour', { colour: colourName(sw.making) }) : t('shell.preview.pictureColour', { colour: colourName(sw.picture!) })}</span>}
             {look?.model && <span className="chip" data-job-model={look.model}><DoorIcon profile={look.model} size={0.7} />{t(`setup.model.${look.model}`)}</span>}
             <span className="spacer" />
             {busy && <span className="muted" role="status" data-preview-phase={phase}><span className="spin" /> {phaseText}
@@ -286,13 +318,13 @@ export default function Preview({ job, photo }: { job: string; photo: string }) 
               ? <span className="muted" role="status" data-why="notMapped">{t('shell.preview.needMap')}</span>
               : <button type="button" className="btn btn-primary btn-lg" disabled={busy || s.maps[photo] == null || (rd ? !rd.available : false)}
                 data-busy={busy ? 'true' : undefined}
-                onClick={() => { const at = Date.now(); doneAt.current = null; setSince(at); setNow(at); void s.preview(photo, color); }}><Palette size={20} />{t('shell.preview.make')}</button>}
+                onClick={() => makePreview(sw.tick)}><Palette size={20} />{t('shell.preview.make')}</button>}
             {sv.button && (
               <div className="straighten-step">
                 {sv.running && <span className="muted"><span className="spin" /> {t('preview.straighten.running')}</span>}
                 <button type="button" className="btn btn-outline btn-lg" disabled={!sv.enabled} data-straighten="make"
                   aria-describedby={why ? 'straighten-why' : undefined}
-                  onClick={() => void straightenStore.getState().straighten(photo, color)}>
+                  onClick={() => void straightenStore.getState().straighten(photo, shownColour)}>
                   <AlignCenterVertical size={20} />{t('preview.straighten.make')}</button>
                 {why && <span id="straighten-why" className="muted straighten-why" data-why={sv.why ?? sv.serverReason}>{why}</span>}
                 {notShown && <span className="muted straighten-why" role="status" data-not-shown={sv.notShown}>{notShown}</span>}

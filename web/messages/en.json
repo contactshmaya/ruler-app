@@ -609,7 +609,9 @@
       "make": "Show the preview",
       "photos": "Photos of this job",
       "notMapped": "not mapped yet",
-      "needMap": "This photo is not mapped yet. Mark its fronts first (Map), then the preview can be made."
+      "needMap": "This photo is not mapped yet. Mark its fronts first (Map), then the preview can be made.",
+      "pictureColour": "Colour in the picture: {{colour}}",
+      "makingColour": "Painting now: {{colour}}"
     },
     "feedback": {
       "sent": "Note sent. Thank you.",

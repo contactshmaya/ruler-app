@@ -80,3 +80,35 @@ export function previewPhase(o: {
 export const previewFitHeight = (o: { view: number; top: number; padTop: number; padBottom: number; gap: number },
   min = 120, max = 640): number =>
   Math.max(min, Math.min(max, Math.floor(o.view - o.top - o.padTop - o.padBottom - o.gap)));
+
+// ---------------------------------------------------------------- T-137 (d): the swatch tick = the picture's colour
+
+/** T-137 (d) (CTO go 12-27, Yuval: "twice the marked colour was not the colour in the picture"). What the colour row
+ * shows for one photo:
+ *  - `picture`: the colour of the painted picture on screen (its render's colour – also the engine's latest preview
+ *    after a reopen or a photo switch), null while there is none;
+ *  - `making`: the colour of the render on its way (asked, queued or running), null when none runs;
+ *  - `tick`: the swatch marked – the colour on its way, else the picture's, else the carpenter's pick for a photo with
+ *    no preview yet (never a colour that is neither in the picture nor being made);
+ *  - `locked`: no swatch can be tapped while a render runs or its picture is still loading (`busy`). */
+export interface SwatchState { tick: string; picture: string | null; making: string | null; locked: boolean }
+
+const up = (c: string) => c.toUpperCase();
+
+export function swatchState(o: { pv: PreviewStateOf<unknown> | undefined; busy: boolean; chosen: string }): SwatchState {
+  const pv = o.pv;
+  const open = !!pv?.job && (pv.job.status === 'queued' || pv.job.status === 'running');
+  const making = pv && (open || (!pv.job && !pv.error)) ? up(pv.color) : null;
+  const picture = pv?.job?.status === 'done' ? up(pv.color) : null;
+  return { tick: making ?? picture ?? up(o.chosen), picture, making, locked: o.busy || making !== null };
+}
+
+/** What a swatch tap does (one tap, one result): nothing while locked or on the picture's own colour; else that
+ * colour's render starts (`render`) when the photo can be painted now; else (no map yet, renders off) it only becomes
+ * the pick for the first preview (`pick`), and never moves the tick off a picture shown. */
+export type SwatchTap = 'none' | 'render' | 'pick';
+export function swatchTap(st: SwatchState, colour: string, canRender: boolean): SwatchTap {
+  if (st.locked || (st.picture !== null && up(colour) === st.picture)) return 'none';
+  if (canRender) return 'render';
+  return st.picture === null ? 'pick' : 'none';
+}
