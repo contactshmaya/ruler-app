@@ -9,7 +9,8 @@ All $0: fake / recording renderers, synthetic images only (tests/test_cloud_api.
 - YuvalRenderEngine passes the style + handles to its render process (slab and no handles when none are given) and
   refuses a style or handle it does not know;
 - formex.json: the two generic designs (no Formex product name or code), AC15 / AC17 / AC18 shown with no picture (the
-  app draws the chip from the hex), AC07 / AC11 / AC16 hidden.
+  app draws the chip from the hex); AC16 shown too (its renders passed the shown colours' checks on the example
+  kitchens, T-141 hand-off), also without a picture; AC07 / AC11 stay hidden.
 
 Run from server/:  .venv/Scripts/python -m unittest tests.test_sim_designs_t141 -v
 """
@@ -172,22 +173,19 @@ class FormexDesignsColoursTest(unittest.TestCase):
             for word in ("formex", "פורמקס", "cleantech", "acryl", "ct-"):
                 self.assertNotIn(word, text)
 
-    def test_three_new_colours_shown_with_drawn_chips(self):
+    def test_four_new_colours_shown_with_drawn_chips(self):
         shown = {c["code"]: c for c in self.m["colours"]}
-        for code, hx in (("AC15", "#A19E95"), ("AC17", "#BEA795"), ("AC18", "#F3E9D4")):
+        for code, hx in (("AC15", "#A19E95"), ("AC16", "#414D43"), ("AC17", "#BEA795"), ("AC18", "#F3E9D4")):
             self.assertIn(code, shown)
             self.assertEqual(shown[code]["hex"], hx)
             self.assertIsNone(shown[code]["image"])      # no Formex picture: the app fills the chip with the hex
-        self.assertEqual(len(shown), 13)
+        self.assertEqual(len(shown), 14)
 
     def test_hidden_colours_stay_hidden(self):
         shown = {c["code"] for c in self.m["colours"]}
         hidden = {c["code"] for c in self.doc["colours"] if c.get("hidden")}
-        self.assertEqual(hidden, {"AC07", "AC11", "AC16"})
+        self.assertEqual(hidden, {"AC07", "AC11"})
         self.assertFalse(hidden & shown)
-        ac16 = next(c for c in self.doc["colours"] if c["code"] == "AC16")
-        self.assertEqual(ac16["hex"], "#414D43")
-        self.assertNotIn("image", ac16)
 
 
 if __name__ == "__main__":
