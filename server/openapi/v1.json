@@ -2440,6 +2440,12 @@
             ],
             "title": "Profile",
             "type": "string"
+          },
+          "show_code": {
+            "default": true,
+            "description": "T-141: false = the app shows the name only (a generic code that would only repeat the name); the code is still what a render or lead sends",
+            "title": "Show Code",
+            "type": "boolean"
           }
         },
         "required": [

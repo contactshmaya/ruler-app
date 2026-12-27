@@ -15,7 +15,7 @@ import { markNoIndex, setPageTitle, shareOrSave, simCode, simPass, simVisitor, w
 import { EngineError } from '../../core/cloud';
 import { reasonText } from '../../core/shell';
 import {
-  createSimClient, headlineKey, inkOn, leadBody, leadProblems, renderKey, SIM_MAX_PHOTOS, SIM_REGIONS, waitJob, wantsContact,
+  createSimClient, headlineKey, inkOn, leadBody, lightChip, shownModelCode, leadProblems, renderKey, SIM_MAX_PHOTOS, SIM_REGIONS, waitJob, wantsContact,
   watermarkChips, watermarkLines, shareFileName, type LeadDraft, type LeadField, type SimColour, type SimConfig, type SimGallery,
   type SimLang, type SimModel, type SimProfile,
 } from '../../core/sim';
@@ -61,10 +61,12 @@ function Btn(p: { onClick?: () => void; children: React.ReactNode; kind?: 'main'
 
 function Strip<T extends { code: string; name: { he: string; en: string } }>(p: {
   title: string; items: T[]; selected: string | null; lang: SimLang; onPick: (code: string) => void; swatch: (x: T) => React.ReactNode; testId: string;
+  codeOf?: (x: T) => string | null;   // T-141: the code shown under the name (null = none); default: the item's code
   locked?: boolean;   // T-124: the wait screen's strips lock once the paint begins
   lockedText?: string;   // T-124 r2: the visible word beside the title while locked
 }) {
-  // T-109: on a phone the strip scrolls sideways; keep the selected chip fully in view, with a margin, on open, after a
+  // T-141 (owner's eye, all info visible): the strip wraps into rows, so every chip is in view. T-109 (kept for a row
+  // that still overflows, e.g. one very long name): keep the selected chip fully in view, with a margin, on open, after a
   // change and when the strip changes size (swatch pictures or fonts loaded, screen turned). Relative scrolling only,
   // so RTL works the same (the scrollLeft sign differs between browsers in RTL; a delta does not).
   const row = useRef<HTMLDivElement>(null);
@@ -97,18 +99,18 @@ function Strip<T extends { code: string; name: { he: string; en: string } }>(p: 
           </span>
         )}
       </h2>
-      <div ref={row} className="flex gap-2 overflow-x-auto pb-1" data-testid={p.testId}>
-        {p.items.map((x) => (
+      <div ref={row} className="flex flex-wrap gap-2 pb-1" data-testid={p.testId}>
+        {p.items.map((x) => { const code = p.codeOf ? p.codeOf(x) : x.code; return (
           <button key={x.code} type="button" onClick={() => p.onPick(x.code)} aria-pressed={p.selected === x.code} disabled={p.locked}
             className={`flex min-h-14 shrink-0 items-center gap-2 rounded-xl border-2 bg-white px-3 py-1 text-start disabled:opacity-60 ${p.selected === x.code
               ? 'border-[var(--sim-primary)]' : 'border-transparent'}`}>
             {p.swatch(x)}
             <span className="flex flex-col leading-tight">
               <span className="text-sm font-medium whitespace-nowrap">{x.name[p.lang]}</span>
-              <span dir="ltr" className="font-mono text-xs opacity-70">{x.code}</span>
+              {code && <span dir="ltr" className="font-mono text-xs opacity-70">{code}</span>}
             </span>
           </button>
-        ))}
+        ); })}
       </div>
     </section>
   );
@@ -127,7 +129,7 @@ export function ChosenChips({ model, colour, lang, swatch, label }:
           <span className="text-[var(--sim-primary)]"><DoorIcon profile={model.profile} /></span>
           <span className="sr-only">{label.model}: </span>
           <span className="truncate font-medium">{model.name[lang]}</span>
-          <span dir="ltr" className="font-mono text-xs opacity-70">{model.code}</span>
+          {shownModelCode(model) && <span dir="ltr" className="font-mono text-xs opacity-70">{shownModelCode(model)}</span>}
         </span>
       )}
       {colour && (
@@ -200,8 +202,9 @@ export default function SimApp({ maker }: { maker: string }) {
   useEffect(() => { markNoIndex(); }, []);
   useEffect(() => () => { urls.current.forEach(releaseImageUrl); cache.current.clear().forEach(releaseImageUrl); }, []);
   const keepUrl = (u: string) => { urls.current.push(u); return u; };
+  const ring = (c: SimColour) => (lightChip(c.hex) ? { borderColor: 'rgba(0, 0, 0, 0.35)' } : {});   // T-141: light chips read on white
   const chipStyle = (c: SimColour) => swatchUrls[c.code]
-    ? { backgroundColor: c.hex, backgroundImage: `url(${swatchUrls[c.code]})` } : { backgroundColor: c.hex };
+    ? { backgroundColor: c.hex, backgroundImage: `url(${swatchUrls[c.code]})`, ...ring(c) } : { backgroundColor: c.hex, ...ring(c) };
 
   const loadConfig = useCallback(async () => {
     try {
@@ -518,7 +521,7 @@ export default function SimApp({ maker }: { maker: string }) {
         {/* T-124 (D-276 c): choose while the photo uploads and maps; locked once the paint begins */}
         <section className="flex min-w-0 flex-col gap-3 pb-6" data-testid="sim-wait-choice" data-open={open ? 'true' : 'false'}>
           <p className="text-sm font-medium" data-testid="sim-wait-choice-line">{t(simChoiceKey(stage))}</p>
-          <Strip title={t('sim.result.models')} items={cfg.models} selected={model} lang={lang} testId="sim-wait-models" locked={!open} lockedText={t('sim.working.locked')}
+          <Strip title={t('sim.result.models')} items={cfg.models} selected={model} lang={lang} testId="sim-wait-models" codeOf={shownModelCode} locked={!open} lockedText={t('sim.working.locked')}
             onPick={pick(setModel)} swatch={(m: SimModel) => <span className="text-[var(--sim-primary)]"><DoorIcon profile={m.profile} /></span>} />
           <Strip title={t('sim.result.colours')} items={cfg.colours} selected={colour} lang={lang} testId="sim-wait-colours" locked={!open} lockedText={t('sim.working.locked')}
             onPick={pick(setColour)} swatch={(c: SimColour) => <span className="h-8 w-8 shrink-0 rounded-full border border-black/15 bg-cover bg-center" style={chipStyle(c)} />} />
@@ -554,7 +557,7 @@ export default function SimApp({ maker }: { maker: string }) {
           {current.error && <p role="alert" className="mt-2 text-sm text-red-800">{reasonOf(new EngineError(current.error, 0)).text}</p>}
         </div>
         <div className="flex min-w-0 flex-col gap-3 pland:flex-1">
-          <Strip title={t('sim.result.models')} items={cfg.models} selected={model} lang={lang} testId="sim-models"
+          <Strip title={t('sim.result.models')} items={cfg.models} selected={model} lang={lang} testId="sim-models" codeOf={shownModelCode}
             onPick={(c) => flash.tap(`model:${c}`, model && `model:${model}`, current.mapped ? current.outlines.length : 0, () => setModel(c))}
             swatch={(m: SimModel) => <span className="text-[var(--sim-primary)]"><DoorIcon profile={m.profile} /></span>} />
           <Strip title={t('sim.result.colours')} items={cfg.colours} selected={colour} lang={lang} testId="sim-colours"

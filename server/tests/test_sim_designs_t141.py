@@ -79,6 +79,10 @@ class SimDesignJobTest(SimCase):
             self.assertEqual(j["status"], "done", (model, j))
             self.assertEqual(self.engine.calls, [kw], model)
 
+    def test_config_answer_carries_show_code(self):
+        cfg = self.v.get("/api/v1/sim/demo").json()
+        self.assertTrue(all(m["show_code"] is True for m in cfg["models"]))
+
     def test_the_job_params_hold_the_design(self):
         pid, _ = self.mapped()
         j = self.job(self.render(pid, model="Q205"))
@@ -154,6 +158,38 @@ class YuvalEngineStyleTest(unittest.TestCase):
         self.assertEqual(self.seen, [])
 
 
+class HandlelessDoorPullTest(unittest.TestCase):
+    """Owner's eye FIX 1: in Handleless the base doors get the top pull too. The vendor planner (handle_plan.plan,
+    `below_of`) reads a plinth right under a base door as the lower unit of an oven tower and calls the door a wall
+    cabinet without a pull; for integrated-pull jobs the planner is given the fronts without the plinths."""
+    DOOR = {"id": "D1", "type": "front", "kind": "door", "sides": ["T1", "R1", "B1", "L1"], "quad": [[100, 100], [400, 100], [400, 700], [100, 700]]}
+    PLINTH = {"id": "P1", "type": "plinth", "kind": "plinth", "sides": ["T2", "R2", "B2", "L2"], "quad": [[100, 705], [400, 705], [400, 780], [100, 780]]}
+
+    def setUp(self):
+        P._yuval_engine()
+        import handle_plan
+        self.hp = handle_plan
+
+    def role(self):
+        return self.hp.plan([dict(self.DOOR), dict(self.PLINTH)], None, 1512)["D1"]["role"]
+
+    def test_vendor_planner_alone_calls_the_door_a_wall_cabinet(self):
+        self.assertEqual(self.role(), "wall_door")          # the cause, as the vendor copy has it (unchanged)
+
+    def test_integrated_jobs_plan_base_doors_over_a_plinth(self):
+        with P.plinths_out_of_handle_plan():
+            self.assertEqual(self.role(), "base_door")
+        self.assertEqual(self.role(), "wall_door")          # restored after the job
+
+    def test_only_integrated_render_jobs_get_it(self):
+        seen = []
+        ew = P._yuval_engine()
+        with mock.patch.object(ew, "render_job", lambda args: seen.append(self.role()) or {}):
+            for handles in ("integrated", "none", None):
+                P._yuval_render_job(("f", "#000000", "slab", 100, 95, 3, 16, "map_final.json", handles))
+        self.assertEqual(seen, ["base_door", "wall_door", "wall_door"])
+
+
 class FormexDesignsColoursTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -163,6 +199,16 @@ class FormexDesignsColoursTest(unittest.TestCase):
     def test_three_designs_flat_first(self):
         self.assertEqual([x["profile"] for x in self.m["models"]], ["flat", "frame", "handleless"])
         self.assertEqual(self.m["models"][0]["code"], "CT-ACRYL")
+
+    def test_generic_codes_are_not_shown_but_the_real_one_is(self):
+        # owner's eye FIX 3: SHAKER / HANDLELESS only repeat the name; CT-ACRYL is a real code and stays
+        self.assertEqual([x["show_code"] for x in self.m["models"]], [True, False, False])
+        raw = json.loads((SERVER / "sim" / "makers" / "demo.json").read_text(encoding="utf-8"))
+        self.assertTrue(all(x["show_code"] for x in SIM.parse_maker(raw)["models"]))   # default: shown
+        bad = json.loads(json.dumps(self.doc))
+        bad["models"][1]["show_code"] = "no"
+        with self.assertRaises(SIM.MakerInvalid):
+            SIM.parse_maker(bad)
 
     def test_new_designs_have_generic_names(self):
         names = {x["profile"]: x["name"] for x in self.m["models"][1:]}

@@ -191,6 +191,7 @@ for (const lang of LANGS) {
       await expect(page.getByTestId('sim-after')).toBeVisible({ timeout: 60_000 });
       await expect(page.getByTestId('sim-colours').getByRole('button')).toHaveCount(14);
       await expect(page.getByTestId('sim-models').getByRole('button')).toHaveCount(3);
+      await everyChipWhole(page);
       await expect(page.getByTestId('sim-colours').getByRole('button', { name: /AC09/ })).toHaveAttribute('aria-pressed', 'true');
       await expect(page.getByTestId('sim-save')).toBeEnabled({ timeout: 30_000 });          // AC09's render is in
       await formexShot(page, lang, w, h, '2-result-AC09');
@@ -267,6 +268,19 @@ async function chipShot(page: Page, lang: Lang, name: string) {
 }
 
 /** How far the chip sticks out of its strip's visible box (0 = fully in view), and the middle of its visible part. */
+/** T-141: every model and colour chip of the Formex result is whole in view (its strip and the window). */
+async function everyChipWhole(page: Page) {
+  for (const [id, n] of [['sim-models', 3], ['sim-colours', 14]] as const) {
+    const outs = await page.getByTestId(id).evaluate((box) => [...box.querySelectorAll<HTMLElement>('button')].map((el) => {
+      const r = el.getBoundingClientRect(), s = box.getBoundingClientRect();
+      return Math.max(0, s.left - r.left) + Math.max(0, r.right - s.right) + Math.max(0, -r.left) + Math.max(0, r.right - window.innerWidth);
+    }));
+    expect(outs, id).toHaveLength(n);
+    expect(Math.max(...outs), `${id}: a chip cut at an edge`).toBeLessThanOrEqual(1);
+  }
+  await noSideScroll(page);
+}
+
 async function chipOut(page: Page, strip: string, name: RegExp) {
   const chip = page.getByTestId(strip).getByRole('button', { name });
   return chip.evaluate((el) => {
@@ -277,7 +291,9 @@ async function chipOut(page: Page, strip: string, name: RegExp) {
 }
 
 for (const lang of LANGS) {
-  test(`simulator selected colour chip in view at 390 ${lang}`, async ({ browser }) => {
+  // T-109, T-141 (owner's eye, all info visible): the rows wrap, so at 390 every model and colour chip is whole in
+  // view (nothing cut at an edge, no sideways scroll), and the last colour is tapped where it sits.
+  test(`simulator formex every chip in view at 390 ${lang}`, async ({ browser }) => {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true });
     const page = await context.newPage();
     await pinClock(page);
@@ -292,28 +308,12 @@ for (const lang of LANGS) {
     await page.waitForTimeout(400);
     await chipShot(page, lang, '1-open');
     expect((await chipOut(page, 'sim-colours', /AC09/)).out).toBeLessThanOrEqual(1);
-    // swipe the strip so another chip sits half cut at an edge (as a visitor leaves it), then tap its visible part
-    const code = await strip.evaluate((box) => {
-      for (const el of [...box.querySelectorAll<HTMLElement>('button[aria-pressed="false"]')]) {
-        for (const edge of ['end', 'start'] as const) {
-          const r = el.getBoundingClientRect(), s = box.getBoundingClientRect();
-          box.scrollLeft += edge === 'end' ? r.right - s.right - r.width / 2 : r.left - s.left + r.width / 2;
-          const q = el.getBoundingClientRect();
-          if ((q.left < s.left - 8 && q.right > s.left + 16) || (q.right > s.right + 8 && q.left < s.right - 16)) {
-            return (el.textContent ?? '').match(/AC\d\d/)?.[0] ?? '';
-          }
-        }
-      }
-      return '';
-    });
-    expect(code).not.toBe('');
-    const before = await chipOut(page, 'sim-colours', new RegExp(code));
-    expect(before.out).toBeGreaterThan(1);
-    await page.mouse.click(before.x, before.y);
-    await expect(strip.getByRole('button', { name: new RegExp(code) })).toHaveAttribute('aria-pressed', 'true');
+    await everyChipWhole(page);
+    const last = await chipOut(page, 'sim-colours', /AC18/);
+    await page.mouse.click(last.x, last.y);
+    await expect(strip.getByRole('button', { name: /AC18/ })).toHaveAttribute('aria-pressed', 'true');
     await page.waitForTimeout(400);
-    await chipShot(page, lang, `2-after-tap-${code}`);
-    expect((await chipOut(page, 'sim-colours', new RegExp(code))).out).toBeLessThanOrEqual(1);
+    await chipShot(page, lang, '2-after-tap-AC18');
     await context.close();
   });
 }

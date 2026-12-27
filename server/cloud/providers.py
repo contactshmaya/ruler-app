@@ -43,6 +43,7 @@ Render
 Every engine returns (out_bgr, paint_mask, info); the job runner refuses the render if any pixel outside the mask
 changed (engine/qa.assert_no_bleed, app-CLAUDE §0).
 """
+import contextlib
 import json
 import logging
 import os
@@ -954,7 +955,34 @@ def keep_worktop(image_bgr, out, mask, map_doc):
     return out, mask & ~band, int(band.sum()), rep
 
 
+def _is_plinth(f) -> bool:
+    return isinstance(f, dict) and "plinth" in (f.get("type"), f.get("kind"))
+
+
+@contextlib.contextmanager
+def plinths_out_of_handle_plan():
+    """T-141 owner's eye FIX 1 (Handleless): the vendor handle planner (handle_plan.plan, its `below_of`) reads a plinth
+    right under a base door as the lower unit of an oven tower and calls the door a wall cabinet without a pull, so the
+    integrated pull went on drawers only. While this is open the planner gets the fronts without the plinths (a plinth
+    never gets a pull: the planner skips it anyway). Ours, around the vendor copy (unchanged); undone at the end."""
+    _yuval_engine()
+    import handle_plan                                   # noqa: E402 – our copy (vendor/yuval/agent)
+    orig = handle_plan.plan
+
+    def plan(fronts, *a, **kw):
+        return orig([f for f in fronts if not _is_plinth(f)], *a, **kw)
+    handle_plan.plan = plan
+    try:
+        yield
+    finally:
+        handle_plan.plan = orig
+
+
 def _yuval_render_job(args):
+    """In the render process. A job with the integrated pull (T-141 Handleless) plans base doors over a plinth too."""
+    if len(args) > 8 and args[8] == "integrated":
+        with plinths_out_of_handle_plan():
+            return _yuval_engine().render_job(args)
     return _yuval_engine().render_job(args)
 
 

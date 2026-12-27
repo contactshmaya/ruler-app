@@ -31,7 +31,8 @@
         "he": "שייקר",
         "en": "Shaker"
       },
-      "profile": "frame"
+      "profile": "frame",
+      "show_code": false
     },
     {
       "code": "HANDLELESS",
@@ -39,7 +40,8 @@
         "he": "ידית שקועה",
         "en": "Handleless"
       },
-      "profile": "handleless"
+      "profile": "handleless",
+      "show_code": false
     }
   ],
   "colours": [

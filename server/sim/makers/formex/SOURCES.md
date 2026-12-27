@@ -52,7 +52,7 @@ here (the renderer paints colour only). No prices were read or stored.
 
 AC15 Bistro #A19E95, AC16 Rosemary #414D43, AC17 Coffee #BEA795 and AC18 Greige #F3E9D4 are shown. AC16 (dark) was
 added hidden and shown only after its renders on the two example kitchens passed the shown colours' checks (bleed
-0.00 %, colour error dE76 3.9 / 4.8 against 5.2-11.4 for the shown colours, light ratio 0.781 / 0.742 like every
+0.00 %, colour error dE76 3.9 / 4.8 against 5.1-11.4 for the shown colours, light ratio 0.781 / 0.742 like every
 colour: no dark lift, T-078). Their codes, Hebrew names and hex values come from the shade library we already hold (Yuval's colour library,
 `colors/library.json` in the render assets, flat fills); English names are our translation. **Nothing was fetched from
 formex.co.il and no picture was added**: these colours have no `image`, so the app fills their chip with the hex

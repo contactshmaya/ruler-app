@@ -6,7 +6,8 @@ import { EngineError, type CloudHttp, type CloudHttpInit } from './cloud';
 export type SimLang = 'he' | 'en';
 export interface SimName { he: string; en: string }
 export type SimProfile = 'flat' | 'frame' | 'groove' | 'handleless';
-export interface SimModel { code: string; name: SimName; profile: SimProfile; image?: string | null }
+// show_code (T-141): false = a made-up code that only repeats the name: the app shows the name only
+export interface SimModel { code: string; name: SimName; profile: SimProfile; image?: string | null; show_code?: boolean }
 export interface SimColour { code: string; name: SimName; hex: string; image?: string | null }
 export interface SimTheme { primary: string; accent: string; background: string; text: string }
 export interface SimLeft { photos: number; renders: number; photos_per_day: number; renders_per_day: number; resets_at: string }
@@ -166,7 +167,9 @@ export const renderKey = (photoId: string, colourCode: string) => `${photoId}|${
 
 /** The watermark's two lines: the maker's name and the chosen codes (Latin codes stay as they are in Hebrew too). */
 export function watermarkLines(cfg: SimConfig, lang: SimLang, modelCode: string | null, colourCode: string | null): [string, string] {
-  const codes = [modelCode, colourCode].filter((x): x is string => !!x).join(' · ');
+  const m = cfg.models.find((x) => x.code === modelCode);
+  const shown = m ? shownModelCode(m) : modelCode;            // T-141: a hidden design code is left out of the band too
+  const codes = [shown, colourCode].filter((x): x is string => !!x).join(' · ');
   return [cfg.name[lang], codes];
 }
 
@@ -179,6 +182,20 @@ export function watermarkChips(cfg: SimConfig, lang: SimLang, modelCode: string 
 
 export const shareFileName = (maker: string, modelCode: string | null, colourCode: string | null) =>
   `${maker}-${[modelCode, colourCode].filter(Boolean).join('-') || 'kitchen'}.jpg`;
+
+/** T-141: the model code to show beside its name, or null when the maker marked it as not shown. */
+export function shownModelCode(m: SimModel): string | null {
+  return m.show_code === false ? null : m.code;
+}
+
+/** T-141 owner's eye: a very light colour (relative luminance above 0.7, e.g. Greige, Antique white) needs a stronger
+ * ring to read as a chip on a white page. */
+export function lightChip(hex: string): boolean {
+  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
+  if (!m) return false;
+  const [r, g, b] = [m[1]!, m[2]!, m[3]!].map((x) => parseInt(x, 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b! > 0.7;
+}
 
 /** Text colour (dark or light) that reads on a background hex colour. */
 export function inkOn(hex: string): '#111111' | '#FFFFFF' {

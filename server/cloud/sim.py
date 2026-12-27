@@ -156,8 +156,11 @@ def parse_maker(doc: dict, base: Path | None = None) -> dict:
         prof = m.get("profile", "flat")
         if prof not in ("flat", "frame", "groove", "handleless"):
             raise MakerInvalid(f"maker.models[{i}].profile: flat | frame | groove | handleless")
+        if not isinstance(m.get("show_code", True), bool):          # T-141: a made-up code that only repeats the name
+            raise MakerInvalid(f"maker.models[{i}].show_code: true or false")
         out_models.append({"code": code, "name": _names(m.get("name"), f"maker.models[{i}].name"), "profile": prof,
-                           "image": _image(m.get("image"), base, f"maker.models[{i}].image")})
+                           "image": _image(m.get("image"), base, f"maker.models[{i}].image"),
+                           "show_code": m.get("show_code", True)})
     for i, c in enumerate(colours):
         code = c.get("code") if isinstance(c, dict) else None
         if not isinstance(code, str) or not CODE.match(code) or code in seen:
@@ -523,6 +526,8 @@ class SimModel(BaseModel):
     name: SimName
     profile: Literal["flat", "frame", "groove", "handleless"]
     image: str | None = Field(None, description="File name of its picture (GET …/assets/{file}); null = drawn by the app")
+    show_code: bool = Field(True, description="T-141: false = the app shows the name only (a generic code that would "
+                            "only repeat the name); the code is still what a render or lead sends")
 
 
 class SimColour(BaseModel):
