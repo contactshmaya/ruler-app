@@ -105,13 +105,18 @@ def profile_edge(prof, d, Lf, c):
     """prof: L* at offsets d (+ = outward). Returns the edge offset (px) or None (no sharp face-to-dark step)."""
     if np.isnan(prof).any() or abs(prof[0] - Lf) > c["face_tol_L"]:
         return None
-    dip = np.nonzero(prof <= Lf - min(c["min_step_L"], c["min_step_rel"] * Lf))[0]
+    dark = prof <= Lf - min(c["min_step_L"], c["min_step_rel"] * Lf)
+    dip = np.nonzero(dark)[0]
     if not len(dip):
         return None
     # the outside level is the FIRST dark dip met going outward (a thin shadow line between a drawer and its frame),
     # never a darker thing further out (the cubby behind the frame, the floor under the plinth)
     j0 = int(dip[0])
     win = int(round(2 * c["sharp_px"] / max(d[1] - d[0], 1e-6)))
+    run = 0                                           # the dip's own dark run: a darker thing right past a thin line
+    while run < win and j0 + run + 1 < len(prof) and dark[j0 + run + 1]:     # (075445 U5's cubby) is not its level
+        run += 1
+    win = run
     # a thin dark line with the face's colour on both sides before that dip is the front's own edge: a drawer in a
     # frame of the same wood (075445 U5, U6) shows only that line, and the frame's far edge is not the drawer's
     fl = int(round(c["thin_flank_px"] / max(d[1] - d[0], 1e-6)))

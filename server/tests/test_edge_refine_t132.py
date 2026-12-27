@@ -107,6 +107,17 @@ class TestEdgeRefineEngine(unittest.TestCase):
         self.assertLessEqual(abs(q[1][0] - 1199.6), 0.8, (q, rep))
         self.assertLessEqual(abs(q[2][0] - 1199.6), 0.8, (q, rep))
 
+    def test_dark_line_with_a_cubby_right_behind_it(self):
+        """Point 6, 075445 U5's left side: the drawer's own line is dark enough to be the first dip, and the cubby
+        starts 4 px past it. The edge is the line's, not the cubby's (9f238a4 took the cubby: 8.0 px off)."""
+        img = np.full((300, 2016, 3), FACE, np.uint8)
+        img[60:140, 1200] = FACE - 60
+        img[40:160, 1204:1300] = 25
+        new, rep = refine(frame_map(right=1206.5), img)
+        q = np.asarray(quads(new)["D"], float)
+        self.assertLessEqual(abs(q[1][0] - 1199.6), 0.8, (q, rep))
+        self.assertLessEqual(abs(q[2][0] - 1199.6), 0.8, (q, rep))
+
     def test_fixed_line_is_never_moved(self):
         img, m = run_scene(), run_map()
         m["fixed_lines"] = ["B"]

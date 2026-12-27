@@ -71,7 +71,7 @@ class TestPostStepsSyncT113(unittest.TestCase):
     SHAS = {"map_post": "b18eca0f36d9ebb116e04b1cfe9b1a3c822a56dbc0d39d11e91d0250a79662b4",   # Ruler T12 4ba3ea9 (LF; T-128, was fef619d f18238c7...)
             "thin_panel": "19ff1c77aa30d38ad45f0690959b63da26af7317491250c9ac91cb0b180b6aa3",  # Ruler fef619d (LF)
             "seam_gap": "4732b32710c18b7a2213de92e38369a4a1e95d1bf11d6aede5c912f3ac0e67d3",    # Ruler T12 r2 793637b (LF; T-128 r2 dark core, was 4ba3ea9 2143f886...)
-            "edge_refine": "8c1de2f4888884b0bfa46bc361eff053e6cf8363f321940f364ae34a312275db"}  # Ruler T13 4716934 (LF; T-132 A, new)
+            "edge_refine": "242ce2bc14c78fe9cded68c4918579278e9a81bc65469415e8fc461c6dbdae35"}  # Ruler T13 r2 7d67e5d (LF; T-132 A r2, was 4716934 8c1de2f4...)
 
     def test_copies_are_the_ruler_files(self):
         import importlib

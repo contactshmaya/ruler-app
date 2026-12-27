@@ -193,3 +193,5 @@ byte for byte. The app runs `edge_refine` from `cloud/edge_step.py` (its own gua
 | `../packs/kitchens/rules.json` | `plinth_rule` of Ruler's pack (`4716934`) + the app's own `edge_refine` block | – | `plinth_rule.wall_recess` true + `_doc_t9q`; `edge_refine.enabled` **true** here (Ruler: false, its map_post does not run it) |
 | `../tests/test_plinth_wall_recess_t132.py` | `Ruler/tests/test_plinth_wall_recess.py` (`4716934`) | – | imports only (`engine.quads`, `tests.test_plinth_t9i_t085`) |
 | `../tests/test_edge_refine_t132.py` | app's own (its `TestEdgeRefineEngine` = Ruler `tests/test_edge_refine.py`) | – | plus the guard, step and job tests |
+
+T-132 A r2: `edge_refine.py` replaced by Ruler T13 r2 `7d67e5d` (SHA-256 `242ce2bc14c78fe9cded68c4918579278e9a81bc65469415e8fc461c6dbdae35`, copy = source): the outside level is the first dip's own dark run (075445 U5 left side). No threshold changed.
