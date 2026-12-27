@@ -22,6 +22,8 @@ Render
   Along a narrow light strip between fronts the edge is re-mixed by the photo's own coverage (`strip_edges`,
   t010-strip: no stair steps, no old-colour rows, the strip's own rows not painted over).
 - Both engines: the part of a front hidden behind another front (`behind`, I8) is never painted (`keep_hidden`).
+  D-288 (T-129 r3): a plinth is never in front of a front - a plinth named in a front's `behind` covers nothing, and
+  where a plinth's quad overlaps a front the front is drawn (photo_base.RULER_PLINTH_RECESSED), whatever the lists say.
   When the covering front is painted too, its face comes from a second render without the hidden front, so the
   hidden front's estimated edges and joint lines never land on it (`covered_by_painted`).
 - The render process gets an allow-listed environment (`child_env`): no keys, no service settings.
@@ -50,6 +52,7 @@ from typing import Protocol
 import cv2
 import numpy as np
 
+from engine.masks import recessed_ids
 from engine.quads import quads
 
 from .diag import SERVER_DIR, scrub
@@ -863,7 +866,8 @@ def hidden_mask(map_doc: dict, shape, s: int = 4):
     """I8: a painted front's part behind a front named in its `behind` list is never painted, and neither is the face
     of that covering front (else the estimated, hidden edges of the front behind it would draw their 3 px band and
     joint lines onto it). So: every covering front's quad, minus the visible part of the painted fronts. Any pixel
-    even partly in it counts. None when nothing is hidden."""
+    even partly in it counts. None when nothing is hidden. D-288 (T-129 r3): a plinth named in a front's `behind`
+    covers nothing (a plinth is never in front of a front)."""
     fronts = map_doc.get("fronts") or []
     if not any(f.get("behind") for f in fronts if paints(f)):
         return None
@@ -873,13 +877,14 @@ def hidden_mask(map_doc: dict, shape, s: int = 4):
             q[f["id"]] = quads({"lines": map_doc["lines"], "fronts": [f]})[f["id"]]
         except (KeyError, TypeError, ValueError, np.linalg.LinAlgError):
             continue
+    rec = recessed_ids(map_doc)                          # D-288: a plinth never covers a front
     covered = np.zeros((shape[0] * s, shape[1] * s), bool)
     visible = np.zeros_like(covered)
     for f in fronts:
         if not paints(f) or f.get("id") not in q:
             continue
         own = _raster(shape, [q[f["id"]]], s)
-        cov = _raster(shape, [q[g] for g in (f.get("behind") or []) if g in q and g != f["id"]], s)
+        cov = _raster(shape, [q[g] for g in (f.get("behind") or []) if g in q and g != f["id"] and g not in rec], s)
         covered |= cov
         visible |= own & ~cov
     hid = covered & ~visible

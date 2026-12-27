@@ -17,6 +17,8 @@ Ported from experiment/recolor.py v2 (build_mask / refine_handles), plus T1 rule
     other half belongs to the neighbour. Never outside the front's own quad, so rule 4 is unchanged.
   * handles.paint_over (T10b, D-185): handles are painted over (not cut out); the renderer smooths the shading over the
     detected handle so the front reads as painted whole.
+  * plinths are recessed (T12 r3, owner rule D-288): a plinth never covers a front - a front's "behind" entry naming
+    a plinth is ignored (RECESSED_TYPES / recessed_ids), so where they overlap the front is painted
 Everything subtracted here is subtracted BEFORE the guided-filter snap and the shrink, so the shrink also pulls the
 paint away from leaf edges and the cavity line.
 """
@@ -313,11 +315,23 @@ def paints(f, paint_types, opt_in=()):
     return f.get("type", "front") in paint_types and f.get("quote", True) is not False
 
 
-def visible_quad_mask(shape, f, Q):
-    """The front's quad minus the quads of the fronts marked as standing in front of it ("behind": [ids])."""
+# D-288 (owner, T-129 r3): "a plinth is never in front of a front; it is recessed by definition". Types listed here
+# never cover a front: a front's "behind" entry naming one is ignored, so where a front and a plinth overlap the front
+# wins, whatever the map's lists say (a plinth's own "behind" list never took anything from a front and still does not).
+RECESSED_TYPES = ("plinth",)
+
+
+def recessed_ids(ref_map):
+    """Ids of the map's parts that never stand in front of a front (RECESSED_TYPES)."""
+    return frozenset(p.get("id") for p in ref_map.get("fronts", []) or [] if p.get("type") in RECESSED_TYPES)
+
+
+def visible_quad_mask(shape, f, Q, recessed=frozenset()):
+    """The front's quad minus the quads of the fronts marked as standing in front of it ("behind": [ids]); ids in
+    `recessed` (D-288: plinths, `recessed_ids`) never cover it."""
     m = poly_mask(shape, Q[f["id"]])
     for b in f.get("behind") or []:
-        if b in Q:
+        if b in Q and b not in recessed:
             m &= ~poly_mask(shape, Q[b])
     return m
 
@@ -381,10 +395,11 @@ def build_mask(image_bgr, lab, ref_map, pack):
 
     union = np.zeros((H, W), bool)
     fronts = []
+    rec = recessed_ids(ref_map)                              # D-288: a plinth never covers a front
     for f in ref_map["fronts"]:
         if not paints(f, pack["paint_types"], opt_in_types(pack)):
             continue
-        qm = visible_quad_mask(image_bgr.shape, f, Q)
+        qm = visible_quad_mask(image_bgr.shape, f, Q, rec)
         if qm.any():
             union |= qm
             fronts.append((f, qm))
@@ -460,10 +475,11 @@ def build_mask(image_bgr, lab, ref_map, pack):
 def reference_region(image_shape, ref_map, paint_types, opt_in=()):
     """Union of the paintable reference quads minus occluders - the 'true exterior' is everything else."""
     Q = quads(ref_map)
+    rec = recessed_ids(ref_map)
     reg = np.zeros(image_shape[:2], bool)
     for f in ref_map["fronts"]:
         if paints(f, paint_types, opt_in):
-            reg |= visible_quad_mask(image_shape, f, Q)
+            reg |= visible_quad_mask(image_shape, f, Q, rec)
     for poly in occluder_polys(ref_map):
         reg &= ~poly_mask(image_shape, poly)
     return reg

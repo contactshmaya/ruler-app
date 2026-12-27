@@ -171,3 +171,11 @@ that end (`end_local_colour`), and two plinths on one straight line with an open
 | `plinth.py` | `Ruler/engine/plinth.py` (T9m r3, `22dd676`; replaces the T9l copy) | `2f81a5b9c666bbdd2a7a20792f2c9bc09c802d2a0599cc9dc5192dd610c42bb6` | none (copy SHA-256 = source, LF; `tests/test_engine_sync_t082.py` now pins this one, version T9m, source tag `plinth_rule T9m`) |
 | `../packs/kitchens/rules.json` | `plinth_rule` of `Ruler/packs/kitchens/rules.json` (pack T9m, `880c36e`) | – (only this block) | `end_local_colour`, `line_bay` (true) with `_doc_t9m`; `_doc_app` notes T-097 |
 | `../tests/test_plinth_t9m_t097.py` | `Ruler/tests/test_plinth_t9m.py` (`5fe3c31`) | – | imports only: `from tools import quads` -> `from engine.quads import quads`; the harness comment |
+
+## T-129 r3 (2026-12-27): D-288 plinths are recessed (Ruler T12 r3)
+
+`masks.py` (the app's T10b copy) gets the same D-288 part as Ruler's `engine/masks.py` T12 r3 (branch
+`t129-plinth-recessed`): `RECESSED_TYPES = ("plinth",)`, `recessed_ids(ref_map)`, and `visible_quad_mask(..., recessed)`
+ignores a front's `behind` entry naming a plinth (used by `build_mask` and `reference_region`). The rest of the copy
+stays T10b, so its SHA-256 is not the Ruler file's (it was not pinned before either). `cloud/providers.hidden_mask` uses
+`recessed_ids` the same way. No pinned file (`plinth.py`, `map_post.py`, `thin_panel.py`, `seam_gap.py`) changed.
