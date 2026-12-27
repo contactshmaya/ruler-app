@@ -13,14 +13,14 @@ from engine import plinth  # noqa: E402
 from engine.rulepack import load_pack  # noqa: E402
 from tests.test_engine_sync_t029 import kitchen_map, kitchen_with_handles  # noqa: E402
 
-SOURCE_SHA = "24f6fc636af59185d677166278ab9bf3e1d21bdb2bcdfc506da669a0b2801df6"   # Ruler fef619d:engine/plinth.py (LF; T-113 sync T9p r6, was f2356d6 1299f9e3..., was a813052 992a527c..., 22dd676 2f81a5b9..., 5fe3c31 6147281e..., 880c36e 57b9fe0e..., was 0ec1d5a a49f1a59..., 36d5bda f43b4b8a...)
+SOURCE_SHA = "dfd40b070ac3dfeb40263ef9643dcf21b7681b31c59d3a608bf3777c0c5d325e"   # Ruler 995bb1a:engine/plinth.py (LF; T-113 sync T9p r7, was fef619d 24f6fc63..., was f2356d6 1299f9e3..., was a813052 992a527c..., 22dd676 2f81a5b9..., 5fe3c31 6147281e..., 880c36e 57b9fe0e..., was 0ec1d5a a49f1a59..., 36d5bda f43b4b8a...)
 T9K_FLAGS = ("end_rules", "occlusion_trim", "seam_gap_keep", "tall_by_neighbour", "ajar_door_ends", "reach_object",
              "wall_line", "corner_top", "corner_bay",
              "ajar_nearest", "end_colour_trim", "end_seam", "open_bay_band",   # + T9l (T-085 sync)
              "end_local_colour", "line_bay",                                  # + T9m (T-097 sync)
              "panel_corner", "top_below_parts",                               # + T9n (T-104 sync)
              "floor_clamp",                                                   # + T9o (T-113 sync)
-             "floor_gap", "corner_part_clip", "top_snap", "bay_floor")        # + T9p (T-113 follow-up sync)
+             "floor_gap", "corner_part_clip", "top_snap", "bay_floor", "bay_run")   # + T9p (T-113 follow-up sync)
 
 
 class TestPlinthSyncT082(unittest.TestCase):

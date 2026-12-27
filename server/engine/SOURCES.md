@@ -111,10 +111,10 @@ reports as dropped.
 
 | File here | Source | Source SHA-256 at copy | Changes in this copy |
 |---|---|---|---|
-| `plinth.py` | `Ruler/engine/plinth.py` (T9p r6, `fef619d`; replaces the T9o copy) | `24f6fc636af59185d677166278ab9bf3e1d21bdb2bcdfc506da669a0b2801df6` | none (copy SHA-256 = source, LF; `tests/test_engine_sync_t082.py` pins it, version T9p, source tag `plinth_rule T9p`) |
+| `plinth.py` | `Ruler/engine/plinth.py` (T9p r7, `995bb1a`; replaces the T9o copy; r6 `fef619d` was `24f6fc63...`) | `dfd40b070ac3dfeb40263ef9643dcf21b7681b31c59d3a608bf3777c0c5d325e` | none (copy SHA-256 = source, LF; `tests/test_engine_sync_t082.py` pins it, version T9p, source tag `plinth_rule T9p`). r7 (`bay_run`, owner's eye): a plinth carried across an open bay takes the run id of the plinth it continues |
 | `map_post.py` | `Ruler/engine/map_post.py` (`fef619d`; replaces the T11 copy) | `f18238c78015359a67a49d17b8dd9fa583d799c51dfc79d0d06fe4a09584fff3` | none (pinned in `tests/test_plinths_live_t085.py` and `tests/test_engine_sync_t082.py`) |
 | `thin_panel.py` (new) | `Ruler/engine/thin_panel.py` (T9p r2, `fef619d`) | `19ff1c77aa30d38ad45f0690959b63da26af7317491250c9ac91cb0b180b6aa3` | none (pinned in `tests/test_engine_sync_t082.py`) |
-| `../packs/kitchens/rules.json` | `plinth_rule` + `thin_panel` of `Ruler/packs/kitchens/rules.json` (pack T9p r6, `fef619d`) | – (only these blocks) | `floor_gap`, `corner_part_clip`, `top_snap`, `bay_floor` (true) with `_doc_t9p*`; `thin_panel` block (on); the app's `pack_version` stays its own |
+| `../packs/kitchens/rules.json` | `plinth_rule` + `thin_panel` of `Ruler/packs/kitchens/rules.json` (pack T9p r6, `fef619d`) | – (only these blocks) | `floor_gap`, `corner_part_clip`, `top_snap`, `bay_floor`, `bay_run` (r7) (true) with `_doc_t9p*`; `thin_panel` block (on); the app's `pack_version` stays its own |
 | `../tests/test_plinth_t9p_t113.py`, `../tests/test_thin_panel_t113.py` | `Ruler/tests/test_plinth_t9p.py`, `Ruler/tests/test_thin_panel.py` (`fef619d`) | – | imports only: `from tools import quads` -> `from engine.quads import quads`; the harness comment |
 
 ## T-113 c (2026-12-26): plinth sync T9o (plinth bottom never below the floor line found in the photo)

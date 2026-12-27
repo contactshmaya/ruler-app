@@ -444,6 +444,27 @@ class BayFloor(unittest.TestCase):
         self.assertTrue(any(e.get("bay_floor") for p in rep["plinths"] for e in p["ends"]))
         self.assertTrue(all(abs(q[k][1] - 335) <= 3 for q in qs for k in (2, 3)), qs)   # floors on the seam
 
+    def test_3_5_bay_plinth_joins_the_run_it_continues(self):
+        """T9p r7 (owner's eye on the synced render, own_075318: PL1 from the tall unit through the shelf bay rendered
+        92 vs 70 beside the drawer-run plinth PL2 - its own run, so its own light and no cap from the drawers): the
+        plinth carried across an open bay (line_bay, it meets the next one in a joint) takes the run id of the plinth
+        it continues, so a renderer lights them as one run. Fails on T9p r6."""
+        new, rep = self._add(_two_runs(), bay_floor=True, bay_run=True)
+        pls = [f for f in new["fronts"] if f.get("type") == "plinth"]
+        self.assertEqual(len(pls), 2, rep["plinths"])
+        self.assertEqual(len({f["run"] for f in pls}), 1, pls)
+        right = max(pls, key=lambda f: np.asarray(quads(new)[f["id"]])[0][0])
+        self.assertEqual(pls[0]["run"], right["id"])                     # the run of the plinth it continues
+        self.assertEqual({p.get("run") for p in rep["plinths"]}, {right["id"]})
+
+    def test_3_6_bay_run_off_keeps_own_runs_pack_on(self):
+        new, rep = self._add(_two_runs(), bay_floor=True, bay_run=False)
+        pls = [f for f in new["fronts"] if f.get("type") == "plinth"]
+        self.assertEqual(sorted(f["run"] for f in pls), sorted(f["id"] for f in pls))
+        self.assertFalse(PL.DEFAULTS["bay_run"])
+        from engine.rulepack import load_pack
+        self.assertTrue(load_pack("kitchens")["plinth_rule"]["bay_run"])
+
     def test_3_2_off_bay_stays_open(self):
         new, rep = self._add(_two_runs(), bay_floor=False)
         _, xr = self._right_end_of_a(new)

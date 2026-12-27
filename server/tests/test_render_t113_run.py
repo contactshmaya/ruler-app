@@ -87,6 +87,32 @@ class TestRunLitAsOne(unittest.TestCase):
         assert_no_bleed(self.img, self.out, self.mask)
 
 
+class TestBayColumnsUnderTheRun(unittest.TestCase):
+    """T-113 follow-up r7 (owner's eye on the synced render, own_075318: the plinth through the open shelf bay came out
+    92 vs 70 beside the drawer-run plinth and lighter than the fronts above): in a run, the columns with no front
+    directly above (an open bay: the photo's kick there is lit more) take the run's light under its fronts as their
+    cap (`render.RULER_PLINTH_BAY_CAP`). Here B2 / B3 are gone (an open bay x 301-501) and the photo's kick in the bay is
+    lighter. Fails on 4c21e56: bay L 38.4 vs 24.0 beside it."""
+
+    @classmethod
+    def setUpClass(cls):
+        img, m = plinth_case()
+        img[Y0:Y1, X0:X1] = (22, 36, 50)
+        img[Y0:Y1, 301:501] = (60, 95, 130)                         # the kick in the open bay: more light
+        m["fronts"] = [f for f in m["fronts"] if f["id"] not in ("B2", "B3")]
+        cls.img, cls.map = img, _split(m)                           # K1 | K2 at x 501, one run
+        cls.out, cls.mask, _ = YuvalRenderEngine().render(cls.img, cls.map, GRAPHITE)
+
+    def test_3_bay_not_lighter_than_the_run_beside_it(self):
+        band = self.out[Y0 + 6:Y1 - 6]
+        bay = float(np.median(_L(band[:, 320:480])))
+        beside = max(float(np.median(_L(band[:, 120:280]))), float(np.median(_L(band[:, 520:680]))))
+        self.assertLessEqual(bay, beside + 1.0, (bay, beside))
+
+    def test_zero_bleed(self):
+        assert_no_bleed(self.img, self.out, self.mask)
+
+
 class TestEngineMapKeepsRun(unittest.TestCase):
     def test_run_on_plinths_only(self):
         from cloud.providers import engine_map
@@ -103,6 +129,7 @@ class TestSwitches(unittest.TestCase):
         self.assertTrue(R.RULER_PLINTH_JOINT_FILL)
         self.assertTrue(R.RULER_PLINTH_RUN_LIGHT)
         self.assertTrue(R.RULER_PLINTH_NEVER_LIGHTER)
+        self.assertTrue(R.RULER_PLINTH_BAY_CAP)
 
 
 if __name__ == "__main__":

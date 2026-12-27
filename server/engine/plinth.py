@@ -226,6 +226,9 @@ DEFAULTS = {
                                        # height)); where their bottoms are not one line (within top_below_tol + 1 px),
                                        # the plinth is split at that front's side, each piece on its own fronts' line -
                                        # no strip between fronts and plinth, no top inside a part (T9n). Pack on
+    "bay_run": False,                  # T9p r7 (T-113 follow-up, owner's eye on the synced render, own_075318): a
+                                       # plinth carried across an open bay (line_bay, joint with the next plinth) takes
+                                       # the run id of the plinth it continues - a renderer lights a run as one. Pack on
     "top_snap_near": 0.25,
     "top_snap_max": 0.2,               # x plinth height: a larger move at a piece's end is a wrong line, not a sliver
     "top_snap_min_len": 40.0,          # px: a piece shorter than this -> no split, nothing changes
@@ -2708,6 +2711,31 @@ def _wall_line(accepted, Lw, occ, W, H, c, lab):
 
 
 # ---------------------------------------------------------------- T9p r4 (T-113 point 1): top meets the fronts
+def _bay_run(new, out, pls, pids):
+    """T9p r7 (T-113 follow-up, owner's eye, own_075318 PL1 lit 92 vs 70 beside PL2): a plinth carried across an open
+    bay by T9m's line_bay (its end "to next", the joint shared with the next plinth's start) takes the run id of the
+    plinth it continues; chains follow to the last plinth. Reports out[i]["run"] where it changed."""
+    fr = {f["id"]: f for f in new["fronts"]}
+    nxt = {}
+    for i, a in enumerate(pls):
+        if a.ends[1].get("action") != "line_bay" or a.ends[1].get("to") != "next" or a.corner[1] is None:
+            continue
+        for j, b in enumerate(pls):
+            if j != i and b.ends[0].get("action") == "line_bay" and b.corner[0] is a.corner[1]:
+                nxt[pids[i]] = pids[j]
+                break
+    for pid in pids:
+        seen, tgt = {pid}, pid
+        while tgt in nxt and nxt[tgt] not in seen:
+            tgt = nxt[tgt]
+            seen.add(tgt)
+        if tgt != pid and pid in fr and tgt in fr:
+            fr[pid]["run"] = fr[tgt]["run"]
+    for o in out:
+        if o["id"] in fr and fr[o["id"]].get("run") is not None:
+            o["run"] = fr[o["id"]]["run"]
+
+
 def _top_snap(new, out, c, next_id):
     """T9p r4: each plinth's top line moves onto the bottom line of the map fronts standing on it (type front, not a
     plinth / appliance; bottom edge within join_deg of the top line, both bottom corners within max(join_tol_min_px,
@@ -3198,8 +3226,10 @@ def add_plinths(spec, img, cfg=None):
     pls.sort(key=lambda pl: float(min(pl.top(pl.s[0])[0], pl.top(pl.s[1])[0])))
     corner_lines = {}
     out = []
+    pids = []
     for pl in pls:
         pid = next_id()
+        pids.append(pid)
         a, b = pl.top(pl.s[0]), pl.top(pl.s[1])
         fa, fb = pl.floor(pl.s[0]), pl.floor(pl.s[1])
         new["lines"][pid + "_t"] = _line_through(a, b, 0.25)
@@ -3253,6 +3283,8 @@ def add_plinths(spec, img, cfg=None):
             out[-1]["top_down"] = pl.top_down
     for run, r in accepted:
         r["id"] = next((o["id"] for o in out if r["parts"][0] in o["parts"]), None)
+    if c.get("bay_run"):                             # T9p r7: before top_snap, so its pieces keep the joined run
+        _bay_run(new, out, pls, pids)
     if c.get("top_snap"):                            # T9p r4 (T-113 point 1)
         _top_snap(new, out, c, next_id)
     if c.get("corner_part_clip"):                    # T9p r2 (T-113 point 9)
