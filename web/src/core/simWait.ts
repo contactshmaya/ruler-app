@@ -62,6 +62,17 @@ export function simShowsExamples(w: SimWait | null): boolean {
   return !!w && w.line !== 'start';
 }
 
+/** T-124 (D-276 c): the visitor may pick model and colour on the wait screen while the photo uploads and maps; the
+ * choice locks once the paint begins, so a change can never start a second render for the same request. */
+export function simChoiceOpen(stage: SimStage): boolean {
+  return stage !== 'paint';
+}
+
+/** T-124: the line over the wait screen's strips: "choose while we work", then "painting your choice". */
+export function simChoiceKey(stage: SimStage): string {
+  return simChoiceOpen(stage) ? 'sim.working.choose' : 'sim.working.chosen';
+}
+
 export function simWaitLine(sec: number, stage: SimStage = 'upload'): SimWaitLine {
   const t = simThresholds(stage);
   return t.late !== null && sec >= t.late ? 'late' : sec >= t.long ? 'long' : 'start';

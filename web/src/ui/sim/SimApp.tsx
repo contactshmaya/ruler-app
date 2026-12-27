@@ -18,7 +18,7 @@ import {
   watermarkChips, watermarkLines, shareFileName, type LeadDraft, type LeadField, type SimColour, type SimConfig, type SimGallery,
   type SimLang, type SimModel, type SimProfile,
 } from '../../core/sim';
-import { SIM_TIMEOUT_S, simShowsExamples, simStepDetailKey, simStepKey, simWait, type SimStage } from '../../core/simWait';
+import { SIM_TIMEOUT_S, simChoiceKey, simChoiceOpen, simShowsExamples, simStepDetailKey, simStepKey, simWait, type SimStage } from '../../core/simWait';
 import { setLang } from '../i18n';
 import { BeforeAfter } from './BeforeAfter';
 import { useTapFlash } from '../tapFlash';
@@ -66,6 +66,7 @@ function Btn(p: { onClick?: () => void; children: React.ReactNode; kind?: 'main'
 
 function Strip<T extends { code: string; name: { he: string; en: string } }>(p: {
   title: string; items: T[]; selected: string | null; lang: SimLang; onPick: (code: string) => void; swatch: (x: T) => React.ReactNode; testId: string;
+  locked?: boolean;   // T-124: the wait screen's strips lock once the paint begins
 }) {
   // T-109: on a phone the strip scrolls sideways; keep the selected chip fully in view, with a margin, on open, after a
   // change and when the strip changes size (swatch pictures or fonts loaded, screen turned). Relative scrolling only,
@@ -96,8 +97,8 @@ function Strip<T extends { code: string; name: { he: string; en: string } }>(p: 
       <h2 className="mb-1 text-sm font-semibold opacity-80">{p.title}</h2>
       <div ref={row} className="flex gap-2 overflow-x-auto pb-1" data-testid={p.testId}>
         {p.items.map((x) => (
-          <button key={x.code} type="button" onClick={() => p.onPick(x.code)} aria-pressed={p.selected === x.code}
-            className={`flex min-h-14 shrink-0 items-center gap-2 rounded-xl border-2 bg-white px-3 py-1 text-start ${p.selected === x.code
+          <button key={x.code} type="button" onClick={() => p.onPick(x.code)} aria-pressed={p.selected === x.code} disabled={p.locked}
+            className={`flex min-h-14 shrink-0 items-center gap-2 rounded-xl border-2 bg-white px-3 py-1 text-start disabled:opacity-60 ${p.selected === x.code
               ? 'border-[var(--sim-primary)]' : 'border-transparent'}`}>
             {p.swatch(x)}
             <span className="flex flex-col leading-tight">
@@ -163,6 +164,14 @@ export default function SimApp({ maker }: { maker: string }) {
   const [active, setActive] = useState(0);
   const [model, setModel] = useState<string | null>(null);
   const [colour, setColour] = useState<string | null>(null);
+  // T-124 (D-276 c): the visitor may change model / colour on the wait screen; start() reads the latest choice from
+  // these refs when the paint begins (never a stale closure, so never a second render), and choiceLock shuts the wait
+  // screen's strips at that same moment, before the next paint of the screen.
+  const modelRef = useRef(model);
+  modelRef.current = model;
+  const colourRef = useRef(colour);
+  colourRef.current = colour;
+  const choiceLock = useRef(false);
   const [renders, setRenders] = useState<Record<string, string>>({});
   const [painting, setPainting] = useState(false);
   const [stage, setStageOnly] = useState<SimStage>('upload');
@@ -278,6 +287,7 @@ export default function SimApp({ maker }: { maker: string }) {
     setStage('upload');
     setNPhotos(picked.length);
     setMessage(null);
+    choiceLock.current = false;
     try {
       const done: SimPhotoState[] = [];
       let firstMap: Promise<void> | null = null;
@@ -294,9 +304,10 @@ export default function SimApp({ maker }: { maker: string }) {
       }
       setActive(0);
       await firstMap;
+      choiceLock.current = true;   // the server's word: the map is done; the choice is final from here
       setStage('paint');
       const first = done[0]!;
-      await paint(first.photoId, colour ?? cfg.colours[0]!.code, model ?? cfg.models[0]!.code);
+      await paint(first.photoId, colourRef.current ?? cfg.colours[0]!.code, modelRef.current ?? cfg.models[0]!.code);
       setScreen('result');
       setPicked([]);
     } catch (e) {
@@ -466,8 +477,11 @@ export default function SimApp({ maker }: { maker: string }) {
     const at = steps.findIndex(([k]) => k === stage);
     const w = simWait(stage, stage === 'paint' ? paintAt ?? stageAt : stageAt, now, nPhotos);
     const detail = simStepDetailKey(w);   // D-276 d: one fixed line under the current step
+    const open = simChoiceOpen(stage);
+    const pick = (set: (c: string) => void) => (c: string) => { if (!choiceLock.current) set(c); };
     body = (
-      <div className="mx-auto flex w-full max-w-md flex-col gap-4 px-4 pt-10" role="status" data-testid="sim-working">
+      <div className="mx-auto flex w-full max-w-md flex-col gap-4 px-4 pt-10" data-testid="sim-working">
+        <div className="flex flex-col gap-4" role="status">
         <h1 className="text-xl font-bold">{t('sim.working.title')}</h1>
         <ol className="flex flex-col gap-2">
           {steps.map(([k, label], i) => (
@@ -490,6 +504,15 @@ export default function SimApp({ maker }: { maker: string }) {
           <div className="flex flex-col gap-2" data-testid="sim-slow"><p className="text-sm">{t('sim.working.slow')}</p>
             <Btn kind="plain" onClick={openGallery}>{t('sim.landing.examples')}</Btn></div>
         )}
+        </div>
+        {/* T-124 (D-276 c): choose while the photo uploads and maps; locked once the paint begins */}
+        <section className="flex min-w-0 flex-col gap-3 pb-6" data-testid="sim-wait-choice" data-open={open ? 'true' : 'false'}>
+          <p className="text-sm font-medium" data-testid="sim-wait-choice-line">{t(simChoiceKey(stage))}</p>
+          <Strip title={t('sim.result.models')} items={cfg.models} selected={model} lang={lang} testId="sim-wait-models" locked={!open}
+            onPick={pick(setModel)} swatch={(m: SimModel) => <span className="text-[var(--sim-primary)]"><DoorIcon profile={m.profile} /></span>} />
+          <Strip title={t('sim.result.colours')} items={cfg.colours} selected={colour} lang={lang} testId="sim-wait-colours" locked={!open}
+            onPick={pick(setColour)} swatch={(c: SimColour) => <span className="h-8 w-8 shrink-0 rounded-full border border-black/15 bg-cover bg-center" style={chipStyle(c)} />} />
+        </section>
       </div>
     );
   } else if (screen === 'result' && current) {

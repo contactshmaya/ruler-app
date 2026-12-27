@@ -1204,7 +1204,9 @@
       "detail": { "upload": "Getting the photo ready to send", "uploadMany": "Getting the photos ready to send", "map": "Looking for the cabinet doors, drawers and panels", "paint": "Painting only the fronts, not the walls or counter" },
       "map": "Finding the cabinet fronts",
       "paint": "Painting",
-      "slow": "This is taking a little longer. Meanwhile you can see examples."
+      "slow": "This is taking a little longer. Meanwhile you can see examples.",
+      "choose": "While you wait, pick a model and colour – we'll paint your choice.",
+      "chosen": "Painting your choice"
     },
     "result": {
       "models": "Model",

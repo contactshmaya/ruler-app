@@ -3,18 +3,20 @@
 // phone, the slider still working. Local engine, fake map + render providers, synthetic kitchen only, $0.
 // Waits are made by holding the browser's own request (page.route) until the test lets it go; "2 minutes" is a jump of
 // Playwright's clock, not a real wait. Owner's-eye screenshots go to RULER_E2E_SHOTS/T-115 when set.
+// T-124 (D-276 c): the model / colour strips on the wait screen; the choice made while mapping is the one painted, by
+// exactly one /renders POST, and the stages still change only on the server's word (shots in RULER_E2E_SHOTS/T-124).
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, test, type CDPSession, type Page } from '@playwright/test';
+import { expect, test, type CDPSession, type Locator, type Page } from '@playwright/test';
 import { exact, LANGS, msg, PHOTO, pinClock, type Lang } from './helpers';
 
 const CODE = process.env.RULER_E2E_SIM_CODE!;
 const SHOTS = process.env.RULER_E2E_SHOTS;
 type Pt = [number, number];
 
-async function shot(page: Page, lang: Lang, w: number, h: number, name: string) {
+async function shot(page: Page, lang: Lang, w: number, h: number, name: string, card = 'T-115') {
   if (!SHOTS) return;
-  const dir = join(SHOTS, 'T-115');
+  const dir = join(SHOTS, card);
   mkdirSync(dir, { recursive: true });
   await page.screenshot({ path: join(dir, `${name}_${w}x${h}_${lang}.png`), fullPage: false });
 }
@@ -150,6 +152,92 @@ for (const lang of LANGS) {
       await expect(page.getByTestId('sim-step-detail')).toHaveText(msg(lang, 'sim.working.detail.uploadMany'));
       await shot(page, lang, w, h, '0_upload_3photos');
       up.release();
+      await context.close();
+    });
+  }
+
+  for (const { w, h } of [{ w: 390, h: 844 }, { w: 1366, h: 1024 }]) {
+    test(`simulator: the choice made while mapping is painted by exactly one render ${lang} ${w}x${h}`, async ({ browser }) => {
+      const context = await browser.newContext({ viewport: { width: w, height: h }, hasTouch: w < 1000 });
+      const page = await context.newPage();
+      await pinClock(page);
+      const bodies: Record<string, unknown>[] = [];
+      page.on('request', (r) => { if (r.method() === 'POST' && /\/sim\/demo\/renders$/.test(r.url())) bodies.push(r.postDataJSON() as Record<string, unknown>); });
+      const up = await holder(page, /\/sim\/demo\/photos\?/);
+      const map = await holder(page, /\/sim\/demo\/maps$/);
+      const paint = await holder(page, /\/sim\/demo\/renders$/);
+      await enter(page, lang);
+      // every stage the wait box shows, in order (a MutationObserver in the page, so no stage can be missed)
+      await page.evaluate(() => {
+        const w = window as unknown as { __stages: string[] };
+        w.__stages = [];
+        new MutationObserver(() => {
+          const s = document.querySelector('[data-testid="sim-wait"]')?.getAttribute('data-stage');
+          if (s && w.__stages[w.__stages.length - 1] !== s) w.__stages.push(s);
+        }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-stage'] });
+      });
+      await page.getByTestId('sim-start').click();
+      await page.getByTestId('sim-file').setInputFiles(PHOTO);
+      up.arm(); map.arm(); paint.arm();
+      await page.getByTestId('sim-agree').click();
+
+      const wait = page.getByTestId('sim-wait');
+      const choice = page.getByTestId('sim-wait-choice');
+      const models = page.getByTestId('sim-wait-models').getByRole('button');
+      const colours = page.getByTestId('sim-wait-colours').getByRole('button');
+      const codeOf = async (b: Locator) => (await b.locator('span[dir="ltr"]').innerText()).trim();
+
+      // upload: the strips are there and open, with the "choose while you wait" line; a first pick
+      await expect(wait).toHaveAttribute('data-stage', 'upload');
+      await expect(choice).toHaveAttribute('data-open', 'true');
+      await expect(page.getByTestId('sim-wait-choice-line')).toHaveText(msg(lang, 'sim.working.choose'));
+      await expect(models).toHaveCount(4);
+      await expect(colours).toHaveCount(6);
+      await expect(models.first()).toHaveAttribute('aria-pressed', 'true');
+      await models.nth(2).click();
+      await colours.nth(3).click();
+      await expect(models.nth(2)).toHaveAttribute('aria-pressed', 'true');
+      await expect(colours.nth(3)).toHaveAttribute('aria-pressed', 'true');
+      await expect(wait).toHaveAttribute('data-stage', 'upload');           // a pick never moves the stage
+      expect(bodies).toHaveLength(0);                                       // nor paints anything
+
+      // map: still open; the visitor changes her mind (the latest choice is the one painted)
+      up.release();
+      await expect(wait).toHaveAttribute('data-stage', 'map');
+      await expect.poll(() => map.seen()).toBe(1);
+      await expect(choice).toHaveAttribute('data-open', 'true');
+      await colours.nth(5).click();
+      await expect(colours.nth(5)).toHaveAttribute('aria-pressed', 'true');
+      await expect(wait).toHaveAttribute('data-stage', 'map');
+      expect(bodies).toHaveLength(0);
+      const wantModel = await codeOf(models.nth(2));
+      const wantColour = await codeOf(colours.nth(5));
+      await shot(page, lang, w, h, '1_choose_while_mapping', 'T-124');
+
+      // paint: the strips lock; a tap on a locked chip changes nothing; one /renders POST with the choice
+      map.release();
+      await expect(wait).toHaveAttribute('data-stage', 'paint');
+      await expect.poll(() => paint.seen()).toBe(1);
+      await expect(choice).toHaveAttribute('data-open', 'false');
+      await expect(page.getByTestId('sim-wait-choice-line')).toHaveText(msg(lang, 'sim.working.chosen'));
+      for (const b of [models.nth(0), colours.nth(0)]) await expect(b).toBeDisabled();
+      await shot(page, lang, w, h, '2_choice_locked_painting', 'T-124');   // before the forced tap scrolls the strip
+      await colours.nth(0).click({ force: true });
+      await expect(colours.nth(5)).toHaveAttribute('aria-pressed', 'true');
+      await expect(colours.nth(0)).toHaveAttribute('aria-pressed', 'false');
+      expect(bodies).toHaveLength(1);
+      expect(bodies[0]).toMatchObject({ colour_code: wantColour, model_code: wantModel });
+
+      // the result shows the painted choice; still exactly one render for this request
+      paint.release();
+      await expect(page.getByTestId('sim-after')).toBeVisible({ timeout: 60_000 });
+      await expect(page.getByTestId('sim-chip-colour')).toHaveAttribute('data-code', wantColour);
+      await expect(page.getByTestId('sim-chip-model')).toHaveAttribute('data-code', wantModel);
+      await expect(page.getByTestId('sim-colours').getByRole('button', { name: new RegExp(wantColour) })).toHaveAttribute('aria-pressed', 'true');
+      await page.waitForTimeout(1500);                                      // room for a stray second render to show
+      expect(bodies).toHaveLength(1);
+      expect(await page.evaluate(() => (window as unknown as { __stages: string[] }).__stages)).toEqual(['upload', 'map', 'paint']);
+      await shot(page, lang, w, h, '3_result_with_choice', 'T-124');
       await context.close();
     });
   }

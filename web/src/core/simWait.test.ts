@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import he from '../../messages/he.json';
 import en from '../../messages/en.json';
 import { WAIT_LATE_S, WAIT_LONG_S } from './mappingWait';
-import { dividerFraction, SIM_STAGES, SIM_TIMEOUT_S, simLineParams, simLines, simShowsExamples, simStepDetailKey, simStepKey, simThresholds, simWait, simWaitLineKey, type SimStage } from './simWait';
+import { dividerFraction, SIM_STAGES, SIM_TIMEOUT_S, simLineParams, simLines, simShowsExamples, simStepDetailKey, simStepKey, simThresholds, simChoiceKey, simChoiceOpen, simWait, simWaitLineKey, type SimStage } from './simWait';
 
 const T0 = Date.parse('2026-12-26T10:00:00Z');
 const get = (m: object, key: string): unknown => key.split('.').reduce<unknown>((o, k) => (o as Record<string, unknown> | undefined)?.[k], m);
@@ -176,5 +176,23 @@ describe('T-115 r4 (Vera): no wait line promises longer than its stage\'s client
   it('the carpenter app\'s own line is unchanged (T-095)', () => {
     expect(en.shell.processing.wait.start).toBe('Most photos take under 2 minutes. Kitchens with many cabinets can take up to 5.');
     expect(he.shell.processing.wait.start).toBe('רוב התמונות מוכנות תוך פחות מ-2 דקות. מטבח עם הרבה ארונות יכול לקחת עד 5 דקות.');
+  });
+});
+
+describe('T-124 (D-276 c): the visitor picks model and colour while the photo uploads and maps', () => {
+  it('the choice is open in the upload and map stages and locked once the paint begins (one render per request)', () => {
+    expect(simChoiceOpen('upload')).toBe(true);
+    expect(simChoiceOpen('map')).toBe(true);
+    expect(simChoiceOpen('paint')).toBe(false);
+  });
+  it('the line over the strips says "choose" while open and "painting your choice" once locked, in he + en', () => {
+    expect(simChoiceKey('upload')).toBe('sim.working.choose');
+    expect(simChoiceKey('map')).toBe('sim.working.choose');
+    expect(simChoiceKey('paint')).toBe('sim.working.chosen');
+    for (const m of [he, en]) for (const stage of SIM_STAGES) {
+      const s = get(m, simChoiceKey(stage));
+      expect(typeof s, simChoiceKey(stage)).toBe('string');
+      expect(s as string).not.toMatch(/%|\d/);
+    }
   });
 });
