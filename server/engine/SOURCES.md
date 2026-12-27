@@ -97,6 +97,20 @@ open bay the plinth follows the photo's band - continues in one pass, or stops a
 | `../packs/kitchens/rules.json` | `plinth_rule` of `Ruler/packs/kitchens/rules.json` (pack T9l, `0ec1d5a`) | – (only this block) | the T9l settings copied (`ajar_nearest`, `end_colour_trim`, `end_seam`, `open_bay_band`) with `_doc_t9l`; **`enabled` stays false** |
 | `../tests/test_plinth_t9l_t085.py` | `Ruler/tests/test_plinth_t9l.py` (`0ec1d5a`) | – | imports only: `from tools import quads` -> `from engine.quads import quads`; the harness comment |
 
+## T-128 (2026-12-27): seam gap centre + gap width (Ruler T12, CTO decision D-286)
+
+Copied 2026-12-27 from the Ruler engine repo, branch `t128-seam-gap`, commit `4ba3ea9` (worktree `Ruler-wt\t097`).
+SHA-256 = of the file as stored in that commit (LF); copy SHA-256 = the file here (LF). Run by the live plinth step
+(`cloud/plinths.py`, last in its post_map call); its guard accepts exactly the step's own changes (`undo_seam_gaps`).
+The render side is app code: `cloud/providers.py` (`engine_seam_gaps` allow-list, cap 12 px; `keep_seam_gaps`) and
+`vendor/yuval/agent/render.py` (`RULER_SEAM_GAP_NO_JOINT`).
+
+| File here | Source | Source SHA-256 at copy | Changes in this copy |
+|---|---|---|---|
+| `seam_gap.py` (new) | `Ruler/engine/seam_gap.py` (T12, `4ba3ea9`) | `2143f8861a9e99cf97dd544476198ad2e1597112eb2077fcfa01b515abfbd6b6` | none (copy SHA-256 = source; pinned in `tests/test_engine_sync_t082.py`). Its `from engine.harness import quads` goes to the app's `harness.py` bridge |
+| `map_post.py` | `Ruler/engine/map_post.py` (T12, `4ba3ea9`; replaces the `fef619d` copy `f18238c7...`) | `b18eca0f36d9ebb116e04b1cfe9b1a3c822a56dbc0d39d11e91d0250a79662b4` | none (pinned in `tests/test_plinths_live_t085.py` and `tests/test_engine_sync_t082.py`). New step 4 `seam_gap` |
+| `../packs/kitchens/rules.json` | `seam_gap` block of `Ruler/packs/kitchens/rules.json` (pack T12, `4ba3ea9`) | – (only this block) | `enabled` true; `_doc` names the app side. Ruler's `masks.py` / `renderer.py` T12 change (the band leaves Ruler's own paint mask) is not copied: the app renders with Yuval's engine |
+
 ## T-113 follow-up (2026-12-27): plinth sync T9p r6 (floor gap, corner clip, top snap, bay floor, thin panel)
 
 Copied 2026-12-27 from the Ruler engine repo, branch `t113-followup-geom`, commit `fef619d` (base `69113b1`; made in

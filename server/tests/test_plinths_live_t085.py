@@ -198,16 +198,17 @@ class TestAgentPlinthsNotDoubled(unittest.TestCase):
 
 
 class TestMapPostCopy(unittest.TestCase):
-    """engine/map_post.py is Ruler fef619d:engine/map_post.py byte for byte (LF; T-113 follow-up sync T9p, was 36d5bda
-    967f43a8...); the step passes it the plinth rule and thin_panel only (engine/thin_panel.py is in the app), so its
-    near_edge / bottom_snap branches (modules not in the app) never run."""
+    """engine/map_post.py is Ruler T12 4ba3ea9:engine/map_post.py byte for byte (LF; T-128 sync, was fef619d
+    f18238c7..., 36d5bda 967f43a8...); the step passes it the plinth rule, thin_panel and seam_gap only
+    (engine/thin_panel.py and engine/seam_gap.py are in the app), so its near_edge / bottom_snap branches (modules not
+    in the app) never run."""
     def test_copy_is_the_ruler_file(self):
         import hashlib
         from engine import map_post
         with open(map_post.__file__, "rb") as f:
             data = f.read().replace(b"\r\n", b"\n")
         self.assertEqual(hashlib.sha256(data).hexdigest(),
-                         "f18238c78015359a67a49d17b8dd9fa583d799c51dfc79d0d06fe4a09584fff3")
+                         "b18eca0f36d9ebb116e04b1cfe9b1a3c822a56dbc0d39d11e91d0250a79662b4")
 
 
 if __name__ == "__main__":

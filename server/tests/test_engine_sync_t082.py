@@ -67,8 +67,9 @@ class TestPlinthSyncT082(unittest.TestCase):
 class TestPostStepsSyncT113(unittest.TestCase):
     """T-113 follow-up sync (Ruler T9p r6 fef619d): engine/map_post.py and the new engine/thin_panel.py are the Ruler
     files byte for byte; the app pack runs thin_panel (on) before the plinth rule."""
-    SHAS = {"map_post": "f18238c78015359a67a49d17b8dd9fa583d799c51dfc79d0d06fe4a09584fff3",   # Ruler fef619d (LF)
-            "thin_panel": "19ff1c77aa30d38ad45f0690959b63da26af7317491250c9ac91cb0b180b6aa3"}  # Ruler fef619d (LF)
+    SHAS = {"map_post": "b18eca0f36d9ebb116e04b1cfe9b1a3c822a56dbc0d39d11e91d0250a79662b4",   # Ruler T12 4ba3ea9 (LF; T-128, was fef619d f18238c7...)
+            "thin_panel": "19ff1c77aa30d38ad45f0690959b63da26af7317491250c9ac91cb0b180b6aa3",  # Ruler fef619d (LF)
+            "seam_gap": "2143f8861a9e99cf97dd544476198ad2e1597112eb2077fcfa01b515abfbd6b6"}    # Ruler T12 4ba3ea9 (LF; T-128, new)
 
     def test_copies_are_the_ruler_files(self):
         import importlib
@@ -80,6 +81,9 @@ class TestPostStepsSyncT113(unittest.TestCase):
 
     def test_pack_runs_thin_panel(self):
         self.assertIs(load_pack("kitchens")["thin_panel"]["enabled"], True)
+
+    def test_pack_runs_seam_gap(self):
+        self.assertIs(load_pack("kitchens")["seam_gap"]["enabled"], True)     # T-128 (D-286)
 
 
 if __name__ == "__main__":

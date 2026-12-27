@@ -1,4 +1,4 @@
-__version__ = "T9p"
+__version__ = "T12"
 """Map post-steps after the auto map (T9d, D-179 "plinth rule on", D-173 point 4): the one place where the pack's
 map rules run on a fresh agent map, before the map is saved for the carpenter. $0, no network, pure numpy / OpenCV.
 
@@ -11,6 +11,9 @@ Order (each step only when its pack switch is on):
   2. thin_panel   (engine/thin_panel.py:drop_thin_panels) - kitchens: ON since T9p r2 (T-113 point 10: a thin "panel"
                   in the gap between two fronts is dropped)
   3. plinth_rule  (engine/plinth.py:add_plinths)        - kitchens: ON since T9d (D-179)
+  4. seam_gap     (engine/seam_gap.py:add_seam_gaps)    - kitchens: ON since T12 (T-128, D-286: a same-material seam's
+                  line moves onto the photo's gap centre and the map gets a "seam_gaps" entry {line, gap_px, at};
+                  unsure seams keep the one line). Last, so the plinth rule sees the agent's lines.
 
 Guards (the map is returned unchanged, with the reason in the report):
   - checked map: a map the owner or the carpenter has checked ("owner_checked", "carpenter_checked" or
@@ -93,7 +96,8 @@ def post_map(spec, img, pack):
     pl = (pack or {}).get("plinth_rule") or {}
     ne = (pack or {}).get("near_edge") or {}
     tp = (pack or {}).get("thin_panel") or {}
-    if not (bs.get("enabled") or pl.get("enabled") or ne.get("enabled") or tp.get("enabled")):
+    sg = (pack or {}).get("seam_gap") or {}
+    if not (bs.get("enabled") or pl.get("enabled") or ne.get("enabled") or tp.get("enabled") or sg.get("enabled")):
         rep["skipped"] = "no map rule on in the pack"
         return new, rep
     if map_checked(spec):
@@ -122,5 +126,9 @@ def post_map(spec, img, pack):
             r["dropped_duplicates"] = dropped
             r["added"] = [f["id"] for f in new["fronts"] if f["id"] not in {g["id"] for g in before["fronts"]}]
             rep["steps"].append(r)
+    if sg.get("enabled"):
+        from engine.seam_gap import add_seam_gaps
+        new, r = add_seam_gaps(new, img, sg)
+        rep["steps"].append(r)
     rep["changed"] = new != spec
     return new, rep

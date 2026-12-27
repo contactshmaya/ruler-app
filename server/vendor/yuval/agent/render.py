@@ -1084,6 +1084,10 @@ def door_warp(quad, shape, img_shape):
 # also showed as a white streak along a bright bevel). Joints between fronts (shared sides) keep their dark line.
 RULER_EDGE_OUTER_LINE = False      # Yuval's original: True (outer sides get a softer joint line, depth 0.5*(1+gap))
 RULER_EDGE_HIGHLIGHT = False       # Yuval's original: True (faint light on the top edge, cfg edge_highlight)
+# RULER-APP (T-128, D-286): a seam whose gap the map measured ("seam_gaps", engine/seam_gap.py; only entries the
+# server's allow-list kept reach here) keeps the photo's own gap (cloud/providers.keep_seam_gaps), so its sides get no
+# synthetic joint line beside it. Yuval's original: no such map key (every shared side gets the line).
+RULER_SEAM_GAP_NO_JOINT = True
 
 
 def _edge_profile(q, x0, y0, W_, H_, shared_sides, gap, hl):
@@ -2777,6 +2781,10 @@ def _prepare_base(img, spec, key, hmode=None):
     for f in fronts:
         for s_ in f["sides"]:
             side_count[s_] = side_count.get(s_, 0) + 1
+    if RULER_SEAM_GAP_NO_JOINT:                                  # RULER-APP (T-128): the photo's gap is the joint
+        for s_ in {g.get("line") for g in spec.get("seam_gaps") or [] if isinstance(g, dict)}:
+            side_count.pop(s_, None)
+            shared.discard(s_)
     cap = {g: 1.3 * np.median([stats[k] for k in ks]) if ks else 1.0 for g, ks in groups.items()}
     e5 = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
     seed = int(key[:8], 16)

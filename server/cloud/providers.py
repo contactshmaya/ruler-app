@@ -27,6 +27,10 @@ Render
 - The render process gets an allow-listed environment (`child_env`): no keys, no service settings.
 - Open doors (D-108): a door's `state` + `leaf` reach the engine; the inside of the open door (its leaf near the door,
   `leaf_areas`) is a D-47 area.
+- Seam gaps (T-128, D-286): a map's `seam_gaps` entry (engine/seam_gap.py: a same-material seam's line on the photo's
+  gap centre, with the gap's width) reaches the engine only through the allow-list (`engine_seam_gaps`: a line of the
+  map, 0 < gap_px <= SEAM_GAP_CAP_PX, the line still where the step put it). Within gap_px / 2 of that line the render
+  keeps the photo (`keep_seam_gaps`): each front is painted up to its own side of the gap.
 - `FakeRenderEngine` – $0 flat recolour inside the front quads (keeps the photo's light), for tests and staging.
 Every engine returns (out_bgr, paint_mask, info); the job runner refuses the render if any pixel outside the mask
 changed (engine/qa.assert_no_bleed, app-CLAUDE §0).
@@ -233,6 +237,11 @@ def _yuval_engine():
 # near its own door, see LEAF_REACH); `surfaces` (D-47's named strips / plinths); `occluders` and `fixed_lines` (they
 # only keep paint off / keep lines still).
 ENGINE_TOP_KEYS = ("lines", "fronts", "fixed_lines", "surfaces", "occluders")
+# T-128 (D-286): `seam_gaps` is let through narrowly - only {line, gap_px} per entry, each naming a line of the map, with
+# 0 < gap_px <= SEAM_GAP_CAP_PX and (when the entry has "at") the line still where the seam_gap step put it. It only
+# KEEPS photo pixels (keep_seam_gaps) and drops the joint line on those sides; it never widens the paint mask, so T-010's
+# "a seam band of any width" worry does not come back.
+SEAM_GAP_CAP_PX = 12.0
 ENGINE_FRONT_KEYS = ("id", "type", "kind", "group", "sides", "quote", "facing", "finish", "plinth", "state", "leaf")
 ENGINE_SURFACE_KEYS = ("id", "type", "kind", "finish", "plinth", "poly", "holes")
 DOOR_STATES = ("closed", "ajar", "open", "missing")
@@ -275,9 +284,71 @@ def engine_map(map_doc: dict, drop=()) -> dict:
               and f.get("id") not in drop]
     out = {k: map_doc[k] for k in ENGINE_TOP_KEYS if k in map_doc}
     out["fronts"] = fronts
+    gaps = engine_seam_gaps(map_doc)
+    if gaps:
+        out["seam_gaps"] = gaps
     if isinstance(out.get("surfaces"), list):
         out["surfaces"] = [{k: s[k] for k in ENGINE_SURFACE_KEYS if k in s} for s in out["surfaces"] if isinstance(s, dict)]
     return out
+
+
+def engine_seam_gaps(map_doc: dict) -> list:
+    """T-128: the allow-listed seam gaps, [{line, gap_px}] (see SEAM_GAP_CAP_PX)."""
+    if not isinstance(map_doc.get("seam_gaps"), list) or not isinstance(map_doc.get("lines"), dict):
+        return []
+    from engine.seam_gap import valid_seam_gaps
+    return [{"line": k, "gap_px": w} for k, w in valid_seam_gaps(map_doc, SEAM_GAP_CAP_PX).items()]
+
+
+def keep_seam_gaps(image_bgr, out, mask, map_doc):
+    """T-128 (D-286): within gap_px / 2 of each allow-listed seam gap's line, inside the fronts that use it, the render
+    keeps the photo's gap. A pixel's share inside the gap is c = clip(gap_px / 2 + 0.5 - d, 0, 1) for its centre's
+    distance d from the line (pixel i centred on coordinate i). Pixels fully inside the gap (c = 1) go back to the
+    photo exactly and leave the mask. On the gap's border (0 < c < 1) new = out + c x (keep - out), where keep = the
+    photo when it is darker (luma) than the render there, else the render (a border pixel holds part of the old face:
+    never let that show lighter than the paint). Only pixels inside the mask change (bleed stays 0.00 %).
+    Returns (out, mask, px kept as photo)."""
+    gaps = engine_seam_gaps(map_doc)
+    if not gaps or not mask.any():
+        return out, mask, 0
+    H, W = image_bgr.shape[:2]
+    try:
+        Q = quads({"lines": map_doc["lines"], "fronts": [f for f in map_doc.get("fronts", []) if paints(f)]})
+    except (KeyError, TypeError, ValueError, np.linalg.LinAlgError):
+        return out, mask, 0
+    cov = np.zeros((H, W), np.float32)
+    for g in gaps:
+        k, w = g["line"], g["gap_px"]
+        l = np.asarray(map_doc["lines"][k], float)
+        L = float(np.linalg.norm(l[1] - l[0]))
+        if L < 1e-6:
+            continue
+        u = (l[1] - l[0]) / L
+        n = np.array([-u[1], u[0]])
+        users = np.zeros((H, W), np.uint8)
+        for f in map_doc.get("fronts", []):
+            if k in f.get("sides", []) and f.get("id") in Q:
+                cv2.fillPoly(users, [np.round(np.asarray(Q[f["id"]], float) * 16).astype(np.int32)], 1, cv2.LINE_8, 4)
+        ys, xs = np.nonzero(cv2.dilate(users, np.ones((3, 3), np.uint8)))
+        if not len(ys):
+            continue
+        d = np.abs((xs - l[0][0]) * n[0] + (ys - l[0][1]) * n[1])
+        c = np.clip(0.5 * w + 0.5 - d, 0.0, 1.0).astype(np.float32)
+        sel = c > 0
+        np.maximum.at(cov, (ys[sel], xs[sel]), c[sel])
+    band = mask & (cov > 0)
+    if not band.any():
+        return out, mask, 0
+    gray = lambda a: cv2.cvtColor(a, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    darker = gray(image_bgr) <= gray(out)
+    full = band & (cov >= 1.0)
+    keep = np.where((darker | full)[..., None], image_bgr, out).astype(np.float32)
+    res = out.copy()
+    c = cov[band][:, None]
+    o = out[band].astype(np.float32)
+    res[band] = np.clip(np.round(o + c * (keep[band] - o)), 0, 255).astype(np.uint8)
+    res[full] = image_bgr[full]
+    return res, mask & ~full, int(full.sum())
 
 
 def leaf_areas(shape, spec) -> np.ndarray:
@@ -1183,9 +1254,11 @@ class YuvalRenderEngine:
         out, soft_px = soften_edges(image_bgr, out, mask, areas[2], areas[1], sd=sd)   # fix4: soft outer edges
         out, strip_px = strip_edges(image_bgr, out, mask, areas[2], areas[1], sd=sd)   # t010-strip: strip edges
         out, mask, hidden_px = keep_hidden(image_bgr, out, mask, map_doc)
+        out, mask, gap_px = keep_seam_gaps(image_bgr, out, mask, map_doc)   # T-128: the photo's gap stays
         info = {k: r.get(k) for k in ("engine", "handles", "seconds", "raw_diff_outside", "warning")}
         info.update(painted_px=int(mask.sum()), d47_clipped_px=int(wide.sum()), edge_cut_px=int(far.sum()),
-                    hidden_px=hidden_px, cover_px=cover_px, edge_soft_px=soft_px, edge_lift_px=lift_px, edge_strip_px=strip_px, occluder_px=occ_px)
+                    hidden_px=hidden_px, cover_px=cover_px, edge_soft_px=soft_px, edge_lift_px=lift_px, edge_strip_px=strip_px, occluder_px=occ_px,
+                    seam_gap_px=gap_px)
         return out, mask, info
 
 

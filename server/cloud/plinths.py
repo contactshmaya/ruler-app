@@ -8,17 +8,25 @@ T-113 follow-up sync (Ruler T9p r2): with the pack's `thin_panel` on, the same p
 the agent put in the gap between two fronts (engine/thin_panel.py); the guard then accepts exactly the panels that step
 reports as dropped (kind panel, gone with only the lines no other part uses) - any other non-plinth change still keeps
 the agent's map.
+T-128 sync (Ruler T12, D-286): with the pack's `seam_gap` on, post_map last moves a same-material seam's line onto the
+photo's gap centre and adds a top-level "seam_gaps" entry {line, gap_px, at}. The guard accepts exactly those changes:
+each line the step reports, moved so that no corner of a front on it moves more than SEAM_MOVE_MAX_PX, with a
+seam_gaps entry whose "at" is the new line and gap_px <= SEAM_GAP_CAP_PX. Anything else still keeps the agent's map.
 Version-agnostic: whatever engine/plinth.py is copied in (T-082: Ruler 36d5bda), the step only calls post_map.
 """
 import copy
 import logging
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 
+import numpy as np
+
 from .mapdoc import MapInvalid, validate_map
 
 log = logging.getLogger("ruler.plinths")
 
 PLINTH_TIMEOUT_S = 60.0          # Ruler's 44 bench maps: 2-12 s each on the dev box
+SEAM_MOVE_MAX_PX = 10.0          # T-128: a seam_gap move never shifts a front corner further (engine: <= 8 px on 2016)
+SEAM_GAP_CAP_PX = 12.0           # T-128: = engine/seam_gap.MAX_GAP_CAP and the renderer's allow-list cap
 
 
 def is_plinth(f):
@@ -48,6 +56,57 @@ def only_plinths_changed(old, new, dropped=()):
     return rest == {k: v for k, v in new.items() if k not in ("fronts", "lines")}
 
 
+def seam_gap_lines(rep):
+    """Lines the seam_gap step (if it ran) reports as moved onto a gap centre."""
+    return [g["line"] for st in (rep or {}).get("steps", []) if st.get("rule") == "seam_gap"
+            for g in st.get("gaps", []) if isinstance(g.get("line"), str)]
+
+
+def undo_seam_gaps(old, new, lines):
+    """T-128: `new` with the seam_gap step's changes taken back (each reported line back to old's, seam_gaps back to
+    old's), or None when those changes are not exactly what the step may do: a line not in old, a front corner moved by
+    more than SEAM_MOVE_MAX_PX, a missing / wider / stale seam_gaps entry, or an entry for a line the step did not
+    report."""
+    from engine.quads import quads
+    if not lines:
+        return new if new.get("seam_gaps") == old.get("seam_gaps") else None
+    lines = set(lines)
+    gaps = new.get("seam_gaps")
+    if not isinstance(gaps, list):
+        return None
+    old_g = old.get("seam_gaps") if isinstance(old.get("seam_gaps"), list) else []
+    added = [g for g in gaps if g not in old_g]
+    if {g.get("line") if isinstance(g, dict) else None for g in added} != lines or len(added) != len(lines):
+        return None
+    for g in added:
+        w = g.get("gap_px")
+        if isinstance(w, bool) or not isinstance(w, (int, float)) or not 0 < w <= SEAM_GAP_CAP_PX:
+            return None
+        if g.get("line") not in old["lines"] or g.get("at") != new["lines"].get(g.get("line")):
+            return None
+    users = [f for f in new.get("fronts", []) if set(f.get("sides", [])) & lines]
+    try:
+        qo = quads({"lines": old["lines"], "fronts": users})
+        qn = quads({"lines": new["lines"], "fronts": users})
+    except Exception:                                               # noqa: BLE001
+        return None
+    for f in users:
+        a, b = qo.get(f["id"]), qn.get(f["id"])
+        if a is None or b is None:
+            return None
+        d = np.abs(np.asarray(a, float) - np.asarray(b, float))
+        if not np.isfinite(d).all() or float(np.hypot(d[:, 0], d[:, 1]).max()) > SEAM_MOVE_MAX_PX:
+            return None
+    out = copy.deepcopy(new)
+    for k in lines:
+        out["lines"][k] = copy.deepcopy(old["lines"][k])
+    if "seam_gaps" in old:
+        out["seam_gaps"] = copy.deepcopy(old["seam_gaps"])
+    else:
+        out.pop("seam_gaps", None)
+    return out
+
+
 def thin_panel_dropped(rep):
     """Ids the thin_panel step (if it ran) reports as dropped."""
     return [d["id"] for st in (rep or {}).get("steps", []) if st.get("rule") == "thin_panel"
@@ -69,6 +128,8 @@ class PlinthStep:
         pack = {"plinth_rule": self.pack.get("plinth_rule")}          # this step runs the plinth rule ...
         if (self.pack.get("thin_panel") or {}).get("enabled"):
             pack["thin_panel"] = self.pack["thin_panel"]                # ... and thin_panel before it (T-113, T9p r2)
+        if (self.pack.get("seam_gap") or {}).get("enabled"):
+            pack["seam_gap"] = self.pack["seam_gap"]                    # ... and the seam gaps after it (T-128, T12)
         return post_map(doc, img, pack)
 
     def apply(self, doc, img):
@@ -89,7 +150,12 @@ class PlinthStep:
             log.warning("plinth step kept the agent map: %s", type(e).__name__)
             return doc, {"added": [], "kept": "error"}
         dropped = thin_panel_dropped(rep)
-        if not only_plinths_changed(doc, new, dropped):
+        gap_lines = seam_gap_lines(rep)
+        base = undo_seam_gaps(doc, new, gap_lines)
+        if base is None:
+            log.warning("plinth step kept the agent map: SEAM_GAP_CHANGE")
+            return doc, {"added": [], "kept": "seam_gap_change"}
+        if not only_plinths_changed(doc, base, dropped):
             log.warning("plinth step kept the agent map: NON_PLINTH_CHANGE")
             return doc, {"added": [], "kept": "non_plinth_change"}
         try:
@@ -104,4 +170,6 @@ class PlinthStep:
         info = {"added": added, "kept": None}
         if dropped:
             info["dropped"] = dropped                                   # T-113: thin "panels" in a gap, removed
+        if gap_lines:
+            info["seam_gaps"] = gap_lines                               # T-128: lines moved onto a gap centre
         return new, info
