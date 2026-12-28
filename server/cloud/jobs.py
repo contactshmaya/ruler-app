@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 import cv2
 import numpy as np
 
-from engine.qa import BleedError, assert_no_bleed, exterior_bleed_pct
+from engine.qa import BleedError, assert_no_bleed
 
 from .diag import describe
 from .errors import ApiError
@@ -251,10 +251,9 @@ class JobRunner:
             try:
                 out, mask, info = self._timed(self._render_fn(job), self.s.render_timeout_s, img, doc,
                                               job.params["color"])
-                assert_no_bleed(img, out, mask)                              # hard refusal (app-CLAUDE §0)
-                # T-157 (rulebook a7): the reported number is measured on the same photo / render / mask the refusal
-                # just checked, with the pixel comparison its own error text uses; the refusal alone decides
-                bleed_pct = exterior_bleed_pct(img, out, mask)
+                # hard refusal (app-CLAUDE §0); T-157 (rulebook a7): it returns the exterior bleed it measured in its
+                # one pass, so the reported number is that measurement (0.0 whenever it returns), never a typed value
+                bleed_pct = assert_no_bleed(img, out, mask)
                 break
             except NotConfigured:
                 raise JobFailed(ApiError("RENDER_OFF"))

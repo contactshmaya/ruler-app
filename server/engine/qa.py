@@ -12,11 +12,17 @@ class BleedError(AssertionError):
 
 
 def assert_no_bleed(orig, out, mask):
-    """Hard guard: no pixel outside the paint mask may change."""
+    """Hard guard: no pixel outside the paint mask may change. Returns the measured exterior bleed (% of the pixels
+    outside the mask that changed), from the same single pass (T-157 r2); it is 0.0 whenever it returns."""
     if orig.shape != out.shape or mask.shape != orig.shape[:2]:
         raise BleedError("shape mismatch")
-    if not np.array_equal(orig[~mask], out[~mask]):
-        raise BleedError(f"exterior pixels changed: {exterior_bleed_pct(orig, out, mask):.4f} %")
+    outside = ~mask
+    changed = (orig != out).reshape(mask.shape + (-1,)).any(axis=-1)   # per pixel: any value differs (any ndim)
+    bad = int(np.count_nonzero(changed & outside))
+    pct = 100.0 * bad / int(outside.sum()) if bad else 0.0
+    if bad:                                  # any changed value of any pixel outside the mask: refused, no tolerance
+        raise BleedError(f"exterior pixels changed: {pct:.4f} %")
+    return pct
 
 
 def exterior_bleed_pct(orig, out, region):
