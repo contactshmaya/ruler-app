@@ -110,6 +110,12 @@
    photo box (overflow visible). Nothing between here and the clipping scroller (.content on a tablet, .shell on a phone)
    clips, and that scroller's padding (16 px) + the frame's (8 px) = 24 px ≥ the 22 px target radius. */
 .shell .scale-svg { display: block; width: 100%; height: min(62dvh, 640px); touch-action: pan-y; user-select: none; overflow: visible; }
+/* T-152 r2 (owner's eye side note): the photo box is as high as the photo (Scale.tsx → --ph-ar, the photo's width /
+   height), at most 62dvh / 640 px as before, not 62dvh of mostly empty frame, so the zoom buttons under it sit above
+   the action bar in the first view (upright phone and tablet; the sideways phone keeps its measured height) */
+@media not ((max-height: 520px) and (orientation: landscape) and (max-width: 950px)) {
+  .shell .scale-svg[style*="--ph-ar"] { height: auto; aspect-ratio: var(--ph-ar); max-height: min(62dvh, 640px); }
+}
 .shell .scale-wrap .tile-handle { position: absolute; border-radius: 50%; touch-action: none; cursor: grab; }
 /* T-053: zoomed, the photo box holds every touch (one finger pans the photo, two pinch) and clips the zoomed photo;
    not zoomed it stays as T-055 / T-054 r3 left it (pan-y, edge markers drawn past the box) */

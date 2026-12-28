@@ -308,6 +308,14 @@
 @media (min-width: 600px) and (min-height: 521px), (min-width: 600px) and (orientation: portrait), (min-width: 951px) {
   .shell .preview-wrap .stage img { max-height: min(var(--pv-h, 62dvh), 62dvh); }
 }
+/* T-152 r2 (owner's eye FIX: "the picture is the product"): on a tablet held sideways the stage is as big as the
+   picture (no dark side margins, no 60 px bands above and below); the "preview" label and the 44 px zoom buttons sit
+   over the picture's corners on their own light chips, so the room goes to the picture (two photos at 1366 x 1024:
+   489 -> 600+ px high) */
+@media (orientation: landscape) and (min-width: 600px) and (min-height: 521px), (orientation: landscape) and (min-width: 951px) {
+  .shell .preview-wrap .stage.zoomable { padding-block: 0; width: fit-content; min-width: min(100%, 320px); max-width: 100%;
+    margin-inline: auto; }
+}
 /* T-152 (stack 2 owner's eye 2): upright phone, two photos (the Photo 1 / Photo 2 row): "Show the preview" fell 43 px
    below the first view while painting. The picture keeps its full width; the room comes from the gaps around it and
    the bands of the stage: the label band holds the 26 px label or a 44 px toggle (8 px over it), the zoom band the

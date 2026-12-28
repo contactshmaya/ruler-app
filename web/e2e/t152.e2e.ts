@@ -16,6 +16,8 @@ const SIZES = [{ width: 1366, height: 1024 }, { width: 1024, height: 1366 }, { w
 const sz = (v: { width: number; height: number }) => `${v.width}x${v.height}`;
 /** The quote picture's front numbers: never smaller than this on screen (px, the label's drawn height). */
 const MIN_LABEL_PX = 14;
+/** r2: the preview picture's height on a sideways tablet (1366 x 1024, two photos; it was 635 px, 489 px after r1). */
+const MIN_PICTURE_PX = 600;
 
 for (const lang of LANGS) {
   test.describe(`T-152 layout (${lang})`, () => {
@@ -100,6 +102,18 @@ for (const lang of LANGS) {
         const bottom2 = await viewBottom();
         expect.soft(await bottomOf('.swatches'), `${sz(v)} done: colour row above the view's bottom (${bottom2})`).toBeLessThanOrEqual(bottom2 + 0.5);
         expect.soft(await bottomOf('button.btn-primary.btn-lg'), `${sz(v)} done: "Show the preview" above the view's bottom`).toBeLessThanOrEqual(bottom2 + 0.5);
+        // r2 (owner's eye FIX): sideways tablet, the picture keeps its size (>= 600 px high with two photos); the label
+        // and the 44 px zoom buttons sit over its corners, inside the picture
+        if (v.width > v.height) {
+          const img = (await page.locator('.preview-wrap .stage img').boundingBox())!;
+          expect.soft(img.height, `${sz(v)}: preview picture height`).toBeGreaterThanOrEqual(MIN_PICTURE_PX);
+          for (const sel of ['.preview-wrap .stage .tag', '.preview-wrap .stage .zoom-btns']) {
+            const b = (await page.locator(sel).boundingBox())!;
+            expect.soft(b.x >= img.x - 0.5 && b.y >= img.y - 0.5 && b.x + b.width <= img.x + img.width + 0.5 && b.y + b.height <= img.y + img.height + 0.5,
+              `${sz(v)}: ${sel} over the picture`).toBe(true);
+          }
+        }
+        for (const b of await page.locator('.preview-wrap .zoom-btn').all()) expect.soft((await b.boundingBox())!.height).toBeGreaterThanOrEqual(44);
         // targets stay >= 44 px
         for (const b of await page.locator('[data-swatch]').all()) expect.soft((await b.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       }
@@ -111,11 +125,16 @@ for (const lang of LANGS) {
         await expect(page.locator('.quote-screen .spin')).toHaveCount(0, { timeout: 15_000 });
         const labels = page.locator('svg.scale-svg text.fr-label');
         await expect(labels.first()).toBeVisible({ timeout: 20_000 });
+        await toTop();
         await page.waitForTimeout(400);
         await shot('quote_numbers', v);
         const hs = await labels.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height));
         expect(hs.length).toBeGreaterThan(0);
         expect.soft(Math.min(...hs), `${sz(v)}: smallest front number's height on screen`).toBeGreaterThanOrEqual(MIN_LABEL_PX);
+        // r2 (owner's eye side note): the quote picture's zoom buttons sit above the action bar in the first view
+        const zb = await bottomOf('.cv .zoom-btns');
+        const ab = await page.locator('.actionbar').first().evaluate((el) => el.getBoundingClientRect().top);
+        expect.soft(zb, `${sz(v)}: quote zoom buttons above the action bar (${ab})`).toBeLessThanOrEqual(Math.min(ab, await viewBottom()) + 0.5);
       }
       await page.setViewportSize(SIZES[0]);
     });
