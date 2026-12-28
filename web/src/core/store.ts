@@ -967,14 +967,15 @@ export function whenSaved(st: EditorStore): Promise<boolean> {
   });
 }
 
-/** T-155 r2: resolves once every edit made so far reached the engine. A failed save is retried, so this waits for it
- * (whenSaved resolves false at the failure): until then the engine's copy of the map is older than the store's.
- * Looked at one step later: called from a listener of the map change, the edit's save is queued just after it. */
-export async function whenLanded(st: EditorStore): Promise<void> {
+/** T-155 r2/r3: true once every edit made so far reached the engine; false when a save failed (the edit stays in the
+ * store as unsaved, shown with its "not saved" message, and is retried there). Looked at one step later: called from a
+ * listener of the map change, the edit's save is queued just after it. */
+export async function whenLanded(st: EditorStore): Promise<boolean> {
   await Promise.resolve();
-  if (st.getState().saveState === 'saved') return;
-  await new Promise<void>((res) => {
-    const un = st.subscribe((s) => { if (s.saveState === 'saved') { un(); res(); } });
+  const s0 = st.getState().saveState;
+  if (s0 !== 'saving') return s0 === 'saved';
+  return new Promise<boolean>((res) => {
+    const un = st.subscribe((s) => { if (s.saveState !== 'saving') { un(); res(s.saveState === 'saved'); } });
   });
 }
 

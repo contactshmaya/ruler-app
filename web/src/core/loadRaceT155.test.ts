@@ -33,6 +33,7 @@ function gates() {
 }
 
 function quoteSetup() {
+  const engine = { map: MAP };   // the engine's copy of p1's map (another device may change it)
   const g = gates();          // job reads (client.project)
   const sg = gates();         // settings reads (backend.loadSettings)
   const wg = gates();         // settings writes (backend.saveSettings)
@@ -40,7 +41,7 @@ function quoteSetup() {
     photos: [photo('p1')] };
   const client = {
     project: async () => { await g.wait(); return project; },
-    getMap: async (id: string) => ({ photo_id: id, version: 1, source: 'auto', saved_at: '', map: structuredClone(MAP) }),
+    getMap: async (id: string) => ({ photo_id: id, version: 1, source: 'auto', saved_at: '', map: structuredClone(engine.map) }),
     elevation: async () => { throw new EngineError('ELEVATION_TOO_FEW', 422); },
     kitchen: async () => ({ version: 0, doc: null }),
   } as unknown as CloudClient;
@@ -53,7 +54,7 @@ function quoteSetup() {
     hasPin: async () => false, setPin: async () => {}, checkPin: async () => ({ ok: false, waitMs: 0 }), pinWait: async () => 0,
     clearPin: async () => {}, forgetJobs: async () => {},
   };
-  return { store: createQuoteStore({ client, backend }), data, g, sg, wg };
+  return { store: createQuoteStore({ client, backend }), data, g, sg, wg, engine };
 }
 
 describe('T-155 quote store', () => {
@@ -84,6 +85,61 @@ describe('T-155 quote store', () => {
     await new Promise((r) => setTimeout(r, 0));
     await store.getState().openJob('j1', TEXTS);             // landed: the engine's copy counts again (here still the old one)
     expect(store.getState().maps.find((m) => m.photo === 'p1')!.map.fronts.map((f) => f.id)).toEqual(['D1']);
+  });
+
+  it('r3: a failed editor save keeps the edit through later loads (no discard here); the load applies the rest', async () => {
+    const { store, engine } = quoteSetup();
+    await store.getState().openJob('j1', TEXTS);
+    store.getState().setMap('p1', { ...MAP, fronts: [] }, Promise.resolve(false));   // the save failed: unsaved
+    await new Promise((r) => setTimeout(r, 0));
+    await store.getState().openJob('j1', TEXTS);
+    expect(store.getState().maps.find((m) => m.photo === 'p1')!.map.fronts).toEqual([]);
+    expect(store.getState().title).toBe('Kitchen');          // the rest of the load applied
+    // a newer edit of the photo that lands decides again: the engine's copy counts once more
+    engine.map = { ...MAP, no_plinth: true };
+    store.getState().setMap('p1', { ...MAP, fronts: [] }, Promise.resolve(true));
+    await new Promise((r) => setTimeout(r, 0));
+    await store.getState().openJob('j1', TEXTS);
+    expect(store.getState().maps.find((m) => m.photo === 'p1')!.map.no_plinth).toBe(true);
+  });
+
+  it('r3: an older failed save that answers after a newer landed one keeps nothing', async () => {
+    const { store, engine } = quoteSetup();
+    await store.getState().openJob('j1', TEXTS);
+    let failOld!: (v: boolean) => void;
+    store.getState().setMap('p1', { ...MAP, fronts: [] }, new Promise<boolean>((r) => { failOld = r; }));
+    store.getState().setMap('p1', { ...MAP, fronts: [] }, Promise.resolve(true));
+    await new Promise((r) => setTimeout(r, 0));
+    failOld(false);
+    await new Promise((r) => setTimeout(r, 0));
+    engine.map = { ...MAP, no_plinth: true };
+    await store.getState().openJob('j1', TEXTS);
+    expect(store.getState().maps.find((m) => m.photo === 'p1')!.map.no_plinth).toBe(true);
+  });
+
+  for (const how of ['logout', 'job deleted'] as const) {
+    it(`r3: ${how}: an editor save still on its way holds back no later load of the job (another device's change shows)`, async () => {
+      const { store, engine } = quoteSetup();
+      await store.getState().openJob('j1', TEXTS);
+      store.getState().setMap('p1', { ...MAP, fronts: [] }, new Promise<boolean>(() => {}));   // never answers
+      if (how === 'logout') store.getState().forgetInMemory(); else await store.getState().forgetJob('j1');
+      await store.getState().openJob('j1', TEXTS);
+      engine.map = { ...MAP, no_plinth: true };                // another device changed it
+      await store.getState().openJob('j1', TEXTS);
+      expect(store.getState().maps.find((m) => m.photo === 'p1')!.map.no_plinth).toBe(true);
+    });
+  }
+
+  it('r3: logout while a settings save hangs: the next login\'s settings read applies', async () => {
+    const { store, wg } = quoteSetup();
+    await store.getState().loadSettings(TEXTS);
+    const s = store.getState().settings!;
+    wg.hold(true);
+    void store.getState().saveSettings({ ...s, tax: { ...s.tax, ratePct: 9 } }).catch(() => undefined);
+    await until(() => wg.open.length === 1);
+    store.getState().forgetInMemory();
+    await store.getState().loadSettings(TEXTS);
+    expect(store.getState().settings).not.toBeNull();
   });
 
   it('a settings change saved while the settings are read is kept; the older read puts nothing back', async () => {
@@ -211,28 +267,24 @@ describe('T-155 editor store', () => {
     expect(landed).toBe(true);
   });
 
-  it('r2: whenLanded waits for the save to reach the engine, also through a failed save and its retry', async () => {
+  it('r3: whenLanded answers false when the save fails (the edit stays unsaved in the store), true once a later save lands', async () => {
     const { api } = editorApi();
     let fail = true;
-    let release!: () => void;
-    const gate = new Promise<void>((r) => { release = r; });
-    const save = api.saveMap.bind(api);
-    api.saveMap = async (k, b, m) => { await gate; if (fail) throw new Error('down'); return save(k, b, m); };
+    api.saveMap = (() => { const save = api.saveMap.bind(api); return async (k: string, b: MapSource, m: MapSpec) => { if (fail) throw new Error('down'); return save(k, b, m); }; })();
     const s = createEditorStore(api);
     await s.getState().loadKitchens();
     await s.getState().open('k1', 'agent');
+    await until(() => s.getState().saveState === 'saved');
     s.getState().selectFront('D1');
     s.getState().remove();
-    let landed = false;
-    void whenLanded(s).then(() => { landed = true; });
-    release();
-    await until(() => s.getState().saveState === 'error');
-    expect(landed).toBe(false);                               // failed: the engine still has the old copy
+    let got: boolean | undefined;
+    void whenLanded(s).then((v) => { got = v; });
+    await until(() => got !== undefined);
+    expect(got).toBe(false);
+    expect(s.getState().unsaved).toBeGreaterThan(0);
     fail = false;
     s.getState().retrySave();
-    await until(() => landed);
-    expect(landed).toBe(true);
-    expect(s.getState().saveState).toBe('saved');
+    expect(await whenLanded(s)).toBe(true);
   });
 
   it('a quick switch to another photo and back: the older open that answers last does not bring its map back', async () => {
