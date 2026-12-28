@@ -1275,12 +1275,72 @@ BAY_CAP_COLS = 30
 # out of a plinth. False = as before.
 RULER_PLINTH_UNDER_PANELS = True
 
+# RULER-APP (T-148, owner's high-angle photo, PL4 at (1546, 1467): near-white 194-207 where the photo plinth is 27-68,
+# lighter than door B11 above it). A plinth's light is its own photo luminance, and its top line may sit a few px up
+# into the door above (here 1-6 px along the run-on part of PL4). T-092 drops the bright rows within PLINTH_TOP_BAND px
+# of the "top line" from the light sample, but took as top line the side with the smallest y sum: on a steep plinth
+# (PL2-PL4 run at 35 deg) that is the short LEFT END, so the band lay along the end, the door's lit edge along the real
+# top stayed in the sample, and the plinth's top rows were lit up to the run's cap (the fronts' level, here 2.2 x the
+# plinth's own body light). RULER_PLINTH_TOP_SIDE: the top line is the side that faces up (its outward normal points
+# most upwards); a level or gently sloped plinth gets the same side as before. False = T-092's pick.
+RULER_PLINTH_TOP_SIDE = True
+# RULER_PLINTH_BODY_CAP (backstop, the "never far lighter than its own body" half): no recoloured plinth pixel's light
+# is above PLINTH_BODY_BRIGHT x its body light nearby, the median light of its sample pixels over the PLINTH_BODY_COLS
+# columns around it (T-092's own "much brighter than the plinth" ratio and the bay cap's window: no new number). A
+# plinth lit evenly down its height, and any light ramp along the run, is unchanged. False = as before.
+RULER_PLINTH_BODY_CAP = True
+PLINTH_BODY_BRIGHT = PLINTH_TOP_BRIGHT
+PLINTH_BODY_COLS = BAY_CAP_COLS
+
+
+def _plinth_body_cap(E, core, sample=None):
+    """RULER-APP (T-148): E (a plinth window's light) with every core pixel held to PLINTH_BODY_BRIGHT x the median
+    light of the sample pixels (default: core) in the PLINTH_BODY_COLS columns around it. Returns (E, pixels held)."""
+    sample = core if sample is None else sample
+    n = E.shape[1]
+    h = PLINTH_BODY_COLS // 2
+    cols = np.where(core.any(0))[0]
+    if cols.size == 0 or sample.sum() < 4:
+        return E, 0
+    cap = np.full(n, np.inf, np.float32)
+    for c in cols:
+        a, b = max(c - h, 0), min(c + h + 1, n)
+        v = E[:, a:b][sample[:, a:b]]
+        if v.size:
+            cap[c] = PLINTH_BODY_BRIGHT * float(np.median(v))
+    over = core & (E > cap[None, :])
+    k = int(over.sum())
+    if not k:
+        return E, 0
+    return np.where(over, np.broadcast_to(cap[None, :], E.shape), E).astype(np.float32), k
+
+
+def _top_side(q):
+    """RULER-APP (T-148): index k of the polygon side q[k] -> q[k+1] whose outward normal points most upwards
+    (image y down), the longer side on a tie."""
+    n = len(q)
+    area2 = sum(q[i][0] * q[(i + 1) % n][1] - q[(i + 1) % n][0] * q[i][1] for i in range(n))
+    sgn = 1.0 if area2 > 0 else -1.0
+    best, key = 0, None
+    for i in range(n):
+        d = q[(i + 1) % n] - q[i]
+        ln = float(np.hypot(*d))
+        if ln < 1e-6:
+            continue
+        ny = -sgn * d[0] / ln                              # outward normal's y (clockwise on screen when area2 > 0)
+        kk = (round(ny, 6), -ln)
+        if key is None or kk < key:
+            best, key = i, kk
+    return best
+
 
 def _plinth_top_sample(Yw, core, poly, x0, y0):
     """core without the plinth's bright top rows (see RULER_PLINTH_TOP_BAND)."""
     q = np.asarray(poly, float)
     n = len(q)
     k = min(range(n), key=lambda i: q[i][1] + q[(i + 1) % n][1])           # the top edge: the highest of the sides
+    if RULER_PLINTH_TOP_SIDE:                              # RULER-APP (T-148): the side that faces up
+        k = _top_side(q)
     p0, p1 = q[k] - (x0, y0), q[(k + 1) % n] - (x0, y0)
     d = p1 - p0
     ln = float(np.hypot(*d))
@@ -1574,6 +1634,10 @@ def _prepare_extras(img, spec, extras, recs, cfg, Y, lin, occ, RHO, light, info,
                 E = np.minimum(E, np.float32(lev_cap)).astype(np.float32)
                 if capped and shade_rep is not None:
                     shade_rep["capped_px"] = capped
+        if RULER_PLINTH_BODY_CAP and mode is not None:                       # RULER-APP (T-148)
+            E, held = _plinth_body_cap(E, core, core_e)
+            if held:
+                shade_rep = dict(shade_rep or {}, body_capped_px=held)
         rec = dict(id=e.get("id", "x%d" % i), type=e["type"], kind=e.get("kind"), win=(x0, y0, x1, y1), a=a, E=E,
                    rho=rho, g=g, Elevel=float(med / max(rho, 1e-3)), mode=mode)
         if mode is not None:

@@ -633,6 +633,109 @@ def _clean_edges(out, ref, spec):
     return res
 
 
+# RULER-APP (T-148, owner's high-angle photo: PL4 rendered 194-207 under door B11's 173-178): render.py holds a
+# plinth to the fronts' light as the ENGINE draws them (T-113 b), but the looks after it repaint the fronts (the
+# catalogue look: catalogue colour x SOFT_LEVEL 0.86 x the room's broad light; the later gap / seam / depth steps
+# darken them again) and leave the plinth as the engine drew it, so the fronts came out 10-30 levels darker than the
+# light the plinth was held to. After the last look step (_plinth_face_cap_u8, just before the keep cut-out), no
+# recoloured plinth pixel is lighter (luminance) than the face right above its column: the median of the face's rows
+# just above the plinth (past the face's 2 px edge ring), with thin dark joints in that profile filled the way
+# render.py fills a plinth's old board joints (a grey closing along x, 2 x PLINTH_JOINT_PX + 1 wide). Columns with no
+# painted face above keep render.py's caps (T-113 b / r7b). Only pixels the render painted change; the colour is
+# scaled, its hue kept. A plinth darker than the face (every correct one) is byte-for-byte unchanged. False = as before.
+RULER_PLINTH_FACE_CAP = True
+
+
+def _plinth_face_cap_u8(r, img, spec):
+    """RULER-APP (T-148): _plinth_face_cap on the finished render r (sRGB uint8). The faces: the painted fronts as in
+    catalog_look (type front, not kept as photographed). Only the held pixels are written back. Returns (r, held)."""
+    import render as _R
+    keep = set(_R.outlier_fronts(img, spec))
+    fr = [f for f in spec.get("fronts", []) if f.get("type", "front") == "front" and f.get("id") not in keep
+          and f.get("quad") is not None]
+    if not fr or not any(e["type"] == "plinth" for e in _R._extras(spec)):
+        return r, 0
+    from geom import fill
+    painted = np.any(r != img, axis=2)
+    w = ((fill(img.shape, [f["quad"] for f in fr]) > 0) & painted).astype(np.float32)
+    lin = _lin(r)
+    capped, held = _plinth_face_cap(lin.copy(), w, spec, painted)
+    if not held:
+        return r, 0
+    ch = np.any(capped != lin, axis=2)
+    out = r.copy()
+    out[ch] = _srgb(capped[ch])
+    return out, held
+
+
+def _plinth_face_cap(out, w, spec, painted=None):
+    """RULER-APP (T-148): out (linear BGR, the look's result) with each recoloured plinth held to the face above it.
+    w: the painted fronts' weight (> 0 on a face); painted: the pixels the render changed (None = all).
+    Returns (out, pixels held)."""
+    import cv2
+    import render as _R
+    wy = np.array([0.0722, 0.7152, 0.2126], np.float32)
+    H, W = out.shape[:2]
+    face = w > 0
+    jw = int(getattr(_R, "PLINTH_JOINT_PX", 6))
+    held = 0
+    for e in _R._extras(spec):
+        if e["type"] != "plinth" or str(e.get("plinth", "auto")) == "keep":
+            continue
+        q = np.asarray(e["poly"], float)
+        x0, y0 = max(int(np.floor(q[:, 0].min())), 0), max(int(np.floor(q[:, 1].min())), 0)
+        x1, y1 = min(int(np.ceil(q[:, 0].max())) + 1, W), min(int(np.ceil(q[:, 1].max())) + 1, H)
+        if x1 - x0 < 2 or y1 - y0 < 2:
+            continue
+        m = np.zeros((y1 - y0, x1 - x0), np.uint8)
+        cv2.fillPoly(m, [np.round(q - (x0, y0)).astype(np.int32)], 1)
+        P = (m > 0) & ~face[y0:y1, x0:x1]
+        if painted is not None:
+            P &= painted[y0:y1, x0:x1]
+        lvl = np.full(x1 - x0, np.nan, np.float32)
+        for c in np.where(P.any(0))[0]:
+            rows = np.where(P[:, c])[0]
+            top, hc = y0 + int(rows[0]), int(rows.size)
+            X = x0 + c
+            lo = max(top - 1 - 3 * max(hc, 8), 0)
+            fr = [y for y in range(top - 1, lo - 1, -1) if face[y, X]]
+            if not fr:
+                continue
+            run = [fr[0]]                                   # the face's first rows above the plinth, contiguous
+            for y in fr[1:]:
+                if y != run[-1] - 1:
+                    break
+                run.append(y)
+            run = run[2:2 + max(6, hc)]                     # past the 2 px edge ring
+            if len(run) < 3:
+                continue
+            lvl[c] = float(np.median(out[run, X] @ wy))
+        ok = np.isfinite(lvl)
+        if not ok.any():
+            continue
+        n = lvl.size
+        dil = np.full(n, np.nan, np.float32)                # grey closing over the measured columns only
+        for c in range(n):
+            v = lvl[max(c - jw, 0):c + jw + 1]
+            v = v[np.isfinite(v)]
+            if v.size:
+                dil[c] = v.max()
+        cap = np.full(n, np.inf, np.float32)
+        for c in np.where(ok)[0]:
+            v = dil[max(c - jw, 0):c + jw + 1]
+            v = v[np.isfinite(v)]
+            cap[c] = v.min()
+        reg = out[y0:y1, x0:x1]
+        Y = reg @ wy
+        over = P & (Y > cap[None, :])
+        k = int(over.sum())
+        if k:
+            f = np.where(over, cap[None, :] / np.maximum(Y, 1e-6), 1.0).astype(np.float32)
+            out[y0:y1, x0:x1] = reg * f[..., None]
+            held += k
+    return out, held
+
+
 HALO_CAP = 1.035
 
 
@@ -1856,6 +1959,16 @@ def render_job(args):
                     r_v8 = r
             except Exception as e:
                 look_rep["error"] = f"{type(e).__name__}: {e}"[:200]
+    if RULER_PLINTH_FACE_CAP:                                  # RULER-APP (T-148): never lighter than the face above
+        try:
+            same = r_v8 is r
+            r = _plinth_face_cap_u8(r, img0, spec)[0]
+            if lazy:
+                v8_ops.append(lambda x: _plinth_face_cap_u8(x, img0, spec)[0])
+            elif r_v8 is not None:
+                r_v8 = r if same else _plinth_face_cap_u8(r_v8, img0, spec)[0]
+        except Exception as e:                                 # never lose the render for it
+            look_rep["error_plinth_cap"] = f"{type(e).__name__}: {e}"[:200]
     # RULER PATCH 1 (2026-11-29, "keep wins"): map elements with finish "keep" (profiles, rails, trims) are cut out of
     # the paint area here and put back from the photo at the very end (_ruler_finish), so no step can paint over them.
     keep_full = _ruler_keep_mask(img.shape, spec)
