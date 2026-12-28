@@ -1,4 +1,4 @@
-// @NATIVE_MIGRATION photo: <img> with a CSS transform for pinch-zoom / pan, ResizeObserver + getBoundingClientRect + offsetLeft to turn a touch into box px, pointer capture (maths in core/zoom.ts); on a sideways phone a ResizeObserver on the page + getComputedStyle size the picture to the room under the bars (T-067, core previewFitHeight); native: an Image in a gesture-handler view with the same core maths.
+// @NATIVE_MIGRATION photo: <img> with a CSS transform for pinch-zoom / pan, ResizeObserver + getBoundingClientRect + offsetLeft to turn a touch into box px, pointer capture (maths in core/zoom.ts); on a sideways phone a ResizeObserver on the page + getComputedStyle size the picture to the room under the bars (T-067, core previewFitHeight); on a sideways tablet matchMedia moves the photo chips into the top bar (T-152 r3); native: an Image in a gesture-handler view with the same core maths.
 // Colour preview of one photo (server render, $0, refused on any paint outside the fronts). Always labelled
 // "preview" (app-CLAUDE §6: no screen claims measurement accuracy).
 // T-023 (flag `straighten`, off = this screen exactly as before): a second button "Align fronts" (D-176 step 2) after
@@ -32,7 +32,20 @@ import { DoorIcon } from '../DoorIcon';
 // job setup (T-123: core/setupSteps.ts JOB_COLOURS)
 const SWATCHES = JOB_COLOURS;
 /** T-152: px kept free between the colour card and the bottom bar on a tablet. */
-const PREVIEW_CARD_SPARE = 8;
+const PREVIEW_CARD_SPARE = 4;
+/** T-152 r3: a tablet held sideways (shell.css's tablet media, landscape). */
+const SIDE_TABLET = '(orientation: landscape) and (min-width: 600px) and (min-height: 521px), (orientation: landscape) and (min-width: 951px)';
+function useMedia(q: string): boolean {
+  const [on, setOn] = useState(() => typeof window !== 'undefined' && window.matchMedia(q).matches);   // no window: markup tests
+  useEffect(() => {
+    const m = window.matchMedia(q);
+    const f = () => setOn(m.matches);
+    f();
+    m.addEventListener('change', f);
+    return () => m.removeEventListener('change', f);
+  }, [q]);
+  return on;
+}
 
 // one message key per engine "not shown" code (written out, so the i18n test checks each one)
 const NOT_SHOWN_TEXT: Record<NotShownCode, string> = {
@@ -259,27 +272,33 @@ export default function Preview({ job, photo }: { job: string; photo: string }) 
   function zCancel(e: PointerEvent<HTMLDivElement>) { zm.up(e.pointerId); press.current = null; }
   const zv = zm.zoomed ? zm.view : null;
 
+  // T-152 r3 (owner's eye FIX, picture height): on a tablet held sideways the photo chips sit in the top bar, so their row's
+  // room goes to the picture; everywhere else they stay above it
+  const sideTablet = useMedia(SIDE_TABLET);
+  const photoChips = (
+    <div className="photo-chips" role="group" aria-label={t('shell.preview.photos')}>
+      {chips.map((id) => (
+        <button key={id} type="button" className="btn btn-outline" data-photo={id} data-mapped={isMapped(id)}
+          aria-pressed={id === photo} onClick={() => { if (id !== photo) go({ name: 'preview', job, photo: id }); }}>
+          {isMapped(id) && <Check size={18} />}
+          {t('shell.photo', { n: ids.indexOf(id) + 1 })}
+          {!isMapped(id) && <span className="not-mapped">· {t('shell.preview.notMapped')}</span>}
+        </button>
+      ))}
+    </div>
+  );
+
   return (
     <>
       <TopBar title={n > 0 ? t('shell.photo', { n }) : t('shell.steps.preview')} screen="preview" context={{ job, photo }}
         onBack={() => go({ name: 'processing', job })}>
+        {chips.length > 1 && sideTablet && photoChips}
         <button type="button" className="btn btn-outline" onClick={() => go({ name: 'editor', job, photo })}><PenLine size={18} />{t('shell.steps.map')}</button>
       </TopBar>
       <Stepper job={job} on="preview" photos={photos.length} openPhoto={photo} />
       <div className="content">
         <div className="wrap preview-wrap">
-          {chips.length > 1 && (
-            <div className="photo-chips" role="group" aria-label={t('shell.preview.photos')}>
-              {chips.map((id) => (
-                <button key={id} type="button" className="btn btn-outline" data-photo={id} data-mapped={isMapped(id)}
-                  aria-pressed={id === photo} onClick={() => { if (id !== photo) go({ name: 'preview', job, photo: id }); }}>
-                  {isMapped(id) && <Check size={18} />}
-                  {t('shell.photo', { n: ids.indexOf(id) + 1 })}
-                  {!isMapped(id) && <span className="not-mapped">· {t('shell.preview.notMapped')}</span>}
-                </button>
-              ))}
-            </div>
-          )}
+          {chips.length > 1 && !sideTablet && photoChips}
           {rd && !rd.available && rd.reason && <ReasonBanner r={{ reason: rd.reason }} />}
           {pv?.error && <ReasonBanner r={pv.error} />}
           {sv.error && <ReasonBanner r={sv.error} />}

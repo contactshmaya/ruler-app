@@ -217,7 +217,7 @@ export default function Scale({ job, s, q, maps, photoNo, update, measurer = fal
           <div className="qgrid">
             <section className="cv cv-zoom" aria-label={t('quote.scale.photoAria', { n: maps.indexOf(pm) + 1 })}>
               <div className={`scale-wrap${zm.zoomed ? ' zoomed' : ''}`} data-zoomed={zm.zoomed ? 'true' : undefined} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel} onPointerLeave={() => setHover(null)}>
-              <svg ref={svg} className="scale-svg" style={{ ...(room ? { '--side-h': `${sidewaysBoxHeight(room)}px` } : {}), '--ph-ar': `${pm.w} / ${pm.h}` } as CSSProperties} viewBox={(view && box ? viewBoxOf(view, box.w, box.h) : [0, 0, pm.w, pm.h]).join(' ')} preserveAspectRatio="xMidYMid meet">
+              <svg ref={svg} className="scale-svg" style={room ? ({ '--side-h': `${sidewaysBoxHeight(room)}px` } as CSSProperties) : undefined} viewBox={(view && box ? viewBoxOf(view, box.w, box.h) : [0, 0, pm.w, pm.h]).join(' ')} preserveAspectRatio="xMidYMid meet">
                 {img.url && <image href={img.url} x={0} y={0} width={pm.w} height={pm.h} />}
                 {[...qs].map(([id, qd]) => {
                   const l = labels.get(id);

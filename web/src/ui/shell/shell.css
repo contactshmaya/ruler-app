@@ -308,13 +308,20 @@
 @media (min-width: 600px) and (min-height: 521px), (min-width: 600px) and (orientation: portrait), (min-width: 951px) {
   .shell .preview-wrap .stage img { max-height: min(var(--pv-h, 62dvh), 62dvh); }
 }
-/* T-152 r2 (owner's eye FIX: "the picture is the product"): on a tablet held sideways the stage is as big as the
-   picture (no dark side margins, no 60 px bands above and below); the "preview" label and the 44 px zoom buttons sit
-   over the picture's corners on their own light chips, so the room goes to the picture (two photos at 1366 x 1024:
-   489 -> 600+ px high) */
+/* T-152 r3 (owner's eye FIX "the picture is the product"; T-053 N1 / N2 stay: nothing on the picture): on a tablet held
+   sideways the stage keeps one band only, under the picture, as thin as its 44 px targets allow (4 px around the
+   48 px zoom group); the "preview" label sits there at the start, the zoom buttons at the end, the As is | Aligned
+   toggle before them. The gaps around the stage and the colour card's padding go 16 -> 8 / 12 px, and the photo chips
+   sit in the top bar (Preview.tsx). Two photos at 1366 x 1024: the picture 489 (r1) -> 635 px high (its 62dvh cap), the
+   colour row still above the bottom bar. */
 @media (orientation: landscape) and (min-width: 600px) and (min-height: 521px), (orientation: landscape) and (min-width: 951px) {
-  .shell .preview-wrap .stage.zoomable { padding-block: 0; width: fit-content; min-width: min(100%, 320px); max-width: 100%;
-    margin-inline: auto; }
+  .shell .content:has(> .preview-wrap) { padding-block-start: var(--s-2); }
+  .shell .preview-wrap { gap: var(--s-2); }
+  .shell .preview-wrap .preview-card { padding: var(--s-3); }
+  .shell .preview-wrap .stage.zoomable { padding-block: 0 56px; }
+  .shell .preview-wrap .stage .zoom-btns { inset-block-end: 4px; }
+  .shell .preview-wrap .stage .tag { inset-block-start: auto; inset-block-end: 14px; }
+  .shell .preview-wrap .stage .seg-tag { inset-block-start: auto; inset-block-end: 4px; inset-inline-end: calc(var(--s-2) + 3 * var(--t-min) + 2 * 4px + 4px + var(--s-3)); }
 }
 /* T-152 (stack 2 owner's eye 2): upright phone, two photos (the Photo 1 / Photo 2 row): "Show the preview" fell 43 px
    below the first view while painting. The picture keeps its full width; the room comes from the gaps around it and
