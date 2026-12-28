@@ -63,7 +63,12 @@ class FakeSupabase:
 
     def _match(self, row, filters):
         for k, v in filters.items():
-            cur = row.get(k)
+            if "->>" in k:                                       # T-154: a text field inside a JSON column
+                col, _, field = k.partition("->>")
+                inner = (row.get(col) or {}).get(field) if isinstance(row.get(col), dict) else None
+                cur = None if inner is None else str(inner)
+            else:
+                cur = row.get(k)
             if v == "is.null":
                 if cur is not None:
                     return False

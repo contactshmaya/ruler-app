@@ -67,6 +67,46 @@ class TestLocalMarks(unittest.TestCase):
         saved = self.put({**moved, "owner_checked": "2026-12-07T10:00:00.000Z"})
         self.assertEqual(saved.get("owner_checked"), "2026-12-07T10:00:00.000Z")
 
+    # ---- r4 (Vera): a mark is fresh only if its value was never saved before; else only on the map it was set on ----
+    @staticmethod
+    def _moved(m, dy):
+        m = copy.deepcopy(m)
+        m["lines"]["B"] = [[0, 300 + dy], [600, 300 + dy]]
+        return m
+
+    def test_r4_dropped_mark_resent_on_the_next_save_is_refused(self):
+        checked = self.put({**BASE, "owner_checked": OWNER})
+        self.assertNotIn("owner_checked", self.put(self._moved(checked, 4)))
+        again = self.put({**self._moved(checked, 8), "owner_checked": OWNER})
+        self.assertNotIn("owner_checked", again)
+
+    def test_r4_dropped_mark_resent_after_a_markless_version_is_refused(self):
+        self.put({**BASE, "owner_checked": OWNER})
+        self.put(self._moved(BASE, 4))
+        again = self.put({**self._moved(BASE, 6), "owner_checked": OWNER})
+        self.assertNotIn("owner_checked", again)
+
+    def test_r4_dropped_mark_resent_after_a_restart_is_refused(self):
+        """The seen-marks index is rebuilt once from the history when its file is missing (older edit folders)."""
+        self.put({**BASE, "owner_checked": OWNER})
+        self.put(self._moved(BASE, 4))
+        idx = app._marks_index_path("k1", "hand") if hasattr(app, "_marks_index_path") else None
+        if idx is not None and idx.exists():
+            idx.unlink()
+        again = self.put({**self._moved(BASE, 6), "owner_checked": OWNER})
+        self.assertNotIn("owner_checked", again)
+
+    def test_r4_new_owner_check_after_an_edit_is_saved(self):
+        self.put({**BASE, "owner_checked": OWNER})
+        self.put(self._moved(BASE, 4))
+        saved = self.put({**self._moved(BASE, 4), "owner_checked": "2026-12-08T09:00:00.000Z"})
+        self.assertEqual(saved.get("owner_checked"), "2026-12-08T09:00:00.000Z")
+
+    def test_r4_unchanged_map_keeps_the_mark_also_after_an_unmark_and_redo(self):
+        self.put({**BASE, "owner_checked": OWNER})
+        self.put(BASE)                                                   # undo of the check
+        self.assertEqual(self.put({**BASE, "owner_checked": OWNER}).get("owner_checked"), OWNER)
+
 
 if __name__ == "__main__":
     unittest.main()

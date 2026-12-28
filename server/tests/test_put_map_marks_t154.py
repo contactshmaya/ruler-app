@@ -67,6 +67,51 @@ class TestPutMapMarks(ApiCase):
         saved = self._put(url, moved)
         self.assertEqual(saved.get("owner_checked"), "2026-12-07T10:00:00.000Z")
 
+    # ---- r4 (Vera): a mark is fresh only if its value was never saved before; else only on the map it was set on ----
+    def _moved(self, m, dy):
+        m = copy.deepcopy(m)
+        name = sorted(m["lines"])[0]
+        m["lines"][name] = [[x, y + dy] for x, y in m["lines"][name]]
+        return m
+
+    def test_r4_dropped_mark_resent_on_the_next_save_is_refused(self):
+        url, doc = self._map()
+        checked = self._put(url, {**copy.deepcopy(doc), "owner_checked": OWNER})
+        first = self._put(url, self._moved(checked, 4))                 # dropped here (r1 already)
+        self.assertNotIn("owner_checked", first)
+        again = self._put(url, {**self._moved(checked, 8), "owner_checked": OWNER})   # the stale tab sends it again
+        self.assertNotIn("owner_checked", again)
+
+    def test_r4_dropped_mark_resent_after_a_markless_version_is_refused(self):
+        url, doc = self._map()
+        checked = self._put(url, {**copy.deepcopy(doc), "owner_checked": OWNER})
+        plain = copy.deepcopy(checked)
+        plain.pop("owner_checked")
+        self._put(url, self._moved(plain, 4))                            # an edit saved without the mark
+        again = self._put(url, {**self._moved(plain, 6), "owner_checked": OWNER})
+        self.assertNotIn("owner_checked", again)
+
+    def test_r4_new_owner_check_after_an_edit_is_saved(self):
+        url, doc = self._map()
+        checked = self._put(url, {**copy.deepcopy(doc), "owner_checked": OWNER})
+        self._put(url, self._moved(checked, 4))
+        saved = self._put(url, {**self._moved(checked, 4), "owner_checked": "2026-12-08T09:00:00.000Z"})
+        self.assertEqual(saved.get("owner_checked"), "2026-12-08T09:00:00.000Z")
+
+    def test_r4_unchanged_map_keeps_the_mark_also_after_an_unmark_and_redo(self):
+        url, doc = self._map()
+        checked = self._put(url, {**copy.deepcopy(doc), "owner_checked": OWNER})
+        plain = copy.deepcopy(checked)
+        plain.pop("owner_checked")
+        self._put(url, plain)                                            # undo of the check
+        saved = self._put(url, checked)                                  # redo: the same map, the same mark
+        self.assertEqual(saved.get("owner_checked"), OWNER)
+
+
+
+class SupabasePutMapMarks(TestPutMapMarks):
+    """r4: the same tests through the Supabase repo (first_map_marked = one filtered read) + tests/fake_supabase.py."""
+    SUPABASE = True
 
 if __name__ == "__main__":
     unittest.main()

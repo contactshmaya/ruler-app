@@ -34,7 +34,7 @@ from .errors import ApiError, pick_lang
 from .jobs import JobRunner, photo_path, render_path
 from .limits import BodyLimit, InFlight, RateLimiter
 from .maintenance import Maintenance
-from .mapdoc import MapInvalid, stale_marks, validate_map
+from .mapdoc import MapInvalid, marks_digest, stale_marks, validate_map
 from .photos import clean_photo
 from .providers import make_map_provider, make_render_engine
 from .straighten import make_straightener
@@ -953,12 +953,17 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             doc = validate_map(body.map)
         except MapInvalid as e:
             raise ApiError("MAP_INVALID", detail=str(e))
-        prev = repo.latest_map(p.user_id, ph.id)
         if not body.openings_signed:              # D-159: the core gate, on the engine too (guesses and removals pass)
+            prev = repo.latest_map(p.user_id, ph.id)
             if OP.person_changes(prev.map if prev else None, doc):
                 raise ApiError("OPENINGS_LOCKED")
-        # T-154 (a2): a check mark carried over onto a changed map is dropped (mapdoc.stale_marks); a new mark is kept
-        for k in stale_marks(prev.map if prev else None, doc):
+
+        def first_seen(key, value):               # T-154 r4: the first version that carried this mark value
+            mv0 = repo.first_map_marked(p.user_id, ph.id, key, value)
+            return marks_digest(mv0.map) if mv0 else None
+
+        # T-154 (a2): a mark seen before is kept only on the map it was set on (mapdoc.stale_marks); a new one is kept
+        for k in stale_marks(doc, first_seen):
             doc.pop(k, None)
             log.info("check mark dropped on a changed map photo=%s mark=%s", ph.id, k)
         try:

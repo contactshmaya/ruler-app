@@ -51,7 +51,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from cloud.mapdoc import stale_marks   # T-154: one carried-mark rule for the local and the cloud save
+from cloud.mapdoc import CHECK_MARKS, marks_digest, stale_marks   # T-154: one mark rule, local and cloud save
 from engine import line_fit, vp_correct
 
 APP_DIR = Path(__file__).resolve().parent.parent
@@ -213,6 +213,47 @@ def _history_path(k: str, base: str) -> Path:
     return cur().edits / k / f"{base}.history.jsonl"
 
 
+def _marks_index_path(k: str, base: str) -> Path:
+    return cur().edits / k / f"{base}.marks.json"
+
+
+def _marks_index(k: str, base: str) -> dict:
+    """T-154 r4: {mark key: {value: marks_digest of the first saved version carrying it}} for this edited map. Kept in
+    `<base>.marks.json` and grown by one entry per new mark value, so a save reads one small file instead of the whole
+    history; when the file is missing or unreadable (older edit folders) it is rebuilt once from `<base>.history.jsonl`
+    (oldest first, first carrier wins)."""
+    p = _marks_index_path(k, base)
+    try:
+        idx = json.loads(p.read_text(encoding="utf-8"))
+        if isinstance(idx, dict):
+            return idx
+    except (OSError, ValueError):
+        pass
+    idx: dict = {}
+    h = _history_path(k, base)
+    if h.is_file():
+        with h.open(encoding="utf-8") as f:
+            for line in f:
+                try:
+                    v = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(v, dict):
+                    _index_marks(idx, v)
+    return idx
+
+
+def _index_marks(idx: dict, m: dict) -> bool:
+    """Adds m's mark values not seen before; True when something was added."""
+    added = False
+    for key in CHECK_MARKS:
+        val = m.get(key)
+        if val is not None and str(val) not in idx.setdefault(key, {}):
+            idx[key][str(val)] = marks_digest(m)
+            added = True
+    return added
+
+
 def _photo_path(k: str) -> Path:
     return cur().photo(k) or cur().images / f"{k}.jpg"
 
@@ -280,13 +321,10 @@ def save_map(k: str, base: str, body: SaveBody):
         raise HTTPException(404, "UNKNOWN_SOURCE")
     p, _ = _edit_paths(k, base)
     p.parent.mkdir(parents=True, exist_ok=True)
-    # T-154 (rulebook a2): a check mark carried over from the saved file onto a changed map is dropped (the same rule as
-    # the cloud put_map, cloud/mapdoc.stale_marks); a mark with a new value is a fresh check and is kept
-    try:
-        prev = json.loads(p.read_text(encoding="utf-8")) if p.is_file() else None
-    except (OSError, ValueError):
-        prev = None
-    for key in stale_marks(prev if isinstance(prev, dict) else None, body.map):
+    # T-154 (rulebook a2, r4): a mark value seen before is kept only on the map it was first saved with; a new value is
+    # a fresh check (the same rule as the cloud put_map, cloud/mapdoc.stale_marks); seen values in <base>.marks.json
+    idx = _marks_index(k, base)
+    for key in stale_marks(body.map, lambda key, val: idx.get(key, {}).get(str(val))):
         body.map.pop(key, None)
     tmp = p.with_suffix(".tmp")
     tmp.write_text(json.dumps(body.map, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -306,6 +344,8 @@ def save_map(k: str, base: str, body: SaveBody):
     if line != last:
         with h.open("a", encoding="utf-8", newline="\n") as f:     # "\n" only, so the repeat check above matches
             f.write(line + "\n")
+    if _index_marks(idx, body.map) or not _marks_index_path(k, base).is_file():
+        _marks_index_path(k, base).write_text(json.dumps(idx, ensure_ascii=False), encoding="utf-8")
     return {"saved": True, "at": datetime.now(timezone.utc).isoformat()}
 
 

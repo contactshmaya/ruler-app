@@ -227,6 +227,13 @@ class SupabaseRepo:
         return self._one("map_versions", {"photo_id": eq(photo_id), "user_id": eq(user_id), "version": eq(int(version))},
                          self._map)
 
+    def first_map_marked(self, user_id, photo_id, key, value):
+        # T-154: one filtered read (photo + user, then the JSON field), at most one row back; key is a fixed mark name
+        if key not in ("owner_checked", "carpenter_checked"):
+            raise ValueError("not a check mark")
+        return self._one("map_versions", {"photo_id": eq(photo_id), "user_id": eq(user_id), f"map->>{key}": eq(str(value)),
+                                          "order": "version.asc"}, self._map)
+
     def save_map(self, user_id, photo_id, source, map_doc, base_version):
         try:
             rows = self.c.rpc("engine_save_map", {"p_user": user_id, "p_photo": photo_id, "p_source": source,

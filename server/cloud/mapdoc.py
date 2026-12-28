@@ -6,6 +6,7 @@ minItems, maxItems, minLength, minimum, maximum, enum, local $ref) – no new pa
 every side names an existing line, front ids are unique, size limits, and the openings rules (elevation (b), the same
 checks as web/src/core/schema.ts).
 """
+import hashlib
 import json
 import logging
 import math
@@ -157,22 +158,35 @@ def drop_bad_row_override(doc) -> bool:
 CHECK_MARKS = ("owner_checked", "carpenter_checked")   # D-77 owner's mark, D-177 carpenter's finish
 
 
-def stale_marks(prev: dict | None, doc: dict) -> list[str]:
-    """T-154 (rulebook a2): the check marks in `doc` that no longer hold, so the save drops them.
+def marks_digest(m: dict) -> str:
+    """T-154: SHA-256 of the map apart from the two check marks (JSON, sorted keys): "the same map" for the marks."""
+    body = {k: v for k, v in m.items() if k not in CHECK_MARKS}
+    return hashlib.sha256(json.dumps(body, sort_keys=True).encode("utf-8")).hexdigest()
 
-    A mark counts as carried over when the last saved version `prev` has the same key with the same value (the editor
-    sent the old mark back). Such a mark holds only while `doc` equals `prev` apart from the two marks (key order
-    ignored, compared after validation / migration on both sides): any other difference – a moved line, a changed
-    front, a new field – means the map changed after the check, so the mark goes. A mark with a new value (or no
-    `prev`) is a fresh check of the map sent and is kept, so an owner check on an unchanged map always saves.
-    By induction every saved version that carries a mark equals the version the mark was set on."""
-    if not prev:
-        return []
-    carried = [k for k in CHECK_MARKS if doc.get(k) is not None and doc.get(k) == prev.get(k)]
-    if not carried:
-        return []
-    strip = lambda m: json.dumps({k: v for k, v in m.items() if k not in CHECK_MARKS}, sort_keys=True)  # noqa: E731
-    return [] if strip(prev) == strip(doc) else carried
+
+def stale_marks(doc: dict, first_seen) -> list[str]:
+    """T-154 (rulebook a2, r4): the check marks in `doc` that do not hold, so the save drops them.
+
+    `first_seen(key, value)` gives `marks_digest` of the FIRST earlier saved version of this map that carried
+    `key == value`, or None when no earlier version ever carried that value. Mark values are ISO times stamped by the
+    check itself (editor: `owner_check` / `finish`), so a value never seen before is a fresh check of the map sent and
+    is kept, and a value seen before is kept only while the map equals (`marks_digest`) the version it was set on. Using
+    the first carrier, not the newest, also holds on older data where a mark was carried onto later edits; from r1 on
+    every version carrying a value equals its first one. A mark once dropped stays dropped however often a stale client
+    sends it again, with or without mark-less versions in between."""
+    out = []
+    digest = None
+    for k in CHECK_MARKS:
+        v = doc.get(k)
+        if v is None:
+            continue
+        seen = first_seen(k, v)
+        if seen is None:
+            continue
+        digest = digest or marks_digest(doc)
+        if seen != digest:
+            out.append(k)
+    return out
 
 
 def validate_map(doc) -> dict:
