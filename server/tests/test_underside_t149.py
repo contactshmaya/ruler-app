@@ -5,7 +5,8 @@
   depth (> 0, <= 3000) and facing (front | side | under); an old map round-trips unchanged.
 - The picture paints the strip only while its cabinet's mark is on (a strip no entry names counts as on: the map found
   it). `engine_map` hands it to Yuval's engine as one of its own strips (type "strip", kind "underside"): the new colour
-  on the photo's own shade, so it stays darker than the doors by about the photo's ratio. No vendor change.
+  on the photo's own shade, so it stays darker than the doors by about the photo's ratio. One vendor change (r2):
+  photo_base.RULER_UNDERSIDE_FRONT_WINS lets the doors keep the row they share with the strip (SOURCES.md entry).
 - Bleed 0.00 %; the render of a map without a painted strip is pixel-identical to the map without the strip.
 Synthetic kitchen only, $0.
 """
@@ -232,7 +233,7 @@ class TestRender(unittest.TestCase):
 
 
 class TestDoorGrainGainCause(unittest.TestCase):
-    """The one door difference left, pinned to its cause (in process, Yuval's export_web.render_job, two renders).
+    """The one door difference left, pinned to its cause (in process, Yuval's export_web.render_job, three renders).
 
     photo_base fits each front's grain gain so that, after the page's JPEG, its noise matches the photo's
     (_grain_fit_per_front, T-093). The noise is read 16 px inside the front's own outline, but the activity filter that
@@ -241,8 +242,10 @@ class TestDoorGrainGainCause(unittest.TestCase):
     noise after the JPEG by up to 1.3 % (the three readings 3.0777 / 1.3771 / 1.7838 -> 3.0786 / 1.3722 / 1.8074,
     measured 2026-12-28), its fitted gain slightly, and U2's grain by at most 1 level (1,364 of 23,625 inner px).
     Asserted: (1) the page entering the grain fit is pixel-identical on every door; (2) the photo's and the base page's
-    noise (sb, s0) are identical for every front; (3) only U2's post-JPEG noise readings change. A measurement of the
-    delivered JPEG, not paint or light from the strip."""
+    noise (sb, s0) are identical for every front; (3) only U2's post-JPEG noise readings change; (4) with the strip on but
+    those post-JPEG readings replayed from the no-strip render (so every grain gain is the no-strip one), every door is
+    pixel-identical to the no-strip render, after the grain fit and at the end. A measurement of the delivered JPEG,
+    not paint or light from the strip."""
     @classmethod
     def setUpClass(cls):
         import json
@@ -254,39 +257,53 @@ class TestDoorGrainGainCause(unittest.TestCase):
         cls.img = photo()
         eng = YuvalRenderEngine()
         cls.runs = []
-        og, osig = pb.grain_fit, pb._sig_by_label
+        og, osig, ofin = pb.grain_fit, pb._sig_by_label, ew._ruler_finish
         try:
-            for m in (synthetic_map(), under_map()):
-                cap = {"grain_in": None, "sig": []}
+            # no strip / strip / strip with the no-strip post-JPEG noise readings replayed
+            for m, replay in ((synthetic_map(), None), (under_map(), None), (under_map(), 0)):
+                cap = {"grain_in": None, "grain_out": None, "final": None, "sig": []}
+                src = None if replay is None else cls.runs[replay]["sig"]
 
                 def gf(base, *a, _c=cap, **k):
                     _c["grain_in"] = base.copy()
-                    return og(base, *a, **k)
-
-                def sig(*a, _c=cap, **k):
-                    r = osig(*a, **k)
-                    _c["sig"].append(dict(r))
+                    r = og(base, *a, **k)
+                    _c["grain_out"] = r[0].copy()
                     return r
-                pb.grain_fit, pb._sig_by_label = gf, sig
-                d = tempfile.mkdtemp(prefix="t149_")
-                ok, buf = cv2.imencode(".png", cls.img)
-                with open(os.path.join(d, "work.jpg"), "wb") as fh:
-                    fh.write(buf.tobytes())
-                with open(os.path.join(d, "map_final.json"), "w", encoding="utf-8") as fh:
-                    json.dump(P.engine_map(m), fh)
-                ew.render_job((d, COLOR, eng.style, W, eng.quality, eng.grow, eng.margin, "map_final.json", None))
+
+                def sig(*a, _c=cap, _src=src, **k):
+                    r = osig(*a, **k)
+                    n = len(_c["sig"])
+                    _c["sig"].append(dict(r))
+                    if _src is not None and n >= 2:            # calls 0, 1: the photo's and the base page's noise
+                        return dict(_src[n])
+                    return r
+
+                def fin(*a, _c=cap, **k):
+                    r = ofin(*a, **k)
+                    _c["final"] = np.array(r, copy=True)
+                    return r
+                pb.grain_fit, pb._sig_by_label, ew._ruler_finish = gf, sig, fin
+                with tempfile.TemporaryDirectory(prefix="t149_") as d:
+                    ok, buf = cv2.imencode(".png", cls.img)        # lossless bytes; the engine reads by content
+                    with open(os.path.join(d, "work.jpg"), "wb") as fh:
+                        fh.write(buf.tobytes())
+                    with open(os.path.join(d, "map_final.json"), "w", encoding="utf-8") as fh:
+                        json.dump(P.engine_map(m), fh)
+                    ew.render_job((d, COLOR, eng.style, W, eng.quality, eng.grow, eng.margin, "map_final.json", None))
                 cls.runs.append(cap)
         finally:
-            pb.grain_fit, pb._sig_by_label = og, osig
+            pb.grain_fit, pb._sig_by_label, ew._ruler_finish = og, osig, ofin
         cls.q = quads(under_map())
         cls.u2 = 1 + [f["id"] for f in engine_map(under_map())["fronts"]].index("U2")   # photo_base label of U2
 
+    def _diff(self, a, b, fid):
+        d = np.abs(a.astype(int) - b.astype(int)).max(2)
+        return d[inner(self.q[fid], self.img.shape)]
+
     def test_page_before_the_grain_fit_is_identical_on_every_door(self):
         a, b = self.runs[0]["grain_in"], self.runs[1]["grain_in"]
-        d = np.abs(a.astype(int) - b.astype(int)).max(2)
         for fid in ("U1", "U2", "U3", "B1", "B2", "B3"):
-            m = inner(self.q[fid], self.img.shape)
-            self.assertEqual(int((d[m] > 0).sum()), 0, fid)
+            self.assertEqual(int((self._diff(a, b, fid) > 0).sum()), 0, fid)
 
     def test_only_u2s_post_jpeg_noise_changes(self):
         sa, sb = self.runs[0]["sig"], self.runs[1]["sig"]
@@ -297,6 +314,13 @@ class TestDoorGrainGainCause(unittest.TestCase):
         for x, y in zip(sa[2:], sb[2:]):
             self.assertLess(abs(y[self.u2] / x[self.u2] - 1), 0.02)
 
+    def test_u2s_no_strip_grain_gain_leaves_every_door_identical(self):
+        a, b, c = self.runs
+        self.assertEqual(c["sig"][:2], a["sig"][:2])          # the replay touched only the post-JPEG readings
+        self.assertGreater(int((self._diff(a["final"], b["final"], "U2") > 0).sum()), 0)   # the effect is there...
+        for key in ("grain_out", "final"):                    # ...and gone with U2's no-strip gain, nothing else left
+            for fid in ("U1", "U2", "U3", "B1", "B2", "B3"):
+                self.assertEqual(int((self._diff(a[key], c[key], fid) > 0).sum()), 0, f"{key} {fid}")
 
 if __name__ == "__main__":
     unittest.main()
