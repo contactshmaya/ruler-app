@@ -133,6 +133,16 @@ for (const lang of LANGS) {
         const hs = await labels.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height));
         expect(hs.length).toBeGreaterThan(0);
         expect.soft(Math.min(...hs), `${sz(v)}: smallest front number's height on screen`).toBeGreaterThanOrEqual(MIN_LABEL_PX);
+        // T-157 (T-152 owner's eye side note): on the upright phone the quote picture's zoom buttons sit above the
+        // action bar in the first view (they sat under it), each still a 44 px target
+        if (v.width < 600) {
+          const zb = (await page.locator('.cv .zoom-btns').boundingBox())!;
+          const bar = (await page.locator('.quote-screen > .actionbar').boundingBox())!;
+          console.log(`t157 ${lang} ${sz(v)}: quote zoom buttons ${zb.y.toFixed(1)}-${(zb.y + zb.height).toFixed(1)}, action bar top ${bar.y.toFixed(1)}`);
+          expect.soft(zb.y + zb.height, `${sz(v)}: quote zoom buttons above the action bar (${bar.y})`).toBeLessThanOrEqual(bar.y + 0.5);
+          expect.soft(zb.y, `${sz(v)}: quote zoom buttons on the screen`).toBeGreaterThanOrEqual(0);
+          for (const b of await page.locator('.cv .zoom-btn').all()) expect.soft(Math.min((await b.boundingBox())!.width, (await b.boundingBox())!.height)).toBeGreaterThanOrEqual(44);
+        }
       }
       await page.setViewportSize(SIZES[0]);
     });

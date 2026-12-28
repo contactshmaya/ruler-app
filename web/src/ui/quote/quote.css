@@ -119,6 +119,16 @@
    letterbox is thin, 1366×1024); on a sideways phone the photo is height-bound and the buttons sit beside it */
 .shell .cv.cv-zoom { padding-block-start: 44px; }
 @media (orientation: portrait), (min-height: 700px) { .shell .cv.cv-zoom { padding-block-end: 60px; } }
+/* T-157 (T-152 owner's eye side note): on an upright phone the band under the photo box ended below the sticky action
+   bar (zoom buttons 830-878 px vs the bar's top 771 px at 390 × 844), so they were hidden in the first view. There the
+   zoom buttons share the top band with the label instead (label at the start, wrapping to two lines if it must, the
+   buttons at the end), and the bottom band goes. Still off the photo box (N1, N2); the photo box keeps its size, so the
+   picking maths sees the same box (T-152 r2's photo-sized box made phone.e2e lose the picked front). */
+@media (max-width: 599px) and (orientation: portrait) {
+  .shell .cv.cv-zoom { padding-block: 56px var(--s-2); }
+  .shell .cv.cv-zoom > .zoom-btns { inset-block: 4px auto; }
+  .shell .cv.cv-zoom > .tag { inset-block-start: var(--s-2); max-inline-size: calc(100% - 3 * var(--t-min) - 40px); white-space: normal; line-height: 1.2; }
+}
 /* T-053 r3: on a sideways phone the content between the bars is ~285 px and the photo box 62dvh (241.8 px at 390 px)
    left 21.5 px each side, under a corner point's 22 px target radius (T-054 r3 5b missed by 0.3 px once the frame grew
    its label band); 61dvh leaves room with the photo box centred */

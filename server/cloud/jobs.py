@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 import cv2
 import numpy as np
 
-from engine.qa import BleedError, assert_no_bleed
+from engine.qa import BleedError, assert_no_bleed, exterior_bleed_pct
 
 from .diag import describe
 from .errors import ApiError
@@ -252,6 +252,9 @@ class JobRunner:
                 out, mask, info = self._timed(self._render_fn(job), self.s.render_timeout_s, img, doc,
                                               job.params["color"])
                 assert_no_bleed(img, out, mask)                              # hard refusal (app-CLAUDE §0)
+                # T-157 (rulebook a7): the reported number is measured on the same photo / render / mask the refusal
+                # just checked, with the pixel comparison its own error text uses; the refusal alone decides
+                bleed_pct = exterior_bleed_pct(img, out, mask)
                 break
             except NotConfigured:
                 raise JobFailed(ApiError("RENDER_OFF"))
@@ -282,7 +285,7 @@ class JobRunner:
             self._retry(self.storage.delete, "renders", job.user_id, render_path(photo.project_id, photo.id, job.id))
             log.info("job %s render dropped: photo deleted meanwhile", job.id)
             raise JobFailed(ApiError("NOT_FOUND"))
-        res = {"map_version": mv.version, "color": job.params["color"], "painted_px": int(mask.sum()), "bleed_pct": 0.0}
+        res = {"map_version": mv.version, "color": job.params["color"], "painted_px": int(mask.sum()), "bleed_pct": bleed_pct}
         wt = render_info.get("worktop_band")
         if isinstance(wt, dict) and (wt.get("trimmed") or wt.get("refused")):
             # T-144: every front the worktop band trimmed, with the trimmed height (the map's top line - and so the
@@ -302,7 +305,7 @@ class JobRunner:
         if straighten:
             # D-176: step 2 may change pixels outside the fronts, so the 0.00 % bleed rule (and its number) is not
             # claimed for this image. The step-1 image it started from passed the bleed assert above.
-            res.update({"bleed_pct": None, "step1_bleed_pct": 0.0, "mode": "straighten", "shown": bool(info.get("shown")),
+            res.update({"bleed_pct": None, "step1_bleed_pct": bleed_pct, "mode": "straighten", "shown": bool(info.get("shown")),
                         "reason_code": info.get("reason_code"), **({"stub": True} if info.get("stub") else {})})
         return res
 
