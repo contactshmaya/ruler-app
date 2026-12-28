@@ -34,7 +34,7 @@ from .errors import ApiError, pick_lang
 from .jobs import JobRunner, photo_path, render_path
 from .limits import BodyLimit, InFlight, RateLimiter
 from .maintenance import Maintenance
-from .mapdoc import MapInvalid, validate_map
+from .mapdoc import MapInvalid, stale_marks, validate_map
 from .photos import clean_photo
 from .providers import make_map_provider, make_render_engine
 from .straighten import make_straightener
@@ -953,10 +953,14 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
             doc = validate_map(body.map)
         except MapInvalid as e:
             raise ApiError("MAP_INVALID", detail=str(e))
+        prev = repo.latest_map(p.user_id, ph.id)
         if not body.openings_signed:              # D-159: the core gate, on the engine too (guesses and removals pass)
-            prev = repo.latest_map(p.user_id, ph.id)
             if OP.person_changes(prev.map if prev else None, doc):
                 raise ApiError("OPENINGS_LOCKED")
+        # T-154 (a2): a check mark carried over onto a changed map is dropped (mapdoc.stale_marks); a new mark is kept
+        for k in stale_marks(prev.map if prev else None, doc):
+            doc.pop(k, None)
+            log.info("check mark dropped on a changed map photo=%s mark=%s", ph.id, k)
         try:
             mv = repo.save_map(p.user_id, ph.id, "edit", doc, body.base_version)
         except MapConflict as e:

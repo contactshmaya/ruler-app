@@ -222,6 +222,22 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
       return { ...clock.stamp(now()), k: kitchen ?? '', base, op, ...extra };
     }
 
+    /** T-154 (rulebook a2): the marks and the plinth rule for a map that changed without `commit` (drag, undo, redo).
+     * `from` is the map on screen before the step. When `next` differs from it only in the two marks (undo / redo of
+     * the check or of finish), `next` is kept as it is. Otherwise both marks go (D-77, D-177) and the plinth stands
+     * behind the fronts over it (owner 12-12), as in `commit`. */
+    function settleStep(from: MapSpec, next: MapSpec): { map: MapSpec; unchecked: boolean; plinth_behind: string[] } {
+      if (sameButMarks(from, next)) return { map: next, unchecked: false, plinth_behind: [] };
+      const unchecked = !!next.owner_checked;
+      if (next.owner_checked || next.carpenter_checked) {
+        next = { ...next };
+        delete next.owner_checked;
+        delete next.carpenter_checked;
+      }
+      const pb = plinthsBehind(next);
+      return { map: pb.map, unchecked, plinth_behind: pb.added };
+    }
+
     /** Every change goes through here: history, autosave, log. */
     function commit(next: MapSpec, op: EditOp, extra: Partial<EditEvent> = {}, patch: Partial<EditorState> = {}) {
       const { map, past, edits } = get();
@@ -477,11 +493,16 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
           }
         }
         const moved_px = sizes(final);
-        set({ map: final, busy: false, selectedLine: d.name, edits: get().edits + 1, lastMove: { lines: moved_px, snapped, snapAction } });
+        // T-154: a drag clears the marks and keeps the plinth behind, like every other edit (commit)
+        const st = settleStep(d.orig, final);
+        final = st.map;
+        set({ map: final, busy: false, selectedLine: d.name, edits: get().edits + 1, lastMove: { lines: moved_px, snapped, snapAction },
+          ...(st.unchecked ? { message: { code: 'info.uncheckedByEdit' } } : {}) });
         queueSave(final, event('drag', {
           target: names, moved_px, before, after: linesOf(final, names),
           detail: { grab_t: round2(d.t), drag_px: round2(Math.hypot(delta[0], delta[1])), snapped, snap_action: snapAction ?? null,
-            row_mode: get().rowMode, hand_px: sizes(moved), split_from: d.detachedFrom },
+            row_mode: get().rowMode, hand_px: sizes(moved), split_from: d.detachedFrom,
+            ...(st.plinth_behind.length ? { plinth_behind: st.plinth_behind } : {}) },
         }));
       },
 
@@ -890,9 +911,12 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
       undo() {
         const { past, future, map } = get();
         if (!past.length || !map) return;
-        const prev = past[past.length - 1]!;
-        set({ map: prev, past: past.slice(0, -1), future: [map, ...future], lastMove: null, bulkSet: null });
-        queueSave(prev, event('undo', {}));
+        // T-154: an older version comes back without the marks unless only the marks differ (undo of the check)
+        const st = settleStep(map, past[past.length - 1]!);
+        const prev = st.map;
+        set({ map: prev, past: past.slice(0, -1), future: [map, ...future], lastMove: null, bulkSet: null,
+          ...(st.unchecked ? { message: { code: 'info.uncheckedByEdit' } } : {}) });
+        queueSave(prev, event('undo', st.plinth_behind.length ? { detail: { plinth_behind: st.plinth_behind } } : {}));
       },
 
       retrySave() {
@@ -902,15 +926,25 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
       redo() {
         const { past, future, map } = get();
         if (!future.length || !map) return;
-        const next = future[0]!;
-        set({ map: next, past: [...past, map], future: future.slice(1), lastMove: null });
-        queueSave(next, event('redo', {}));
+        // T-154: as undo – the marks come back only when the redone step changed nothing but the marks
+        const st = settleStep(map, future[0]!);
+        const next = st.map;
+        set({ map: next, past: [...past, map], future: future.slice(1), lastMove: null,
+          ...(st.unchecked ? { message: { code: 'info.uncheckedByEdit' } } : {}) });
+        queueSave(next, event('redo', st.plinth_behind.length ? { detail: { plinth_behind: st.plinth_behind } } : {}));
       },
     };
   });
 }
 
 const round2 = (x: number): number => Math.round(x * 100) / 100;
+
+/** T-154: the two maps are the same apart from the owner's and the carpenter's marks. */
+export function sameButMarks(a: MapSpec, b: MapSpec): boolean {
+  if (a === b) return true;
+  const strip = (m: MapSpec) => { const c: MapSpec = { ...m }; delete c.owner_checked; delete c.carpenter_checked; return c; };
+  return JSON.stringify(strip(a)) === JSON.stringify(strip(b));
+}
 
 /** Resolves once the store's edits reached the server (true) or the save failed (false; the edits wait in the outbox
  * and are retried). T-009d: the Drawing tab asks the engine for its codes again only after the row type is saved. */
