@@ -13,11 +13,11 @@ const MAP = {
 };
 const photo = (id: string, t: string): Photo => ({ photo_id: id, project_id: 'j1', width: 1800, height: 1200, small_override: false, created_at: t });
 
-function setup(o: { fail?: boolean; codes?: 'down' | 'few' } = {}) {
+function setup(o: { fail?: boolean; codes?: 'down' | 'few'; hold?: () => Promise<void> } = {}) {
   const project: Project = { project_id: 'j1', job_number: 1, title: 'Kitchen', training_consent: false, created_at: '',
     photos: [photo('p2', '2026-12-16T00:00:02Z'), photo('p1', '2026-12-16T00:00:01Z'), photo('p3', '2026-12-16T00:00:03Z')] };
   const client = {
-    project: async () => { if (o.fail) throw new EngineError('ENGINE_DOWN', 0); return project; },
+    project: async () => { await o.hold?.(); if (o.fail) throw new EngineError('ENGINE_DOWN', 0); return project; },
     getMap: async (id: string) => (id === 'p3' ? null : { photo_id: id, version: 1, source: 'auto', saved_at: '', map: MAP }),
     elevation: async (id: string) => {
       if (o.codes === 'down' && id === 'p2') throw new EngineError('ENGINE_DOWN', 0);
@@ -99,6 +99,48 @@ describe('quote store', () => {
     expect((data.get('j1') as JobQuote).scales.p1!.widthMm).toBe(600);
     await store.getState().openJob('j1', TEXTS);
     expect(store.getState().quote!.scales.p1).toEqual({ frontId: 'D1', widthMm: 600 });
+  });
+
+  it('T-153: two opens of one job overlap: the loading ends with the newest, and a front picked meanwhile is kept', async () => {
+    // the preview's summary bar opens the job, then the quote screen opens it again before the first answer came
+    const gates: (() => void)[] = [];
+    let held = false;
+    const { store, data } = setup({ hold: () => (held ? new Promise<void>((r) => { gates.push(r); }) : Promise.resolve()) });
+    const until = async (f: () => boolean) => { for (let i = 0; i < 100 && !f(); i++) await new Promise((r) => setTimeout(r, 0)); };
+    await store.getState().openJob('j1', TEXTS);           // the job was open already (the kitchen screen)
+    held = true;
+    const first = store.getState().openJob('j1', TEXTS);
+    await until(() => gates.length === 1);
+    const second = store.getState().openJob('j1', TEXTS);
+    await until(() => gates.length === 2);
+    gates[0]!();
+    await first;
+    expect(store.getState().loading).toBe(true);           // the newer open still runs: the screen waits for it
+    // a tap while it runs (as on a slow line): the newer open read the quote before it, and must not put that back
+    await store.getState().update((q) => ({ ...q, scales: { p1: { frontId: 'D1', widthMm: 0 } } }));
+    gates[1]!();
+    await second;
+    expect(store.getState().loading).toBe(false);
+    expect(store.getState().quote!.scales.p1).toEqual({ frontId: 'D1', widthMm: 0 });
+    expect((data.get('j1') as JobQuote).scales.p1!.frontId).toBe('D1');
+  });
+
+  it('T-153: an older open of another job that answers late changes nothing', async () => {
+    const gates: (() => void)[] = [];
+    const { store } = setup({ hold: () => new Promise<void>((r) => { gates.push(r); }) });
+    const until = async (f: () => boolean) => { for (let i = 0; i < 100 && !f(); i++) await new Promise((r) => setTimeout(r, 0)); };
+    const a = store.getState().openJob('j1', TEXTS);
+    await until(() => gates.length === 1);
+    const b = store.getState().openJob('j2', TEXTS);
+    await until(() => gates.length === 2);
+    gates[0]!();
+    await a;
+    expect(store.getState().job).toBe('j2');
+    expect(store.getState().loading).toBe(true);
+    expect(store.getState().title).toBe('');
+    gates[1]!();
+    await b;
+    expect(store.getState().loading).toBe(false);
   });
 
   it('settings: saved, and older saved settings get the fields added since', async () => {

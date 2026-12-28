@@ -136,6 +136,8 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
     return w(write);
   };
   let jobSeq = 0;
+  let openSeq = 0;    // T-153: counts job opens (only the newest one's answer is applied)
+  let quoteSeq = 0;   // T-153: counts quote edits (a load that started before one must not overwrite it)
   // T-019 r8 (Vera a): the state belongs to the job it was saved for; an answer that comes after another job opened
   // (or after a newer save) changes nothing
   async function savingJob(job: string, run: () => Promise<void>) {
@@ -254,6 +256,13 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
         kitchen: null, kitchenVersion: 0, kitchenError: null, kitchenSave: 'idle', kitchenDirty: false });
       set({ loading: true, error: null, codesError: null });
       const seq0 = kitchenSeq;
+      // T-153: two screens may open the same job one after the other (the preview's summary bar, then the quote screen);
+      // only the newest open applies its answer and ends the loading. An older one that ended first used to end the
+      // loading early, the quote screen came up, and the newer open then put back the quote it had read before the
+      // carpenter's first tap (a front picked on the scale step was lost). A change saved while this load ran stays too.
+      const n = ++openSeq;
+      const q0 = quoteSeq;
+      const latest = () => n === openSeq && get().job === job;
       try {
         await get().loadSettings(t);
         const [p, q] = await Promise.all([d.client.project(job), d.backend.loadJob(job)]);
@@ -281,10 +290,12 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
         const kv = await readKitchen(job, maps, photos.map((x) => x.photo_id));
         // a kitchen edit made while this load ran (e.g. a tap on the screen still showing the last load) is newer than
         // what was read: it stays (its save carries the version it started from)
+        if (!latest()) return;
         const keep = kitchenSeq !== seq0 && get().job === job && get().kitchen;
-        set({ title: p.title, quote: openedQuote(q, country()), photos, maps, loading: false, codesError, ...(keep ? {} : kv) });
+        const edited = quoteSeq !== q0 ? get().quote : null;
+        set({ title: p.title, quote: edited ?? openedQuote(q, country()), photos, maps, loading: false, codesError, ...(keep ? {} : kv) });
       } catch (e) {
-        set({ loading: false, error: e instanceof EngineError ? e.reason : 'SERVER_ERROR' });
+        if (latest()) set({ loading: false, error: e instanceof EngineError ? e.reason : 'SERVER_ERROR' });
       }
     },
 
@@ -301,6 +312,7 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
         next = { ...next, simple: { ...next.simple, tax: { ...next.simple.tax, ratePct: taxRateOk(prev) ? prev : null } } };
       }
       if (bad || changed) get().setFieldInvalid(TAX_FIELD.job, bad);
+      quoteSeq += 1;
       set({ quote: next });
       await saving(() => savingJob(job, () => writeLatest(`job:${job}`, () => d.backend.saveJob(job, next))));
     },
