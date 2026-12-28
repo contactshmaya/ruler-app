@@ -40,8 +40,10 @@ class _Handles(YuvalRenderEngine):
         super().__init__()
         self.mode = mode
 
-    def _one(self, tmp, map_name, color_hex, W_, deadline):
-        return _run_child(self.target, (tmp, color_hex, self.style, W_, self.quality, self.grow, self.margin,
+    def _one(self, tmp, map_name, color_hex, W_, deadline, style=None, handles=None):
+        # T-141 gave _one style / handles (render passes them); this helper still forces its own handle mode, and
+        # style None = the engine's style, so the child gets the same arguments as before
+        return _run_child(self.target, (tmp, color_hex, style or self.style, W_, self.quality, self.grow, self.margin,
                                         map_name, self.mode), deadline, self.child_extra_env())
 
 
