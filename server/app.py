@@ -37,7 +37,9 @@ Errors are written to data/server-errors.log (time, request, error; never image 
 import hashlib
 import json
 import os
+import threading
 import time
+from collections import OrderedDict
 import traceback
 from datetime import datetime, timezone
 from pathlib import Path
@@ -312,7 +314,10 @@ def get_map(k: str, source: str):
         raise HTTPException(404, "UNKNOWN_SOURCE")
     if not p.is_file():
         raise HTTPException(404, "MAP_MISSING")
-    return json.loads(p.read_text(encoding="utf-8"))
+    m = json.loads(p.read_text(encoding="utf-8"))
+    if HANDLE_WARM and isinstance(m, dict) and m.get("fronts"):
+        threading.Thread(target=_warm_handles, args=(k, m), daemon=True).start()     # T-156 r2
+    return m
 
 
 class SaveBody(BaseModel):
@@ -453,18 +458,127 @@ APPLY_STRAIGHTEN = {"fixed", "fixed_angle_only", "suggest_unconfirmed"}
 STRAIGHTEN_HANDLE_PACK = {"handles": {"enabled": True, "paint_over": False}}
 
 
-def straighten_handles(spec: dict, img):
-    """Bool mask (H, W) of the handles in the photo, found inside the map's fronts (same as Ruler's T7 bench:
-    `build_mask(...)["_aux"]["handles"]`). Fronts without four drawn sides are left out, as in snap."""
+def _detect_handles(spec: dict, img):
+    """The detection itself, no cache: `build_mask(...)["_aux"]["handles"]` (as Ruler's T7 bench)."""
     from engine.masks import build_mask
     from engine.renderer import to_lab
     from engine.rulepack import load_pack
+    _, _, info = build_mask(img, to_lab(img), spec, load_pack("kitchens", STRAIGHTEN_HANDLE_PACK))
+    return info["_aux"]["handles"]
+
+
+# T-156 r2: the detection costs seconds (median 6.6 s on the bench), so it runs once per photo and is kept in memory
+# (never on disk). Key: the photo's pixels (SHA-256) + HANDLE_DETECTOR_VERSION (hash of the detector's code, the pack
+# and the settings below), so a changed photo or detector never reuses a mask. The same map again gets the stored mask
+# (byte for byte the fresh one). After an edit only the fronts that are new, changed in any field, or moved more than
+# HANDLE_REUSE_PX at a corner since they were detected are detected again (alone); the others keep their handles
+# (a handle is a thing in the photo: a front's edge moving a few px does not move it). A changed map-wide field
+# (occluders, cavities, ...) detects everything again.
+HANDLE_REUSE_PX = 12.0          # = vp_correct max_fix_px: the most a straighten moves a line it applies
+HANDLE_CACHE_PHOTOS = 8
+HANDLE_CACHE_MAPS = 4           # exact-map masks kept per photo
+HANDLE_WARM = True              # detect in the background when the editor opens a photo's map
+_HANDLE_FILES = ("engine/masks.py", "engine/renderer.py", "engine/harness.py", "engine/quads.py", "engine/rulepack.py",
+                 "vendor/yuval/agent/geom.py", "packs/kitchens/rules.json")
+
+
+def _handle_detector_version() -> str:
+    h = hashlib.sha256()
+    for f in _HANDLE_FILES:
+        h.update((Path(__file__).parent / f).read_bytes())
+    h.update(json.dumps([STRAIGHTEN_HANDLE_PACK, HANDLE_REUSE_PX], sort_keys=True).encode())
+    return h.hexdigest()[:16]
+
+
+HANDLE_DETECTOR_VERSION = _handle_detector_version()
+_handle_cache: "OrderedDict[str, dict]" = OrderedDict()
+_handle_lock = threading.Lock()
+
+
+def _sig(x) -> str:
+    return hashlib.sha256(json.dumps(x, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def _photo_key(img) -> str:
+    h = hashlib.sha256(str(img.shape).encode())
+    h.update(np.ascontiguousarray(img).data)
+    return h.hexdigest() + ":" + HANDLE_DETECTOR_VERSION
+
+
+def _piece(mask, quad):
+    """The handle pixels inside the front's box (a crop, so a photo's cache stays small)."""
+    H, W = mask.shape
+    x0, y0 = np.floor(quad.min(0)).astype(int) - 2
+    x1, y1 = np.ceil(quad.max(0)).astype(int) + 3
+    x0, y0, x1, y1 = max(0, x0), max(0, y0), min(W, x1), min(H, y1)
+    return (y0, x0, mask[y0:y1, x0:x1].copy()) if x1 > x0 and y1 > y0 else (0, 0, np.zeros((0, 0), bool))
+
+
+def straighten_handles(spec: dict, img, cache: bool = True):
+    """Bool mask (H, W) of the handles in the photo, found inside the map's fronts. Fronts without four drawn sides
+    are left out, as in snap. Do not change the returned array (it may be the cached one)."""
+    from engine.quads import quads
     lines = spec.get("lines", {})
     fronts = [f for f in spec.get("fronts", []) if len(f.get("sides", [])) == 4 and all(s in lines for s in f["sides"])]
     if not fronts:
         return np.zeros(img.shape[:2], bool)
-    _, _, info = build_mask(img, to_lab(img), {**spec, "fronts": fronts}, load_pack("kitchens", STRAIGHTEN_HANDLE_PACK))
-    return info["_aux"]["handles"]
+    sub = {**spec, "fronts": fronts}
+    if not cache:
+        return _detect_handles(sub, img)
+    pk, ms = _photo_key(img), _sig(sub)
+    rest = _sig({k: v for k, v in sub.items() if k not in ("lines", "fronts")})
+    with _handle_lock:                                   # one detection at a time; a straighten waits for a warm-up
+        ent = _handle_cache.get(pk)
+        if ent is not None:
+            _handle_cache.move_to_end(pk)
+            if ms in ent["maps"]:
+                ent["maps"].move_to_end(ms)
+                return ent["maps"][ms]
+        Q = quads(sub)
+        if ent is None or ent["rest"] != rest:
+            ent = {"rest": rest, "maps": OrderedDict(), "fronts": {}}
+        old = ent["fronts"]
+        keep, todo = [], []
+        for f in fronts:
+            o = old.get(f["id"])
+            same = (o is not None and o[0] == _sig(f)
+                    and float(np.abs(Q[f["id"]] - o[1]).max()) <= HANDLE_REUSE_PX)
+            (keep if same else todo).append(f)
+        if todo:
+            found = _detect_handles({**sub, "fronts": todo} if keep else sub, img)
+            mask = found.copy()
+        else:
+            mask = np.zeros(img.shape[:2], bool)
+        fr = {}
+        for f in keep:
+            o = old[f["id"]]
+            y0, x0, pc = o[2]
+            mask[y0:y0 + pc.shape[0], x0:x0 + pc.shape[1]] |= pc
+            fr[f["id"]] = o
+        for f in todo:
+            fr[f["id"]] = (_sig(f), Q[f["id"]], _piece(found, Q[f["id"]]))
+        ent["fronts"] = fr
+        ent["maps"][ms] = mask
+        while len(ent["maps"]) > HANDLE_CACHE_MAPS:
+            ent["maps"].popitem(last=False)
+        _handle_cache[pk] = ent
+        _handle_cache.move_to_end(pk)
+        while len(_handle_cache) > HANDLE_CACHE_PHOTOS:
+            _handle_cache.popitem(last=False)
+        return mask
+
+
+def _warm_handles(k: str, spec: dict) -> None:
+    """Background: detect a photo's handles once when its map opens (only if none are stored for it yet)."""
+    try:
+        img = _image(k)
+        if _photo_key(img) in _handle_cache:
+            return
+        straighten_handles(spec, img)
+    except HTTPException:                                # no photo: nothing to warm
+        return
+    except Exception as e:                               # a warm-up never fails a request; straighten will retry
+        log_error(f"warm handles {k}", e)
 
 
 def straighten_lines(spec: dict, img) -> dict:
