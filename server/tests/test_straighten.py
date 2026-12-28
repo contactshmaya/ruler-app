@@ -116,7 +116,7 @@ class TestStraightenHandles(unittest.TestCase):
                              json.dumps(old_straighten(spec(t), kitchen()), sort_keys=True))
 
 
-# T-156 r2: the handle mask is detected once per photo and kept in memory.
+# T-156 r2 / r3: the handle detection is remembered per photo in memory; the mask always equals a fresh run.
 class TestHandleCache(unittest.TestCase):
     def setUp(self):
         import app
@@ -160,24 +160,82 @@ class TestHandleCache(unittest.TestCase):
         from unittest import mock
         v = self.app._handle_detector_version()
         self.assertEqual(v, self.app.HANDLE_DETECTOR_VERSION)
-        with mock.patch.object(self.app, "HANDLE_REUSE_PX", 99.0):
+        with mock.patch.object(self.app, "STRAIGHTEN_HANDLE_PACK", {"handles": {"enabled": False}}):
             self.assertNotEqual(self.app._handle_detector_version(), v)
 
-    def test_after_an_edit_only_far_moved_fronts_are_detected_again(self):
+    def test_line_dragged_onto_the_joint_still_sees_the_handle(self):
+        # Vera r2: map opened with the bottom line 11-12 px too high (the pull then sits on the detector's edge ring and
+        # is not found), then dragged down to the joint. The cache must not keep the empty first look.
+        img = kitchen_one_surface("near")
+        for gap in (11, 12):
+            self.app._handle_cache.clear()
+            first = spec_open(11)
+            first["lines"]["B"] = [[0, 300 - gap], [520, 300 - gap]]
+            self.app.straighten_handles(first, img)
+            v2 = straighten_lines(spec_open(11), img)["V2"]
+            self.assertFalse(v2["apply"], (gap, v2))
+            self.assertEqual(v2["action"], "flag_handle")
+
+    def test_random_edits_cached_mask_equals_a_fresh_run(self):
+        rng = np.random.default_rng(156)
+        for sp0, img in ((spec_open(11), kitchen_one_surface("near")), (spec(4), kitchen()),
+                         (spec_open(0), kitchen_one_surface("far"))):
+            self.app._handle_cache.clear()
+            seen, sp = [sp0], json.loads(json.dumps(sp0))
+            for step in range(12):
+                if step and rng.random() < 0.25:
+                    sp = json.loads(json.dumps(seen[rng.integers(len(seen))]))      # back to an earlier map
+                else:
+                    n = sorted(sp["lines"])[rng.integers(len(sp["lines"]))]
+                    i = int(rng.integers(2))
+                    d = rng.uniform(-15, 15, 2) * ([1, 0.2] if n.startswith("V") else [0.2, 1])
+                    sp["lines"][n][i] = [round(float(sp["lines"][n][i][0] + d[0]), 1),
+                                         round(float(sp["lines"][n][i][1] + d[1]), 1)]
+                    seen.append(json.loads(json.dumps(sp)))
+                cached = self.app.straighten_handles(sp, img)
+                fresh = self.app.straighten_handles(sp, img, cache=False)
+                self.assertEqual(cached.dtype, fresh.dtype)
+                self.assertEqual(cached.tobytes(), fresh.tobytes(), (step, sp["lines"]))
+
+    def test_an_edit_detects_again_exactly_the_fronts_it_touched(self):
+        from unittest import mock
+        from engine import masks
         sp, img = spec_open(11), kitchen_one_surface("near")
-        full = self.app.straighten_handles(sp, img)
-        small = json.loads(json.dumps(sp))
-        small["lines"]["V2"] = [[249.0, 99.9], [252.0, 300.1]]                # the straighten's own move (<= 12 px)
-        with self.counting() as det:
-            m = self.app.straighten_handles(small, img)
-            self.assertEqual(det.call_count, 0)
-        self.assertEqual(m.tobytes(), full.tobytes())                          # the handle stays where it is
-        far = json.loads(json.dumps(sp))
-        far["lines"]["V3"] = [[330.5, 100], [330.5, 300]]                     # D2 / D3 edge dragged 20 px
-        with self.counting() as det:
-            self.app.straighten_handles(far, img)
-            self.assertEqual(det.call_count, 1)
-            self.assertEqual(sorted(f["id"] for f in det.call_args[0][0]["fronts"]), ["D2", "D3"])
+        with mock.patch.object(masks, "handle_mask", wraps=masks.handle_mask) as hm:
+            self.app.straighten_handles(sp, img)
+            self.assertEqual(hm.call_count, 4)
+            self.app.straighten_handles(sp, img)
+            self.assertEqual(hm.call_count, 4)                                   # same map: stored mask
+            moved = json.loads(json.dumps(sp))
+            moved["lines"]["V3"][1][0] += 0.1                                    # 0.1 px is a change too
+            self.app.straighten_handles(moved, img)
+            self.assertEqual(hm.call_count, 6)                                   # D2 and D3 only
+
+    def test_closing_a_photos_map_frees_its_handles(self):
+        import inspect
+        sp, img = spec_open(11), kitchen_one_surface("near")
+        self.app.straighten_handles(sp, img, kitchen="a")
+        self.assertGreater(self.app.handle_cache_bytes(), 0)
+        self.app.forget_handles(keep_kitchen="a")
+        self.assertEqual(len(self.app._handle_cache), 1)
+        self.app.forget_handles(keep_kitchen="b")                               # the editor opened photo b's map
+        self.assertEqual((len(self.app._handle_cache), self.app.handle_cache_bytes()), (0, 0))
+        self.assertIn("forget_handles(keep_kitchen=k)", inspect.getsource(self.app.get_map))
+        self.assertIn("forget_handles()", inspect.getsource(self.app.open_set))
+
+    def test_memory_budget_and_photo_cap(self):
+        from unittest import mock
+        sp, img = spec_open(11), kitchen_one_surface("near")
+        with mock.patch.object(self.app, "HANDLE_CACHE_BYTES", 1):
+            m = self.app.straighten_handles(sp, img)
+            self.assertEqual(self.app.handle_cache_bytes(), 0)
+        self.assertEqual(m.tobytes(), self.app.straighten_handles(sp, img, cache=False).tobytes())
+        imgs = [kitchen_one_surface("near") for _ in range(self.app.HANDLE_CACHE_PHOTOS + 2)]
+        for i, im in enumerate(imgs):
+            im[0, 0, 0] = i
+            self.app.straighten_handles(sp, im)
+        self.assertEqual(len(self.app._handle_cache), self.app.HANDLE_CACHE_PHOTOS)
+        self.assertLessEqual(self.app.HANDLE_CACHE_BYTES, 150 * 2 ** 20)
 
     def test_straighten_with_the_cache_keeps_the_handle_rule(self):
         sp, img = spec_open(11), kitchen_one_surface("near")
