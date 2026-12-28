@@ -1,0 +1,9 @@
+{
+ "_note": "T-150: items in the verified maps the owner has not seen yet. The own-kitchen grader leaves out each listed front and every front with a listed line as a side. Remove an entry on his yes.",
+ "own_075445": {
+  "fronts": ["N3"],
+  "lines": [],
+  "why": "N3 type panel (sheet painted it as front). E56 owner-verified D-310 (2026-12-28)",
+  "until": "owner yes on T-150"
+ }
+}
