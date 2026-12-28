@@ -19,9 +19,10 @@ import {
   setHinges, setOpening, setRowType, stampSetBy, toConfirm, type Handle, type Opening, type RowType, type SetBy, type SizeMm,
 } from './openings';
 import { isPainted } from './ops';
+import { addStrip, canMark, coverOf, setCover, toggleCabinetFront, type CoverPatch } from './underside';
 import { glassHintOpen, glassOn, glassToggleFor, isGlass, setGlass as glassSet, setGlassInclude as glassInclude, setGlassKind } from './glass';
 
-export type Tool = 'select' | 'add' | 'join' | 'behind' | 'copy' | 'like' | 'fill';
+export type Tool = 'select' | 'add' | 'join' | 'behind' | 'copy' | 'like' | 'fill' | 'doors';   // doors: T-149 "Which doors?"
 export const SNAP_PX_DEFAULT = 10;
 export const UNDO_LIMIT = 500;   // undo steps kept (also loaded back from the server after a reload)
 
@@ -117,6 +118,12 @@ export interface EditorActions {
   setQuote(on: boolean): void;
   /** D-96: put the selected door / drawer / panel in a class; 'notFront' turns it into an appliance (D-74). */
   setClass(cls: QuoteClass): void;
+  /** T-149: the underside cover mark of the selected wall cabinet (door / panel or its strip). */
+  setCover(patch: CoverPatch): void;
+  /** T-149 "Mark it on the photo": a strip under the selected cabinet; it becomes the selection. */
+  addUndersideStrip(): void;
+  /** T-149 "Which doors?": a tapped wall front joins / leaves the selected cabinet. */
+  toggleCoverFront(frontId: string): void;
   setChecked(on: boolean): void;
   square(): void;
   behindOf(frontId: string): void;
@@ -553,6 +560,27 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
           return;
         }
         commit(setQuoteClass(map, f.id, cls), 'quote', { target: [f.id], detail: { class: cls } });
+      },
+
+      setCover(patch) {
+        const { map, selectedFront } = get();
+        if (!map || !selectedFront || !canMark(map, selectedFront)) return;
+        const next = setCover(map, selectedFront, patch);
+        if (next !== map) commit(next, 'underside', { target: coverOf(next, selectedFront)?.fronts ?? [selectedFront], detail: { ...patch } });
+      },
+
+      addUndersideStrip() {
+        const { map, selectedFront } = get();
+        if (!map || !selectedFront || !canMark(map, selectedFront)) return;
+        const r = addStrip(map, selectedFront);
+        if (r) commit(r.map, 'underside', { target: [r.id], detail: { strip: r.id } }, { selectedFront: r.id, selectedLine: null, tool: 'select' });
+      },
+
+      toggleCoverFront(frontId) {
+        const { map, selectedFront } = get();
+        if (!map || !selectedFront) return;
+        const next = toggleCabinetFront(map, selectedFront, frontId);
+        if (next !== map) commit(next, 'underside', { target: [frontId], detail: { cabinet: coverOf(next, selectedFront)?.fronts ?? [] } });
       },
 
       setChecked(on) {

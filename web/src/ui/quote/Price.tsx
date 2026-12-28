@@ -5,7 +5,7 @@ import { useMemo, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, ChevronLeft, CircleCheck, Plus, RotateCcw, Ruler, Trash2, PenLine } from 'lucide-react';
 import { go } from '../../adapters/nav';
-import { paintedNotPricedCount, sidePanelLine, type ExtraLine, type PricingSettings } from '../../core/pricing';
+import { paintedNotPricedCount, sidePanelLine, type CoverQuote, type ExtraLine, type PricingSettings } from '../../core/pricing';
 import {
   calcQuote, frontLabels, oneNumberCheck, quoteCountry, quoteCurrency, quoteUnits, suggestedDays, taxDisplay, tileCheck, type JobFront, type JobQuote, type PhotoMap, type QuoteSettings,
 } from '../../core/quoteFlow';
@@ -14,8 +14,8 @@ import { lockPrice } from './lock';
 
 type Mode = 'detailed' | 'oneNumber' | 'simple';
 
-export default function Price({ job, s, q, fronts, maps, update }:
-  { job: string; s: QuoteSettings; q: JobQuote; fronts: JobFront[]; maps: PhotoMap[]; update: (f: (q: JobQuote) => JobQuote) => Promise<void> }) {
+export default function Price({ job, s, q, fronts, covers = [], maps, update }:
+  { job: string; s: QuoteSettings; q: JobQuote; fronts: JobFront[]; covers?: CoverQuote[]; maps: PhotoMap[]; update: (f: (q: JobQuote) => JobQuote) => Promise<void> }) {
   const { t, i18n } = useTranslation();
   const qc = quoteCountry(q);   // T-019: the quote's own locale
   const units = quoteUnits(q);  // T-020: sizes in inches and the area in sq ft on a US quote (rates stored per m²)
@@ -25,8 +25,8 @@ export default function Price({ job, s, q, fronts, maps, update }:
   const cur = quoteCurrency(q);   // T-018: the currency the quote was made in, not the account's current one
   const mode: Mode = q.calc.mode === 'oneNumber' ? 'oneNumber' : 'detailed';
   const ps: PricingSettings = { ...s, ...(q.calc.override ?? {}), areaUnit: s.areaUnit };   // T-020: the area in the quote's unit
-  const detailed = useMemo(() => calcQuote(s, fronts, { ...q, calc: { ...q.calc, mode: 'detailed' } }), [s, fronts, q]);
-  const r = useMemo(() => calcQuote(s, fronts, q), [s, fronts, q]);
+  const detailed = useMemo(() => calcQuote(s, fronts, { ...q, calc: { ...q.calc, mode: 'detailed' } }, covers), [s, fronts, q, covers]);
+  const r = useMemo(() => calcQuote(s, fronts, q, covers), [s, fronts, q, covers]);
   const one = mode === 'oneNumber' ? oneNumberCheck(r, detailed, ps.minProfit) : null;
   const ov = q.calc.override ?? {};
   const setCalc = (c: Partial<JobQuote['calc']>) => void update((x) => ({ ...x, calc: { ...x.calc, ...c } }));
@@ -184,6 +184,32 @@ export default function Price({ job, s, q, fronts, maps, update }:
               </div>
             </section>
 
+            {/* T-149 (D-295): wall-cabinet underside covers – a panel by area (width × the measured depth, in the
+                material line); no depth = no price (CTO call 1: never a block); lighting / cornice = an amount as typed */}
+            {ledger && ledger.undersides.covers.length > 0 && (
+              <section className="card vstack" data-underside-covers="">
+                <h2>{t('underside.cover')}</h2>
+                {ledger.undersides.covers.map((c) => (
+                  <div key={c.key} className="field" data-underside-line={c.key}>
+                    <span>{t('underside.quote.line', { id: c.label ?? '' })}</span>
+                    {c.amount !== null
+                      ? <span className="num">{f.area(c.area)} {unit} · {f.money(c.amount, cur)}</span>
+                      : <span className="muted" data-underside-noprice="">{t('underside.quote.noPrice')}</span>}
+                  </div>
+                ))}
+                {ledger.undersides.extras.map((x) => (
+                  <div key={`x:${x.key}`} className="field" data-underside-extra={x.key}>
+                    <span>{t('underside.quote.extra', { id: x.label ?? '' })}</span>
+                    <NumField label={t('underside.quote.extraAmount')} unit={f.sign(cur)} width={80} value={x.amount}
+                      onChange={(v) => { const m = { ...(q.calc.undersideExtra ?? {}) }; if (v == null) delete m[x.key]; else m[x.key] = v; setCalc({ undersideExtra: m }); }} />
+                    {x.amount === null && <span className="muted">{t('underside.quote.extraNoPrice')}</span>}
+                  </div>
+                ))}
+                {ledger.undersides.noDepth > 0 && <div className="banner banner-warn" role="status" data-underside-warn=""><AlertTriangle size={20} />
+                  <div className="banner-text">{t('underside.quote.sendWarn', { count: ledger.undersides.noDepth })}</div></div>}
+              </section>
+            )}
+
             <section className="card vstack">
               <h2>{t('quote.price.extras')}</h2>
               {extras.map((x, i) => (
@@ -232,6 +258,7 @@ export default function Price({ job, s, q, fronts, maps, update }:
                   <Row cls="pkg" k={t('quote.price.l.package')} why={ps.roundTo > 0 ? t('quote.price.l.packageWhy', { raw: f.money(ledger.package - ledger.rounding), unit: f.whole(ps.roundTo, cur) }) : undefined} v={f.money(ledger.package)} />
                   {ledger.discount > 0 && <Row k={q.calc.discount?.kind === 'percent' ? t('quote.price.l.discountPct', { pct: q.calc.discount.value }) : t('quote.price.l.discount')} v={f.money(-ledger.discount)} />}
                   {ledger.sidePanels.count > 0 && <Row k={t('quote.price.side.title')} why={t('quote.price.side.why', { n: ledger.sidePanels.count, each: f.money(ledger.sidePanels.each, cur) })} v={f.money(ledger.sidePanels.amount)} />}
+                  {ledger.undersides.extraAmount > 0 && <Row k={t('underside.extra')} v={f.money(ledger.undersides.extraAmount)} />}
                   {extras.length > 0 && <Row k={t('quote.price.l.extras', { n: extras.length })} v={f.money(ledger.extras)} />}
                   <Row cls="sub" k={beforeTaxText(t, td, tax)} v={f.money(cust.beforeTax)} />
                   {cust.tax.mode !== 'none' && <Row k={taxRowText(t, cust.tax, tax)} v={f.money(cust.tax.amount)} />}
@@ -265,6 +292,9 @@ export default function Price({ job, s, q, fronts, maps, update }:
         <button type="button" aria-label={t('quote.flow.scale')} className="btn btn-outline btn-lg" onClick={() => go({ name: 'quote', job, step: 'scale' })}>
           <Ruler size={20} /><span className="hide-phone">{t('quote.flow.scale')}</span></button>
         <span className="spacer" />
+        {/* T-149 CTO call 1: covers with no depth never block; the send step itself says how many are not in the price */}
+        {ledger && ledger.undersides.noDepth > 0 && <span className="muted" role="status" data-underside-send-warn="">
+          <AlertTriangle size={18} /> {t('underside.quote.sendWarn', { count: ledger.undersides.noDepth })}</span>}
         <button type="button" className="btn btn-primary btn-lg" disabled={!r.ok}
           onClick={() => { lockPrice(); go({ name: 'quote', job, step: 'estimate' }); }}><PenLine size={20} />{t('quote.price.showCustomer')}</button>
       </ActionBar>

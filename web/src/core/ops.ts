@@ -62,7 +62,7 @@ export function splitFront(map: MapSpec, id: string, how: 'v' | 'h'): { map: Map
   const fa: Front = { ...f, id: a, sides: how === 'v' ? [T, line, B, L] : [T, R, line, L] };
   const fb: Front = { ...f, id: b, sides: how === 'v' ? [T, R, B, line] : [line, R, B, L] };
   const fronts = map.fronts.flatMap((x) => (x.id === id ? [fa, fb] : [x]));
-  return { map: { ...map, lines: { ...map.lines, [line]: newLine }, fronts }, line, ids: [a, b] };
+  return { map: pruneCovers({ ...map, lines: { ...map.lines, [line]: newLine }, fronts }, { [id]: [a, b] }), line, ids: [a, b] };
 }
 
 /** Two sides are "the same boundary": one line, a seam's edges, or two lines on top of each other (≤ 6 px, ≤ 3°). */
@@ -88,7 +88,7 @@ export function joinFronts(map: MapSpec, idA: string, idB: string): MapSpec | nu
   else if (sameBoundary(map, aT, bB, qs)) sides = [bT, aR, aB, aL];   // B above A
   if (!sides) return null;
   const fronts = map.fronts.filter((x) => x.id !== idB).map((x) => (x.id === idA ? { ...x, sides } : x));
-  return { ...map, fronts };
+  return pruneCovers({ ...map, fronts }, { [idB]: [idA] });
 }
 
 /** New front from two opposite corners (image px): four new level / upright lines. */
@@ -219,7 +219,20 @@ function isConvex(q: Pt[]): boolean {
 
 /** Delete a front. Its lines stay in the map (other fronts or seams may use them; unused lines are not drawn). */
 export function deleteFront(map: MapSpec, id: string): MapSpec {
-  return { ...map, fronts: map.fronts.filter((f) => f.id !== id) };
+  return pruneCovers({ ...map, fronts: map.fronts.filter((f) => f.id !== id) });
+}
+
+/** T-149: the underside cover marks name only parts the map still has (`rename`: an id replaced by others, as a split
+ * does). A mark left with no front goes; a strip that is gone leaves its mark without a strip. Maps without marks: as is. */
+export function pruneCovers(map: MapSpec, rename: Record<string, string[]> = {}): MapSpec {
+  if (!map.underside_covers) return map;
+  const ids = new Set(map.fronts.map((f) => f.id));
+  const list = map.underside_covers.map((c) => {
+    const fronts = [...new Set(c.fronts.flatMap((x) => rename[x] ?? [x]).filter((x) => ids.has(x)))];
+    const { strip, ...rest } = c;
+    return { ...rest, fronts, ...(strip !== undefined && ids.has(strip) ? { strip } : {}) };
+  }).filter((c) => c.fronts.length > 0);
+  return { ...map, underside_covers: list };
 }
 
 /**

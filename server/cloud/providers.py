@@ -318,10 +318,48 @@ def _engine_part(f: dict) -> dict:
     return g
 
 
+def underside_painted(map_doc: dict) -> dict:
+    """T-149 (D-295): the underside strips the picture paints, {strip id: group of its cabinet's doors or None}. A strip
+    (type "underside") is painted while its cabinet's cover mark is on; a strip no `underside_covers` entry names counts
+    as on (the map found it; the app writes the entry once the carpenter taps the mark). Same rule as
+    web/src/core/underside.ts `coverEntries`."""
+    fronts = map_doc.get("fronts") or []
+    by_id = {f.get("id"): f for f in fronts}
+    named = {}
+    for c in map_doc.get("underside_covers") or []:
+        if isinstance(c, dict) and c.get("strip") in by_id:
+            named.setdefault(c["strip"], []).append(c)
+    out = {}
+    for f in fronts:
+        if f.get("type") != "underside":
+            continue
+        cs = named.get(f.get("id"))
+        if cs and not all(c.get("cover") is True for c in cs):
+            continue
+        groups = [by_id[i].get("group") for c in (cs or []) for i in (c.get("fronts") or []) if i in by_id]
+        out[f["id"]] = f.get("group") or next((g for g in groups if isinstance(g, str) and g), None)
+    return out
+
+
+def _engine_underside(f: dict, group) -> dict:
+    """T-149: a painted underside goes to the engine as one of its own strips (type "strip", kind "underside", render.py
+    header): the new colour on the photo's own luminance over the old finish's reflectance of its cabinet's doors
+    (group), so it keeps the photo's shade (darker than the doors, an under-cabinet light spot still shows) and stays
+    out of the rows, sizes, handles, plinth rule and seams, which only read type "front". No vendor change."""
+    g = {"id": f["id"], "type": "strip", "kind": "underside", "sides": f["sides"]}
+    if group:
+        g["group"] = group
+    return g
+
+
 def engine_map(map_doc: dict, drop=()) -> dict:
     """The map as the renderer gets it (allow-list above). Fronts that must not be painted (glass, out of the quote
-    unless paint-only) are left out, and so are the fronts in `drop`. Side panels go in as kind "panel" fronts."""
-    fronts = [_engine_part(f) for f in map_doc["fronts"] if _engine_paints(f) and f.get("id") not in drop]
+    unless paint-only) are left out, and so are the fronts in `drop`. Side panels go in as kind "panel" fronts; an
+    underside strip goes in as an engine strip while its cover mark is on (T-149), else it is left out."""
+    under = underside_painted(map_doc)                    # T-149: painted underside strips
+    fronts = [_engine_underside(f, under[f["id"]]) if f.get("type") == "underside" else _engine_part(f)
+              for f in map_doc["fronts"] if f.get("id") not in drop
+              and (f.get("id") in under if f.get("type") == "underside" else _engine_paints(f))]
     out = {k: map_doc[k] for k in ENGINE_TOP_KEYS if k in map_doc}
     out["fronts"] = fronts
     gaps = engine_seam_gaps(map_doc)

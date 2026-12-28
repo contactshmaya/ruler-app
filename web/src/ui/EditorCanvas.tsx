@@ -287,6 +287,7 @@ export default function EditorCanvas({ store, photoUrl, fitSignal, idOf = (id) =
       else if (st.tool === 'behind' && g.front) st.behindOf(g.front);
       else if (st.tool === 'copy') st.copyTo(toImage(view, g.start), e.ctrlKey || e.shiftKey);   // one copy; Ctrl / Shift: keep copying
       else if (st.tool === 'like' && g.front) st.sizeLike(g.front);
+      else if (st.tool === 'doors' && g.front) st.toggleCoverFront(g.front);   // T-149 "Which doors?"
       else if (st.tool === 'fill' && img) { const px = pixelsFor(img); if (px) st.fillAt(px, toImage(view, g.start)); }
       else if (g.front) st.selectFront(g.front);
       else if (g.line) st.selectLine(g.line.name);

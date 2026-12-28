@@ -101,6 +101,7 @@
     "panel": "Panel",
     "glass": "Glass (not painted)",
     "other": "Other part",
+    "underside": "Underside",
     "plinth": "Toe kick",
     "opening": "Opening",
     "appliance": "Appliance (not painted)"
@@ -349,6 +350,35 @@
     "hintNotReplaced": "Not painted and not priced: the client keeps it, or it is not part of the job.",
     "hintPaintOnly": "Painted for the look, not priced (cut off by the photo, too angled or hidden). Check its size on site or in another photo.",
     "hint": "Not a front: an appliance or other part – never painted or priced."
+  },
+  "underside": {
+    "cover": "Wall-cabinet underside cover",
+    "depth": "Depth (mm)",
+    "depthHint": "The depth you measured. With lighting or a frame: only the covered part.",
+    "extra": "Lighting / cornice: taking apart, cutting, refitting",
+    "whichDoors": "Which doors?",
+    "whichDoorsHint": "Tap the wall cabinet's doors to add or take them out.",
+    "doors": "Doors: {{ids}}",
+    "markPhoto": "Mark it on the photo",
+    "drawHint": "Drag the lower line to where the underside meets the wall. Zoom in: the strip is thin.",
+    "noStrip": "The underside is not marked on the photo: the price works, the picture has nothing to paint.",
+    "painted": "Painted in the fronts' colour in the picture",
+    "notPainted": "Not painted (cover off)",
+    "letter": "U",
+    "check": {
+      "noDepth": "Underside cover of {{id}}: depth missing, the line has no price",
+      "off": "The underside does not meet the bottom of {{id}}",
+      "notWall": "{{id}} is not in the wall-cabinet row"
+    },
+    "quote": {
+      "line": "Wall-cabinet underside cover {{id}}",
+      "noPrice": "Enter the depth to price it",
+      "extra": "Taking apart, cutting, refitting (lighting / cornice) {{id}}",
+      "extraAmount": "Amount",
+      "extraNoPrice": "Enter the amount to price it",
+      "sendWarn": "{{count}} underside covers have no depth and are not in the price",
+      "sendWarn_one": "1 underside cover has no depth and is not in the price"
+    }
   },
   "glass": {
     "title": "Glass",

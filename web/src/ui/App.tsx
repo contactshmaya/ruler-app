@@ -24,6 +24,8 @@ import { canSplitSeam, nudgeAxis, seamGap, seamOf, splittableSeams } from '../co
 import { INSPECT_MARGINS } from '../core/view';
 import { editorNumbers } from '../core/kitchen';
 import { KIND_TINT } from './draw';
+import { canMark, coverOf, isUnderside, stripPainted, undersideChecks } from '../core/underside';
+import type { MapSpec } from '../core/schema';
 import { blockPageZoom } from '../adapters/pagezoom';
 import EditorCanvas from './EditorCanvas';
 import { useTapFlash } from './tapFlash';
@@ -38,6 +40,55 @@ const SWATCHES: readonly (readonly [string, string])[] = [['#4f7a6a', 'green'], 
 /** `tight`: icon only on an upright tablet under 1024 px (T-050 F1: the top bar stays two rows); the label stays the accessible name. */
 /** `quiet` (T-111 r2, review fix): a switch shown on by an outline, not the solid yellow of the active tool. */
 /** `iconOnPhone` (T-135): icon only on a phone (the label stays the accessible name) and the name shown on a long press. */
+/** T-149 (D-295): the wall-cabinet underside cover mark in the inspector – on / off, the measured depth, lighting /
+ * cornice; "Which doors?" (tap the cabinet's doors) and "Mark it on the photo" (a strip to paint). Values only from the
+ * map (core/underside.ts); the depth is never taken from the photo. */
+function UndersideBox(p: { map: MapSpec; id: string; doorsOn: boolean; idOf: (id: string) => string;
+  onCover: (patch: { cover?: boolean; depth_mm?: number; extra_work?: boolean }) => void; onDoors: () => void; onStrip: () => void }) {
+  const { t } = useTranslation();
+  const c = coverOf(p.map, p.id);
+  const on = !!c?.cover;
+  const [depth, setDepth] = useState(c?.depth_mm !== undefined ? String(c.depth_mm) : '');
+  useEffect(() => setDepth(c?.depth_mm !== undefined ? String(c.depth_mm) : ''), [c?.depth_mm, p.id]);
+  const saveDepth = (v: string) => {
+    const n = Number(v.trim());
+    if (v.trim() === '') { if (c?.depth_mm !== undefined) p.onCover({ depth_mm: undefined }); return; }
+    if (Number.isFinite(n) && n > 0 && n <= 3000 && n !== c?.depth_mm) p.onCover({ depth_mm: n });
+  };
+  return (
+    <div className="flex flex-col gap-1 rounded border border-teal-700/60 p-1.5" role="group" aria-label={t('underside.cover')} data-underside="">
+      <Btn small on={on} onClick={() => p.onCover({ cover: !on })} label={t('underside.cover')} />
+      {on && c && (
+        <>
+          <label className="flex items-center gap-2 text-xs">
+            <span className="shrink-0">{t('underside.depth')}</span>
+            <input type="text" inputMode="decimal" dir="ltr" value={depth} aria-label={t('underside.depth')}
+              onChange={(e) => setDepth(e.target.value)} onBlur={(e) => saveDepth(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') saveDepth((e.target as HTMLInputElement).value); }}
+              className="min-h-11 w-24 rounded bg-slate-900 px-2 text-sm text-slate-100" data-underside-depth="" />
+          </label>
+          <p className="text-xs text-slate-400">{t('underside.depthHint')}</p>
+          <Btn small on={!!c.extra_work} onClick={() => p.onCover({ extra_work: !c.extra_work })} label={t('underside.extra')} />
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            <span className="text-slate-300" dir="auto">{t('underside.doors', { ids: c.fronts.map(p.idOf).join(', ') })}</span>
+            <Btn small on={p.doorsOn} onClick={p.onDoors} label={t('underside.whichDoors')} />
+          </div>
+          {p.doorsOn && <p className="text-xs text-amber-200">{t('underside.whichDoorsHint')}</p>}
+          {c.strip ? (
+            <p className="text-xs text-slate-400">{t(stripPainted(p.map, c.strip) ? 'underside.painted' : 'underside.notPainted')}</p>
+          ) : (
+            <>
+              <Btn small onClick={p.onStrip} label={t('underside.markPhoto')} />
+              <p className="text-xs text-slate-400">{t('underside.noStrip')}</p>
+            </>
+          )}
+        </>
+      )}
+      {!on && c?.strip && <p className="text-xs text-slate-400">{t('underside.notPainted')}</p>}
+    </div>
+  );
+}
+
 function Btn(p: { on?: boolean; disabled?: boolean; onClick: () => void; label: string; children?: React.ReactNode; small?: boolean; ltr?: boolean; tight?: boolean; quiet?: boolean; iconOnPhone?: boolean }) {
   const [tip, setTip] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -199,6 +250,7 @@ export function EditorScreen({ api, store, edition, onBack, title, extra, lean =
   const lang = i18n.language as Lang;
   const tool = (x: Tool) => s.setTool(s.tool === x ? 'select' : x);
   const toCheck = useMemo(() => (s.map ? partsToCheck(s.map, s.photo) : []), [s.map, s.photo]);
+  const underChecks = useMemo(() => (s.map ? undersideChecks(s.map) : []), [s.map]);   // T-149: soft checks
   const frontCheck = front ? toCheck.find((x) => x.id === front.id) : undefined;
   // a part whose size the photo can't fully show (listed to check, or already settled by the carpenter)
   const estimated = !!s.map && !!front && inQuote(front) && (!!frontCheck?.reasons.some((r) => r === 'outside' || r === 'behind' || r === 'appliance')
@@ -567,8 +619,13 @@ export function EditorScreen({ api, store, edition, onBack, title, extra, lean =
                 ) : (
                   <Btn on={inQuote(front)} onClick={() => s.setQuote(!inQuote(front))} label={t('front.inQuote')} />
                 )}
-                {!isPlinth(front) && <Btn small on={!!front.sink} onClick={s.underSink} label={t('front.underSink')}><Droplet size={16} /></Btn>}
+                {!isPlinth(front) && !isUnderside(front) && <Btn small on={!!front.sink} onClick={s.underSink} label={t('front.underSink')}><Droplet size={16} /></Btn>}
               </div>
+              {s.map && canMark(s.map, front.id) && (
+                <UndersideBox map={s.map} id={front.id} idOf={idOf} doorsOn={s.tool === 'doors'}
+                  onCover={(patch) => s.setCover(patch)} onDoors={() => tool('doors')} onStrip={s.addUndersideStrip} />
+              )}
+              {isUnderside(front) && <p className="text-xs text-slate-400">{t('underside.drawHint')}</p>}
               {/* D-96 classes, T-131 part 1 (D-289): in quote / not in quote / not a front; out of the quote, a reason:
                   not our work (not painted) or can't be measured in this photo (painted, "measure on site" in the quote) */}
               {classChoices(front).length > 0 && cls && (
@@ -634,8 +691,12 @@ export function EditorScreen({ api, store, edition, onBack, title, extra, lean =
             </section>
           ) : s.map && (
             <section className="flex flex-col gap-1 rounded-lg bg-slate-800 p-2 text-xs">
-              <div className="font-medium">{t('check.title', { n: toCheck.length })}</div>
-              {toCheck.length === 0 && <span className="text-slate-400">{t('check.none')}</span>}
+              <div className="font-medium">{t('check.title', { n: toCheck.length + underChecks.length })}</div>
+              {toCheck.length === 0 && underChecks.length === 0 && <span className="text-slate-400">{t('check.none')}</span>}
+              {underChecks.map((x) => (
+                <button key={`${x.code}:${x.id}`} type="button" onClick={() => s.selectFront(x.id)} data-underside-check=""
+                  className="min-h-11 rounded bg-amber-900/50 px-2 text-start">{t(x.code, { id: idOf(x.id) })}</button>
+              ))}
               {toCheck.map((x) => (
                 <button key={x.id || 'kitchen'} type="button" onClick={() => { if (x.id) s.selectFront(x.id); }}
                   className="min-h-11 rounded bg-amber-900/50 px-2 text-start">

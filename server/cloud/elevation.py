@@ -375,7 +375,9 @@ def analyse_map(map_doc: dict, width: int, height: int) -> dict:
     """`analyse` on a saved map (only fronts with 4 sides). Raises ElevationError when it can't be drawn. A map
     without row groups gets them inferred first (F19); a row guessed with no floor cue takes the map's row_override
     (T-009d), so the drawing, PDF codes and legend follow it."""
-    fronts = [f for f in map_doc.get("fronts", []) if len(f.get("sides", [])) >= 4]
+    # T-149: a wall cabinet's underside strip is no cabinet of the elevation (it would take a W code and push the
+    # doors' numbers); its cover is a quote line of its own
+    fronts = [f for f in map_doc.get("fronts", []) if len(f.get("sides", [])) >= 4 and f.get("type") != "underside"]
     m = {"lines": map_doc.get("lines", {}), "fronts": fronts}
     q = front_quads(m)
     if len(q) < 2:

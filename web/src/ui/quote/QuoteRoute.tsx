@@ -49,7 +49,7 @@ export default function QuoteRoute({ job, step: asked }: { job: string; step: Qu
   if (jq.error) body = <div className="content"><div className="wrap"><ReasonBanner r={{ reason: jq.error }} /></div></div>;
   else if (!jq.loading && jq.s && jq.q && jq.fronts) {
     // T-020: every job screen shows the area in the quote's own unit (m² / sq ft); rates stay per m²
-    const p = { job, s: withQuoteUnits(jq.s, jq.q), q: jq.q, maps: jq.maps, photoNo: jq.photoNo, fronts: jq.fronts.fronts, update: jq.update };
+    const p = { job, s: withQuoteUnits(jq.s, jq.q), q: jq.q, maps: jq.maps, photoNo: jq.photoNo, fronts: jq.fronts.fronts, covers: jq.fronts.covers, update: jq.update };
     if (step === 'scale') body = <Scale {...p} measurer={measurer} />;
     else if (step === 'price') {
       body = jq.kind === 'simple' ? <Simple {...p} previewPhoto={openPhoto} />

@@ -10,7 +10,7 @@ import { ArrowLeft, CircleCheck, Eraser, FileSignature, LayoutTemplate, PenLine,
 import { printPage } from '../../adapters/download';
 import { go } from '../../adapters/nav';
 import type { Pt } from '../../core/schema';
-import type { CustomerView } from '../../core/pricing';
+import type { CoverQuote, CustomerView } from '../../core/pricing';
 import {
   calcQuote, canSign, signMissing, type SignStep, dayInputText, dayOf, parseDayInput, paperMissing, paperSnapshot, paymentsTaxNote, signedDay, signMethod, type PaperStep, exclusionsOf, quoteCountry, quoteCurrency, quotedArea, quoteUnits, signSnapshot, simpleQuote, strokesPath, taxDisplay,
   type JobFront, type JobQuote, type PhotoMap, type QuoteKind, type QuoteSettings,
@@ -27,14 +27,14 @@ import { localeFor } from '../../core/locale';
 import { Row } from './Price';
 import { Exclusions } from './Simple';
 
-export default function Estimate({ job, title, s, q, kind, fronts, maps, photos, latest = {}, update }:
-  { job: string; title: string; s: QuoteSettings; q: JobQuote; kind: QuoteKind; fronts: JobFront[]; maps: PhotoMap[]; photos: string[];
+export default function Estimate({ job, title, s, q, kind, fronts, covers = [], maps, photos, latest = {}, update }:
+  { job: string; title: string; s: QuoteSettings; q: JobQuote; kind: QuoteKind; fronts: JobFront[]; covers?: CoverQuote[]; maps: PhotoMap[]; photos: string[];
     latest?: Record<string, LatestRender | null | undefined>; update: (f: (q: JobQuote) => JobQuote) => Promise<void> }) {
   const { t } = useTranslation();
   const qc = quoteCountry(q);   // T-019: the quote's own locale – its dates and its printed paper
   const f = useFmt(qc);
   const cur = quoteCurrency(q);   // T-018: the currency the quote was made in, not the account's current one
-  const calc = useMemo(() => (kind === 'calculated' ? calcQuote(s, fronts, q) : null), [kind, s, fronts, q]);
+  const calc = useMemo(() => (kind === 'calculated' ? calcQuote(s, fronts, q, covers) : null), [kind, s, fronts, q, covers]);
   const simple = useMemo(() => (kind === 'simple' ? simpleQuote(s, q.simple) : null), [kind, s, q.simple]);
   const view: CustomerView | null = calc ? (calc.ok ? calc.customer : null) : simple?.ok ? simple.view : null;
   const area = fronts.length ? quotedArea(fronts, s) : null;
@@ -121,6 +121,7 @@ export default function Estimate({ job, title, s, q, kind, fronts, maps, photos,
                         : <Row key={i} cls="strong" k={t('quote.estimate.packageLine')} v={f.money(l.amount, cur)}
                           why={t('quote.estimate.packageWhy', { n: fronts.filter((x) => x.cls === 'quoted').length, material: material?.name ?? '' })} />)
                       : l.kind === 'extra' ? <Row key={i} k={l.label} v={f.money(l.amount, cur)} />
+                      : l.kind === 'undersideExtra' ? <Row key={i} k={t('underside.quote.extra', { id: l.label ?? '' })} v={f.money(l.amount, cur)} />
                       : l.kind === 'sidePanels' ? <Row key={i} k={t('quote.estimate.sideLine')} why={t('quote.price.side.why', { n: l.count, each: f.money(l.each, cur) })} v={f.money(l.amount, cur)} />
                       : <Row key={i} k={kind === 'calculated' && q.calc.discount?.kind === 'percent' ? t('quote.estimate.discountPct', { pct: q.calc.discount.value }) : t('quote.estimate.discount')} v={f.money(l.amount, cur)} />)}
                     {/* no tax row at an explicit 0 % or a rate not set (T-019 r5), and then no Subtotal either: one total (r6 F2; core taxDisplay) */}

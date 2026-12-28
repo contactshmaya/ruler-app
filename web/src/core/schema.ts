@@ -16,6 +16,7 @@ export const HANDLE_PLACES = ['top', 'middle', 'bottom', 'center'] as const;
 export const CUP_EDGES = ['top', 'bottom', 'left', 'right'] as const;
 export const SET_BY = ['carpenter', 'measurer'] as const;
 export const ROW_OVERRIDES = ['W', 'B'] as const;
+export const FACINGS = ['front', 'side', 'under'] as const;   // T-149: missing = front
 const Mm = z.number().min(0).max(3000);
 export const HandleSchema = z
   .object({
@@ -58,6 +59,19 @@ export const FrontSchema = z
     hinges: z.number().int().min(0).max(6).optional(),
     hinge_cups: z.array(CupSchema).max(6).optional(),
     handle: HandleSchema.optional(),
+    facing: z.enum(FACINGS).optional(),          // T-149: front (missing) | side (seen at an angle) | under (a wall cabinet's underside)
+  })
+  .passthrough();
+
+/** T-149 (D-295): the carpenter's underside cover mark for one wall cabinet (its doors / panels). depth_mm > 0 (≤ 3000) is
+ * the depth he measured; missing = the line has no price. strip = the underside part drawn on the photo. */
+export const UndersideCoverSchema = z
+  .object({
+    fronts: z.array(z.string()).min(1),
+    cover: z.boolean(),
+    depth_mm: z.number().gt(0).max(3000).optional(),
+    strip: z.string().optional(),
+    extra_work: z.boolean().optional(),
   })
   .passthrough();
 
@@ -82,6 +96,7 @@ export const MapSchema = z
     quote_moved_out: z.array(z.string()).optional(),   // D-119: appliance / other parts the migration took out of the quote
     handle_default: HandleSchema.optional(),     // elevation (b): one handle for the whole kitchen
     row_override: z.enum(ROW_OVERRIDES).optional(),   // T-009d: type of the row guessed with no floor cue (W / B)
+    underside_covers: z.array(UndersideCoverSchema).optional(),   // T-149: one mark per wall cabinet
   })
   .passthrough();
 
@@ -89,6 +104,7 @@ export type Pt = [number, number];
 export type Line = [Pt, Pt];
 export type Front = z.infer<typeof FrontSchema>;
 export type Seam = z.infer<typeof SeamSchema>;
+export type UndersideCover = z.infer<typeof UndersideCoverSchema>;
 export type MapSpec = z.infer<typeof MapSchema>;
 
 /** Parse + check that every side names an existing line. Returns errors as codes (UI translates them). */
@@ -112,6 +128,7 @@ export function parseMap(data: unknown): { ok: true; map: MapSpec; warnings?: st
     for (const s of f.sides) if (!(s in r.data.lines)) errors.push(`MISSING_LINE:${f.id}:${s}`);
     errors.push(...openingErrors(f));
   }
+  errors.push(...undersideErrors(r.data, ids));
   return errors.length ? { ok: false, errors } : { ok: true, map: r.data, ...(warnings.length ? { warnings } : {}) };
 }
 
@@ -125,5 +142,15 @@ export function openingErrors(f: Front): string[] {
   if (f.opening !== undefined && !painted) e.push(`OPENING_KIND:${f.id}`);
   if ((f.hinges !== undefined || f.hinge_cups !== undefined) && !HINGED_OPENINGS.includes(f.opening ?? '')) e.push(`HINGES_OPENING:${f.id}`);
   if (f.hinge_cups !== undefined && f.hinge_cups.length !== f.hinges) e.push(`HINGE_CUPS_COUNT:${f.id}`);
+  return e;
+}
+
+/** T-149: every id an underside cover mark names exists (the engine checks the same: cloud/mapdoc.py check_undersides). */
+export function undersideErrors(map: MapSpec, ids: ReadonlySet<string> = new Set(map.fronts.map((f) => f.id))): string[] {
+  const e: string[] = [];
+  (map.underside_covers ?? []).forEach((c, i) => {
+    for (const id of c.fronts) if (!ids.has(id)) e.push(`UNDERSIDE_FRONT:${i}:${id}`);
+    if (c.strip !== undefined && !ids.has(c.strip)) e.push(`UNDERSIDE_STRIP:${i}:${c.strip}`);
+  });
   return e;
 }

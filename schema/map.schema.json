@@ -33,7 +33,7 @@
         "required": ["id", "sides"],
         "properties": {
           "id": { "type": "string", "minLength": 1 },
-          "type": { "type": "string", "description": "front | panel | glass | plinth | opening | appliance | frame | recess | filler" },
+          "type": { "type": "string", "description": "front | panel | glass | plinth | opening | appliance | frame | recess | filler | underside (T-149, D-295: the strip a wall cabinet shows from below, top side = the doors' bottom line; painted only when its underside_covers mark is on)" },
           "kind": { "type": "string", "description": "door | drawer | panel | glass | ... D-178 (T-024): type or kind glass = a glass front, not painted and not quoted unless quote is true (the carpenter's Include)" },
           "group": { "type": "string" },
           "sides": { "type": "array", "minItems": 4, "maxItems": 4, "items": { "type": "string" }, "description": "[top, right, bottom, left] line names" },
@@ -60,11 +60,27 @@
               }
             }
           },
-          "handle": { "$ref": "#/$defs/handle" }
+          "handle": { "$ref": "#/$defs/handle" },
+          "facing": { "type": "string", "enum": ["front", "side", "under"], "description": "which way the part faces: front (missing = front), side = seen at an angle (end panel), under = a wall cabinet's underside (T-149)" }
         }
       }
     },
     "handle_default": { "$ref": "#/$defs/handle" },
+    "underside_covers": {
+      "type": "array",
+      "description": "T-149 (D-295): one entry per wall cabinet, the carpenter's mark for an added underside cover panel (same material and shade as the new fronts). fronts = the cabinet's doors / panels; cover = with or without the bottom panel; depth_mm = the depth he measured (with lighting or a frame: only the covered part), > 0, missing = the line has no price; strip = id of the underside part drawn on the photo (painted only while cover is on); extra_work = lighting or a cornice (a separate line, its amount typed on the quote). An underside part no entry names counts as cover on (the map found it). Missing array = no cover anywhere (old maps unchanged)",
+      "items": {
+        "type": "object",
+        "required": ["fronts", "cover"],
+        "properties": {
+          "fronts": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+          "cover": { "type": "boolean" },
+          "depth_mm": { "type": "number", "minimum": 0, "maximum": 3000 },
+          "strip": { "type": "string" },
+          "extra_work": { "type": "boolean" }
+        }
+      }
+    },
     "row_override": { "type": "string", "enum": ["W", "B"], "description": "T-009d: on a map without row groups, the type a person set for the row the app guessed with no floor cue (one row, no drawer, no plinth under it, no tall unit level with it): W = wall row, B = base row. Changes only that guessed row, never a row with a cue. Missing = the guess (W), shown with a soft note" },
     "fixed_lines": { "type": "array", "items": { "type": "string" } },
     "no_plinth": { "type": "boolean", "description": "the carpenter says this kitchen has no plinth to map (rule I11)" },

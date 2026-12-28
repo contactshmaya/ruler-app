@@ -9,8 +9,9 @@ import { frontKind, type FrontKind } from './ops';
 import {
   areaOf, computeQuote, DECIDED_DEFAULTS, frontsFromMap, FT2_PER_M2, money, pixelSize, taxAndPayments,
   type CustomerView, type Discount, type ExtraLine, type Milestone, type PricingSettings, type ProjectQuote,
-  type AreaUnit, type QuotedFront, type QuoteResult, type TaxRule,
+  type AreaUnit, type CoverQuote, type QuotedFront, type QuoteResult, type TaxRule,
 } from './pricing';
+import { coverLines } from './underside';
 import { snapSizes } from './sizes';
 import { handlesNotSet, inferRows, rowOverride, toConfirm, type RowType } from './openings';
 import { COUNTRIES, localeFor, type Country, type Currency, type TaxKind, type Units } from './locale';
@@ -399,6 +400,7 @@ const labelKind = (k: FrontKind): LabelKind =>
 export function rowCodes(map: MapSpec): Map<string, string> {
   const box: Record<string, CodeBox> = {};
   for (const f of map.fronts) {
+    if (f.type === 'underside') continue;   // T-149: an underside strip takes no row code (as the engine's elevation)
     const q = quad(map, f);
     if (!q) continue;
     const xs = q.map((p) => p[0]), ys = q.map((p) => p[1]);
@@ -477,7 +479,7 @@ export function frontLabels(map: MapSpec, codes?: Record<string, string> | null,
   const out = new Map<string, FrontLabel>();
   for (const f of map.fronts) {
     const k = frontKind(f);
-    if (k === 'appliance' || k === 'opening' || !quad(map, f)) continue;
+    if (k === 'appliance' || k === 'opening' || f.type === 'underside' || !quad(map, f)) continue;   // T-149: no label on a strip
     const gid = gids?.[f.id];
     // T-137: a plinth has no code ('' – the engine sends none for it either)
     const code = k === 'plinth' ? '' : codes?.[f.id] ?? fallback.get(f.id) ?? f.id;
@@ -498,7 +500,9 @@ export interface JobFront extends QuotedFront {
   photo: string; label: FrontLabel | null; key: string; sizeLike?: string;
   snapWidthMm: number; snapHeightMm: number;
 }
-export interface JobFronts { fronts: JobFront[]; scaled: string[]; unscaled: string[]; errors: string[] }
+/** `covers` (T-149): the wall-cabinet underside covers of the scaled photos (mark on), width = Σ their fronts' snapped
+ * widths (a typed width exact), key = photo/first front. */
+export interface JobFronts { fronts: JobFront[]; scaled: string[]; unscaled: string[]; errors: string[]; covers: CoverQuote[] }
 
 export const measureKey = (photo: string, front: string) => `${photo}/${front}`;
 
@@ -523,7 +527,7 @@ export function labelOrder(code: string | null): [number, number] {
  * quotePlan): the quote counts each kitchen front once; `typedW`: a width typed on another sighting of the front. */
 export function jobFronts(maps: PhotoMap[], scales: Record<string, PhotoScale>, units: Units = 'mm',
   skip: ReadonlySet<string> = new Set(), typedW: ReadonlyMap<string, number> = new Map()): JobFronts {
-  const out: JobFronts = { fronts: [], scaled: [], unscaled: [], errors: [] };
+  const out: JobFronts = { fronts: [], scaled: [], unscaled: [], errors: [], covers: [] };
   const typed = new Set<string>();
   for (const pm of maps) {
     const sc = scales[pm.photo];
@@ -551,12 +555,29 @@ export function jobFronts(maps: PhotoMap[], scales: Record<string, PhotoScale>, 
         ...(byId.get(f.id)?.size_like ? { sizeLike: byId.get(f.id)!.size_like } : {}) });
     }
   }
-  if (units !== 'mm') return out;   // T-020: no snapping for inch quotes (snap sizes = the estimate)
+  if (units !== 'mm') return withCovers(out, maps, skip);   // T-020: no snapping for inch quotes (snap sizes = the estimate)
   // Yuval 8(a): standard sizes minus the gap, identical fronts one size; the typed width stays exact (D-111)
   const snap = snapSizes(out.fronts.map((f) => ({ ...f, typedW: typed.has(f.key) })));
   for (const f of out.fronts) {
     const s = snap.get(f.key);
     if (s) { f.snapWidthMm = s.w; f.snapHeightMm = s.h; }
+  }
+  return withCovers(out, maps, skip);
+}
+
+/** T-149: the covers of the scaled photos. A cover whose first front is counted from another photo (T-042 skip) is
+ * that kitchen cabinet again: left out, as the front. */
+function withCovers(out: JobFronts, maps: PhotoMap[], skip: ReadonlySet<string>): JobFronts {
+  for (const pm of maps) {
+    if (!out.scaled.includes(pm.photo)) continue;
+    const w = new Map(out.fronts.filter((f) => f.photo === pm.photo).map((f) => [f.id, f.snapWidthMm] as const));
+    const labels = frontLabels(pm.map, pm.codes, pm.gids);
+    for (const c of coverLines(pm.map, (id) => w.get(id))) {
+      if (skip.has(measureKey(pm.photo, c.key))) continue;
+      const codes = c.fronts.map((id) => labels.get(id)?.code).filter((x): x is string => !!x);
+      out.covers.push({ key: measureKey(pm.photo, c.key), label: codes.length ? codes.join('+') : null,
+        widthMm: c.widthMm, depthMm: c.depthMm, extra: c.extra });
+    }
   }
   return out;
 }
@@ -632,10 +653,10 @@ export function mmPerPx(map: MapSpec, sc: PhotoScale): number | null {
 
 // ---------------------------------------------------------------- the calculated quote
 
-export function calcQuote(s: QuoteSettings, fronts: JobFront[], q: JobQuote): QuoteResult {
+export function calcQuote(s: QuoteSettings, fronts: JobFront[], q: JobQuote, covers: readonly CoverQuote[] = []): QuoteResult {
   // T-020: the area is shown in the quote's unit; a job override never changes it (rates are per m² anyway)
   const { areaUnit: _a, ...override } = q.calc.override ?? {};
-  return computeQuote(withQuoteUnits(s, q), fronts, { ...q.calc, ...(q.calc.override ? { override } : {}), mode: q.calc.mode ?? 'detailed' });
+  return computeQuote(withQuoteUnits(s, q), fronts, { ...q.calc, ...(q.calc.override ? { override } : {}), mode: q.calc.mode ?? 'detailed' }, covers);
 }
 
 /** One-number mode check (carpenter only): what the number leaves as profit against the floor and the cost. */
@@ -648,7 +669,8 @@ export function oneNumberCheck(one: QuoteResult, detailed: QuoteResult, minProfi
   const w = i.warnings;
   return {
     // T-130: the side panels line counts with the extras (a lump sum inside the one number)
-    cost, extras: money(i.extras + i.sidePanels.amount), costAndExtras: money(i.base + i.extras + i.sidePanels.amount), profit: i.profitAfterDiscount, floor: minProfit,
+    // T-149: the underside covers' lighting / cornice lines too
+    cost, extras: money(i.extras + i.sidePanels.amount + i.undersides.extraAmount), costAndExtras: money(i.base + i.extras + i.sidePanels.amount + i.undersides.extraAmount), profit: i.profitAfterDiscount, floor: minProfit,
     state: w.includes('belowCost') ? 'belowCost' : w.includes('belowMinProfit') ? 'belowFloor' : 'ok',
     detailedBeforeTax: detailed.ok ? detailed.customer.beforeTax : null,
   };

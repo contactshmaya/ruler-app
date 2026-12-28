@@ -8,6 +8,7 @@ import { inQuote, type PhotoSize } from '../core/quote';
 import { paintsFront } from '../core/classes';
 import { glassHintOpen, glassOn, glassPainted, isGlass } from '../core/glass';
 import { fitLabel, quadWidth } from '../core/labels';
+import { isUnderside, stripPainted } from '../core/underside';
 
 export const KIND_TINT: Record<FrontKind, string> = {
   door: 'rgba(59,130,246,0.16)',
@@ -100,9 +101,12 @@ export function draw(ctx: CanvasRenderingContext2D, w: number, h: number, dpr: n
     } else {
       path(q);
       // D-96: "paint, don't quote" keeps its kind tint (hatched); "client keeps it" is grey (hatched)
-      ctx.fillStyle = inQuote(f) || paintsFront(f) ? KIND_TINT[frontKind(f)] : 'rgba(100,116,139,0.10)';
+      // T-149: an underside strip in the panel colour while its cover mark is on (painted), else grey hatched
+      const under = isUnderside(f) ? stripPainted(map, f.id) : null;
+      ctx.fillStyle = under ? KIND_TINT.panel : under === false ? 'rgba(100,116,139,0.10)'
+        : inQuote(f) || paintsFront(f) ? KIND_TINT[frontKind(f)] : 'rgba(100,116,139,0.10)';
       ctx.fill();
-      if (!inQuote(f)) hatch(ctx, q.map((p) => toScreen(v, p)));
+      if (under === false || (under === null && !inQuote(f))) hatch(ctx, q.map((p) => toScreen(v, p)));
       // T-024 (flag `glass`): glass drawn apart – cyan cross-hatch and outline (dashed: left as it is; solid: included)
       if (glassOn() && isGlass(f)) {
         const sq = q.map((p) => toScreen(v, p));

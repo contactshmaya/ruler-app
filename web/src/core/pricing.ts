@@ -11,6 +11,9 @@
 //   package  = base + buffer + profit, rounded to the nearest 10   (D-114.3; the rounding goes to profit)
 //   extras   = Σ manual lump sums (no buffer, no profit)
 //   side     = side panels not in the pictures × price per side panel (T-130): a lump sum like the extras
+//   covers   = wall-cabinet underside covers (T-149, D-295): width × typed depth, in the material line by area
+//              (no per-front fee); a cover with no depth has no price and stays out. Lighting / cornice work on a
+//              cover = a lump sum as typed (CTO call 2: no buffer, no profit), like the side panels line
 //   discount = on the package only, never on the extras            (D-114.1)
 //   before tax = package − discount + extras + side;  tax by mode (add / included / none);  schedule = % of the total
 //   A discount that takes profit below the floor is allowed, with a carpenter-only warning (D-114.4).
@@ -140,6 +143,23 @@ export interface ProjectQuote {
   oneNumber?: number;                 // D-91: the price before tax for the whole job (open default, see oneNumber below)
   /** T-130: side panels not in the pictures, counted by the carpenter; missing = 0 (jobs saved before T-130). */
   sidePanels?: number;
+  /** T-149: the amount typed for the lighting / cornice work of an underside cover, by the cover's key (CoverQuote.key);
+   *  missing = not typed yet (no price). */
+  undersideExtra?: Record<string, number>;
+}
+
+/** T-149 (D-295): one wall-cabinet underside cover of the job: width = Σ its fronts' widths on the quote's scale, depth =
+ * the carpenter's measured depth (null = not typed: no price). extra = lighting / cornice work (its own line). */
+export interface CoverQuote { key: string; label: string | null; widthMm: number; depthMm: number | null; extra: boolean }
+/** A priced cover (depth typed, width > 0) as the material line takes it: a panel (no per-front fee). */
+export const coverPriced = (c: CoverQuote): boolean => c.depthMm !== null && c.depthMm > 0 && c.widthMm > 0;
+export interface CoverResult { key: string; label: string | null; area: number; amount: number | null }
+export interface UndersideSummary {
+  covers: CoverResult[];       // every cover; amount = its share of the material line (null = no price)
+  noDepth: number;             // covers on with no depth: not in the price (the send step warns, CTO call 1)
+  extras: { key: string; label: string | null; amount: number | null }[];   // lighting / cornice lines
+  extraAmount: number;         // their typed sum (lump sum, outside buffer and profit)
+  extraMissing: number;        // lighting / cornice lines with no amount typed yet
 }
 
 /** T-130: the "side panels not in the pictures" line: count × price per side panel (the job's price, else the
@@ -272,6 +292,7 @@ export const QUOTE_METHODS: Partial<Record<QuoteMethodId, QuoteMethod>> = { area
 export type Warning = 'belowMinProfit' | 'belowCost' | 'discountOverPackage';
 
 export interface InternalBreakdown {
+  undersides: UndersideSummary;   // T-149: wall-cabinet underside covers (empty when the job has none)
   method: QuoteMethodId;
   areaUnit: AreaUnit;
   area: number;
@@ -299,6 +320,7 @@ export type CustomerLine =
   | { kind: 'package'; amount: number }
   | { kind: 'extra'; label: string; amount: number }
   | { kind: 'sidePanels'; count: number; each: number; amount: number }   // T-130, only when the count is > 0
+  | { kind: 'undersideExtra'; key: string; label: string | null; amount: number }   // T-149, only when typed
   | { kind: 'discount'; amount: number };   // negative, only when > 0
 
 export interface CustomerView {
@@ -348,6 +370,7 @@ function checkSettings(s: PricingSettings, p: ProjectQuote): string[] {
   if (s.payments.some((m) => !(m.pct >= 0))) e.push('PAYMENTS_PCT_INVALID');
   if (Math.abs(s.payments.reduce((a, m) => a + m.pct, 0) - 100) > 1e-9) e.push('PAYMENTS_NOT_100');
   for (const x of p.extras ?? []) if (!(x.amount >= 0)) e.push('EXTRA_INVALID');
+  for (const v of Object.values(p.undersideExtra ?? {})) if (!(v >= 0)) e.push('UNDERSIDE_EXTRA_INVALID');   // T-149
   // T-130: a whole count ≥ 0; a price, when set, ≥ 0; a count above 0 needs a price
   const sp = sidePanelCount(p);
   if (!(Number.isInteger(sp) && sp >= 0)) e.push('SIDE_PANELS_INVALID');
@@ -362,7 +385,7 @@ function checkSettings(s: PricingSettings, p: ProjectQuote): string[] {
 /** Defaults copied into the job, then the job's own overrides (D-89 §2 "copied into the project"). */
 export const projectSettings = (s: PricingSettings, p: ProjectQuote): PricingSettings => ({ ...s, ...(p.override ?? {}) });
 
-export function computeQuote(defaults: PricingSettings, fronts: QuotedFront[], project: ProjectQuote = {}): QuoteResult {
+export function computeQuote(defaults: PricingSettings, fronts: QuotedFront[], project: ProjectQuote = {}, covers: readonly CoverQuote[] = []): QuoteResult {
   const s = projectSettings(defaults, project);
   const method = QUOTE_METHODS[s.method];
   if (!method) return { ok: false, errors: ['METHOD_NOT_AVAILABLE'] };
@@ -373,7 +396,25 @@ export function computeQuote(defaults: PricingSettings, fronts: QuotedFront[], p
   const count = (k: PricedKind) => quoted.filter((f) => f.kind === k).length;
   const doors = count('door'), drawers = count('drawer');
 
-  const material = method.material(quoted, s);
+  // T-149: a cover with a depth joins the material line as a panel by area (no per-front fee, not in the counts)
+  const coverFronts: QuotedFront[] = covers.filter(coverPriced)
+    .map((c) => ({ id: c.key, kind: 'panel', widthMm: c.widthMm, heightMm: c.depthMm!, cls: 'quoted' }));
+  const material = method.material([...quoted, ...coverFronts], s);
+  const rate = s.materials.find((x) => x.id === s.activeMaterial)?.ratePerArea ?? 0;
+  const undersides: UndersideSummary = {
+    covers: covers.map((c) => {
+      const a = coverPriced(c) ? areaOf({ id: c.key, kind: 'panel', widthMm: c.widthMm, heightMm: c.depthMm!, cls: 'quoted' }, s.areaUnit) : 0;
+      return { key: c.key, label: c.label, area: a, amount: coverPriced(c) ? money(shownArea(a) * shownRate(rate, s.areaUnit)) : null };
+    }),
+    noDepth: covers.filter((c) => !coverPriced(c)).length,
+    extras: covers.filter((c) => c.extra).map((c) => {
+      const v = project.undersideExtra?.[c.key];
+      return { key: c.key, label: c.label, amount: v !== undefined && v >= 0 ? money(v) : null };
+    }),
+    extraAmount: 0, extraMissing: 0,
+  };
+  undersides.extraAmount = money(undersides.extras.reduce((a, x) => a + (x.amount ?? 0), 0));
+  undersides.extraMissing = undersides.extras.filter((x) => x.amount === null).length;
   const hardware = money(doors * (s.hardware.hingesPerDoor ?? 0) + (doors + drawers) * (s.hardware.handlePerFront ?? 0));
   const delivery = s.delivery.mode === 'flat' ? money(s.delivery.amount) : pct(material.amount, s.delivery.pct);
   let install: number, installDays: number | null = null;
@@ -410,15 +451,16 @@ export function computeQuote(defaults: PricingSettings, fronts: QuotedFront[], p
     const d = project.discount;
     if (d) discount = d.kind === 'amount' ? money(d.value) : pct(pkg, d.value);
     if (discount > pkg) { discount = pkg; warnings.push('discountOverPackage'); }
-    beforeTax = money(pkg - discount + extras + side.amount);
+    beforeTax = money(pkg - discount + extras + side.amount + undersides.extraAmount);
     lines.push({ kind: 'package', amount: pkg });
     if (side.count > 0) lines.push({ kind: 'sidePanels', ...side });
+    for (const x of undersides.extras) if (x.amount !== null) lines.push({ kind: 'undersideExtra', key: x.key, label: x.label, amount: x.amount });
     for (const x of extrasList) lines.push({ kind: 'extra', label: x.label, amount: money(x.amount) });
     if (discount > 0) lines.push({ kind: 'discount', amount: -discount });
   }
   // profit left for the carpenter on the package (extras are lump sums outside buffer and profit)
   // T-130: in one-number mode the side panels are inside the number, as the extras
-  const profit = money(pkg - base - buffer - (oneNumber ? extras + side.amount : 0));
+  const profit = money(pkg - base - buffer - (oneNumber ? extras + side.amount + undersides.extraAmount : 0));
   const profitAfterDiscount = money(profit - discount);
   if (profitAfterDiscount < s.minProfit) warnings.push('belowMinProfit');
   if (profitAfterDiscount + buffer < 0) warnings.push('belowCost');
@@ -432,7 +474,7 @@ export function computeQuote(defaults: PricingSettings, fronts: QuotedFront[], p
       fronts: { quoted: quoted.length, doors, drawers, panels: count('panel'), plinths: count('plinth'),
         paintOnly: fronts.filter((f) => f.cls === 'paintOnly').length },
       material, hardware, delivery, install, installDays, base, buffer, profitByPct, floorApplied,
-      rounding: oneNumber ? 0 : money(pkg - packageRaw), profit, package: pkg, discount, profitAfterDiscount, extras, sidePanels: side, warnings,
+      rounding: oneNumber ? 0 : money(pkg - packageRaw), profit, package: pkg, discount, profitAfterDiscount, extras, sidePanels: side, undersides, warnings,
     },
     customer: { mode: oneNumber ? 'oneNumber' : 'detailed', lines, beforeTax,
       tax: { label: s.tax.label, ratePct: s.tax.ratePct, mode: s.tax.mode, amount: tax }, total, payments,

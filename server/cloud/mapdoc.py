@@ -130,6 +130,20 @@ def check_openings(doc: dict) -> None:
             raise MapInvalid(f"front '{fid}': one cup position per hinge")
 
 
+def check_undersides(doc: dict) -> None:
+    """T-149 (D-295): the underside cover marks name parts of this map, and a typed depth is > 0 (the schema keeps it
+    <= 3000). Same as web/src/core/schema.ts `undersideErrors`."""
+    ids = {f["id"] for f in doc["fronts"]}
+    for i, c in enumerate(doc.get("underside_covers") or []):
+        for fid in c["fronts"]:
+            if fid not in ids:
+                raise MapInvalid(f"underside cover {i}: names a missing front '{fid}'")
+        if "strip" in c and c["strip"] not in ids:
+            raise MapInvalid(f"underside cover {i}: names a missing strip '{c['strip']}'")
+        if "depth_mm" in c and not c["depth_mm"] > 0:
+            raise MapInvalid(f"underside cover {i}: depth must be above 0")
+
+
 def drop_bad_row_override(doc) -> bool:
     """T-009d r2 (Vera): a row_override that is not W / B is dropped with a warning (logged, no map content), in place;
     the map is kept and the row shows its guess again. Same as web/src/core/schema.ts parseMap. → True when dropped."""
@@ -158,5 +172,6 @@ def validate_map(doc) -> dict:
             if s not in doc["lines"]:
                 raise MapInvalid(f"front '{f['id']}' names a missing line '{s}'")
     check_openings(doc)
+    check_undersides(doc)
     migrate_map(doc)
     return doc
