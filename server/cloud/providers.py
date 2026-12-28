@@ -39,6 +39,11 @@ Render
   worktop's lip, the photo stays in that band (`keep_worktop`, engine/worktop_band.py; guarded, cut downward only,
   inside the front; the map and the quote are not changed). The info lists each trimmed front with its trimmed height
   and each front the guard refused (`worktop_band`); the job result carries both.
+- Both engines, T-147 (the D-288 mirror, "a front never paints over a measured plinth"): where a painted front's quad
+  runs down past a plinth's top line and the photo shows the front ending on that line, the render copy of the map
+  takes the plinth's top line as that front's bottom (`clip_plinths`, engine/plinth_clip.py; guarded, bottom only,
+  never wider; the saved map and the quote are not changed). The info lists each clipped front and each front the
+  guard refused (`plinth_clip`); the job result carries both.
 - `FakeRenderEngine` – $0 flat recolour inside the front quads (keeps the photo's light), for tests and staging.
 Every engine returns (out_bgr, paint_mask, info); the job runner refuses the render if any pixel outside the mask
 changed (engine/qa.assert_no_bleed, app-CLAUDE §0).
@@ -198,6 +203,7 @@ class FakeRenderEngine:
 
     def render(self, image_bgr, map_doc, color_hex, style=None, handles=None):   # T-141: design ignored (colour only)
         H, W = image_bgr.shape[:2]
+        map_doc, pc = clip_plinths(image_bgr, map_doc)   # T-147: a front never paints over a measured plinth
         mask = np.zeros((H, W), np.uint8)
         q = quads({"lines": map_doc["lines"], "fronts": [f for f in map_doc["fronts"] if paints(f)]})
         for poly in q.values():
@@ -216,7 +222,7 @@ class FakeRenderEngine:
         out, mask, hidden_px = keep_hidden(image_bgr, out, mask, map_doc)
         out, mask, wt_px, wt = keep_worktop(image_bgr, out, mask, map_doc)   # T-144: the worktop wins
         return out, mask, {"painted_px": int(mask.sum()), "fronts": len(q), "hidden_px": hidden_px,
-                           "worktop_px": wt_px, "worktop_band": wt}
+                           "worktop_px": wt_px, "worktop_band": wt, "plinth_clip": pc}
 
 
 class OffRenderEngine:
@@ -955,6 +961,18 @@ def keep_worktop(image_bgr, out, mask, map_doc):
     return out, mask & ~band, int(band.sum()), rep
 
 
+def clip_plinths(image_bgr, map_doc):
+    """T-147: the map the render uses - a front whose quad runs past a measured plinth's top line ends on it
+    (engine/plinth_clip.py). Returns (map, report {"clipped": [...], "refused": [...]}); the same map when nothing is
+    clipped. A failure leaves the map as it is."""
+    from engine.plinth_clip import plinth_clip
+    try:
+        return plinth_clip(image_bgr, map_doc, paints)
+    except (KeyError, TypeError, ValueError, IndexError, np.linalg.LinAlgError):
+        log.warning("plinth clip step failed; render unchanged")
+        return map_doc, {"clipped": [], "refused": [{"id": None, "why": "error"}]}
+
+
 def _is_plinth(f) -> bool:
     return isinstance(f, dict) and "plinth" in (f.get("type"), f.get("kind"))
 
@@ -1288,6 +1306,7 @@ class YuvalRenderEngine:
             raise ValueError("unknown render style or handles")
         deadline = time.monotonic() + self.timeout_s
         H, W = image_bgr.shape[:2]
+        map_doc, pc = clip_plinths(image_bgr, map_doc)   # T-147: a front never paints over a measured plinth
         cov = covered_by_painted(map_doc, image_bgr.shape)
         with tempfile.TemporaryDirectory(prefix="render_", ignore_cleanup_errors=True) as tmp:
             ok, buf = cv2.imencode(".png", image_bgr)    # lossless; the engine decodes by content, not by name
@@ -1354,7 +1373,7 @@ class YuvalRenderEngine:
                 log.warning("render design %s/%s: engine warning", style or self.style, handles)
         info.update(painted_px=int(mask.sum()), d47_clipped_px=int(wide.sum()), edge_cut_px=int(far.sum()),
                     hidden_px=hidden_px, cover_px=cover_px, edge_soft_px=soft_px, edge_lift_px=lift_px, edge_strip_px=strip_px, occluder_px=occ_px,
-                    seam_gap_px=gap_px, worktop_px=wt_px, worktop_band=wt)
+                    seam_gap_px=gap_px, worktop_px=wt_px, worktop_band=wt, plinth_clip=pc)
         return out, mask, info
 
 

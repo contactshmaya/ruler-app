@@ -291,6 +291,14 @@ class JobRunner:
                                    "refused": [{"id": r.get("id"), "why": r.get("why")} for r in wt.get("refused") or []]}
             if wt.get("refused"):
                 res["flags"] = ["worktop_band_refused"]
+        pcl = render_info.get("plinth_clip")
+        if isinstance(pcl, dict) and (pcl.get("clipped") or pcl.get("refused")):
+            # T-147: every front whose painted bottom stops at a measured plinth's top line (the map's bottom line - and
+            # so the quoted size - is unchanged), and a flag where the guard refused (nothing changed)
+            res["plinth_clip"] = {"clipped": pcl.get("clipped") or [],
+                                  "refused": [{"id": r.get("id"), "why": r.get("why")} for r in pcl.get("refused") or []]}
+            if pcl.get("refused"):
+                res["flags"] = (res.get("flags") or []) + ["plinth_clip_refused"]
         if straighten:
             # D-176: step 2 may change pixels outside the fronts, so the 0.00 % bleed rule (and its number) is not
             # claimed for this image. The step-1 image it started from passed the bleed assert above.
