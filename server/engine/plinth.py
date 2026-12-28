@@ -154,6 +154,9 @@ DEFAULTS = {
                                        # 100-120 mm plinth; the low end, so the end is never pulled in too far)
     "appliance_door_end": False,       # T9q (T-132 A, CTO rule): an appliance end stops at the photo's visible plinth end,
                                        # else under the end door's outer edge, never beyond it
+    "side_strip": False,               # T9q r5 (ruler-app T-138, 075418 dishwasher end): at an appliance end, a cabinet
+                                       # side seen as a strip between the plinth and the appliance ends the plinth at the
+                                       # strip's inner edge (_side_strip; setback_de / end_de / setback_out unchanged)
     "recess_focal_35mm": 26.0,         # 35 mm-equivalent focal length of a phone's main camera (no EXIF on the work image)
     "floor_joints": False,             # T9q r3 (ruler-app T-142, owner's high-angle demo points 1, 2, 7): an edge is never
                                        # skipped as shading (shade_ratio / shadow_over) when the floor's tile joints run
@@ -2396,6 +2399,12 @@ def _end_rules(pls, parts, verts, lab, W, H, c):
                         info["appliance_end"] = "door edge"
                     if s_d is not None and (s_new - s_d) * sgn > 0:
                         s_new = s_d                      # never beyond the door's outer edge
+                if c.get("side_strip"):
+                    ss_ = _side_strip(lab, pl, s_new, s_e, sgn, mu_p, W, H, c)
+                    if ss_ is not None:
+                        info["side_strip"] = ss_[1]
+                        s_new = ss_[0]
+                        info["appliance_end"] = "side strip"
             else:
                 gap = c["wall_gap"] * ph
                 if c.get("wall_recess"):
@@ -2409,6 +2418,88 @@ def _end_rules(pls, parts, verts, lab, W, H, c):
                 continue
             pl.s[side] = float(s_new)
             pl.ends[side] = dict(e, end_type=etype, **info)
+
+
+def _full_col(lab, pl, s, W, H, c):
+    """T9q r5: Lab at 9 heights (0.1 .. 0.9) from the plinth's top line to its floor line at s, or None."""
+    t, f = pl.top(s), pl.floor(s)
+    pts = np.array([t + a * (f - t) for a in np.linspace(0.1, 0.9, 9)])
+    if not _inside(pts, W, H, c["border_px"]).all():
+        return None
+    return _sample_lab(lab, pts[None])[0]
+
+
+def _side_strip(lab, pl, s_from, s_e, sgn, mu_p, W, H, c):
+    """T9q r5 (ruler-app T-138, verified own_075418: the plinth ends at the cabinet's light side, 21 px before the
+    dishwasher). Between a plinth's end and an appliance the cabinet's own side can show as a strip down to the floor.
+    The plinth is shaded towards it, so the strip can have the plinth's lit colour (within end_de of mu_p) and the
+    visible-end search takes it for plinth. From the end found so far (s_from) inward, up to setback_max x plinth
+    height from the cabinet side s_e, the strip's inner edge is the edge k (band colours 1-3 px either side) where:
+    - the strip: every band sample from k out to s_from (2 px margins) is >= setback_de off the plinth beside k, with
+      no 1 px jump >= setback_de along it (one object, its own shading allowed), for at least setback_out x plinth
+      height (>= 6 px);
+    - full height: at every one of 9 heights of the plinth the strip's median is >= setback_de off the plinth's
+      median beside k (a vertical edge down to the floor, not a reflection or an appliance foot);
+    - the plinth: setback_out x plinth height inside k (3 px left out next to k: blur or a thin joint line) stays
+      within end_de of its median (the colour beside k), and from there inward the band is followed step by step (no 1 px jump >= setback_de) until it is within end_de of mu_p - the
+      plinth in shade, not a new object.
+    The strongest such step (setback_de at least) wins; the end is where the band's L* crosses halfway between plinth
+    and strip next to k. Returns (s, info) or None. Thresholds: setback_de, end_de, setback_out, setback_max."""
+    ph = _ph(pl, s_e)
+    k_out = max(6, int(round(c["setback_out"] * ph)))
+    span = c["setback_max"] * ph - abs(s_e - s_from)
+    reach = int(round(span + c["end_guide_reach"] * pl.hm + 0.15 * pl.hm))   # the plinth followed back to mu_p
+    if span < k_out + 4:
+        return None
+    ss = s_from - sgn * np.arange(0.0, reach + 1, 1.0)                      # outside -> inside
+    B = [_band_cap(lab, pl, float(x), W, H, c) for x in ss]
+    lim, de = c["end_de"], c["setback_de"]
+    best = None
+    g = 3                                            # px next to the edge left out: blur, a thin joint line
+    for j in range(k_out + 3, int(span) + 1):
+        i0, i1 = j + 1 + g, j + 1 + g + k_out        # the plinth beside the edge
+        if i1 >= len(ss) or any(B[i] is None for i in range(j - 3, i1)):
+            continue
+        out_c = np.median(np.array(B[j - 3:j]), 0)
+        in_c = np.median(np.array(B[i0:i1]), 0)
+        k = float(np.linalg.norm(in_c - out_c))
+        if k < de or (best is not None and k <= best[0]):
+            continue
+        strip = B[2:j - 1]
+        if len(strip) < k_out or any(x is None or np.linalg.norm(x - in_c) < de for x in strip):
+            continue
+        if any(np.linalg.norm(strip[i] - strip[i - 1]) >= de for i in range(1, len(strip))):
+            continue                                 # one object: no 1 px jump >= setback_de along the strip
+        if any(np.linalg.norm(B[i] - in_c) > lim for i in range(i0, i1)):
+            continue
+        ok = False                                   # followed step by step back to the plinth's colour
+        for i in range(i0, len(ss)):
+            if B[i] is None or np.linalg.norm(B[i] - B[i - 1]) >= de:
+                break
+            if np.linalg.norm(B[i] - mu_p) <= lim:
+                ok = True
+                break
+        if not ok:
+            continue
+        cs = [_full_col(lab, pl, float(x), W, H, c) for x in ss[2:j - 1]]
+        ci = [_full_col(lab, pl, float(x), W, H, c) for x in ss[i0:i1]]
+        if any(x is None for x in cs + ci):
+            continue
+        dh = np.linalg.norm(np.median(np.array(cs), 0) - np.median(np.array(ci), 0), axis=1)
+        if (dh < de).any():
+            continue
+        best = (k, j, float(np.median([x[0] for x in strip])), float(in_c[0]), float(dh.min()))
+    if best is None:
+        return None
+    k, j, l_s, l_p, dmin = best
+    mid = 0.5 * (l_s + l_p)
+    s_end = float(ss[j])
+    for i in range(j - 3, j + 4):                    # outside -> inside: the first crossing of the middle level
+        a_, b_ = B[i][0], B[i + 1][0]
+        if (a_ - mid) * (b_ - mid) <= 0 and a_ != b_:
+            s_end = float(ss[i] - sgn * (a_ - mid) / (a_ - b_))
+            break
+    return s_end, {"step_de": round(k, 1), "min_height_de": round(dmin, 1), "strip_px": round(float(abs(s_from - s_end)), 1)}
 
 
 def _door_edge_s(parts, pl, side):
