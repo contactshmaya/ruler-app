@@ -31,6 +31,8 @@ import { DoorIcon } from '../DoorIcon';
 // neutral swatches only (no supplier catalogue colours without permission) – same set as the editor's preview and the
 // job setup (T-123: core/setupSteps.ts JOB_COLOURS)
 const SWATCHES = JOB_COLOURS;
+/** T-152: px kept free between the colour card and the bottom bar on a tablet. */
+const PREVIEW_CARD_SPARE = 8;
 
 // one message key per engine "not shown" code (written out, so the i18n test checks each one)
 const NOT_SHOWN_TEXT: Record<NotShownCode, string> = {
@@ -189,22 +191,34 @@ export default function Preview({ job, photo }: { job: string; photo: string }) 
   // T-067 (owner's eye, T-065 N1): on a sideways phone the picture's height comes from the real room under the bars
   // (core previewFitHeight; shell.css uses it there), so the whole picture and its zoom buttons show on the first view.
   // Measured in the page that scrolls (.shell); the stage's top does not follow the picture's height (no loop).
+  // T-152 (stack 2 owner's eye): on a tablet (the page does not scroll, its content does) the picture leaves room for the
+  // colour card under it, so the colour row and "Show the preview" sit above the bottom bar on the first view (at
+  // 1366 x 1024 with two photos they were 108 px under it). The card's height does not follow the picture's (no loop).
+  const card = useRef<HTMLDivElement>(null);
   const [fitH, setFitH] = useState(0);
   useEffect(() => {
     const st = stage.current;
     const page = st?.closest('.shell');
-    if (!st || !(page instanceof HTMLElement)) return;
+    const content = st?.closest('.content');
+    if (!st || !(page instanceof HTMLElement) || !(content instanceof HTMLElement)) return;
     const measure = () => {
-      if (getComputedStyle(page).overflowY === 'hidden') { setFitH(0); return; }
       const cs = getComputedStyle(st);
-      const content = st.closest('.content');
+      const pads = { padTop: parseFloat(cs.paddingTop) || 0, padBottom: parseFloat(cs.paddingBottom) || 0 };
+      if (getComputedStyle(page).overflowY === 'hidden') {
+        const wrap = st.parentElement;
+        const rowGap = wrap ? parseFloat(getComputedStyle(wrap).rowGap) || 0 : 0;
+        setFitH(previewFitHeight({ view: content.clientHeight, top: st.getBoundingClientRect().top - content.getBoundingClientRect().top + content.scrollTop,
+          ...pads, gap: rowGap + (card.current?.offsetHeight ?? 0) + PREVIEW_CARD_SPARE }));
+        return;
+      }
       setFitH(previewFitHeight({ view: page.clientHeight, top: st.getBoundingClientRect().top - page.getBoundingClientRect().top + page.scrollTop,
-        padTop: parseFloat(cs.paddingTop) || 0, padBottom: parseFloat(cs.paddingBottom) || 0,
-        gap: content ? parseFloat(getComputedStyle(content).paddingBottom) || 0 : 0 }));
+        ...pads, gap: parseFloat(getComputedStyle(content).paddingBottom) || 0 }));
     };
     const ro = new ResizeObserver(measure);
     ro.observe(page);
+    ro.observe(content);
     if (st.parentElement) ro.observe(st.parentElement);
+    if (card.current) ro.observe(card.current);
     return () => ro.disconnect();
   }, []);
   const frame: Frame | null = useMemo(() => (ibox ? { imgW: ibox.w, imgH: ibox.h, boxW: ibox.w, boxH: ibox.h } : null), [ibox]);
@@ -253,7 +267,7 @@ export default function Preview({ job, photo }: { job: string; photo: string }) 
       </TopBar>
       <Stepper job={job} on="preview" photos={photos.length} openPhoto={photo} />
       <div className="content">
-        <div className="wrap">
+        <div className="wrap preview-wrap">
           {chips.length > 1 && (
             <div className="photo-chips" role="group" aria-label={t('shell.preview.photos')}>
               {chips.map((id) => (
@@ -300,7 +314,7 @@ export default function Preview({ job, photo }: { job: string; photo: string }) 
             )}
             {(render.url ?? base.url) && <ZoomButtons zoom={zm} />}
           </div>
-          <div className="card hstack">
+          <div ref={card} className="card hstack preview-card">
             {/* T-137 (owner's eye): the colour's name above the swatches, on a line of its own – under them it fell
                 below the phone's edge once the 6th swatch wrapped */}
             {(sw.making ?? sw.picture) && <span className="muted preview-colour-name" data-picture-colour={sw.making ?? sw.picture} data-making={sw.making ? 'true' : undefined}>

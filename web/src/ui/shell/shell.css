@@ -302,6 +302,22 @@
   .shell:has(> .sumbar) > .content, .shell .quote-screen:has(> .sumbar) > .content { padding-block-end: calc(var(--s-4) + var(--sumbar-room)); }
 }
 @media (max-width: 599px) { .shell .sumbar { position: static; } }
+/* T-152 (stack 2 owner's eye 1): on a tablet the preview picture leaves room for the colour card (Preview.tsx measures
+   it → --pv-h), so the colour row and "Show the preview" sit above the bottom bar on the first view; never taller than
+   before (62dvh) */
+@media (min-width: 600px) and (min-height: 521px), (min-width: 600px) and (orientation: portrait), (min-width: 951px) {
+  .shell .preview-wrap .stage img { max-height: min(var(--pv-h, 62dvh), 62dvh); }
+}
+/* T-152 (stack 2 owner's eye 2): upright phone, two photos (the Photo 1 / Photo 2 row): "Show the preview" fell 43 px
+   below the first view while painting. The picture keeps its full width; the room comes from the gaps around it and
+   the bands of the stage: the label band holds the 26 px label or a 44 px toggle (8 px over it), the zoom band the
+   44 px buttons (8 px under them, 4 px clear of the picture). Targets stay 44 px. */
+@media (max-width: 599px) {
+  .shell .content:has(> .preview-wrap) { padding-block-start: var(--s-2); }
+  .shell .preview-wrap { gap: var(--s-2); }
+  .shell .preview-wrap .turn-hint-row { margin-block-end: 0; }
+  .shell .preview-wrap .stage.zoomable { padding-block-start: 52px; padding-block-end: 56px; }
+}
 
 /* T-123 (D-276 "Adopt 4"): one question per step. One white card, calm type, the question as the title, choices as a
    grid of pictures with a small tick on the chosen one; Previous / Skip / Next at the card's foot. */

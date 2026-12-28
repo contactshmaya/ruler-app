@@ -1,6 +1,6 @@
 // T-054 / T-055: the scale screen's tile points (cross, touch target, tap vs scroll, drag, magnifier).
 import { describe, expect, it } from 'vitest';
-import { clampToImage, CROSS_ARM, CROSS_GAP, crossArms, dragTo, grabOffset, HANDLE_R, isTap, loupe, LOUPE_SIZE, LOUPE_ZOOM, pickPoint, sidewaysBoxHeight, trimLine, labelClear } from './scalePoints';
+import { clampToImage, CROSS_ARM, CROSS_GAP, crossArms, dragTo, grabOffset, HANDLE_R, isTap, loupe, LOUPE_SIZE, LOUPE_ZOOM, pickPoint, sidewaysBoxHeight, trimLine, labelClear, labelFontSize, LABEL_MIN_PX } from './scalePoints';
 import { fitView, toScreen } from './view';
 
 const v = fitView(1800, 1200, 390, 260, 0);   // a 390 px wide phone photo box: 0.2167 screen px per image px
@@ -76,5 +76,16 @@ describe('T-065 the photo box on a sideways phone', () => {
     for (const room of [200, 255.5, 270, 285, 400]) expect((room - sidewaysBoxHeight(room)) / 2).toBeGreaterThanOrEqual(HANDLE_R + 1);
     expect(sidewaysBoxHeight(2000)).toBe(640);
     expect(sidewaysBoxHeight(30)).toBe(0);
+  });
+});
+
+describe('T-152: the quote picture\'s front numbers', () => {
+  it('never under 16 px on screen on a phone; the old size where that is bigger (tablet); safe on a bad scale', () => {
+    expect(LABEL_MIN_PX).toBe(16);
+    const phoneK = 342 / 1800;                                    // 390 px phone: the photo drawn 342 px wide
+    expect(labelFontSize(1800, 1200, phoneK) * phoneK).toBeCloseTo(16, 6);
+    expect(labelFontSize(1800, 1200, 0.6)).toBe(45);             // tablet: 45 photo px = 27 px on screen, as before
+    expect(labelFontSize(1800, 1200, 0)).toBe(45);
+    expect(labelFontSize(1800, 1200, Number.NaN)).toBe(45);
   });
 });

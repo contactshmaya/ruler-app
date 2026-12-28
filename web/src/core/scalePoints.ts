@@ -102,3 +102,14 @@ export function labelClear(c: Pt, pts: readonly Pt[], k: number, fs: number, cha
   }
   return [c[0], y];
 }
+
+/** T-152 (stack 2 owner's eye 3): the smallest front number on the quote picture, in screen px (at 390 px wide the
+ * photo's own size, the long side / 40, drew it about 8 px high: hard to read at arm's length). */
+export const LABEL_MIN_PX = 16;
+
+/** T-152: the front numbers' font size in photo px: the long side / 40 as before, but never under `minPx` on screen at
+ * the photo's fit scale `fitK` (screen px per photo px; zoomed in, the numbers grow with the photo as before). */
+export function labelFontSize(w: number, h: number, fitK: number, minPx = LABEL_MIN_PX): number {
+  const base = Math.max(w, h) / 40;
+  return fitK > 0 && Number.isFinite(fitK) ? Math.max(base, minPx / fitK) : base;
+}

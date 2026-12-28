@@ -7,9 +7,9 @@ import { AlertTriangle, ArrowLeft, Coins, Grid2x2, Lock, Ruler as RulerIcon } fr
 import { go } from '../../adapters/nav';
 import { quads, centroid } from '../../core/geom';
 import { fitView, toImage, toScreen, type View } from '../../core/view';
-import { viewBoxOf, type Frame } from '../../core/zoom';
+import { fitOf, viewBoxOf, type Frame } from '../../core/zoom';
 import { useZoom, ZoomButtons } from '../zoom';
-import { CROSS_ARM, CROSS_GAP, crossArms, dragTo, grabOffset, HANDLE_R, isTap, labelClear, loupe, pickPoint, sidewaysBoxHeight, trimLine } from '../../core/scalePoints';
+import { CROSS_ARM, CROSS_GAP, crossArms, dragTo, grabOffset, HANDLE_R, isTap, labelClear, labelFontSize, loupe, pickPoint, sidewaysBoxHeight, trimLine } from '../../core/scalePoints';
 import type { Pt } from '../../core/schema';
 import {
   frontLabels, jobFronts, mmPerPx, quotedArea, quoteUnits, scaleMeasured, tileCheck, tileWidth, type JobQuote, type PhotoMap, type PhotoScale, type QuoteSettings,
@@ -108,6 +108,7 @@ export default function Scale({ job, s, q, maps, photoNo, update, measurer = fal
   const frame: Frame | null = useMemo(() => (pm && box ? { imgW: pm.w, imgH: pm.h, boxW: box.w, boxH: box.h } : null), [pm, box]);
   const zm = useZoom(frame);
   const view = zm.view;
+  const fitK = frame ? fitOf(frame).scale : 0;   // T-152: screen px per photo px at fit (the front numbers' size)
 
   /** The touch in the photo box (screen px) and the photo's view there. */
   function where(e: PointerEvent<HTMLDivElement>): { at: Pt; v: View } {
@@ -228,7 +229,7 @@ export default function Scale({ job, s, q, maps, photoNo, update, measurer = fal
                 {[...qs].map(([id, qd]) => {
                   const l = labels.get(id);
                   if (!l || l.kind === 'other') return null;
-                  const fs = Math.max(pm.w, pm.h) / 40;
+                  const fs = labelFontSize(pm.w, pm.h, fitK);   // T-152: never under 16 px on screen
                   // T-054 r2: the label moves off a tile cross (the point stays where it is)
                   const c = view && pts.length ? labelClear(centroid(qd), pts, view.scale, fs, labelText(t, l, id).length) : centroid(qd);
                   return <text key={`t${id}`} x={c[0]} y={c[1] + fs / 3} fontSize={fs} className="fr-label"
