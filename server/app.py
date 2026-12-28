@@ -448,12 +448,30 @@ class StraightenBody(BaseModel):
 # (vp_correct, T7) unless the photo clearly shows the old line is right (flag_photo_disagrees), a handle would be
 # crossed (flag_handle), the line is far off (flag_too_far: likely another surface) or belongs to no wall.
 APPLY_STRAIGHTEN = {"fixed", "fixed_angle_only", "suggest_unconfirmed"}
+# T-156 (D-27 hard rule, rulebook a4): the photo's handles as the renderer finds them (build_mask, kitchens pack). Found
+# even when the pack paints them over (D-185 / D-287 remove them only in the finished picture), so the rule always acts.
+STRAIGHTEN_HANDLE_PACK = {"handles": {"enabled": True, "paint_over": False}}
+
+
+def straighten_handles(spec: dict, img):
+    """Bool mask (H, W) of the handles in the photo, found inside the map's fronts (same as Ruler's T7 bench:
+    `build_mask(...)["_aux"]["handles"]`). Fronts without four drawn sides are left out, as in snap."""
+    from engine.masks import build_mask
+    from engine.renderer import to_lab
+    from engine.rulepack import load_pack
+    lines = spec.get("lines", {})
+    fronts = [f for f in spec.get("fronts", []) if len(f.get("sides", [])) == 4 and all(s in lines for s in f["sides"])]
+    if not fronts:
+        return np.zeros(img.shape[:2], bool)
+    _, _, info = build_mask(img, to_lab(img), {**spec, "fronts": fronts}, load_pack("kitchens", STRAIGHTEN_HANDLE_PACK))
+    return info["_aux"]["handles"]
 
 
 def straighten_lines(spec: dict, img) -> dict:
-    """name -> {line, action, apply, shift_px} for every line the corrector looked at."""
+    """name -> {line, action, apply, shift_px} for every line the corrector looked at. A line whose move would cross
+    more of a handle than before is kept (flag_handle, not applied; D-27), unless the joint runs under it (D-36)."""
     h, w = img.shape[:2]
-    new, rep = vp_correct.correct_map(spec, (w, h), img)
+    new, rep = vp_correct.correct_map(spec, (w, h), img, handles=straighten_handles(spec, img))
     out = {}
     for e in rep["lines"]:
         n, a = e["name"], e.get("action", "")

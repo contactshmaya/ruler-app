@@ -12,7 +12,10 @@ import tempfile
 os.environ.pop("RULER_SET", None)
 os.environ["RULER_APP_DATA"] = tempfile.mkdtemp(prefix="ruler-app-test-")
 
+import json  # noqa: E402
+
 from app import straighten_lines  # noqa: E402
+from engine import vp_correct  # noqa: E402
 
 
 def kitchen():
@@ -43,6 +46,74 @@ class TestStraighten(unittest.TestCase):
     def test_straight_map_left_alone(self):
         out = straighten_lines(spec(0), kitchen())
         self.assertFalse(any(e["apply"] and e["action"] != "ok" for e in out.values()))
+
+
+
+# T-156 (D-27, rulebook a4): the editor's straighten passes the photo's handles, so a moved line never crosses one.
+def kitchen_one_surface(handle=None):
+    """D1 + D2 one light surface (no joint seen at x = 250), so the photo does not hold V2 in place."""
+    img = kitchen()
+    img[100:300, 152:350] = 200
+    if handle == "near":
+        img[283:288, 226:254] = 30           # a bar pull at D1's bottom right, 1-3 px from where V2 turns to
+    elif handle == "far":
+        img[195:200, 70:110] = 30            # a bar pull in the middle of D0, far from every line
+    return img
+
+
+def spec_open(t):
+    """V2 drawn with its bottom 11 px right of the joint (inside the 12 px fix limit), every line on the door only."""
+    s = spec(0)
+    for n in ("V0", "V1", "V3", "V4"):
+        s["lines"][n] = [[s["lines"][n][0][0], 100], [s["lines"][n][1][0], 300]]
+    s["lines"]["V2"] = [[250.5 - t, 100], [250.5 + t, 300]]
+    return s
+
+
+def old_straighten(sp, img):
+    """straighten_lines as before T-156 (no handle mask), for the byte-for-byte check."""
+    h, w = img.shape[:2]
+    new, rep = vp_correct.correct_map(sp, (w, h), img)
+    out = {}
+    for e in rep["lines"]:
+        n, a = e["name"], e.get("action", "")
+        line = e.get("suggested") if a == "suggest_unconfirmed" else new["lines"].get(n)
+        out[n] = {"line": line, "action": a, "apply": a in {"fixed", "fixed_angle_only", "suggest_unconfirmed"}
+                  and line is not None, "shift_px": e.get("shift_px")}
+    return out
+
+
+class TestStraightenHandles(unittest.TestCase):
+    def test_control_without_handle_the_line_is_turned(self):
+        out = straighten_lines(spec_open(11), kitchen_one_surface())
+        self.assertTrue(out["V2"]["apply"], out["V2"]["action"])
+
+    def test_line_next_to_a_handle_never_crosses_it(self):
+        out = straighten_lines(spec_open(11), kitchen_one_surface("near"))
+        v2 = out["V2"]
+        self.assertFalse(v2["apply"], v2)
+        self.assertEqual(v2["action"], "flag_handle")
+
+    def test_no_applied_line_crosses_more_handle(self):
+        from app import straighten_handles
+        sp, img = spec_open(11), kitchen_one_surface("near")
+        mask = straighten_handles(sp, img)
+        self.assertGreater(int(mask.sum()), 0)
+        for n, e in straighten_lines(sp, img).items():
+            if e["apply"]:
+                p, q = (np.array(x, float) for x in sp["lines"][n])
+                pn, qn = (np.array(x, float) for x in e["line"])
+                self.assertLessEqual(vp_correct._mask_hits(mask, pn, qn), vp_correct._mask_hits(mask, p, q), n)
+
+    def test_lines_away_from_a_handle_unchanged_byte_for_byte(self):
+        from app import straighten_handles
+        sp, img = spec_open(11), kitchen_one_surface("far")
+        self.assertGreater(int(straighten_handles(sp, img).sum()), 0)        # the handle is seen: the rule ran
+        self.assertEqual(json.dumps(straighten_lines(sp, img), sort_keys=True),
+                         json.dumps(old_straighten(sp, img), sort_keys=True))
+        for t in (0, 4):
+            self.assertEqual(json.dumps(straighten_lines(spec(t), kitchen()), sort_keys=True),
+                             json.dumps(old_straighten(spec(t), kitchen()), sort_keys=True))
 
 
 if __name__ == "__main__":
