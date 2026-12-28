@@ -97,7 +97,38 @@ def _extras_mask(spec, shape, work_w):
             cv2.fillPoly(m, [np.round(np.asarray(f["quad"], np.float64) * sc).astype(np.int32)], 1)
     if RULER_PLINTH_RECESSED and m.any():
         m &= ~plinth_under_fronts(spec, shape, sc)
+    if RULER_UNDERSIDE_FRONT_WINS and m.any():
+        und, fr = _underside_and_fronts(spec, shape, sc)
+        if und.any():
+            cross = cv2.getStructuringElement(cv2.MORPH_CROSS, (3, 3))
+            spill = cv2.dilate(und, cross) & ~cv2.dilate(fr, cross)   # the strip's own 1-px spill (not beside a door)
+            m = (m | spill) & ~(und & fr)
     return m > 0
+
+
+# RULER-APP (T-149): a wall cabinet's underside strip (type "strip", kind "underside") shares the doors' bottom line, so
+# its quad and the doors' quads both cover that pixel row. _extras_mask took the row away from the doors (painted minus
+# the extras), the doors lost their bottom row in the labels, and each door's own-noise sample (T-093 per-front grain)
+# and its edge distance shifted: on the synthetic kitchen door U2 changed in a 5 x 5 synthetic-grain patch (13 px, up to
+# 8 levels). And the engine's 1-px anti-aliased spill beside the strip's ends (painted, outside its quad) was labelled
+# to the nearest door, so that door's light fit (decompose) and the 61-px median beside it moved by 1 level. On: the
+# strip's mask takes its 1-px spill (pixels 4-adjacent to the strip and not to a front), and where it meets a front's or panel's quad the front keeps those pixels (as
+# RULER_PLINTH_RECESSED does for plinths). Maps without an underside strip: unchanged. False = as before.
+RULER_UNDERSIDE_FRONT_WINS = True
+
+
+def _underside_and_fronts(spec, shape, sc=1.0):
+    """(underside strips, fronts and panels) as uint8 0/1 masks at `shape` (quads scaled by sc)"""
+    us = np.zeros(shape[:2], np.uint8)
+    fr = np.zeros(shape[:2], np.uint8)
+    for f in spec.get("fronts", []) or []:
+        if f.get("quad") is None:
+            continue
+        t = f.get("type", "front")
+        under = t == "strip" and f.get("kind") == "underside"
+        if under or t in ("front", "panel"):
+            cv2.fillPoly(us if under else fr, [np.round(np.asarray(f["quad"], np.float64) * sc).astype(np.int32)], 1)
+    return us, fr
 
 
 # RULER-APP (T-129 r3, owner rule D-288 "a plinth is never in front of a front; it is recessed by definition"): where a
