@@ -7,7 +7,8 @@
 //   on the map" only when N > 0 (a note, not a price line, not in the total); the customer's estimate never shows it.
 //   With the top lines back on the fronts and a new render, N = 0 and nothing shows.
 //   Tablet (1366 × 1024) and phone (390 × 844): no sideways scroll.
-// Screenshots for the owner's eye go to RULER_E2E_SHOTS/T-145 when set (demo data only).
+// r2: 1-3 fronts are named in the note (as the map shows them); softer wording ("partly hidden under the worktop").
+// Screenshots for the owner's eye go to RULER_E2E_SHOTS/T-145_r2 when set (demo data only).
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -49,7 +50,7 @@ for (const lang of LANGS) {
     const reminder = () => page.locator('[data-worktop-trimmed]');
     const shot = async (name: string, size: Size, el?: string) => {
       if (!SHOTS) return;
-      const dir = join(SHOTS, 'T-145');
+      const dir = join(SHOTS, 'T-145_r2');
       mkdirSync(dir, { recursive: true });
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
       if (el) await page.locator(el).first().scrollIntoViewIfNeeded();
@@ -93,11 +94,22 @@ for (const lang of LANGS) {
       if (await pad.isVisible()) await typePin(page, PIN);
       await expect(btn('quote.price.showCustomer')).toBeVisible();
     };
+    /** r2: the note with 1-3 names (as the map shows them, isolated); returns the names. */
+    const namedNote = async (key: string, n: number): Promise<string[]> => {
+      const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const [a, b] = t(key, { n, names: '\u0000' }).split('\u0000') as [string, string];
+      const re = new RegExp(`^${esc(a)}\u2066([^()]+)\u2069${esc(b)}$`);
+      await expect(reminder()).toHaveText(re);
+      const names = re.exec((await reminder().textContent())!.trim())![1]!.split(', ');
+      expect(names).toHaveLength(n);
+      for (const x of names) expect(x).toMatch(/^[A-Za-z0-9-]+$/);
+      return names;
+    };
     const customerHasNoNote = async () => {
       await expect(page.locator('tr.total-row')).toBeVisible();
       await expect(reminder()).toHaveCount(0);
-      for (const k of ['quote.worktopTrimmed', 'quote.worktopTrimmed_one']) {
-        const tail = t(k, { n: 2 }).split(';')[1]!.trim();      // "check their top line on the map." in either language
+      for (const k of ['quote.worktopTrimmed', 'quote.worktopTrimmedNamed', 'quote.worktopTrimmedNamed_one']) {
+        const tail = t(k, { n: 2, names: 'x' }).split(';')[1]!.trim();      // "check their top line on the map." in either language
         await expect(page.getByText(tail, { exact: false })).toHaveCount(0);
       }
     };
@@ -153,7 +165,7 @@ for (const lang of LANGS) {
       await expect(page).toHaveURL(new RegExp(`#/jobs/${job}/quote/price$`));
       await typePin(page, PIN);
       await expect(reminder()).toHaveAttribute('data-worktop-trimmed', '2');
-      await expect(reminder()).toHaveText(t('quote.worktopTrimmed', { n: 2 }));
+      console.log(`T-145 r2 names (${lang}): ${(await namedNote('quote.worktopTrimmedNamed', 2)).join(', ')}`);
       await expect(reminder()).toHaveAttribute('role', 'note');
       await expect(page.locator('[data-quote-list] [data-worktop-trimmed]')).toHaveCount(0);
       await noSideways('price tablet');
@@ -180,7 +192,7 @@ for (const lang of LANGS) {
       expect(await mapAndRender(1)).toHaveLength(1);
       await openPrice();
       await expect(reminder()).toHaveAttribute('data-worktop-trimmed', '1', { timeout: 15_000 });
-      await expect(reminder()).toHaveText(t('quote.worktopTrimmed_one'));   // msg() has no plurals: the _one text itself
+      await namedNote('quote.worktopTrimmedNamed_one', 1);   // msg() has no plurals: the _one text itself
     });
 
     test('5. top lines back on the fronts and a new render: N = 0, no reminder', async () => {

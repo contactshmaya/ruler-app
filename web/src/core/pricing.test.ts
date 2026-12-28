@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { MapSpec } from './schema';
 import {
-  computeQuote, defaultClass, frontsFromMap, paintedNotPricedCount, money, worktopTrimmedCount, QUOTE_METHODS, withinAllowance,
+  computeQuote, defaultClass, frontsFromMap, paintedNotPricedCount, money, worktopTrimmedCount, worktopTrimmedFronts, WORKTOP_NAMES_MAX, QUOTE_METHODS, withinAllowance,
   type PricingSettings, type QuotedFront, type QuoteResult,
 } from './pricing';
 import { quoteClass } from './classes';
@@ -392,5 +392,10 @@ describe('T-145: fronts trimmed under the worktop in the picture (carpenter remi
   });
   it('a front not priced (paint only, not ours, not a front) or gone from the map is not counted', () => {
     expect(worktopTrimmedCount(on('p1'), { p1: ['X', 'K', 'A', 'GONE'] })).toBe(0);
+  });
+  it('r2: the trimmed fronts themselves (for their names), in the job order; names up to 3, the count alone from 4', () => {
+    expect(worktopTrimmedFronts(on('p1'), { p1: ['W2', 'D1', 'X'] }).map((f) => f.id)).toEqual(['D1', 'W2']);
+    expect(worktopTrimmedFronts(on('p1'), {})).toEqual([]);
+    expect(WORKTOP_NAMES_MAX).toBe(3);
   });
 });

@@ -192,9 +192,14 @@ export const paintedNotPricedCount = (fronts: readonly { cls: QuoteClass }[]): n
  *  over the worktop's lip, but the map's top line - and so the quoted size - is still too high). `trimmed` = per photo id,
  *  the front ids of its latest render (engine `latest_render.worktop_trimmed`; none / missing = 0). The carpenter's price
  *  step shows a reminder when > 0; never on the customer's estimate. */
+export const worktopTrimmedFronts = <F extends { id: string; photo: string; cls: QuoteClass }>(fronts: readonly F[],
+  trimmed: Readonly<Record<string, readonly string[] | null | undefined>>): F[] =>
+  fronts.filter((f) => f.cls === 'quoted' && (trimmed[f.photo] ?? []).includes(f.id));
 export const worktopTrimmedCount = (fronts: readonly { id: string; photo: string; cls: QuoteClass }[],
-  trimmed: Readonly<Record<string, readonly string[] | null | undefined>>): number =>
-  fronts.filter((f) => f.cls === 'quoted' && (trimmed[f.photo] ?? []).includes(f.id)).length;
+  trimmed: Readonly<Record<string, readonly string[] | null | undefined>>): number => worktopTrimmedFronts(fronts, trimmed).length;
+/** T-145 r2 (owner's eye): the note names the fronts (job order) when there are at most this many; from one more on,
+ *  the count alone. */
+export const WORKTOP_NAMES_MAX = 3;
 
 /** The class the quote uses by default: the editor's D-96 class of the front (classes.ts). */
 export const defaultClass: (f: Front) => QuoteClass = quoteClass;

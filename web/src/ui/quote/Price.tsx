@@ -5,7 +5,7 @@ import { useMemo, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, ChevronLeft, CircleCheck, Plus, RotateCcw, Ruler, Trash2, PenLine } from 'lucide-react';
 import { go } from '../../adapters/nav';
-import { paintedNotPricedCount, sidePanelLine, worktopTrimmedCount, type CoverQuote, type ExtraLine, type PricingSettings } from '../../core/pricing';
+import { paintedNotPricedCount, sidePanelLine, WORKTOP_NAMES_MAX, worktopTrimmedFronts, type CoverQuote, type ExtraLine, type PricingSettings } from '../../core/pricing';
 import {
   calcQuote, frontLabels, oneNumberCheck, quoteCountry, quoteCurrency, quoteUnits, suggestedDays, taxDisplay, tileCheck, type JobFront, type JobQuote, type PhotoMap, type QuoteSettings,
 } from '../../core/quoteFlow';
@@ -38,7 +38,12 @@ export default function Price({ job, s, q, fronts, covers = [], maps, trimmed = 
 
   const quoted = fronts.filter((x) => x.cls === 'quoted');
   const notPriced = paintedNotPricedCount(fronts);
-  const trimmedN = worktopTrimmedCount(fronts, trimmed);   // T-145
+  const trimmedFs = worktopTrimmedFronts(fronts, trimmed);   // T-145
+  const trimmedN = trimmedFs.length;
+  // r2: 1-3 fronts are named as the map shows them (kitchen number, else the id), isolated so a Hebrew line keeps their order
+  const trimmedText = trimmedN > WORKTOP_NAMES_MAX ? t('quote.worktopTrimmed', { n: trimmedN, count: trimmedN })
+    : t('quote.worktopTrimmedNamed', { n: trimmedN, count: trimmedN,
+      names: `\u2066${trimmedFs.map((x) => labelText(t, x.label, x.id)).join(', ')}\u2069`, interpolation: { escapeValue: false } });
   const n = (k: string) => quoted.filter((x) => x.kind === k).length;
   const others = quoted.length - n('door') - n('drawer') - n('plinth');   // T-137 c: plinths are named in the line above
   const material = ps.materials.find((m) => m.id === ps.activeMaterial);
@@ -115,7 +120,7 @@ export default function Price({ job, s, q, fronts, covers = [], maps, trimmed = 
                   worktop (their top line on the map, and so the quoted size, is still too high); not on the customer's copy */}
               {trimmedN > 0 && (
                 <div className="banner banner-info" role="note" data-worktop-trimmed={trimmedN}><AlertTriangle size={20} />
-                  <div className="banner-text">{t('quote.worktopTrimmed', { n: trimmedN, count: trimmedN })}</div></div>
+                  <div className="banner-text">{trimmedText}</div></div>
               )}
               <div className="list" data-quote-list="">
                 <div className="li static"><span className="kind k-door">{t('quote.kindShort.door')}</span>
