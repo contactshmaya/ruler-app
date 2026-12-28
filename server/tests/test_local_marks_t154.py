@@ -5,6 +5,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -107,6 +108,24 @@ class TestLocalMarks(unittest.TestCase):
         self.put(BASE)                                                   # undo of the check
         self.assertEqual(self.put({**BASE, "owner_checked": OWNER}).get("owner_checked"), OWNER)
 
+
+    # ---- r5 (Vera): an index that lacks a value (crash between the two writes, an old editor) is rebuilt ----
+    def test_r5_index_missing_the_value_is_rebuilt_and_the_mark_stays_dropped(self):
+        self.put({**BASE, "owner_checked": OWNER})
+        self.put(self._moved(BASE, 4))
+        idx = app._marks_index_path("k1", "hand")
+        idx.write_text(json.dumps({"owner_checked": {}}), encoding="utf-8")        # the value lost from the index
+        again = self.put({**self._moved(BASE, 6), "owner_checked": OWNER})
+        self.assertNotIn("owner_checked", again)
+
+    def test_r5_history_written_by_an_old_editor_after_the_index_is_read(self):
+        self.put(BASE)
+        h = app._history_path("k1", "hand")
+        with h.open("a", encoding="utf-8", newline="\n") as f:                 # an old editor saved a check, no index
+            f.write(json.dumps({**BASE, "owner_checked": OWNER}, separators=(",", ":")) + "\n")
+        os.utime(h, (time.time() + 5, time.time() + 5))
+        again = self.put({**self._moved(BASE, 6), "owner_checked": OWNER})      # stale tab re-sends it on another map
+        self.assertNotIn("owner_checked", again)
 
 if __name__ == "__main__":
     unittest.main()

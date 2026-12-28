@@ -217,20 +217,25 @@ def _marks_index_path(k: str, base: str) -> Path:
     return cur().edits / k / f"{base}.marks.json"
 
 
-def _marks_index(k: str, base: str) -> dict:
+def _marks_index(k: str, base: str, need: dict | None = None) -> dict:
     """T-154 r4: {mark key: {value: marks_digest of the first saved version carrying it}} for this edited map. Kept in
     `<base>.marks.json` and grown by one entry per new mark value, so a save reads one small file instead of the whole
     history; when the file is missing or unreadable (older edit folders) it is rebuilt once from `<base>.history.jsonl`
-    (oldest first, first carrier wins)."""
+    (oldest first, first carrier wins). r5 (Vera): it is also rebuilt when the history file is newer than it (a crash
+    between the two writes, an old editor saving there) or when a mark value in `need` is not in it, so a lost entry
+    can never turn a seen value into a "fresh" one. In normal use the index is written after every history append, so
+    neither case costs a full read."""
     p = _marks_index_path(k, base)
+    h = _history_path(k, base)
     try:
         idx = json.loads(p.read_text(encoding="utf-8"))
-        if isinstance(idx, dict):
+        fresh = not h.is_file() or h.stat().st_mtime <= p.stat().st_mtime
+        known = all(str(v) in (idx.get(key) or {}) for key, v in (need or {}).items() if v is not None)
+        if isinstance(idx, dict) and fresh and known:
             return idx
-    except (OSError, ValueError):
+    except (OSError, ValueError, AttributeError):
         pass
     idx: dict = {}
-    h = _history_path(k, base)
     if h.is_file():
         with h.open(encoding="utf-8") as f:
             for line in f:
@@ -323,7 +328,7 @@ def save_map(k: str, base: str, body: SaveBody):
     p.parent.mkdir(parents=True, exist_ok=True)
     # T-154 (rulebook a2, r4): a mark value seen before is kept only on the map it was first saved with; a new value is
     # a fresh check (the same rule as the cloud put_map, cloud/mapdoc.stale_marks); seen values in <base>.marks.json
-    idx = _marks_index(k, base)
+    idx = _marks_index(k, base, {key: body.map.get(key) for key in CHECK_MARKS})
     for key in stale_marks(body.map, lambda key, val: idx.get(key, {}).get(str(val))):
         body.map.pop(key, None)
     tmp = p.with_suffix(".tmp")
@@ -341,10 +346,12 @@ def save_map(k: str, base: str, body: SaveBody):
                 f.seek(0)
             tail = f.read().decode("utf-8", errors="replace").rstrip("\n").rsplit("\n", 1)
             last = tail[-1] if tail else None
-    if line != last:
+    appended = line != last
+    if appended:
         with h.open("a", encoding="utf-8", newline="\n") as f:     # "\n" only, so the repeat check above matches
             f.write(line + "\n")
-    if _index_marks(idx, body.map) or not _marks_index_path(k, base).is_file():
+    # written after every history append (r5: kept newer than the history, so the next save need not rebuild it)
+    if _index_marks(idx, body.map) or appended or not _marks_index_path(k, base).is_file():
         _marks_index_path(k, base).write_text(json.dumps(idx, ensure_ascii=False), encoding="utf-8")
     return {"saved": True, "at": datetime.now(timezone.utc).isoformat()}
 
