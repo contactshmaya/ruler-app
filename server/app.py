@@ -317,7 +317,7 @@ def get_map(k: str, source: str):
     m = json.loads(p.read_text(encoding="utf-8"))
     forget_handles(keep_kitchen=k)                     # T-156 r3: another photo's map is closed by opening this one
     if HANDLE_WARM and isinstance(m, dict) and m.get("fronts"):
-        threading.Thread(target=_warm_handles, args=(k, m), daemon=True).start()     # T-156 r2
+        queue_warm(k, m)                                 # T-156: detect its handles in the background
     return m
 
 
@@ -359,6 +359,8 @@ def save_map(k: str, base: str, body: SaveBody):
     # written after every history append (r5: kept newer than the history, so the next save need not rebuild it)
     if _index_marks(idx, body.map) or appended or not _marks_index_path(k, base).is_file():
         _marks_index_path(k, base).write_text(json.dumps(idx, ensure_ascii=False), encoding="utf-8")
+    if HANDLE_WARM and isinstance(body.map, dict) and body.map.get("fronts"):
+        queue_warm(k, body.map)                          # T-156 r4: the saved map's handles, ready before straighten
     return {"saved": True, "at": datetime.now(timezone.utc).isoformat()}
 
 
@@ -463,7 +465,8 @@ STRAIGHTEN_HANDLE_PACK = {"handles": {"enabled": True, "paint_over": False}}
 # `handle_mask` and `refine_handles`, about 3/4 of the time) are remembered per photo, keyed by their exact inputs
 # (the front's quad bytes, kind, the occluder / quad masks' hashes, settings): a front whose quad or surroundings changed
 # at all is detected again, no threshold (Vera r2: a 12 px margin let a line cross a pull). `build_mask` itself runs in
-# full every time, so the mask is byte for byte the fresh one; the same map again gets its stored mask. Memory only,
+# full every time, so the mask is byte for byte the fresh one; the same map again gets its stored mask (r4: stored
+# and found only under the hash of the exact map it was built for - never an older map's mask). Memory only,
 # never on disk. Key per photo: the photo's pixels (SHA-256) + HANDLE_DETECTOR_VERSION (hash of the detector code, the
 # kitchens pack and the settings). Freed when the editor opens another photo's map or another set, and by a byte budget.
 HANDLE_CACHE_BYTES = 150 * 2 ** 20   # all photos together (stored as tight crops; counted, not estimated)
@@ -655,13 +658,63 @@ def straighten_handles(spec: dict, img, cache: bool = True, kitchen: str | None 
 
 
 def _warm_handles(k: str, spec: dict) -> None:
-    """Background: detect a photo's handles when its map opens (once per photo and map)."""
+    """Detect the handles for this photo + map (stored under the map's own key; skipped when already stored)."""
     try:
         straighten_handles(spec, _image(k), kitchen=k)
     except HTTPException:                                # no photo: nothing to warm
         return
     except Exception as e:                               # a warm-up never fails a request; straighten will retry
         log_error(f"warm handles {k}", e)
+
+
+# T-156 r4: one background worker; the newest opened / saved map wins (older queued ones are dropped, so a burst of
+# saves builds only the last). A straighten for that map waits on `_handle_lock` while it is built, then finds it; a
+# straighten for any other map builds its own. A mask is only ever used for the exact map it was built for.
+_warm_cv = threading.Condition()
+_warm_next: dict = {}                                    # at most one entry: kitchen -> map
+_warm_state = {"thread": None, "busy": False}
+
+
+def queue_warm(k: str, spec: dict) -> None:
+    with _warm_cv:
+        _warm_next.clear()
+        _warm_next[k] = spec
+        t = _warm_state["thread"]
+        if t is None or not t.is_alive():
+            t = threading.Thread(target=_warm_worker, name="handle-warm", daemon=True)
+            _warm_state["thread"] = t
+            t.start()
+        _warm_cv.notify_all()
+
+
+def _warm_worker() -> None:
+    while True:
+        with _warm_cv:
+            if not _warm_next:
+                _warm_cv.wait(timeout=30)
+            if not _warm_next:                           # idle: end; the next queue_warm starts a new one
+                _warm_state["thread"] = None
+                return
+            k, spec = _warm_next.popitem()
+            _warm_state["busy"] = True
+        try:
+            _warm_handles(k, spec)
+        finally:
+            with _warm_cv:
+                _warm_state["busy"] = False
+                _warm_cv.notify_all()
+
+
+def wait_warm_idle(timeout: float = 60.0) -> bool:
+    """Tests / benches: True once nothing is queued and no build runs."""
+    end = time.monotonic() + timeout
+    with _warm_cv:
+        while _warm_next or _warm_state["busy"]:
+            left = end - time.monotonic()
+            if left <= 0:
+                return False
+            _warm_cv.wait(timeout=min(left, 0.1))
+    return True
 
 
 def straighten_lines(spec: dict, img, kitchen: str | None = None) -> dict:

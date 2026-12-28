@@ -116,6 +116,10 @@ class TestStraightenHandles(unittest.TestCase):
                              json.dumps(old_straighten(spec(t), kitchen()), sort_keys=True))
 
 
+def _sig_lines(spec):
+    return json.dumps(spec["lines"], sort_keys=True)
+
+
 # T-156 r2 / r3: the handle detection is remembered per photo in memory; the mask always equals a fresh run.
 class TestHandleCache(unittest.TestCase):
     def setUp(self):
@@ -236,6 +240,75 @@ class TestHandleCache(unittest.TestCase):
             self.app.straighten_handles(sp, im)
         self.assertEqual(len(self.app._handle_cache), self.app.HANDLE_CACHE_PHOTOS)
         self.assertLessEqual(self.app.HANDLE_CACHE_BYTES, 150 * 2 ** 20)
+
+    def slow_detect(self, started, delay=0.6):
+        """_detect_handles that signals its start and takes `delay` s (a re-warm in progress)."""
+        import time as _t
+        real, calls = self.app._detect_handles, []
+
+        def slow(spec, img, memo_ent=None):
+            calls.append(_sig_lines(spec))
+            started.set()
+            _t.sleep(delay)
+            return real(spec, img, memo_ent)
+        return slow, calls
+
+    def test_straighten_pressed_during_a_rewarm_waits_and_uses_that_mask(self):
+        import threading
+        from unittest import mock
+        sp, img = spec_open(11), kitchen_one_surface("near")
+        started = threading.Event()
+        slow, calls = self.slow_detect(started)
+        with mock.patch.object(self.app, "_detect_handles", slow), mock.patch.object(self.app, "_image", lambda k: img):
+            self.app.queue_warm("k", sp)                                         # the editor just saved this map
+            self.assertTrue(started.wait(5))
+            v2 = straighten_lines(sp, img)["V2"]                                 # pressed while it builds
+            self.assertTrue(self.app.wait_warm_idle(10))
+        self.assertEqual(len(calls), 1)                                          # waited, then used the warm's mask
+        self.assertEqual(v2["action"], "flag_handle")
+        self.assertEqual(self.app.straighten_handles(sp, img).tobytes(),
+                         self.app.straighten_handles(sp, img, cache=False).tobytes())
+
+    def test_straighten_never_uses_a_mask_built_for_another_map(self):
+        import threading
+        from unittest import mock
+        img = kitchen_one_surface("near")
+        older = spec_open(11)
+        older["lines"]["B"] = [[0, 289], [520, 289]]                             # Vera's map: B 11 px high
+        started = threading.Event()
+        slow, calls = self.slow_detect(started)
+        with mock.patch.object(self.app, "_detect_handles", slow), mock.patch.object(self.app, "_image", lambda k: img):
+            self.app.queue_warm("k", older)                                      # a re-warm of the older map runs ...
+            self.assertTrue(started.wait(5))
+            v2 = straighten_lines(spec_open(11), img)["V2"]                      # ... B was dragged to the joint
+            self.assertTrue(self.app.wait_warm_idle(10))
+        self.assertEqual(len(calls), 2)                                          # its own build, not the older mask
+        self.assertFalse(v2["apply"], v2)
+        self.assertEqual(v2["action"], "flag_handle")
+
+    def test_saves_in_a_burst_build_only_the_newest_map(self):
+        import threading
+        from unittest import mock
+        img = kitchen_one_surface("near")
+        maps = []
+        for dy in (0, 1, 2, 3):
+            m = spec_open(11)
+            m["lines"]["T"] = [[0, 100 + dy], [520, 100 + dy]]
+            maps.append(m)
+        started = threading.Event()
+        slow, calls = self.slow_detect(started, 0.4)
+        with mock.patch.object(self.app, "_detect_handles", slow), mock.patch.object(self.app, "_image", lambda k: img):
+            self.app.queue_warm("k", maps[0])
+            self.assertTrue(started.wait(5))
+            for m in maps[1:]:
+                self.app.queue_warm("k", m)
+            self.assertTrue(self.app.wait_warm_idle(10))
+        self.assertEqual(calls, [_sig_lines(maps[0]), _sig_lines(maps[3])])
+
+    def test_save_and_open_queue_a_rewarm(self):
+        import inspect
+        self.assertIn("queue_warm(k, body.map)", inspect.getsource(self.app.save_map))
+        self.assertIn("queue_warm(k, m)", inspect.getsource(self.app.get_map))
 
     def test_straighten_with_the_cache_keeps_the_handle_rule(self):
         sp, img = spec_open(11), kitchen_one_surface("near")
