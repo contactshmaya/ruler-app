@@ -6,6 +6,7 @@ import { EngineError, type CloudClient, type Health, type Job, type Limits, type
 import { isCountry, type Country } from './locale';
 import type { LoginNote } from './auth';
 import { seedPreviews, type PreviewStateOf } from './previews';
+import { loadRace } from './loadRace';
 import { jobOpen, mapUnfinished, MAP_CONSENT_VERSION, NOT_INVITED, limitAckKey, limitDay, limitWarning, overLimitAckKey, photoCount, photoOrder, pollJob, stopsUploads, UPLOAD_NOT_ALLOWED, type ReasonLike, type Unfinished } from './shell';
 
 /** T-025: what the shell keeps on the device for a photo (request ids of its map and preview). */
@@ -164,6 +165,9 @@ export function createShellStore(d: ShellDeps) {
       set({ limits, limitWarn: warnFor(limits, get().userId) });
     };
     const rendering = new Set<string>();     // photos whose preview request is on its way (a 2nd tap starts nothing)
+    // T-155: project reads – only the newest applies; a photo whose map, upload or delete landed while one ran keeps
+    // what this device has now (the read is older: a finished map would show as missing and could be asked for again)
+    const projectLoads = loadRace();
     const counted = (p: Project) => set({ photoCounts: { ...get().photoCounts, [p.project_id]: p.photos.length } });
 
     async function follow(photoId: string, job: Job) {
@@ -173,6 +177,7 @@ export function createShellStore(d: ShellDeps) {
       }).catch((e) => { set({ refusal: refusal(e, 'map', photoId) }); return null; });
       if (end?.status === 'done') {
         const mv = await d.client.getMap(photoId).catch(() => null);
+        projectLoads.edit(photoId);
         set({ maps: { ...get().maps, [photoId]: mv?.version ?? null },
           unfinished: { ...get().unfinished, [photoId]: mapUnfinished(end) } });   // T-094
       }
@@ -252,8 +257,9 @@ export function createShellStore(d: ShellDeps) {
 
       async openProject(id) {
         if (get().project?.project_id !== id) set({ project: null, maps: {}, jobs: {}, unfinished: {}, previews: {} });
+        const load = projectLoads.start();
         try {
-          const p = await d.client.project(id);
+          let p = await d.client.project(id);
           const maps: Record<string, number | null> = {};
           await Promise.all(p.photos.map(async (ph) => {
             const mv = await d.client.getMap(ph.photo_id);
@@ -267,10 +273,23 @@ export function createShellStore(d: ShellDeps) {
           // T-094: the engine's unfinished flags (a reload, another device)
           const unfinished: Record<string, Unfinished | null> = {};
           for (const ph of p.photos) unfinished[ph.photo_id] = ph.map_unfinished ?? null;
+          // T-155: a newer open (Photos, Preview and Processing each open the job) or a delete meanwhile applies its own
+          if (!load.latest()) return;
+          const cur = get().project;
+          if (cur?.project_id === id) {
+            // photos uploaded, deleted or mapped while this read ran: this device's state is newer than the read
+            const hit = (x: string) => load.edited(x);
+            const had = new Set(p.photos.map((x) => x.photo_id));
+            const now = new Set(cur.photos.map((x) => x.photo_id));
+            p = { ...p, photos: [...p.photos.filter((x) => !hit(x.photo_id) || now.has(x.photo_id)),
+              ...cur.photos.filter((x) => hit(x.photo_id) && !had.has(x.photo_id))] };
+            for (const x of Object.keys(maps)) if (hit(x)) { if (x in get().maps) maps[x] = get().maps[x]!; else delete maps[x]; }
+            for (const x of Object.keys(unfinished)) if (hit(x) && x in get().unfinished) unfinished[x] = get().unfinished[x]!;
+          }
           set({ project: { ...p, photos: photoOrder(p.photos) }, maps: { ...get().maps, ...maps }, refusal: null, unfinished,
             mapConsent: { ...get().mapConsent, ...consent }, previews: seedPreviews(get().previews, p.photos) });
           counted(p);
-        } catch (e) { set({ refusal: refusal(e, 'project') }); }
+        } catch (e) { if (load.latest()) set({ refusal: refusal(e, 'project') }); }
       },
 
       async setClosed(closed) {
@@ -303,6 +322,7 @@ export function createShellStore(d: ShellDeps) {
           }
         }
         photoDeviceKeys(photoId).forEach((k) => d.kv.del(k));
+        projectLoads.edit(photoId);
         const drop = <T,>(r: Record<string, T>) => { const { [photoId]: _gone, ...rest } = r; return rest; };
         const cur = get().project;
         const project = cur ? { ...cur, photos: cur.photos.filter((x) => x.photo_id !== photoId) } : cur;
@@ -328,6 +348,7 @@ export function createShellStore(d: ShellDeps) {
         const uid = get().userId;
         if (uid) d.kv.del(overLimitAckKey(uid, projectId));
         const { [projectId]: _gone, ...photoCounts } = get().photoCounts;
+        if (open) projectLoads.drop();   // T-155: a read of the deleted job still running brings nothing back
         set({ busy: false, refusal: null, photoCounts,
           projects: get().projects?.filter((x) => x.project_id !== projectId) ?? null,
           ...(open ? { project: null, maps: {}, jobs: {}, unfinished: {}, previews: {} } : {}),
@@ -351,6 +372,7 @@ export function createShellStore(d: ShellDeps) {
           const ph = await d.client.uploadPhoto(p.project_id, bytes, contentType,
             { requestId: d.uuid(), allowSmall: o.allowSmall });
           const cur = get().project;
+          projectLoads.edit(ph.photo_id);
           const photos = cur && !cur.photos.some((x) => x.photo_id === ph.photo_id) ? [...cur.photos, ph] : cur?.photos ?? [ph];
           set({ busy: false, project: cur ? { ...cur, photos } : cur, maps: { ...get().maps, [ph.photo_id]: null }, refusal: null });
           if (cur) counted({ ...cur, photos });

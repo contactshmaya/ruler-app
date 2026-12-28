@@ -14,6 +14,7 @@ import {
 import type { Country } from './locale';
 import { emptyKitchen, sameKitchen, syncKitchen, type KitchenDoc } from './kitchen';
 import type { JobLook } from './setupSteps';
+import { loadRace } from './loadRace';
 
 /** T-042 (CTO Q6, app-CLAUDE §6a): the job's kitchen as last edited on this device, and the engine version that edit
  * started from. Kept until the engine has it; a failed sync keeps it and shows the reason. */
@@ -136,8 +137,11 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
     return w(write);
   };
   let jobSeq = 0;
-  let openSeq = 0;    // T-153: counts job opens (only the newest one's answer is applied)
-  let quoteSeq = 0;   // T-153: counts quote edits (a load that started before one must not overwrite it)
+  // T-153 / T-155: job opens – only the newest one's answer is applied; a quote edit ('quote') or a map edit
+  // ('map:<photo>') made while it ran is newer than what it read and stays
+  const opens = loadRace();
+  // T-155: settings reads – only the newest applies; a settings change made while one ran, or still being saved, stays
+  const settingsLoads = loadRace();
   // T-019 r8 (Vera a): the state belongs to the job it was saved for; an answer that comes after another job opened
   // (or after a newer save) changes nothing
   async function savingJob(job: string, run: () => Promise<void>) {
@@ -224,17 +228,23 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
     async loadSettings(t) {
       // always from the backend: another login on this device must never see the previous carpenter's prices
       // the currency of new quotes follows the account's country (shown, not saved: the carpenter's numbers stay)
-      set({ saveState: 'idle' });   // T-019 r4: nothing changed yet on this screen
+      // T-155: unless a save is still on its way (its chip must not jump back to idle)
+      if (get().saveState !== 'saving') set({ saveState: 'idle' });   // T-019 r4: nothing changed yet on this screen
+      const load = settingsLoads.start();
       const saved = await d.backend.loadSettings();
       // T-020: rates saved per ft² before they were canonical load per m² (idempotent; saved by the next edit)
       const s0 = settingsForCountry(withDefaults(saved ? migrateRates(saved) : {}, t, country()), country());
       // T-019 r4/r5: an old negative or unreadable rate loads as not set (the next edit saves); a stored 0 stays 0
       // T-123: brand-new settings start the first-run steps (core/setupSteps.ts); saved ones keep their mark or none
       const s: QuoteSettings = { ...s0, tax: fixTaxRate(s0.tax), ...(saved ? {} : { setup: 'pending' as const }) };
+      // T-155: a newer read, a logout meanwhile (drop) or a change saved meanwhile: this read applies nothing (two
+      // screens read the settings one after the other; the older answer used to put back what it read before the edit)
+      if (!load.latest() || load.edited()) return get().settings ?? s;
       set({ settings: s });
       // T-018: the first defaults are kept at once, so a later country change can't swap the tax under quotes already
-      // priced with them (only the currency of new quotes follows the country)
-      if (!saved) await d.backend.saveSettings(s);
+      // priced with them (only the currency of new quotes follows the country). T-155: in the settings' write line, so a
+      // change saved after it is never overwritten by it.
+      if (!saved) await writeLatest('settings', () => d.backend.saveSettings(s));
       return s;
     },
 
@@ -248,7 +258,8 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
       // the mark is set by a bad rate and cleared by a new good one; an edit of another field leaves it as it is
       if (bad || next.tax.ratePct !== prev) get().setFieldInvalid(TAX_FIELD.settings, bad);
       set({ settings: s });
-      await saving(() => writeLatest('settings', () => d.backend.saveSettings(s)));
+      // T-155: a settings read that answers while this save is on its way (or started before it) keeps this change
+      await settingsLoads.saving(saving(() => writeLatest('settings', () => d.backend.saveSettings(s))));
     },
 
     async openJob(job, t) {
@@ -260,9 +271,8 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
       // only the newest open applies its answer and ends the loading. An older one that ended first used to end the
       // loading early, the quote screen came up, and the newer open then put back the quote it had read before the
       // carpenter's first tap (a front picked on the scale step was lost). A change saved while this load ran stays too.
-      const n = ++openSeq;
-      const q0 = quoteSeq;
-      const latest = () => n === openSeq && get().job === job;
+      const load = opens.start();
+      const latest = () => load.latest() && get().job === job;
       try {
         await get().loadSettings(t);
         const [p, q] = await Promise.all([d.client.project(job), d.backend.loadJob(job)]);
@@ -287,13 +297,27 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
         }));
         const maps = got.filter((m): m is PhotoMap => m !== null);
         // T-018 / T-019: a new quote gets the account's country and currency now; a saved one keeps the ones it was made in
-        const kv = await readKitchen(job, maps, photos.map((x) => x.photo_id));
+        let kv = await readKitchen(job, maps, photos.map((x) => x.photo_id));
         // a kitchen edit made while this load ran (e.g. a tap on the screen still showing the last load) is newer than
         // what was read: it stays (its save carries the version it started from)
         if (!latest()) return;
         const keep = kitchenSeq !== seq0 && get().job === job && get().kitchen;
-        const edited = quoteSeq !== q0 ? get().quote : null;
-        set({ title: p.title, quote: edited ?? openedQuote(q, country()), photos, maps, loading: false, codesError, ...(keep ? {} : kv) });
+        const edited = load.edited('quote') ? get().quote : null;
+        // T-155: a map changed on the Openings or Drawing tab while this load ran (setMap) is newer than what was read:
+        // it stays, and the kitchen read here follows it (as setMap does)
+        const shown = new Map(get().maps.map((m) => [m.photo, m]));
+        let kept = false;
+        const merged = maps.map((m) => {
+          const cur = shown.get(m.photo);
+          if (!cur || !load.edited(`map:${m.photo}`)) return m;
+          kept = true;
+          return withMap(m, cur.map);
+        });
+        if (kept && !keep && kv.kitchen) {
+          const k = syncKitchen(kv.kitchen, merged, photos.map((x) => x.photo_id));
+          if (JSON.stringify(k) !== JSON.stringify(kv.kitchen)) kv = { ...kv, kitchen: k, kitchenDirty: true };
+        }
+        set({ title: p.title, quote: edited ?? openedQuote(q, country()), photos, maps: merged, loading: false, codesError, ...(keep ? {} : kv) });
       } catch (e) {
         if (latest()) set({ loading: false, error: e instanceof EngineError ? e.reason : 'SERVER_ERROR' });
       }
@@ -312,9 +336,9 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
         next = { ...next, simple: { ...next.simple, tax: { ...next.simple.tax, ratePct: taxRateOk(prev) ? prev : null } } };
       }
       if (bad || changed) get().setFieldInvalid(TAX_FIELD.job, bad);
-      quoteSeq += 1;
       set({ quote: next });
-      await saving(() => savingJob(job, () => writeLatest(`job:${job}`, () => d.backend.saveJob(job, next))));
+      // T-153 / T-155: a job open that answers while this save is on its way (or started before it) keeps this quote
+      await opens.saving(saving(() => savingJob(job, () => writeLatest(`job:${job}`, () => d.backend.saveJob(job, next)))), 'quote');
     },
 
     saveKitchen(next) {
@@ -350,15 +374,8 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
     },
 
     setMap(photo, map) {
-      set({
-        maps: get().maps.map((m) => {
-          if (m.photo !== photo) return m;
-          // T-009d: a new row type makes the engine's codes from the last load out of date – the codes are worked out
-          // here (rowCodes follows row_override) until the next load brings the engine's, which follow it too
-          if (m.codes && m.map.row_override !== map.row_override) { const out = { ...m, map }; delete out.codes; return out; }
-          return { ...m, map };
-        }),
-      });
+      opens.edit(`map:${photo}`);   // T-155: a load running now keeps this map
+      set({ maps: get().maps.map((m) => (m.photo === photo ? withMap(m, map) : m)) });
       // T-042: a front drawn or removed on these tabs: the kitchen follows (a new front gets the next free number;
       // it is saved by the kitchen screen's next change)
       const k = get().kitchen;
@@ -370,14 +387,19 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
 
     async forgetJob(job) {
       if (get().job === job) {
-        set({ job: null, title: '', quote: null, photos: [], maps: [], error: null, invalidFields: [],
+        // T-155: a load of it still running applies nothing, and the spinner stops (it used to stay on until the next open)
+        opens.drop();
+        set({ job: null, title: '', quote: null, photos: [], maps: [], loading: false, error: null, invalidFields: [],
           jobSave: { job: null, state: 'idle', reason: null }, kitchen: null, kitchenVersion: 0, kitchenError: null, kitchenSave: 'idle', kitchenDirty: false });
       }
       await d.backend.forgetJob?.(job);
     },
 
     forgetInMemory() {
-      set({ settings: null, job: null, title: '', quote: null, photos: [], maps: [], error: null, saveState: 'idle', invalidFields: [],
+      // T-155: no load still running may put this login's settings, quote or maps back, and the spinner stops
+      opens.drop();
+      settingsLoads.drop();
+      set({ settings: null, job: null, title: '', quote: null, photos: [], maps: [], loading: false, error: null, saveState: 'idle', invalidFields: [],
         jobSave: { job: null, state: 'idle', reason: null }, kitchen: null, kitchenVersion: 0, kitchenError: null, kitchenSave: 'idle', kitchenDirty: false });
     },
 
@@ -387,4 +409,11 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
     },
   };
   });
+}
+
+/** A photo's map replaced. T-009d: a new row type makes the engine's codes from the last load out of date – the codes
+ * are worked out here (rowCodes follows row_override) until the next load brings the engine's, which follow it too. */
+function withMap(m: PhotoMap, map: MapSpec): PhotoMap {
+  if (m.codes && m.map.row_override !== map.row_override) { const out = { ...m, map }; delete out.codes; return out; }
+  return { ...m, map };
 }

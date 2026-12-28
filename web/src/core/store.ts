@@ -20,6 +20,7 @@ import {
 } from './openings';
 import { isPainted } from './ops';
 import { addStrip, canMark, coverOf, setCover, toggleCabinetFront, type CoverPatch } from './underside';
+import { loadRace } from './loadRace';
 import { glassHintOpen, glassOn, glassToggleFor, isGlass, setGlass as glassSet, setGlassInclude as glassInclude, setGlassKind } from './glass';
 
 export type Tool = 'select' | 'add' | 'join' | 'behind' | 'copy' | 'like' | 'fill' | 'doors';   // doors: T-149 "Which doors?"
@@ -184,12 +185,16 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
   let clock = new EditClock(now());
   let saveChain: Promise<void> = Promise.resolve();
   const outbox: { k: string; base: MapSource; map: MapSpec | null; ev: EditEvent | null }[] = [];
+  // T-155: map opens – only the newest one applies its answer; an edit of that map ('<kitchen>:<base>') made while it
+  // ran stays on screen (it is saved; the loaded copy was read before it)
+  const mapLoads = loadRace();
 
   return createStore<EditorState & EditorActions>()((set, get) => {
     /** Unsent saves stay here until the server takes them (a failed save is retried, never dropped). */
     function queueSave(map: MapSpec | null, ev: EditEvent | null) {
       const { kitchen, base } = get();
       if (!kitchen) return;
+      if (map) mapLoads.edit(`${kitchen}:${base}`);
       outbox.push({ k: kitchen, base, map, ev });
       flush();
     }
@@ -342,8 +347,10 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
         // a kitchen without the current kind of map (e.g. the owner's own kitchen: hand map only) opens one it has
         if (info && !info.maps.includes(base) && info.maps.length) base = info.maps[0]!;
         const edited = preferEdit && !!info?.edits.includes(base);
+        const load = mapLoads.start();
         try {
           const parsed = parseMap(await api.getMap(k, base, edited));
+          if (!load.latest()) return;   // T-155: a newer open (another photo or map kind) applies its own answer
           if (!parsed.ok) {
             set({ busy: false, message: { code: 'error.mapInvalid', params: { n: parsed.errors.length } } });
             return;
@@ -371,6 +378,10 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
             const a = parseMap(await api.getMap(k, 'agent', false).catch(() => null));
             agentMap = a.ok ? migrateMap(a.map).map : null;
           }
+          // T-155: a quick switch back and forth: the older open that answers last must not bring its map back; a
+          // change made to this very map while it loaded (a tab still showing it) is newer than the copy read: it stays
+          if (!load.latest()) return;
+          if (load.edited(`${k}:${base}`) && get().kitchen === k && get().base === base && get().map) { set({ busy: false }); return; }
           clock = new EditClock(now());
           set({
             agentMap,
@@ -382,7 +393,7 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
           const ev = event('open', { detail: { from_edit: edited, joined_lines: joined, fronts: map.fronts.length } });
           queueSave(null, ev);
         } catch (e) {
-          set({ busy: false, message: { code: e instanceof ApiError && e.code === 'ENGINE_DOWN' ? 'error.engineDown' : 'error.load' } });
+          if (load.latest()) set({ busy: false, message: { code: e instanceof ApiError && e.code === 'ENGINE_DOWN' ? 'error.engineDown' : 'error.load' } });
         }
       },
 
