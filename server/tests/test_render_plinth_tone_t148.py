@@ -184,12 +184,71 @@ class TestFaceCapUnit(unittest.TestCase):
         self.assertEqual(n, 0)
         np.testing.assert_array_equal(got, out)
 
+    def test_one_run_blends_no_step(self):
+        """r2 (owner's eye, own_hob_std PL3): a run under a light door and a shaded side panel, in two pieces, with a
+        bay (no face above) at its left end: never above the face right above, the bay held too, and no step: from
+        column to column the cap moves by at most the ramp (face gap / BAY_CAP_COLS)."""
+        out, w, spec = self._case(plinth=0.5)
+        out[10:80, 150:280] = 0.2                              # the shaded side panel
+        w[10:80, 20:60] = 0.0                                  # an open bay: no face above x 20-59
+        out[10:80, 20:60] = 0.5
+        spec["fronts"] = [{"id": "K1", "type": "plinth", "run": "K", "quad": [[20, 80], [150, 80], [150, 95], [20, 95]]},
+                          {"id": "K2", "type": "plinth", "run": "K", "quad": [[150, 80], [280, 80], [280, 95], [150, 95]]}]
+        got, n = export_web._plinth_face_cap(out.copy(), w, spec)
+        self.assertGreater(n, 0)
+        Y = (got @ WY)[80:96, 20:281]
+        col = np.median(Y, 0)
+        self.assertLessEqual(float(Y[:, 130:260].max()), 0.2 + 1e-5)           # under the panel: its level
+        self.assertLessEqual(float(Y[:, 40:130].max()), 0.40 + 1e-5)            # under the door: no lighter than it
+        self.assertLessEqual(float(Y[:, :40].max()), 0.40 + 1e-5)               # the bay: held to the run's faces
+        Lc = 116.0 * np.cbrt(col) - 16.0                       # the ramp runs in L*: even to the eye
+        ramp = ((116.0 * np.cbrt(0.40) - 16.0) - (116.0 * np.cbrt(0.2) - 16.0)) / render.BAY_CAP_COLS
+        # no step (to x 279: the fixture's x 280 is the plinth's last column, with no face above it)
+        self.assertLessEqual(float(np.abs(np.diff(Lc[:-1])).max()), ramp + 1e-3)
+        self.assertAlmostEqual(float(col[0]), 0.40, places=4)                  # far from the panel: the door's level
+
+    def test_touching_plinths_blend_like_one_run(self):
+        """r2: two plinths of different runs that touch read as one kick (own_hob_std PL3 meets the PL2 run's end):
+        they blend across the join too."""
+        out, w, spec = self._case(plinth=0.5)
+        out[10:80, 150:280] = 0.2
+        spec["fronts"] = [{"id": "K1", "type": "plinth", "quad": [[20, 80], [149, 80], [149, 95], [20, 95]]},
+                          {"id": "K2", "type": "plinth", "quad": [[150, 80], [280, 80], [280, 95], [150, 95]]}]
+        got, _ = export_web._plinth_face_cap(out.copy(), w, spec)
+        col = np.median((got @ WY)[82:94, 20:281], 0)
+        self.assertLess(float(col[125]), 0.40 - 0.05)          # K1 ramps down towards the panel, no step at x 150
+
+    def test_separate_plinths_keep_their_own_level(self):
+        out, w, spec = self._case(plinth=0.5)
+        out[10:80, 150:280] = 0.2
+        spec["fronts"] = [{"id": "K1", "type": "plinth", "quad": [[20, 80], [120, 80], [120, 95], [20, 95]]},
+                          {"id": "K2", "type": "plinth", "quad": [[160, 80], [280, 80], [280, 95], [160, 95]]}]
+        got, _ = export_web._plinth_face_cap(out.copy(), w, spec)
+        Y = got @ WY
+        self.assertAlmostEqual(float(np.median(Y[82:94, 30:110])), 0.40, places=4)   # not touching: own level
+        self.assertAlmostEqual(float(np.median(Y[82:94, 170:270])), 0.20, places=4)
+
     def test_keep_plinth_untouched(self):
         out, w, spec = self._case()
         out[80:85, 100:160] = 0.7
         spec["fronts"][0]["plinth"] = "keep"
         got, n = export_web._plinth_face_cap(out.copy(), w, spec)
         self.assertEqual(n, 0)
+
+    def test_light_material_plinth_under_dark_fronts_untouched(self):
+        """Vera on fdfbed6: a white / silver / black plinth keeps its own tone, only the front-colour plinth is held."""
+        for mat in ("white", "silver", "black", "keep"):
+            out, w, spec = self._case(face=0.05, plinth=0.8)  # dark fronts, light plinth
+            spec["fronts"][0]["plinth"] = mat
+            got, n = export_web._plinth_face_cap(out.copy(), w, spec)
+            self.assertEqual(n, 0, mat)
+            np.testing.assert_array_equal(got, out)
+        for mat in ("front", "auto", None):                    # the default: held to the face
+            out, w, spec = self._case(face=0.05, plinth=0.8)
+            if mat is not None:
+                spec["fronts"][0]["plinth"] = mat
+            got, n = export_web._plinth_face_cap(out.copy(), w, spec)
+            self.assertGreater(n, 0, mat)
 
     def test_switch_on(self):
         self.assertTrue(export_web.RULER_PLINTH_FACE_CAP)

@@ -687,8 +687,14 @@ def _clean_edges(out, ref, spec):
 # light the plinth was held to. After the last look step (_plinth_face_cap_u8, just before the keep cut-out), no
 # recoloured plinth pixel is lighter (luminance) than the face right above its column: the median of the face's rows
 # just above the plinth (past the face's 2 px edge ring), with thin dark joints in that profile filled the way
-# render.py fills a plinth's old board joints (a grey closing along x, 2 x PLINTH_JOINT_PX + 1 wide). Columns with no
-# painted face above keep render.py's caps (T-113 b / r7b). Only pixels the render painted change; the colour is
+# render.py fills a plinth's old board joints (a grey closing along x, 2 x PLINTH_JOINT_PX + 1 wide). r2 (owner's eye,
+# own_hob_std PL3: held per column it showed three tones in one run, a flat grey block under a shaded side panel with
+# hard steps to the cream beside it): one blended cap per plinth run (one run id, or touching) - each face's level,
+# ramped up in L* to the run's lightest face over BAY_CAP_COLS columns (the bay cap's ramp), lowest wins - on the whole
+# run, columns with no face above included. Never above the face right above, no step. Only plinths painted in the
+# fronts' colour (rule "front", the
+# default, and "auto" which maps to it); "keep" and Yuval's white / black / silver materials are never touched (a white
+# plinth under dark fronts stays white; Vera on fdfbed6). Only pixels the render painted change; the colour is
 # scaled, its hue kept. A plinth darker than the face (every correct one) is byte-for-byte unchanged. False = as before.
 RULER_PLINTH_FACE_CAP = True
 
@@ -716,9 +722,15 @@ def _plinth_face_cap_u8(r, img, spec):
 
 
 def _plinth_face_cap(out, w, spec, painted=None):
-    """RULER-APP (T-148): out (linear BGR, the look's result) with each recoloured plinth held to the face above it.
+    """RULER-APP (T-148): out (linear BGR, the look's result) with each recoloured plinth run held to the face above it.
     w: the painted fronts' weight (> 0 on a face); painted: the pixels the render changed (None = all).
-    Returns (out, pixels held)."""
+    r2 (owner's eye, own_hob_std PL3: held per column, the part under a shaded side panel came out a flat grey block
+    with hard steps against the cream parts beside it, three tones in one run): one cap over the whole plinth RUN (its
+    pieces share a "run" id; plinths that touch count as one run too), blended: at each column the lowest of, for every
+    measured face column, that face's level ramped up to the run's lightest face over BAY_CAP_COLS columns (the bay
+    cap's ramp length). So it is never above the face right above, never steps, and covers the columns with no face
+    above too. (A single level per run, the darkest face, was tried first: it darkened correct runs by 15-50 L on the
+    bench wherever one shaded or odd face column sat over a long run.) Returns (out, pixels held)."""
     import cv2
     import render as _R
     wy = np.array([0.0722, 0.7152, 0.2126], np.float32)
@@ -726,9 +738,15 @@ def _plinth_face_cap(out, w, spec, painted=None):
     face = w > 0
     jw = int(getattr(_R, "PLINTH_JOINT_PX", 6))
     held = 0
+    runs, items = {}, []
     for e in _R._extras(spec):
-        if e["type"] != "plinth" or str(e.get("plinth", "auto")) == "keep":
+        if e["type"] != "plinth":
             continue
+        mode = str(e.get("plinth", _R.RULER_PLINTH_DEFAULT))  # as render._prepare_extras reads it
+        if mode == "auto":
+            mode = _R.RULER_PLINTH_DEFAULT
+        if mode != "front":                                 # Vera: only a plinth in the fronts' own paint; "keep",
+            continue                                        # white / black / silver keep their own tone
         q = np.asarray(e["poly"], float)
         x0, y0 = max(int(np.floor(q[:, 0].min())), 0), max(int(np.floor(q[:, 1].min())), 0)
         x1, y1 = min(int(np.ceil(q[:, 0].max())) + 1, W), min(int(np.ceil(q[:, 1].max())) + 1, H)
@@ -758,8 +776,6 @@ def _plinth_face_cap(out, w, spec, painted=None):
                 continue
             lvl[c] = float(np.median(out[run, X] @ wy))
         ok = np.isfinite(lvl)
-        if not ok.any():
-            continue
         n = lvl.size
         dil = np.full(n, np.nan, np.float32)                # grey closing over the measured columns only
         for c in range(n):
@@ -772,14 +788,74 @@ def _plinth_face_cap(out, w, spec, painted=None):
             v = dil[max(c - jw, 0):c + jw + 1]
             v = v[np.isfinite(v)]
             cap[c] = v.min()
-        reg = out[y0:y1, x0:x1]
-        Y = reg @ wy
-        over = P & (Y > cap[None, :])
-        k = int(over.sum())
-        if k:
-            f = np.where(over, cap[None, :] / np.maximum(Y, 1e-6), 1.0).astype(np.float32)
-            out[y0:y1, x0:x1] = reg * f[..., None]
-            held += k
+        rk = str(e.get("run") or e.get("split_from") or e.get("id"))
+        items.append(dict(rk=rk, box=(x0, y0, x1, y1), m=m > 0, P=P, cap=cap))
+    # r2: the plinths that read as one kick blend together: one run id, or touching (2 px) - own_hob_std's PL3 meets
+    # the end of the PL2 run at the panel's edge, and the eye reads both as one plinth
+    par = list(range(len(items)))
+
+    def _f(i):
+        while par[i] != i:
+            par[i] = par[par[i]]
+            i = par[i]
+        return i
+    for i in range(len(items)):
+        for j in range(i + 1, len(items)):
+            a, b = items[i], items[j]
+            if a["rk"] == b["rk"]:
+                par[_f(i)] = _f(j)
+                continue
+            (ax0, ay0, ax1, ay1), (bx0, by0, bx1, by1) = a["box"], b["box"]
+            X0, Y0, X1, Y1 = max(ax0, bx0) - 2, max(ay0, by0) - 2, min(ax1, bx1) + 2, min(ay1, by1) + 2
+            if X1 <= X0 or Y1 <= Y0:
+                continue
+            ma = np.zeros((Y1 - Y0, X1 - X0), bool)
+            mb = np.zeros_like(ma)
+            for it, mm in ((a, ma), (b, mb)):
+                x0, y0, x1, y1 = it["box"]
+                sx0, sy0 = max(x0, X0), max(y0, Y0)
+                sx1, sy1 = min(x1, X1), min(y1, Y1)
+                if sx1 > sx0 and sy1 > sy0:
+                    mm[sy0 - Y0:sy1 - Y0, sx0 - X0:sx1 - X0] = it["m"][sy0 - y0:sy1 - y0, sx0 - x0:sx1 - x0]
+            if (cv2.dilate(ma.astype(np.uint8), np.ones((5, 5), np.uint8)).astype(bool) & mb).any():
+                par[_f(i)] = _f(j)
+    for i, it in enumerate(items):
+        runs.setdefault(_f(i), []).append((it["box"], it["P"], it["cap"]))
+    nb = int(getattr(_R, "BAY_CAP_COLS", 30))
+    for rk, pieces in runs.items():                         # r2: one blended cap over the whole run
+        X0 = min(b[0] for b, _, _ in pieces)                # the run's face profile along x (all its pieces)
+        prof = np.full(max(b[2] for b, _, _ in pieces) - X0, np.inf, np.float32)
+        for (x0, _, x1, _), _, c in pieces:
+            prof[x0 - X0:x1 - X0] = np.minimum(prof[x0 - X0:x1 - X0], c)
+        ok = np.isfinite(prof)                              # ramp sources: measured columns at least PLINTH_JOINT_PX
+        src = ok.copy()                                     # inside a measured stretch (the closing cannot fill a
+        for k_ in range(1, jw + 1):                         # face's dark side edge at a stretch's end; own_075318)
+            src[k_:] &= ok[:-k_]
+            src[:-k_] &= ok[k_:]
+        src[:jw] = False
+        src[-jw:] = False
+        xs, cs = np.arange(X0, X0 + prof.size)[src], prof[src]
+        if xs.size:
+            mx = xs.astype(np.float32)
+            mc = 116.0 * np.cbrt(np.maximum(cs, 0.0)) - 16.0    # the ramp in L* (even to the eye), back to Y below
+            top = float(mc.max())                           # the run's lightest face
+        for (x0, y0, x1, y1), P, c in pieces:
+            env = c.astype(np.float32)                      # every measured column: never above its own face
+            if xs.size:
+                X = np.arange(x0, x1, dtype=np.float32)[:, None]
+                t = np.minimum(np.abs(X - mx[None, :]) / nb, 1.0)
+                envL = (mc[None, :] + (top - mc[None, :]) * t).min(1)   # <= each face, ramps up
+                env = np.minimum(env, (((envL + 16.0) / 116.0) ** 3).astype(np.float32))
+            if not np.isfinite(env).any():
+                continue
+            reg = out[y0:y1, x0:x1]
+            Y = reg @ wy
+            over = P & (Y > env[None, :])
+            k = int(over.sum())
+            if k:
+                f = np.where(over, env[None, :] / np.maximum(Y, 1e-6), 1.0).astype(np.float32)
+                out[y0:y1, x0:x1] = reg * f[..., None]
+                held += k
     return out, held
 
 
