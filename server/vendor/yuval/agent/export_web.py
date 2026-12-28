@@ -383,6 +383,14 @@ def _switch(name, default):
 
 
 CATALOG_LOOK = True
+# RULER-APP (T-149): a wall cabinet's underside strip (type "strip", kind "underside") keeps the photo's own shade against
+# its doors. render.py paints a strip as the new colour x (photo luminance / old reflectance), smoothed, and the look step
+# (catalog_look / real_look) then re-levels only the fronts, so on the owner's low-angle photo the underside ended 28 %
+# darker than the photo's underside/door ratio (0.37 against 0.52) and flatter. On: after the look step every underside
+# pixel is the doors' new colour (their median, linear) x the photo's own luminance there / the photo's door median -
+# the photo's ratio and its light fall-off, in the doors' new colour. Maps without an underside strip: unchanged.
+# False = Yuval's (render.py's strip as it is).
+RULER_UNDERSIDE_TONE = True
 RULER_EXPOSE = False       # RULER-APP: no whole-photo exposure lift (expose() changes every pixel outside the fronts,
                            # which the app's 0.00 % exterior bleed rule refuses). True = Yuval's look.
 EXPOSE_TARGET = 0.6        # הרבעון העליון של הבהירות (ליניארי) מגיע לכאן
@@ -513,6 +521,45 @@ def close_leaves(after, before, spec, report=None):
         tot = float(sum(t[0] for t in texs))
         report.update(share=round(float(done.mean()), 4), texture=round(sum(t[0] * t[1] for t in texs) / tot, 2))
     return out, mask
+
+
+def _underside_tone(photo, r, spec):
+    """RULER-APP (T-149, RULER_UNDERSIDE_TONE): r with every underside strip re-toned on its doors (see the switch)"""
+    import cv2
+    strips = [f for f in spec.get("fronts", []) if f.get("type") == "strip" and f.get("kind") == "underside"
+              and f.get("quad") is not None]
+    if not strips:
+        return r
+    H, W = photo.shape[:2]
+    wy = np.array([0.0722, 0.7152, 0.2126], np.float32)
+    lp = _lin(photo)
+    yp = lp @ wy
+    changed = np.any(r != photo, axis=2)
+    out = r
+    for st in strips:
+        sm = np.zeros((H, W), np.uint8)
+        cv2.fillPoly(sm, [np.round(np.asarray(st["quad"], np.float64)).astype(np.int32)], 1)
+        near = cv2.dilate(sm, np.ones((7, 7), np.uint8))
+        door = np.zeros((H, W), np.uint8)
+        for f in spec.get("fronts", []):
+            if f.get("type", "front") not in ("front", "panel") or f.get("quad") is None:
+                continue
+            fm = np.zeros((H, W), np.uint8)
+            cv2.fillPoly(fm, [np.round(np.asarray(f["quad"], np.float64)).astype(np.int32)], 1)
+            if (fm & near).any():                              # the strip's own doors: their quads meet it
+                door |= cv2.erode(fm, np.ones((9, 9), np.uint8))
+        dm = (door > 0) & changed
+        px = (sm > 0) & changed
+        if dm.sum() < 50 or not px.any():
+            continue
+        y_door = float(np.median(yp[dm]))
+        if y_door <= 1e-4:
+            continue
+        c_door = np.median(_lin(r[dm]), axis=0)                # the doors' new colour (linear, median)
+        if out is r:
+            out = r.copy()
+        out[px] = _srgb(c_door[None, :] * (yp[px] / y_door)[:, None])
+    return out
 
 
 def _lin(x):
@@ -1844,11 +1891,16 @@ def render_job(args):
         if REAL_LOOK and not REAL_LIGHT:                           # 19.11 (מחקר 10): the photo's light field + level
             look = _real_look
         img, r = expose(img, E), look(img, r, spec, code, E, paint)
+        if RULER_UNDERSIDE_TONE:                               # RULER-APP (T-149)
+            r = _underside_tone(img, r, spec)
         if r_v8 is not None and engine == "magazine":
             if lazy:
-                v8_ops.append(lambda x: look(img0, x, spec, code, E, paint))
+                v8_ops.append(lambda x: _underside_tone(img0, look(img0, x, spec, code, E, paint), spec)
+                              if RULER_UNDERSIDE_TONE else look(img0, x, spec, code, E, paint))
             else:
                 r_v8 = look(tools.imread(os.path.join(folder, "work.jpg")), r_v8, spec, code, E, paint)
+                if RULER_UNDERSIDE_TONE:
+                    r_v8 = _underside_tone(img0, r_v8, spec)
         else:
             r_v8 = r
     hy_rep = None

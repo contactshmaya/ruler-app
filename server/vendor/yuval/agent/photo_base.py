@@ -118,16 +118,25 @@ RULER_UNDERSIDE_FRONT_WINS = True
 
 
 def _underside_and_fronts(spec, shape, sc=1.0):
-    """(underside strips, fronts and panels) as uint8 0/1 masks at `shape` (quads scaled by sc)"""
+    """(underside strips, fronts and panels) as uint8 0/1 masks at `shape` (quads scaled by sc). A front's mask is
+    every pixel the engine's anti-aliased fill of its quad touches (render._poly_full > 0, T-149 r4): on a sloped
+    shared line the door's partly covered bottom pixels are painted as door with or without the strip"""
     us = np.zeros(shape[:2], np.uint8)
     fr = np.zeros(shape[:2], np.uint8)
+    fq = []
     for f in spec.get("fronts", []) or []:
         if f.get("quad") is None:
             continue
         t = f.get("type", "front")
         under = t == "strip" and f.get("kind") == "underside"
         if under or t in ("front", "panel"):
-            cv2.fillPoly(us if under else fr, [np.round(np.asarray(f["quad"], np.float64) * sc).astype(np.int32)], 1)
+            if under:
+                cv2.fillPoly(us, [np.round(np.asarray(f["quad"], np.float64) * sc).astype(np.int32)], 1)
+            else:
+                fq.append(np.asarray(f["quad"], np.float64) * sc)
+    if fq and us.any():
+        import render as _R
+        fr = (_R._poly_full(fq, shape[:2]) > 0).astype(np.uint8)
     return us, fr
 
 

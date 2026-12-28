@@ -58,6 +58,12 @@ def photo():
     return np.clip(img, 0, 255).astype(np.uint8)
 
 
+def lin_luma(img):
+    x = img.astype(np.float64) / 255.0
+    x = np.where(x <= 0.04045, x / 12.92, ((x + 0.055) / 1.055) ** 2.4)
+    return 0.0722 * x[..., 0] + 0.7152 * x[..., 1] + 0.2126 * x[..., 2]
+
+
 def luma(img):
     b, g, r = img[..., 0].astype(float), img[..., 1].astype(float), img[..., 2].astype(float)
     return 0.114 * b + 0.587 * g + 0.299 * r
@@ -203,6 +209,18 @@ class TestRender(unittest.TestCase):
         self.assertLess(render_ratio, 0.9, f"render {render_ratio:.3f}, photo {photo_ratio:.3f}")
         self.assertLess(abs(render_ratio / photo_ratio - 1), 0.15, f"render {render_ratio:.3f}, photo {photo_ratio:.3f}")
 
+    def test_light_ratio_to_the_door_is_the_photos(self):
+        """export_web.RULER_UNDERSIDE_TONE: the strip's light against its door (linear luminance, medians) is the photo's,
+        within 3 % (render.py's strip alone, before the look step re-levels the doors: off by 28 % on the owner's
+        low-angle photo, 0.37 against 0.52 in sRGB)."""
+        core = np.zeros((H, W), bool)
+        core[UB_Y + 3:US_Y - 3, 110:540] = True
+        door = inner(self.q["U2"], self.img.shape)
+        Yp, Yr = lin_luma(self.img), lin_luma(self.out)
+        photo_ratio = float(np.median(Yp[core]) / np.median(Yp[door]))
+        render_ratio = float(np.median(Yr[core]) / np.median(Yr[door]))
+        self.assertLess(abs(render_ratio / photo_ratio - 1), 0.03, f"render {render_ratio:.4f}, photo {photo_ratio:.4f}")
+
     def test_new_colour_on_the_strip(self):
         """Same hue as the door (the fronts' material and shade, D-295): the strip's colour is the door's, darker."""
         core = np.zeros((H, W), bool)
@@ -321,6 +339,86 @@ class TestDoorGrainGainCause(unittest.TestCase):
         for key in ("grain_out", "final"):                    # ...and gone with U2's no-strip gain, nothing else left
             for fid in ("U1", "U2", "U3", "B1", "B2", "B3"):
                 self.assertEqual(int((self._diff(a[key], c[key], fid) > 0).sum()), 0, f"{key} {fid}")
+
+
+def sloped(m):
+    """the wall run's bottom line UB sloped by 5 px over the width (as on a low-angle photo): the doors' bottom pixels
+    are partly covered, so the engine draws them anti-aliased"""
+    m["lines"]["UB"] = [[0, UB_Y], [W, UB_Y + 5]]
+    if "US" in m["lines"]:
+        m["lines"]["US"] = [[0, US_Y], [W, US_Y + 5]]
+    return m
+
+
+class TestSlopedLineDoorCause(unittest.TestCase):
+    """r4 (the owner's low-angle photo: door N1 moved by up to 2 levels, 931 px, with the strip on): on a sloped shared
+    line the doors' partly covered bottom pixels are painted as door with or without the strip
+    (photo_base._underside_and_fronts: the engine's anti-aliased fill). Left: pixels the door touches by under ~1.2 %
+    (its paint there rounds to no change without the strip, so the no-strip photo preparation leaves them out), and the
+    per-front grain readings after the JPEG (TestDoorGrainGainCause). Asserted: every door within 1 level; and with the
+    no-strip photo preparation (photo_base._photo) and the no-strip post-JPEG grain readings, the strip render's doors are
+    pixel-identical - nothing else in the pipeline reaches a door."""
+    @classmethod
+    def setUpClass(cls):
+        import json
+        import tempfile
+        import cv2
+        from cloud import providers as P
+        ew = P._yuval_engine()
+        import photo_base as pb
+        cls.img = photo()
+        eng = YuvalRenderEngine()
+        cls.finals, prep = [], {}
+        ophoto, ofin, osig = pb._photo, ew._ruler_finish, pb._sig_by_label
+        sig_off = []
+        try:
+            for m, use_off_prep in ((sloped(synthetic_map()), False), (sloped(under_map()), False),
+                                    (sloped(under_map()), True)):
+                cap = {}
+
+                def ph(*a, _u=use_off_prep, **k):
+                    r = ophoto(*a, **k)
+                    prep.setdefault("off", r)
+                    return prep["off"] if _u else r
+
+                def fin(*a, _c=cap, **k):
+                    r = ofin(*a, **k)
+                    _c["final"] = np.array(r, copy=True)
+                    return r
+
+                def sig(*a, _u=use_off_prep, _n=[0], **k):
+                    r = osig(*a, **k)
+                    if not _u and not prep.get("off_done"):
+                        sig_off.append(dict(r))
+                    i = _n[0]
+                    _n[0] += 1
+                    return dict(sig_off[i]) if (_u and i >= 2) else r
+                pb._photo, ew._ruler_finish, pb._sig_by_label = ph, fin, sig
+                pb._CACHE.clear()
+                with tempfile.TemporaryDirectory(prefix="t149_") as d:
+                    ok, buf = cv2.imencode(".png", cls.img)        # lossless bytes; the engine reads by content
+                    with open(os.path.join(d, "work.jpg"), "wb") as fh:
+                        fh.write(buf.tobytes())
+                    with open(os.path.join(d, "map_final.json"), "w", encoding="utf-8") as fh:
+                        json.dump(P.engine_map(m), fh)
+                    ew.render_job((d, COLOR, eng.style, W, eng.quality, eng.grow, eng.margin, "map_final.json", None))
+                cls.finals.append(cap["final"])
+                prep["off_done"] = True
+        finally:
+            pb._photo, ew._ruler_finish, pb._sig_by_label = ophoto, ofin, osig
+            pb._CACHE.clear()
+        cls.q = quads(sloped(under_map()))
+
+    def _d(self, a, b, fid):
+        return np.abs(a.astype(int) - b.astype(int)).max(2)[inner(self.q[fid], self.img.shape)]
+
+    def test_doors_within_one_level(self):
+        for fid in ("U1", "U2", "U3", "B1", "B2", "B3"):
+            self.assertLessEqual(int(self._d(self.finals[0], self.finals[1], fid).max()), 1, fid)
+
+    def test_with_the_no_strip_photo_prep_and_grain_readings_every_door_is_identical(self):
+        for fid in ("U1", "U2", "U3", "B1", "B2", "B3"):
+            self.assertEqual(int((self._d(self.finals[0], self.finals[2], fid) > 0).sum()), 0, fid)
 
 if __name__ == "__main__":
     unittest.main()
