@@ -114,6 +114,7 @@ class TestPlinthStep(unittest.TestCase):
 
 
 class TestPlinthsInTheJob(ApiCase):
+    ENGINE_STEPS = True              # T-158: checks the plinth step through the job, with the real edge step before it
     def job(self, step):
         img = kitchen_with_handles()
         self.make(provider=ScriptedProvider(agent_map(img)))

@@ -258,6 +258,7 @@ class TestEdgeStep(unittest.TestCase):
 
 
 class TestEdgeStepInTheJob(ApiCase):
+    ENGINE_STEPS = True              # T-158: checks the edge step through the job and the default runner's app-pack step
     def test_edge_step_runs_before_the_plinth_step(self):
         from tests.test_plinths_live_t085 import ScriptedProvider
         img = run_scene()

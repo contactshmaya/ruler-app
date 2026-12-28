@@ -21,6 +21,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from cloud.api import create_app  # noqa: E402
 from cloud.config import Settings  # noqa: E402
+from cloud.edge_step import EdgeStep  # noqa: E402
+from cloud.plinths import PlinthStep  # noqa: E402
 from cloud.providers import FakeMapProvider, FakeRenderEngine, MapResult, ProviderError  # noqa: E402
 from cloud.spend import InMemorySpendGuard, Limits  # noqa: E402
 from tests.asgi_client import Client  # noqa: E402
@@ -103,6 +105,11 @@ class BrokenGuard:
 
 class ApiCase(unittest.TestCase):
     SUPABASE = False
+    # T-158: the pack's $0 map steps after the auto map (edge_refine, cloud/edge_step.py; plinth_rule + thin_panel +
+    # seam_gap, cloud/plinths.py) are real engine work, about 95 % of a fake auto-map job's time. A test class that
+    # checks those steps through the API sets this True (TestPlinthsInTheJob, TestEdgeStepInTheJob); every other API
+    # test gets them switched off, so its jobs do not wait on engine work it does not check.
+    ENGINE_STEPS = False
     A = str(uuid.UUID(int=1))
     B = str(uuid.UUID(int=2))
 
@@ -126,6 +133,9 @@ class ApiCase(unittest.TestCase):
             client = SupabaseClient("https://fake.supabase.test", self.fake.key, transport=self.fake.transport())
             adapters = {"repo": SupabaseRepo(client), "storage": SupabaseStorage(client),
                         "spend": self.guard if spend is not None else SupabaseSpendGuard(client, env or Limits(kill, *caps))}
+        if not self.ENGINE_STEPS:                          # T-158: see ENGINE_STEPS
+            adapters.update(edge_step=EdgeStep({"edge_refine": {"enabled": False}}),
+                            plinth_step=PlinthStep({"plinth_rule": {"enabled": False}}))
         self.app = create_app(s, map_provider=self.provider, render_engine=self.renderer, clock=self.clock,
                               sleep=lambda s: None, **adapters)
         self.a = Client(self.app, {"Authorization": f"Bearer fake:{self.A}", "Accept-Language": "en"})
