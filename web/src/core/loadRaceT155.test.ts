@@ -6,7 +6,7 @@ import { EngineError, type CloudClient, type Job, type Photo, type Project } fro
 import type { Api, MapSource } from './api';
 import type { JobQuote, QuoteSettings } from './quoteFlow';
 import { createQuoteStore, type QuoteBackend } from './quoteStore';
-import { createEditorStore } from './store';
+import { createEditorStore, whenLanded } from './store';
 import { createShellStore, type Kv } from './shellStore';
 import { loadRace } from './loadRace';
 import { MAP_CONSENT_VERSION } from './shell';
@@ -70,6 +70,20 @@ describe('T-155 quote store', () => {
     expect(store.getState().loading).toBe(false);
     expect(store.getState().maps.find((m) => m.photo === 'p1')!.map.fronts.map((f) => f.id)).toEqual(['D1', 'D2']);
     expect(store.getState().kitchen!.fronts.some((f) => f.sightings.some((x) => x.photo === 'p1' && x.front === 'D2'))).toBe(true);
+  });
+
+  it('r2: an editor edit whose save has not reached the engine when the job opens again is kept until it lands', async () => {
+    const { store } = quoteSetup();
+    await store.getState().openJob('j1', TEXTS);
+    let land!: () => void;
+    const edited: MapSpec = { ...MAP, fronts: [] };            // the front deleted in the editor, its save still on its way
+    store.getState().setMap('p1', edited, new Promise<void>((r) => { land = r; }));
+    await store.getState().openJob('j1', TEXTS);             // e.g. back to the kitchen screen at once: reads the old copy
+    expect(store.getState().maps.find((m) => m.photo === 'p1')!.map.fronts).toEqual([]);
+    land();
+    await new Promise((r) => setTimeout(r, 0));
+    await store.getState().openJob('j1', TEXTS);             // landed: the engine's copy counts again (here still the old one)
+    expect(store.getState().maps.find((m) => m.photo === 'p1')!.map.fronts.map((f) => f.id)).toEqual(['D1']);
   });
 
   it('a settings change saved while the settings are read is kept; the older read puts nothing back', async () => {
@@ -175,6 +189,52 @@ function editorApi() {
 }
 
 describe('T-155 editor store', () => {
+  it('r2: whenLanded asked from a listener of the map change (as the editor route does) waits for that edit\'s save', async () => {
+    const { api } = editorApi();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const save = api.saveMap.bind(api);
+    api.saveMap = async (k, b, m) => { await gate; return save(k, b, m); };
+    const s = createEditorStore(api);
+    await s.getState().loadKitchens();
+    await s.getState().open('k1', 'agent');
+    await until(() => s.getState().saveState === 'saved');
+    let landed = false;
+    const un = s.subscribe((st, prev) => { if (st.map !== prev.map) void whenLanded(s).then(() => { landed = true; }); });
+    s.getState().selectFront('D1');
+    s.getState().remove();
+    un();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(landed).toBe(false);                               // the delete's save is still held
+    release();
+    await until(() => landed);
+    expect(landed).toBe(true);
+  });
+
+  it('r2: whenLanded waits for the save to reach the engine, also through a failed save and its retry', async () => {
+    const { api } = editorApi();
+    let fail = true;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const save = api.saveMap.bind(api);
+    api.saveMap = async (k, b, m) => { await gate; if (fail) throw new Error('down'); return save(k, b, m); };
+    const s = createEditorStore(api);
+    await s.getState().loadKitchens();
+    await s.getState().open('k1', 'agent');
+    s.getState().selectFront('D1');
+    s.getState().remove();
+    let landed = false;
+    void whenLanded(s).then(() => { landed = true; });
+    release();
+    await until(() => s.getState().saveState === 'error');
+    expect(landed).toBe(false);                               // failed: the engine still has the old copy
+    fail = false;
+    s.getState().retrySave();
+    await until(() => landed);
+    expect(landed).toBe(true);
+    expect(s.getState().saveState).toBe('saved');
+  });
+
   it('a quick switch to another photo and back: the older open that answers last does not bring its map back', async () => {
     const { api, g } = editorApi();
     const s = createEditorStore(api);

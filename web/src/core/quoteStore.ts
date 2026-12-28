@@ -92,8 +92,10 @@ export interface QuoteActions {
   /** T-025: a deleted job's quote leaves the device and memory. */
   forgetJob(job: string): Promise<void>;
   /** D-159: a photo's map changed on the Openings or Drawing tab (saved by its editor store): the other tabs see it at
-   * once. A changed row_override (T-009d) drops that photo's engine codes, so the codes shown follow it. */
-  setMap(photo: string, map: MapSpec): void;
+   * once. A changed row_override (T-009d) drops that photo's engine codes, so the codes shown follow it.
+   * T-155 r2: `saved` resolves once the editor's save of this map reached the engine (core/store whenLanded); until
+   * then a job load keeps this map (it may have read the engine's older copy). */
+  setMap(photo: string, map: MapSpec, saved?: Promise<unknown>): void;
   /** A field reports that what is typed in it is invalid (not saved) or valid again. */
   setFieldInvalid(field: string, invalid: boolean): void;
   /** T-042 P1: a carpenter's change to the kitchen: shown at once, saved to the engine (one save at a time, the
@@ -373,8 +375,10 @@ export function createQuoteStore(d: { client: CloudClient; backend: QuoteBackend
       if (!invalid && has) set({ invalidFields: get().invalidFields.filter((x) => x !== field) });
     },
 
-    setMap(photo, map) {
-      opens.edit(`map:${photo}`);   // T-155: a load running now keeps this map
+    setMap(photo, map, saved) {
+      // T-155: a load running now keeps this map; r2: so does one that answers before the editor's save landed
+      if (saved) void opens.saving(saved, `map:${photo}`).catch(() => undefined);
+      else opens.edit(`map:${photo}`);
       set({ maps: get().maps.map((m) => (m.photo === photo ? withMap(m, map) : m)) });
       // T-042: a front drawn or removed on these tabs: the kitchen follows (a new front gets the next free number;
       // it is saved by the kitchen screen's next change)

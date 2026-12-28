@@ -7,7 +7,7 @@ import { saveFeedback } from '../../adapters/feedback';
 import { go } from '../../adapters/nav';
 import { createCloudEditorApi } from '../../core/cloudEditor';
 import { featuresOf } from '../../core/edition';
-import { createEditorStore } from '../../core/store';
+import { createEditorStore, whenLanded } from '../../core/store';
 import { editorNumbers } from '../../core/kitchen';
 import { EditorScreen } from '../App';
 import { client, shellStore } from './deps';
@@ -43,7 +43,8 @@ export default function EditorRoute({ job, photo }: { job: string; photo: string
   // T-122: the bottom bar counts the map as it is being edited: each change reaches the job's quote store (as the
   // quote's Openings / Drawing tabs do), so the number follows at once; the next open reads the saved maps again
   useEffect(() => ed.store.subscribe((st, prev) => {
-    if (st.map && st.map !== prev.map && quoteStore.getState().job === job) quoteStore.getState().setMap(photo, st.map);
+    // T-155 r2: with the save's landing: the kitchen screen opened right after an edit keeps it until the engine has it
+    if (st.map && st.map !== prev.map && quoteStore.getState().job === job) quoteStore.getState().setMap(photo, st.map, whenLanded(ed.store));
   }), [ed, job, photo]);
 
   // T-137: the fronts are named by the job kitchen's numbers – the same as the kitchen view, the quote and the PDF;

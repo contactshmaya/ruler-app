@@ -967,6 +967,17 @@ export function whenSaved(st: EditorStore): Promise<boolean> {
   });
 }
 
+/** T-155 r2: resolves once every edit made so far reached the engine. A failed save is retried, so this waits for it
+ * (whenSaved resolves false at the failure): until then the engine's copy of the map is older than the store's.
+ * Looked at one step later: called from a listener of the map change, the edit's save is queued just after it. */
+export async function whenLanded(st: EditorStore): Promise<void> {
+  await Promise.resolve();
+  if (st.getState().saveState === 'saved') return;
+  await new Promise<void>((res) => {
+    const un = st.subscribe((s) => { if (s.saveState === 'saved') { un(); res(); } });
+  });
+}
+
 /** D-177 (T-023 r2): the kitchen counts as finished (carpenter-checked) only while the map carries the mark: an edit
  * after "finish" clears it, so the carpenter finishes again. */
 export const finishedNow = (s: Pick<EditorState, 'finished' | 'map'>): boolean => s.finished && !!s.map?.carpenter_checked;

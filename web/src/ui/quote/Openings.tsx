@@ -15,7 +15,7 @@ import {
   frontLabels, isMeasured, measureKey, mmPerPx, openingCounts, photoSizes, quoteUnits, type JobQuote, type PhotoMap, type QuoteKind,
 } from '../../core/quoteFlow';
 import type { Front, MapSpec, Pt } from '../../core/schema';
-import type { EditorStore } from '../../core/store';
+import { whenLanded, type EditorStore } from '../../core/store';
 import type { Units } from '../../core/numbers';
 import { ReasonBanner } from '../shell/parts';
 import { ActionBar, labelText, OpeningsWarn, quoteWord, RowGuessBar, useSizes } from './common';
@@ -96,7 +96,8 @@ function OpeningsBody({ store, pm, q, by, countsInTabs }: { store: EditorStore; 
   // measurer mode on / off while open: later edits record the right person (never opens the gate: only startOpenings does)
   useEffect(() => { if (ready && store.getState().openingsBy) store.setState({ openingsBy: by }); }, [by, ready, store]);
   // the other tabs (badge, measuring sheet, drawing) see each change at once
-  useEffect(() => { if (ready && s.map) quoteStore.getState().setMap(pm.photo, s.map); }, [s.map, ready, pm.photo]);
+  // T-155 r2: with the save's landing, so a job load that answers before it keeps this map
+  useEffect(() => { if (ready && s.map) quoteStore.getState().setMap(pm.photo, s.map, whenLanded(store)); }, [s.map, ready, pm.photo, store]);
   // "Set on …" with Undo stays at least 6 s (design §2.2)
   useEffect(() => {
     if (!s.bulkSet) return;

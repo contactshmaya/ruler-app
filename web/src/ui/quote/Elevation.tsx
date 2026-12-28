@@ -11,7 +11,7 @@ import { go } from '../../adapters/nav';
 import { EngineError, type Elevation as Elev } from '../../core/cloud';
 import { rowGuess, type RowType } from '../../core/openings';
 import { elevationDrawing, type Fill, type PhotoMap, type QuoteKind } from '../../core/quoteFlow';
-import { whenSaved } from '../../core/store';
+import { whenLanded, whenSaved } from '../../core/store';
 import { client, shellStore } from '../shell/deps';
 import type { Country } from '../../core/locale';
 import { ReasonBanner } from '../shell/parts';
@@ -48,7 +48,7 @@ export default function Elevation({ job, maps, photoNo, kind = 'calculated', mea
     const st = await quoteEditors.open(photo);
     if (!st.getState().map) { setRowErr(st.getState().message?.code === 'error.engineDown' ? 'ENGINE_DOWN' : 'SERVER_ERROR'); return; }
     st.getState().setRowType(r);
-    quoteStore.getState().setMap(photo, st.getState().map!);     // the other tabs and the codes here follow at once
+    quoteStore.getState().setMap(photo, st.getState().map!, whenLanded(st));     // the other tabs and the codes here follow at once
     if (!(await whenSaved(st))) { setRowErr('SERVER_ERROR'); return; }
     setData((d) => { const x = { ...d }; delete x[photo]; return x; });   // the engine's drawing again, with the new codes
   }
