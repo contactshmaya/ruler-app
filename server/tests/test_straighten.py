@@ -310,6 +310,60 @@ class TestHandleCache(unittest.TestCase):
         self.assertIn("queue_warm(k, body.map)", inspect.getsource(self.app.save_map))
         self.assertIn("queue_warm(k, m)", inspect.getsource(self.app.get_map))
 
+    def test_opening_another_photo_never_waits_on_a_running_build(self):
+        import tempfile as _tf
+        import threading
+        import time as _t
+        from pathlib import Path as _P
+        from unittest import mock
+        img = kitchen_one_surface("near")
+        d = _P(_tf.mkdtemp(prefix="t156-"))
+        (d / "B.json").write_text(json.dumps(spec_open(11)), encoding="utf-8")
+        fake_set = self.app.Set(d, d, {"hand": str(d / "{k}.json")}, d / "edits", writable_maps=True)
+        started = threading.Event()
+        slow, calls = self.slow_detect(started, 1.0)                            # A's build takes 1 s
+        with mock.patch.object(self.app, "_detect_handles", slow), mock.patch.object(self.app, "_image", lambda k: img), \
+                mock.patch.object(self.app, "HANDLE_WARM", False), mock.patch.object(self.app, "cur", lambda: fake_set), \
+                mock.patch.object(self.app, "_check_k", lambda k: k):
+            threading.Thread(target=self.app.straighten_handles, args=(spec_open(11), img),
+                             kwargs={"kitchen": "A"}, daemon=True).start()
+            self.assertTrue(started.wait(5))
+            t0 = _t.perf_counter()
+            m = self.app.get_map("B", "hand")                                    # the editor opens photo B
+            dt = _t.perf_counter() - t0
+            t1 = _t.perf_counter()
+            self.app.forget_handles()                                            # ... or another set
+            dt2 = _t.perf_counter() - t1
+            self.assertTrue(self.app.wait_warm_idle(10))
+            _t.sleep(1.2)
+        self.assertEqual(m["lines"]["V2"], spec_open(11)["lines"]["V2"])
+        self.assertLess(dt, 0.1)
+        self.assertLess(dt2, 0.1)
+        self.assertEqual(len(self.app._handle_cache), 0)                         # A's late result is dropped
+
+    def test_a_background_build_of_a_closed_photo_stops_early(self):
+        import threading
+        import time as _t
+        from unittest import mock
+        from engine import masks
+        img = kitchen_one_surface("near")
+        real = masks.handle_mask
+        started = threading.Event()
+
+        def slow_hm(*a, **kw):
+            started.set()
+            _t.sleep(0.3)
+            return real(*a, **kw)
+        with mock.patch.object(masks, "handle_mask", slow_hm), mock.patch.object(self.app, "_image", lambda k: img):
+            self.app.queue_warm("A", spec_open(11))                              # 4 fronts x 0.3 s
+            self.assertTrue(started.wait(5))
+            t0 = _t.perf_counter()
+            self.app.forget_handles(keep_kitchen="B")
+            self.assertTrue(self.app.wait_warm_idle(10))
+            dt = _t.perf_counter() - t0
+        self.assertLess(dt, 0.7)                                                 # stopped at the next front
+        self.assertEqual(len(self.app._handle_cache), 0)
+
     def test_straighten_with_the_cache_keeps_the_handle_rule(self):
         sp, img = spec_open(11), kitchen_one_surface("near")
         for _ in range(2):

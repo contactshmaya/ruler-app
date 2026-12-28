@@ -51,6 +51,8 @@
     "reset": "Back to the original map",
     "behind": "Behind a front",
     "straighten": "Straighten to perspective (all lines)",
+    "straightenWorking": "Finding handles in the photo and straightening… Editing is paused until it is done.",
+    "straightenCancel": "Cancel",
     "copy": "Copy front",
     "like": "Same size",
     "fill": "Keep from photo"
@@ -132,6 +134,7 @@
     "copyMove": "Copy added. Drag it from inside to move it as a whole, or drag a line to fix a side.",
     "straightened": "{{n}} line(s) turned to the perspective; {{kept}} kept because the photo shows otherwise. Undo if wrong.",
     "straightNone": "All lines already follow the perspective ({{kept}} kept where the photo shows otherwise).",
+    "straightenCancelled": "Straightening cancelled; the map is unchanged.",
     "seamSplit": "{{n}} seam(s) now have two edges, one per front; {{placed}} edge(s) placed on the photo edge. Check them; undo if wrong.",
     "seamNone": "Nothing to split: this line has fronts on one side only, or is already a seam.",
     "setOpened": "Opened {{name}}: {{n}} photos ({{made}} new empty maps)"

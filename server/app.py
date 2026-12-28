@@ -487,7 +487,8 @@ def _handle_detector_version() -> str:
 
 HANDLE_DETECTOR_VERSION = _handle_detector_version()
 _handle_cache: "OrderedDict[str, dict]" = OrderedDict()   # photo key -> {"kitchen", "maps", "memo", "bytes"}
-_handle_lock = threading.RLock()
+_handle_lock = threading.RLock()                          # the build lock (held for seconds)
+_cache_lock = threading.Lock()                            # the dicts only (never held during a build)
 _memo_tl = threading.local()                              # the memo is used only by the thread holding the lock
 
 
@@ -558,6 +559,8 @@ def _memo_handle_mask(orig):
         st = getattr(_memo_tl, "ent", None)
         if st is None or img is not _memo_tl.img:
             return orig(img, quad, kind, exclude=exclude)
+        if st.get("dropped") and getattr(_memo_tl, "background", False):
+            raise _BuildDropped()                        # r5: a background build of a closed photo stops here
         q = np.ascontiguousarray(quad, float)
         _memo_tl.box = q
         ex = None
@@ -617,11 +620,20 @@ def handle_cache_bytes() -> int:
     return sum(e["bytes"] for e in _handle_cache.values())
 
 
+class _BuildDropped(Exception):
+    """A background build whose photo was freed meanwhile (its map closed): stopped between two fronts."""
+
+
 def forget_handles(keep_kitchen: str | None = None) -> None:
-    """Free the stored handles of every photo but `keep_kitchen`'s (all when None): its map was closed."""
-    with _handle_lock:
+    """Free the stored handles of every photo but `keep_kitchen`'s (all when None): its map was closed. Never waits on
+    a running build (r5): it takes only the short dict lock; a background build of a freed photo stops at its next
+    front, a straighten's build finishes, and neither is stored."""
+    with _cache_lock:
         for pk in [pk for pk, e in _handle_cache.items() if keep_kitchen is None or e["kitchen"] != keep_kitchen]:
-            del _handle_cache[pk]
+            _handle_cache.pop(pk)["dropped"] = True
+    with _warm_cv:
+        for k in [k for k in _warm_next if keep_kitchen is None or k != keep_kitchen]:
+            del _warm_next[k]
 
 
 def straighten_handles(spec: dict, img, cache: bool = True, kitchen: str | None = None):
@@ -635,36 +647,42 @@ def straighten_handles(spec: dict, img, cache: bool = True, kitchen: str | None 
     if not cache:
         return _detect_handles(sub, img)
     pk, ms = _photo_key(img), _sig(sub)
-    with _handle_lock:                                   # one detection at a time; a straighten waits for a warm-up
-        ent = _handle_cache.get(pk)
-        if ent is None:
-            ent = {"kitchen": kitchen, "maps": OrderedDict(), "memo": OrderedDict(), "bytes": 0}
-        elif kitchen is not None:
-            ent["kitchen"] = kitchen
-        _handle_cache[pk] = ent
-        _handle_cache.move_to_end(pk)
-        if ms in ent["maps"]:
-            ent["maps"].move_to_end(ms)
-            return _uncrop(ent["maps"][ms])
+    with _handle_lock:                                   # one build at a time; a straighten waits for a warm-up
+        with _cache_lock:
+            ent = _handle_cache.get(pk)
+            if ent is None:
+                ent = {"kitchen": kitchen, "maps": OrderedDict(), "memo": OrderedDict(), "bytes": 0, "dropped": False}
+                _handle_cache[pk] = ent
+            elif kitchen is not None:
+                ent["kitchen"] = kitchen
+            _handle_cache.move_to_end(pk)
+            if ms in ent["maps"]:
+                ent["maps"].move_to_end(ms)
+                return _uncrop(ent["maps"][ms])
         mask = _detect_handles(sub, img, ent)
-        c = _crop(mask)
-        ent["maps"][ms] = c
-        ent["bytes"] += _crop_bytes(c)
-        while len(ent["maps"]) > HANDLE_CACHE_MAPS:
-            _, old = ent["maps"].popitem(last=False)
-            ent["bytes"] -= _crop_bytes(old)
-        _trim_handle_cache()
+        with _cache_lock:
+            if _handle_cache.get(pk) is ent:             # not freed meanwhile
+                c = _crop(mask)
+                ent["maps"][ms] = c
+                ent["bytes"] += _crop_bytes(c)
+                while len(ent["maps"]) > HANDLE_CACHE_MAPS:
+                    _, old = ent["maps"].popitem(last=False)
+                    ent["bytes"] -= _crop_bytes(old)
+                _trim_handle_cache()
         return mask
 
 
 def _warm_handles(k: str, spec: dict) -> None:
     """Detect the handles for this photo + map (stored under the map's own key; skipped when already stored)."""
+    _memo_tl.background = True
     try:
         straighten_handles(spec, _image(k), kitchen=k)
-    except HTTPException:                                # no photo: nothing to warm
+    except (HTTPException, _BuildDropped):               # no photo / its map was closed meanwhile
         return
     except Exception as e:                               # a warm-up never fails a request; straighten will retry
         log_error(f"warm handles {k}", e)
+    finally:
+        _memo_tl.background = False
 
 
 # T-156 r4: one background worker; the newest opened / saved map wins (older queued ones are dropped, so a burst of

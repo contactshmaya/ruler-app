@@ -9,7 +9,7 @@ import { useStore } from 'zustand';
 import {
   FolderOpen, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CircleCheck, CircleHelp, Columns2, Combine, Copy, Crosshair, Droplet, Equal, Eye, EyeOff, Flag,
   ChevronRight, EllipsisVertical, MoveHorizontal, Languages, Layers, Magnet, Maximize, MessageSquare, MousePointer2, RectangleHorizontal, Redo2, RotateCcw, Rows2,
-  PanelBottom, PaintBucket, Ruler, Scaling, SlidersHorizontal, Split, SquarePlus, Trash2, Undo2, X, ZoomIn,
+  LoaderCircle, PanelBottom, PaintBucket, Ruler, Scaling, SlidersHorizontal, Split, SquarePlus, Trash2, Undo2, X, ZoomIn,
 } from 'lucide-react';
 import { MAP_SOURCES, type Api, type MapSource } from '../core/api';
 import { finishedNow, type EditorStore, type Tool } from '../core/store';
@@ -431,6 +431,19 @@ export function EditorScreen({ api, store, edition, onBack, title, extra, lean =
               <div role="status"
                 className={`absolute bottom-2 start-2 end-2 rounded-lg px-3 py-2 text-sm ${s.message.code.startsWith('info.') ? 'bg-slate-700/90' : 'bg-rose-900/90'}`}>
                 {t(messageFor(s.message.code, edition), s.message.params)}
+              </div>
+            )}
+            {/* T-156 r5: the straighten can wait seconds while the server finds the photo's handles; say so, pause editing
+                visibly, and let it be cancelled (the map then stays as it is) */}
+            {s.straightening && (
+              <div data-ed-overlay="straightening" role="status" aria-live="polite"
+                className="absolute inset-x-2 bottom-2 flex flex-wrap items-center gap-3 rounded-lg bg-slate-800/95 px-3 py-2 text-sm text-slate-100 ring-1 ring-amber-300/60">
+                <LoaderCircle size={18} className="shrink-0 animate-spin text-amber-300" aria-hidden="true" />
+                <span className="min-w-0 flex-1">{t('tool.straightenWorking')}</span>
+                <button type="button" onClick={() => s.cancelStraighten()}
+                  className="min-h-11 min-w-11 rounded-lg bg-slate-600 px-4 font-medium text-white active:bg-slate-500">
+                  {t('tool.straightenCancel')}
+                </button>
               </div>
             )}
           </div>

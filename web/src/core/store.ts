@@ -47,6 +47,8 @@ export interface EditorState {
   preview: boolean;
   previewColor: string;
   busy: boolean;
+  /** T-156 r5: a straighten is on its way (the server may be finding the photo's handles); editing is paused. */
+  straightening: boolean;
   message: { code: string; params?: Record<string, string | number> } | null;
   lastMove: LastMove | null;
   edits: number;
@@ -148,6 +150,8 @@ export interface EditorActions {
   reachFloorLike(like: string): void;
   /** I18: turn every line to its vanishing point, unless the photo clearly shows otherwise (one undo step). */
   straighten(): Promise<void>;
+  /** T-156 r5: stop waiting for the straighten; its answer is then ignored and the map stays as it is. */
+  cancelStraighten(): void;
   /** I26: add the appliances the agent map found (fronts they overlap are listed to check). */
   addAgentAppliances(): void;
   /** D-78: turn the selected line (or every shared line) into a seam of two edges, then let the photo place each edge. */
@@ -184,6 +188,7 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
   const preciseFor = opts.preciseFor ?? ((base: MapSource) => base === 'hand');
   let clock = new EditClock(now());
   let saveChain: Promise<void> = Promise.resolve();
+  let straightenSeq = 0;                             // T-156 r5: only the newest, not cancelled straighten applies
   const outbox: { k: string; base: MapSource; map: MapSpec | null; ev: EditEvent | null }[] = [];
   // T-155: map opens – only the newest one applies its answer; an edit of that map ('<kitchen>:<base>') made while it
   // ran stays on screen (it is saved; the loaded copy was read before it)
@@ -293,6 +298,7 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
       preview: false,
       previewColor: '#4f7a6a',
       busy: false,
+      straightening: false,
       message: null,
       lastMove: null,
       edits: 0,
@@ -342,7 +348,8 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
       },
 
       async open(k, base, preferEdit = true) {
-        set({ busy: true, message: null });
+        straightenSeq++;                                 // T-156 r5: a straighten still on its way is for the old map
+        set({ busy: true, straightening: false, message: null });
         const info = get().kitchens.find((x) => x.id === k);
         // a kitchen without the current kind of map (e.g. the owner's own kitchen: hand map only) opens one it has
         if (info && !info.maps.includes(base) && info.maps.length) base = info.maps[0]!;
@@ -702,9 +709,12 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
       async straighten() {
         const { map, kitchen } = get();
         if (!map || !kitchen || get().busy) return;
-        set({ busy: true });
+        const my = ++straightenSeq;
+        set({ busy: true, straightening: true, message: null });
         try {
           const r = await api.straighten(kitchen, map);
+          if (my !== straightenSeq) return;              // cancelled, or another map opened: nothing changes
+          set({ straightening: false });
           const lines = { ...map.lines };
           const turned: string[] = [];
           const kept: string[] = [];
@@ -720,8 +730,15 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
             detail: { kept, engine: r.engine },
           }, { message: { code: 'info.straightened', params: { n: turned.length, kept: kept.length } } });
         } catch (e) {
-          set({ busy: false, message: { code: 'error.straighten', params: { reason: e instanceof ApiError ? e.code : 'ERROR' } } });
+          if (my !== straightenSeq) return;
+          set({ busy: false, straightening: false, message: { code: 'error.straighten', params: { reason: e instanceof ApiError ? e.code : 'ERROR' } } });
         }
+      },
+
+      cancelStraighten() {
+        if (!get().straightening) return;
+        straightenSeq++;
+        set({ busy: false, straightening: false, message: { code: 'info.straightenCancelled' } });
       },
 
       reachFloorLike(like) {

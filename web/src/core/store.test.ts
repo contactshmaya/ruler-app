@@ -176,6 +176,45 @@ describe('editor store', () => {
     expect(s.getState().map).toEqual(before);
   });
 
+  it('T-156 r5: while straighten waits it says so; cancel leaves the map unchanged and ignores the late answer', async () => {
+    const { api } = fakeApi();
+    let answer!: (r: Awaited<ReturnType<typeof api.straighten>>) => void;
+    const real = api.straighten;
+    api.straighten = (k, m) => new Promise((res) => { answer = res; void k; void m; });
+    const s = createEditorStore(api, () => 1000);
+    await s.getState().loadKitchens();
+    await s.getState().open('k1', 'agent');
+    const before = s.getState().map!;
+    const pending = s.getState().straighten();
+    expect(s.getState().straightening).toBe(true);
+    expect(s.getState().busy).toBe(true);
+    s.getState().cancelStraighten();
+    expect(s.getState()).toMatchObject({ straightening: false, busy: false, message: { code: 'info.straightenCancelled' } });
+    answer(await real('k1', before));
+    await pending;
+    expect(s.getState().map).toBe(before);
+    expect(s.getState().past.length).toBe(0);
+    expect(s.getState().message).toEqual({ code: 'info.straightenCancelled' });
+  });
+
+  it('T-156 r5: a straighten answer for a map that was closed (another one opened) changes nothing', async () => {
+    const { api } = fakeApi();
+    let answer!: (r: Awaited<ReturnType<typeof api.straighten>>) => void;
+    const real = api.straighten;
+    api.straighten = () => new Promise((res) => { answer = res; });
+    const s = createEditorStore(api, () => 1000);
+    await s.getState().loadKitchens();
+    await s.getState().open('k1', 'agent');
+    const pending = s.getState().straighten();
+    await s.getState().open('k1', 'hand');
+    const opened = s.getState().map!;
+    expect(s.getState().straightening).toBe(false);
+    answer(await real('k1', opened));
+    await pending;
+    expect(s.getState().map).toBe(opened);
+    expect(s.getState().past.length).toBe(0);
+  });
+
   it('T-009d: W / B on the guessed row is one saved, logged undo step; the codes follow it, undo brings the guess back', async () => {
     const { api, saved, logged } = fakeApi();
     const s = createEditorStore(api, () => 1000);
