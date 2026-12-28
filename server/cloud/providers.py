@@ -477,10 +477,17 @@ def signed_dist_polys(shape, polys, reach: float) -> np.ndarray:
             v = b - a
             t = np.clip(((xs - a[0]) * v[0] + (ys - a[1]) * v[1]) / max(float(v @ v), 1e-12), 0.0, 1.0)
             d = np.minimum(d, np.hypot(xs - a[0] - t * v[0], ys - a[1] - t * v[1]))
-        inside = np.zeros(xs.shape, np.uint8)
-        cv2.fillPoly(inside, [np.round((p - [x0, y0]) * 16).astype(np.int32)], 1, cv2.LINE_8, 4)
+        # T-151: the sign from an exact even-odd test on the pixel centres. (A 16x cv2.fillPoly also filled centres up
+        # to ~0.5 px past a right / bottom line: sd < 0 there, so the D-115 band never saw those pixels.)
+        inside = np.zeros(xs.shape, bool)
+        for a, b in zip(p, np.roll(p, -1, axis=0)):
+            if a[1] != b[1]:
+                cross = (a[1] > ys) != (b[1] > ys)
+                xint = a[0] + (ys - a[1]) * (b[0] - a[0]) / (b[1] - a[1])
+                inside ^= cross & (xs < xint)
+        inside &= d > 0                                  # a centre on the line counts as on it (sd 0), not inside
         win = sd[y0:y1 + 1, x0:x1 + 1]
-        np.minimum(win, np.where(inside > 0, -d, d), out=win)
+        np.minimum(win, np.where(inside, -d, d), out=win)
     return sd
 
 
@@ -495,6 +502,9 @@ EDGE_SD_REACH = 9.0    # one signed distance map per render (speed follow-up), r
 EDGE_JOINT_PX = 7      # gaps narrower than this between painted areas are joints: never blended (= RULER_EDGE close_px)
 
 
+EDGE_BAND_SRC_PX = 3.0  # T-151: a band pixel takes the paint of the front's nearest inner pixel within this
+
+
 def soften_edges(image_bgr, out, mask, fronts_q, named=None, grow=EDGE_SOFT_OUT_PX, sd=None):
     """T-010 fix4 (owner 2026-12-15): soft outer edges like the photo's (its 20-80 % edge width is 0.5-0.75 px; a hard
     pixel edge is 0.1-0.5 px), by sub-pixel coverage. On a front's OUTER edge (no other painted front / named area
@@ -503,14 +513,19 @@ def soften_edges(image_bgr, out, mask, fronts_q, named=None, grow=EDGE_SOFT_OUT_
     (D-115: paint up to 1 px past the line), i.e. c = clip(grow + 0.5 - d, 0, 1) for the centre's distance d past the
     line. Inside the line and up to grow - 0.5 px out the paint stays full (no old-colour rim); the next pixel fades
     (20-80 % width 0.6 px). Only pixels inside the paint mask change, and only toward the photo: the area that may
-    change never grows (bleed stays 0). Joints between fronts are left as they are. `sd` = a shared
+    change never grows (bleed stays 0). T-151: "paint" = the engine's paint at the front's nearest inner pixel, and the
+    band is every pixel 0 < d <= grow (the engine leaves the photo 0-0.5 px out on right / bottom sides). Joints
+    between fronts are left as they are. `sd` = a shared
     signed_dist_polys of the same fronts with reach >= grow + 1 (same values where they matter). Returns (out, px)."""
     if not fronts_q:
         return out, 0
     H, W = image_bgr.shape[:2]
     if sd is None:
         sd = signed_dist_polys(image_bgr.shape, fronts_q, grow + 1)
-    ring = mask & (sd > grow - 0.5) & (sd <= grow + 1e-9)   # the front's own last pixel, not a named area's band
+    # T-151: the whole D-115 band (0 < sd <= grow), not only its outer half: the engine paints pixel centres inside
+    # the line only (its raster sits ~0.4 px up-left of the map's line), so on right / bottom sides the pixels 0-0.5 px
+    # out were the photo and a fade toward the photo could not paint them.
+    ring = mask & (sd > 0) & (sd <= grow + 1e-9)            # the front's own band, not a named area's band
     if not ring.any():
         return out, 0
     body = sd <= 0
@@ -521,9 +536,24 @@ def soften_edges(image_bgr, out, mask, fronts_q, named=None, grow=EDGE_SOFT_OUT_
     ring &= ~joint
     if not ring.any():
         return out, 0
+    # T-151: the paint of a band pixel = the engine's paint at the nearest inner pixel of the front (sd <= -1, inside
+    # the mask and painted), so the band is the front's own colour whatever the engine left there; no inner pixel
+    # within EDGE_BAND_SRC_PX (a sliver of a front): the engine's own value, as before.
+    src = mask & (sd <= -1.0) & np.any(out != image_bgr, axis=2)
+    o = out[ring].astype(np.float32)
+    if src.any():
+        dist, lab = cv2.distanceTransformWithLabels((~src).astype(np.uint8), cv2.DIST_L2, 5,
+                                                    labelType=cv2.DIST_LABEL_PIXEL)
+        sy, sx = np.nonzero(src)
+        ly = np.zeros(int(lab.max()) + 1, np.int64)
+        lx = np.zeros_like(ly)
+        ly[lab[sy, sx]], lx[lab[sy, sx]] = sy, sx
+        near = dist[ring] <= EDGE_BAND_SRC_PX
+        li = lab[ring]
+        o[near] = out[ly[li[near]], lx[li[near]]].astype(np.float32)
     cov = np.clip(grow + 0.5 - sd[ring], 0.0, 1.0)[:, None]
     res = out.copy()
-    o, ph = out[ring].astype(np.float32), image_bgr[ring].astype(np.float32)
+    ph = image_bgr[ring].astype(np.float32)
     res[ring] = np.clip(np.round(ph + cov * (o - ph)), 0, 255).astype(np.uint8)
     return res, int(ring.sum())
 
