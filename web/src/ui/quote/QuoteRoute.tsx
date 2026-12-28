@@ -53,7 +53,7 @@ export default function QuoteRoute({ job, step: asked }: { job: string; step: Qu
     if (step === 'scale') body = <Scale {...p} measurer={measurer} />;
     else if (step === 'price') {
       body = jq.kind === 'simple' ? <Simple {...p} previewPhoto={openPhoto} />
-        : unlocked ? <Price {...p} />
+        : unlocked ? <Price {...p} trimmed={Object.fromEntries(jq.photos.map((x) => [x.photo_id, x.latest_render?.worktop_trimmed]))} />
         : <><div className="content"><div className="ghost blurred" aria-hidden="true"><div className="card" /><div className="card" /></div></div>
           <Gate mode={jq.s.gate} onOpen={unlockPrice} onCancel={leave} /></>;
     } else if (step === 'estimate') body = <Estimate {...p} title={jq.title} kind={jq.kind} photos={jq.photos.map((x) => x.photo_id)}

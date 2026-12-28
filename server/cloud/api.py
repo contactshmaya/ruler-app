@@ -149,6 +149,10 @@ class LatestRender(BaseModel):
     color: str = Field(description="The colour it was painted in (#RRGGBB)")
     finished_at: str
     map_version: int = Field(description="The map version it was painted from")
+    worktop_trimmed: list[str] = Field(default_factory=list, description=(
+        "T-145: ids of the fronts T-144's worktop band trimmed in this render (the photo stays over the worktop's "
+        "lip; the map's top line - and so the quoted size - is still too high, so the carpenter checks it); "
+        "empty when none, or for a render from before T-144"))
 
 
 class PhotoOut(BaseModel):
@@ -697,9 +701,15 @@ def create_app(settings: Settings | None = None, *, repo=None, storage=None, spe
         renders, autos = repo.latest_photo_jobs(user_id, [x.id for x in photos])
         return _latest_from(renders, purged_at), {k: u for k, j in autos.items() if (u := map_unfinished(j))}
 
+    def _trimmed(result) -> list[str]:
+        """T-145: the front ids in the job result's worktop_band.trimmed (T-144, jobs.py); [] when absent."""
+        wt = result.get("worktop_band") if isinstance(result, dict) else None
+        rows = wt.get("trimmed") if isinstance(wt, dict) else None
+        return [str(t["id"]) for t in rows or [] if isinstance(t, dict) and t.get("id")]
+
     def _latest_from(got, purged_at) -> dict[str, LatestRender]:
         return {k: LatestRender(job_id=j.id, color=str(j.params.get("color", "")), finished_at=_iso(j.finished_at or j.created_at),
-                                map_version=int(j.params.get("map_version") or 0))
+                                map_version=int(j.params.get("map_version") or 0), worktop_trimmed=_trimmed(j.result))
                 for k, j in got.items() if purged_at is None or (j.finished_at or j.created_at) > purged_at}
 
     # T-040 item 4: business details + logo (cloud/business.py)

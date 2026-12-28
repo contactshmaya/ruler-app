@@ -1198,6 +1198,14 @@
             "description": "The map version it was painted from",
             "title": "Map Version",
             "type": "integer"
+          },
+          "worktop_trimmed": {
+            "description": "T-145: ids of the fronts T-144's worktop band trimmed in this render (the photo stays over the worktop's lip; the map's top line - and so the quoted size - is still too high, so the carpenter checks it); empty when none, or for a render from before T-144",
+            "items": {
+              "type": "string"
+            },
+            "title": "Worktop Trimmed",
+            "type": "array"
           }
         },
         "required": [

@@ -22,7 +22,9 @@ export interface Me { user_id: string; tz: string; lang: 'he' | 'en'; country?: 
  * every account's reset times are Israel time); `tz` is left out on purpose until that is decided again before the US. */
 export interface MeUpdate { lang?: 'he' | 'en'; country?: Country }
 /** T-041b: the photo's newest finished colour preview (engine PhotoOut.latest_render); its image is jobImagePath(job_id). */
-export interface LatestRender { job_id: string; color: string; finished_at: string; map_version: number }
+/** T-145: `worktop_trimmed` = ids of the fronts T-144's worktop band trimmed in that render (optional: an older engine
+ * leaves it out). */
+export interface LatestRender { job_id: string; color: string; finished_at: string; map_version: number; worktop_trimmed?: string[] }
 /** `latest_render`: optional (an older engine leaves it out); null = no preview yet. */
 export interface Photo {
   photo_id: string; project_id: string; width: number; height: number; small_override: boolean; created_at: string;

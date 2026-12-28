@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { MapSpec } from './schema';
 import {
-  computeQuote, defaultClass, frontsFromMap, paintedNotPricedCount, money, QUOTE_METHODS, withinAllowance,
+  computeQuote, defaultClass, frontsFromMap, paintedNotPricedCount, money, worktopTrimmedCount, QUOTE_METHODS, withinAllowance,
   type PricingSettings, type QuotedFront, type QuoteResult,
 } from './pricing';
 import { quoteClass } from './classes';
@@ -373,5 +373,24 @@ describe('T-131 part 1: painted but not priced', () => {
     expect(b.internal.package).toBe(a.internal.package);              // never priced
     expect(b.customer.total).toBe(a.customer.total);
     expect(b.internal.fronts.quoted).toBe(a.internal.fronts.quoted);
+  });
+});
+
+describe('T-145: fronts trimmed under the worktop in the picture (carpenter reminder)', () => {
+  const on = (photo: string) => FRONTS.map((f) => ({ ...f, photo }));
+  it('N = 0 when no render trimmed anything, no render yet, or an old render without the list', () => {
+    expect(worktopTrimmedCount(on('p1'), {})).toBe(0);
+    expect(worktopTrimmedCount(on('p1'), { p1: [] })).toBe(0);
+    expect(worktopTrimmedCount(on('p1'), { p1: null })).toBe(0);
+    expect(worktopTrimmedCount(on('p1'), { p1: undefined })).toBe(0);
+    expect(worktopTrimmedCount([], { p1: ['D1'] })).toBe(0);
+  });
+  it('counts the quoted fronts the latest render of their own photo trimmed', () => {
+    expect(worktopTrimmedCount(on('p1'), { p1: ['D1', 'W2'] })).toBe(2);
+    expect(worktopTrimmedCount(on('p1'), { p2: ['D1', 'W2'] })).toBe(0);            // another photo's front D1
+    expect(worktopTrimmedCount([...on('p1'), ...on('p2')], { p1: ['D1'], p2: ['D1', 'D2'] })).toBe(3);
+  });
+  it('a front not priced (paint only, not ours, not a front) or gone from the map is not counted', () => {
+    expect(worktopTrimmedCount(on('p1'), { p1: ['X', 'K', 'A', 'GONE'] })).toBe(0);
   });
 });

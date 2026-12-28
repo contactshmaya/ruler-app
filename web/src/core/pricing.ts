@@ -188,6 +188,14 @@ export interface QuotedFront { id: string; kind: PricedKind; widthMm: number; he
  *  and not on the customer's estimate until T-131 part 2 links the same front across photos. */
 export const paintedNotPricedCount = (fronts: readonly { cls: QuoteClass }[]): number => fronts.filter((f) => f.cls === 'paintOnly').length;
 
+/** T-145: how many priced fronts the newest preview of their own photo trimmed under the worktop (T-144 keeps the photo
+ *  over the worktop's lip, but the map's top line - and so the quoted size - is still too high). `trimmed` = per photo id,
+ *  the front ids of its latest render (engine `latest_render.worktop_trimmed`; none / missing = 0). The carpenter's price
+ *  step shows a reminder when > 0; never on the customer's estimate. */
+export const worktopTrimmedCount = (fronts: readonly { id: string; photo: string; cls: QuoteClass }[],
+  trimmed: Readonly<Record<string, readonly string[] | null | undefined>>): number =>
+  fronts.filter((f) => f.cls === 'quoted' && (trimmed[f.photo] ?? []).includes(f.id)).length;
+
 /** The class the quote uses by default: the editor's D-96 class of the front (classes.ts). */
 export const defaultClass: (f: Front) => QuoteClass = quoteClass;
 

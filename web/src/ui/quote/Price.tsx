@@ -5,7 +5,7 @@ import { useMemo, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, ChevronLeft, CircleCheck, Plus, RotateCcw, Ruler, Trash2, PenLine } from 'lucide-react';
 import { go } from '../../adapters/nav';
-import { paintedNotPricedCount, sidePanelLine, type CoverQuote, type ExtraLine, type PricingSettings } from '../../core/pricing';
+import { paintedNotPricedCount, sidePanelLine, worktopTrimmedCount, type CoverQuote, type ExtraLine, type PricingSettings } from '../../core/pricing';
 import {
   calcQuote, frontLabels, oneNumberCheck, quoteCountry, quoteCurrency, quoteUnits, suggestedDays, taxDisplay, tileCheck, type JobFront, type JobQuote, type PhotoMap, type QuoteSettings,
 } from '../../core/quoteFlow';
@@ -14,8 +14,9 @@ import { lockPrice } from './lock';
 
 type Mode = 'detailed' | 'oneNumber' | 'simple';
 
-export default function Price({ job, s, q, fronts, covers = [], maps, update }:
-  { job: string; s: QuoteSettings; q: JobQuote; fronts: JobFront[]; covers?: CoverQuote[]; maps: PhotoMap[]; update: (f: (q: JobQuote) => JobQuote) => Promise<void> }) {
+export default function Price({ job, s, q, fronts, covers = [], maps, trimmed = {}, update }:
+  { job: string; s: QuoteSettings; q: JobQuote; fronts: JobFront[]; covers?: CoverQuote[]; maps: PhotoMap[];
+    trimmed?: Readonly<Record<string, readonly string[] | null | undefined>>; update: (f: (q: JobQuote) => JobQuote) => Promise<void> }) {
   const { t, i18n } = useTranslation();
   const qc = quoteCountry(q);   // T-019: the quote's own locale
   const units = quoteUnits(q);  // T-020: sizes in inches and the area in sq ft on a US quote (rates stored per m²)
@@ -37,6 +38,7 @@ export default function Price({ job, s, q, fronts, covers = [], maps, update }:
 
   const quoted = fronts.filter((x) => x.cls === 'quoted');
   const notPriced = paintedNotPricedCount(fronts);
+  const trimmedN = worktopTrimmedCount(fronts, trimmed);   // T-145
   const n = (k: string) => quoted.filter((x) => x.kind === k).length;
   const others = quoted.length - n('door') - n('drawer') - n('plinth');   // T-137 c: plinths are named in the line above
   const material = ps.materials.find((m) => m.id === ps.activeMaterial);
@@ -108,6 +110,12 @@ export default function Price({ job, s, q, fronts, covers = [], maps, update }:
               {notPriced > 0 && (
                 <div className="banner banner-info" role="note" data-painted-not-priced={notPriced}><AlertTriangle size={20} />
                   <div className="banner-text">{t('quote.paintedNotPriced', { n: notPriced, count: notPriced })}</div></div>
+              )}
+              {/* T-145: the same kind of reminder, carpenter only, when the newest preview trimmed priced fronts under the
+                  worktop (their top line on the map, and so the quoted size, is still too high); not on the customer's copy */}
+              {trimmedN > 0 && (
+                <div className="banner banner-info" role="note" data-worktop-trimmed={trimmedN}><AlertTriangle size={20} />
+                  <div className="banner-text">{t('quote.worktopTrimmed', { n: trimmedN, count: trimmedN })}</div></div>
               )}
               <div className="list" data-quote-list="">
                 <div className="li static"><span className="kind k-door">{t('quote.kindShort.door')}</span>
