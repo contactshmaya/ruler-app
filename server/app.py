@@ -51,6 +51,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from cloud.mapdoc import stale_marks   # T-154: one carried-mark rule for the local and the cloud save
 from engine import line_fit, vp_correct
 
 APP_DIR = Path(__file__).resolve().parent.parent
@@ -279,6 +280,14 @@ def save_map(k: str, base: str, body: SaveBody):
         raise HTTPException(404, "UNKNOWN_SOURCE")
     p, _ = _edit_paths(k, base)
     p.parent.mkdir(parents=True, exist_ok=True)
+    # T-154 (rulebook a2): a check mark carried over from the saved file onto a changed map is dropped (the same rule as
+    # the cloud put_map, cloud/mapdoc.stale_marks); a mark with a new value is a fresh check and is kept
+    try:
+        prev = json.loads(p.read_text(encoding="utf-8")) if p.is_file() else None
+    except (OSError, ValueError):
+        prev = None
+    for key in stale_marks(prev if isinstance(prev, dict) else None, body.map):
+        body.map.pop(key, None)
     tmp = p.with_suffix(".tmp")
     tmp.write_text(json.dumps(body.map, ensure_ascii=False, indent=1), encoding="utf-8")
     tmp.replace(p)
