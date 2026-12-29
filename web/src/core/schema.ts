@@ -83,6 +83,20 @@ export const SeamSchema = z
   })
   .passthrough();
 
+/** T-160 (D-245, D-69 I23): an open bay the plinth rule carried the plinth under, so a front may be missing. Written by
+ * the auto-map job, never a part: quad = outline in photo px [tl, tr, br, bl] (a preview); answer = the carpenter's reply
+ * (front = a front is missing, he draws it; open = open on purpose); missing = still to check. */
+export const OPEN_BAY_ANSWERS = ['front', 'open'] as const;
+export const OpenBayHintSchema = z
+  .object({
+    id: z.string().min(1),
+    plinth: z.string().optional(),
+    kind: z.enum(['end', 'line']).optional(),
+    quad: z.array(z.tuple([z.number(), z.number()])).length(4),
+    answer: z.enum(OPEN_BAY_ANSWERS).optional(),
+  })
+  .passthrough();
+
 export const MapSchema = z
   .object({
     lines: z.record(z.string(), LineSchema),
@@ -97,6 +111,7 @@ export const MapSchema = z
     handle_default: HandleSchema.optional(),     // elevation (b): one handle for the whole kitchen
     row_override: z.enum(ROW_OVERRIDES).optional(),   // T-009d: type of the row guessed with no floor cue (W / B)
     underside_covers: z.array(UndersideCoverSchema).optional(),   // T-149: one mark per wall cabinet
+    open_bay_hints: z.array(OpenBayHintSchema).optional(),       // T-160: open bays to confirm (missing front?)
   })
   .passthrough();
 
@@ -105,6 +120,8 @@ export type Line = [Pt, Pt];
 export type Front = z.infer<typeof FrontSchema>;
 export type Seam = z.infer<typeof SeamSchema>;
 export type UndersideCover = z.infer<typeof UndersideCoverSchema>;
+export type OpenBayHint = z.infer<typeof OpenBayHintSchema>;
+export type OpenBayAnswer = typeof OPEN_BAY_ANSWERS[number];
 export type MapSpec = z.infer<typeof MapSchema>;
 
 /** Parse + check that every side names an existing line. Returns errors as codes (UI translates them). */

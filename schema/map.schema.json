@@ -66,6 +66,11 @@
       }
     },
     "handle_default": { "$ref": "#/$defs/handle" },
+    "open_bay_hints": {
+      "type": "array",
+      "description": "T-160 (D-245, D-69 I23): open bays the plinth rule carried the plinth under (the photo shows plinth there), so a front may be missing; written by the auto-map job's plinth step, never on a checked map. id = hint id (OB1 ...); plinth = the plinth part's id or run; kind = end (an open cabinet at a plinth end) | line (between two plinths); quad = the bay's outline in photo px [top-left, top-right, bottom-right, bottom-left], a preview, not a measurement and not a part. answer = the carpenter's reply: front (a front is missing: he draws it) | open (open on purpose: leave it); missing = still to check. Answers carry over to a re-run's hint for the same bay. Never changes geometry",
+      "items": { "type": "object", "required": ["id", "quad"], "properties": { "id": { "type": "string", "minLength": 1 }, "plinth": { "type": "string" }, "kind": { "type": "string", "enum": ["end", "line"] }, "quad": { "type": "array", "minItems": 4, "maxItems": 4, "items": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number" } } }, "answer": { "type": "string", "enum": ["front", "open"] } } }
+    },
     "underside_covers": {
       "type": "array",
       "description": "T-149 (D-295): one entry per wall cabinet, the carpenter's mark for an added underside cover panel (same material and shade as the new fronts). fronts = the cabinet's doors / panels; cover = with or without the bottom panel; depth_mm = the depth he measured (with lighting or a frame: only the covered part), > 0, missing = the line has no price; strip = id of the underside part drawn on the photo (painted only while cover is on); extra_work = lighting or a cornice (a separate line, its amount typed on the quote). An underside part no entry names counts as cover on (the map found it). Missing array = no cover anywhere (old maps unchanged)",

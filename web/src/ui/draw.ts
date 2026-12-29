@@ -9,6 +9,7 @@ import { paintsFront } from '../core/classes';
 import { glassHintOpen, glassOn, glassPainted, isGlass } from '../core/glass';
 import { fitLabel, quadWidth } from '../core/labels';
 import { isUnderside, stripPainted } from '../core/underside';
+import { openBayQuad, openBaysToCheck } from '../core/openBays';
 
 export const KIND_TINT: Record<FrontKind, string> = {
   door: 'rgba(59,130,246,0.16)',
@@ -231,6 +232,18 @@ export function draw(ctx: CanvasRenderingContext2D, w: number, h: number, dpr: n
     ctx.fillRect(tx, ty - 11, tw, 22);
     ctx.fillStyle = '#22d3ee';
     ctx.fillText(tag, tx + 5, ty);
+  }
+
+  // T-160 open bay to confirm (a hint, never a part): a dashed amber outline, no fill, until the carpenter answers
+  if (!d.preview && !d.focus) {
+    for (const h of openBaysToCheck(map)) {
+      path(openBayQuad(h));
+      ctx.setLineDash([10, 6]);
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = '#f59e0b';
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
   }
 
   // T-024 engine hint (never applied by itself): a dashed cyan outline, no fill, over the lines (owner-eye r3 #6)

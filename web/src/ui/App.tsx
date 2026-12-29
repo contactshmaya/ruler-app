@@ -25,6 +25,7 @@ import { INSPECT_MARGINS } from '../core/view';
 import { editorNumbers } from '../core/kitchen';
 import { KIND_TINT } from './draw';
 import { canMark, coverOf, isUnderside, stripPainted, undersideChecks } from '../core/underside';
+import { openBaysToCheck } from '../core/openBays';
 import type { MapSpec } from '../core/schema';
 import { blockPageZoom } from '../adapters/pagezoom';
 import EditorCanvas from './EditorCanvas';
@@ -251,6 +252,7 @@ export function EditorScreen({ api, store, edition, onBack, title, extra, lean =
   const tool = (x: Tool) => s.setTool(s.tool === x ? 'select' : x);
   const toCheck = useMemo(() => (s.map ? partsToCheck(s.map, s.photo) : []), [s.map, s.photo]);
   const underChecks = useMemo(() => (s.map ? undersideChecks(s.map) : []), [s.map]);   // T-149: soft checks
+  const openBays = useMemo(() => (s.map ? openBaysToCheck(s.map) : []), [s.map]);   // T-160: open bays to confirm (soft)
   const frontCheck = front ? toCheck.find((x) => x.id === front.id) : undefined;
   // a part whose size the photo can't fully show (listed to check, or already settled by the carpenter)
   const estimated = !!s.map && !!front && inQuote(front) && (!!frontCheck?.reasons.some((r) => r === 'outside' || r === 'behind' || r === 'appliance')
@@ -704,8 +706,8 @@ export function EditorScreen({ api, store, edition, onBack, title, extra, lean =
             </section>
           ) : s.map && (
             <section className="flex flex-col gap-1 rounded-lg bg-slate-800 p-2 text-xs">
-              <div className="font-medium">{t('check.title', { n: toCheck.length + underChecks.length })}</div>
-              {toCheck.length === 0 && underChecks.length === 0 && <span className="text-slate-400">{t('check.none')}</span>}
+              <div className="font-medium">{t('check.title', { n: toCheck.length + underChecks.length + openBays.length })}</div>
+              {toCheck.length === 0 && underChecks.length === 0 && openBays.length === 0 && <span className="text-slate-400">{t('check.none')}</span>}
               {underChecks.map((x) => (
                 <button key={`${x.code}:${x.id}`} type="button" onClick={() => s.selectFront(x.id)} data-underside-check=""
                   className="min-h-11 rounded bg-amber-900/50 px-2 text-start">{t(x.code, { id: idOf(x.id) })}</button>
@@ -715,6 +717,16 @@ export function EditorScreen({ api, store, edition, onBack, title, extra, lean =
                   className="min-h-11 rounded bg-amber-900/50 px-2 text-start">
                   {x.id && <><span dir="ltr">{idOf(x.id)}</span>: </>}{x.reasons.map((r) => t(`check.${r}`, { n: x.outside })).join(' · ')}
                 </button>
+              ))}
+              {openBays.map((h) => (
+                <div key={h.id} className="flex flex-col gap-1 rounded bg-amber-900/50 p-1.5" role="group" aria-label={t('check.openBay')} data-open-bay={h.id}>
+                  <span className="font-medium">{t('check.openBay')}</span>
+                  <span className="text-slate-300">{t('openBay.note')}</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    <Btn small onClick={() => s.answerOpenBay(h.id, 'front')} label={t('openBay.front')} />
+                    <Btn small onClick={() => s.answerOpenBay(h.id, 'open')} label={t('openBay.open')} />
+                  </div>
+                </div>
               ))}
               {hints.length > 0 && (
                 <div className="flex flex-col gap-1 rounded bg-cyan-900/40 p-1.5" role="group" aria-label={t('glass.hintsTitle', { n: hints.length })}>

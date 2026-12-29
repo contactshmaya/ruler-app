@@ -111,7 +111,7 @@ def open_bays(rep):
     """T-160 (D-245, D-69 I23; rulebook a5): bays the plinth rule carried a plinth on under - the photo shows plinth
     there, so the bay is probably a missing door for the carpenter to confirm. From the post_map report only (a flag:
     the map is not changed). "end": an open cabinet at a plinth end (engine end report "open_bay", distances in px along
-    the plinth from that end inward); "line": an open bay between two plinths on one line (T9m line_bay, listed once,
+    the plinth from that end inward; parts = the plinth's run parts); "line": an open bay between two plinths on one line (T9m line_bay, listed once,
     from the first plinth). Bad entries are skipped."""
     num = (int, float)
     out = []
@@ -122,6 +122,7 @@ def open_bays(rep):
             ends = pl.get("ends") if isinstance(pl, dict) else None
             if not isinstance(pl, dict) or not isinstance(pl.get("id"), str) or not isinstance(ends, list):
                 continue
+            parts = [i for i in pl.get("parts") or [] if isinstance(i, str)]
             for side, e in enumerate(ends[:2]):
                 if not isinstance(e, dict):
                     continue
@@ -129,15 +130,115 @@ def open_bays(rep):
                 if isinstance(ob, dict) and all(isinstance(ob.get(k), num) and not isinstance(ob.get(k), bool)
                                                 for k in ("from_px", "to_px")):
                     out.append({"plinth": pl["id"], "side": side, "kind": "end",
-                                "from_px": float(ob["from_px"]), "to_px": float(ob["to_px"])})
+                                "from_px": float(ob["from_px"]), "to_px": float(ob["to_px"]), "parts": parts})
                 if e.get("action") == "line_bay" and e.get("to") == "next" and isinstance(e.get("px"), num):
                     nxt = next((q.get("id") for q in st.get("plinths") or [] if isinstance(q, dict)
                                 and isinstance(q.get("ends"), list) and q["ends"]
                                 and isinstance(q["ends"][0], dict) and q["ends"][0].get("action") == "line_bay"
                                 and q["ends"][0].get("to") == "previous" and q is not pl), None)
                     out.append({"plinth": pl["id"], "side": side, "kind": "line", "next": nxt,
-                                "gap_px": float(e["px"])})
+                                "gap_px": float(e["px"]), "parts": parts})
     return out
+
+
+OPEN_BAY_COVER = 0.5             # T-160: an appliance / opening part over >= this share of a bay's width: no flag
+OPEN_BAY_SAME = 0.5              # T-160: a re-run's bay is the same bay when they share >= this of the narrower width
+OPEN_BAY_ANSWERS = ("front", "open")
+
+
+def _x_span(q):
+    xs = [float(p[0]) for p in q]
+    return min(xs), max(xs)
+
+
+def _overlap(a0, a1, b0, b1):
+    return max(0.0, min(a1, b1) - max(a0, b0))
+
+
+def open_bay_hints(doc, bays, img_h=None):
+    """T-160: the open bays as map hints `{id, plinth, kind, quad}` (quad [top-left, top-right, bottom-right,
+    bottom-left] in photo px: the bay's width on the plinth's top line, as tall as the plinth's own parts). A preview to
+    confirm, never a part: no front or line is added. No hint where an appliance or an opening part of the map stands
+    over the bay (>= OPEN_BAY_COVER of its width): an appliance bay (dishwasher, oven, fridge) never raises the flag,
+    and an opening is already asked by the openings rule (D-69 I23). Bays whose plinth is no longer in the map are
+    skipped."""
+    from engine.quads import quads
+    if not bays:
+        return []
+    try:
+        qs = quads(doc)
+    except Exception:                                               # noqa: BLE001 - a hint never fails the job
+        return []
+    fronts = doc.get("fronts", [])
+    blockers = [qs[f["id"]] for f in fronts if f["id"] in qs and not is_plinth(f)
+                and ("appliance" in (f.get("type"), f.get("kind")) or "opening" in (f.get("type"), f.get("kind")))]
+    out = []
+    for b in bays:
+        pieces = [f for f in fronts if is_plinth(f) and f["id"] in qs and b["plinth"] in (f["id"], f.get("run"))]
+        if not pieces:
+            continue
+        tops = sorted(((qs[f["id"]][0], qs[f["id"]][1]) for f in pieces), key=lambda t: float(t[0][0]))
+        left, right = np.asarray(tops[0][0], float), np.asarray(tops[-1][1], float)
+        length = float(np.hypot(*(right - left)))
+        if not np.isfinite(length) or length <= 0:
+            continue
+        ux = abs(float(right[0] - left[0])) / length
+        if b["kind"] == "end":
+            x0, x1 = ((left[0] + b["from_px"] * ux, left[0] + b["to_px"] * ux) if b["side"] == 0
+                      else (right[0] - b["to_px"] * ux, right[0] - b["from_px"] * ux))
+        else:
+            x0, x1 = right[0] - b["gap_px"] * ux, right[0]
+        x0, x1 = float(min(x0, x1)), float(max(x0, x1))
+        if not x1 - x0 > 1.0:
+            continue
+
+        def top_y(x):
+            for tl, tr in tops:
+                if min(tl[0], tr[0]) <= x <= max(tl[0], tr[0]) and tr[0] != tl[0]:
+                    return float(tl[1] + (x - tl[0]) * (tr[1] - tl[1]) / (tr[0] - tl[0]))
+            return float(left[1] if abs(x - left[0]) < abs(x - right[0]) else right[1])
+        hs = [float(np.max(qs[i][:, 1]) - np.min(qs[i][:, 1])) for i in b.get("parts") or [] if i in qs]
+        h = float(np.median(hs)) if hs else (0.25 * img_h if img_h else 0.0)
+        y0, y1 = top_y(x0), top_y(x1)
+        quad = [[x0, y0 - h], [x1, y1 - h], [x1, y1], [x0, y0]]
+        if not all(np.isfinite(v) for p in quad for v in p) or h <= 0:
+            continue
+        ytop, ybot = min(y0, y1) - h, max(y0, y1)
+        covered = False
+        for q in blockers:
+            bx0, bx1 = _x_span(q)
+            by0, by1 = float(np.min(q[:, 1])), float(np.max(q[:, 1]))
+            if _overlap(x0, x1, bx0, bx1) >= OPEN_BAY_COVER * (x1 - x0) and _overlap(ytop, ybot, by0, by1) > 0:
+                covered = True
+                break
+        if covered:
+            continue
+        out.append({"id": f"OB{len(out) + 1}", "plinth": b["plinth"], "kind": b["kind"],
+                    "quad": [[round(x, 1), round(y, 1)] for x, y in quad]})
+    return out
+
+
+def carry_open_bay_answers(old, new):
+    """T-160: a re-run keeps the carpenter's answers. Each hint of `new` without an answer takes the answer of the
+    `old` map's answered hint that covers the same bay (shared width >= OPEN_BAY_SAME of the narrower one). Only the
+    hints' `answer` fields change; returns `new` itself when nothing is carried."""
+    olds = [h for h in ((old or {}).get("open_bay_hints") or []) if isinstance(h, dict)
+            and h.get("answer") in OPEN_BAY_ANSWERS and isinstance(h.get("quad"), list) and len(h["quad"]) == 4]
+    hints = (new or {}).get("open_bay_hints")
+    if not olds or not isinstance(hints, list):
+        return new
+    out, changed = [], False
+    for h in hints:
+        if isinstance(h, dict) and "answer" not in h and isinstance(h.get("quad"), list):
+            a0, a1 = _x_span(h["quad"])
+            for o in olds:
+                b0, b1 = _x_span(o["quad"])
+                if _overlap(a0, a1, b0, b1) >= OPEN_BAY_SAME * max(min(a1 - a0, b1 - b0), 1e-9):
+                    h = dict(h, answer=o["answer"])
+                    changed = True
+                    break
+        out.append(h)
+    return dict(new, open_bay_hints=out) if changed else new
 
 
 def thin_panel_dropped(rep):
@@ -207,5 +308,9 @@ class PlinthStep:
             info["seam_gaps"] = gap_lines                               # T-128: lines moved onto a gap centre
         bays = open_bays(rep)
         if bays:
-            info["open_bays"] = bays                                    # T-160 (D-245): flag only, map unchanged
+            info["open_bays"] = bays                                    # T-160 (D-245): the engine's notes
+            hints = open_bay_hints(new, bays, img.shape[0] if hasattr(img, "shape") else None)
+            if hints:                                                   # flag only: a top-level hint list, no part,
+                new = dict(new, open_bay_hints=hints)                   # no line, no plinth changed
+                info["open_bay_hints"] = len(hints)
         return new, info

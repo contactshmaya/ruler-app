@@ -1,7 +1,8 @@
 """T-160 (rulebook a5, D-245, D-69 I23): a plinth the engine carried on under an open bay means the bay is probably a
-missing door, which the carpenter should confirm. Step 1 is the server flag only: PlinthStep.apply lists those bays in
-its info as "open_bays"; the map itself (fronts, lines, plinths) is exactly what it was without the flag. Nothing
-user-visible yet. Synthetic reports / the synthetic kitchen only."""
+missing door, which the carpenter should confirm. PlinthStep.apply lists those bays in its info as "open_bays" and
+puts them on the map as a top-level hint list "open_bay_hints" (a preview outline, never a part): fronts, lines and
+plinths are exactly what they were without it. An appliance bay never raises the flag. The carpenter's answer is saved on
+the hint and a re-run keeps it. Synthetic reports / the synthetic kitchen only."""
 import copy
 import os
 import sys
@@ -11,7 +12,10 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from cloud.mapdoc import validate_map  # noqa: E402
-from cloud.plinths import PlinthStep, open_bays  # noqa: E402
+from cloud.plinths import PlinthStep, carry_open_bay_answers, is_plinth, open_bay_hints, open_bays  # noqa: E402
+from engine.quads import quads  # noqa: E402
+from tests.test_cloud_api import ApiCase  # noqa: E402
+from tests.test_plinths_live_t085 import ScriptedProvider  # noqa: E402
 from tests.test_engine_sync_t029 import kitchen_with_handles  # noqa: E402
 from tests.test_plinths_live_t085 import agent_map  # noqa: E402
 
@@ -32,11 +36,11 @@ LINE_BAY = [{"id": "PL1", "parts": ["F5"], "corner": [False, True],
 class TestOpenBays(unittest.TestCase):
     def test_end_open_bay_is_listed(self):
         self.assertEqual(open_bays(plinth_rep([END_BAY])),
-                         [{"plinth": "PL1", "side": 0, "kind": "end", "from_px": 12.0, "to_px": 80.5}])
+                         [{"plinth": "PL1", "side": 0, "kind": "end", "from_px": 12.0, "to_px": 80.5, "parts": ["F5"]}])
 
     def test_line_bay_listed_once(self):          # the joint is in both plinths' ends: one bay, from the first one
         self.assertEqual(open_bays(plinth_rep(LINE_BAY)),
-                         [{"plinth": "PL1", "side": 1, "kind": "line", "next": "PL2", "gap_px": 140.2}])
+                         [{"plinth": "PL1", "side": 1, "kind": "line", "next": "PL2", "gap_px": 140.2, "parts": ["F5"]}])
 
     def test_nothing_without_a_bay(self):
         plain = {"id": "PL1", "parts": ["F5"], "corner": [False, False],
@@ -73,10 +77,96 @@ class TestStepInfo(unittest.TestCase):
         base, info0 = self._apply_with([])
         new, info = self._apply_with([END_BAY])
         self.assertNotIn("open_bays", info0)
-        self.assertEqual(info["open_bays"], [{"plinth": "PL1", "side": 0, "kind": "end", "from_px": 12.0, "to_px": 80.5}])
-        self.assertEqual(new, base)                # flag only: fronts, lines and plinths exactly as without it
+        self.assertNotIn("open_bay_hints", base)
+        self.assertEqual(info["open_bays"], [{"plinth": "PL1", "side": 0, "kind": "end", "from_px": 12.0, "to_px": 80.5, "parts": ["F5"]}])
+        self.assertEqual(len(new["open_bay_hints"]), 1)
+        self.assertEqual({k: v for k, v in new.items() if k != "open_bay_hints"}, base)   # flag only: no geometry change
         self.assertEqual(info["added"], info0["added"])
+        validate_map(new)                                                                  # the schema allows the hint
 
+    def test_hint_outline_on_the_plinth_top(self):
+        new, _ = self._apply_with([END_BAY])
+        [h] = new["open_bay_hints"]
+        self.assertEqual((h["id"], h["plinth"], h["kind"]), ("OB1", "PL1", "end"))
+        q = quads(new)
+        pl = [q[f["id"]] for f in new["fronts"] if is_plinth(f)][0]
+        x_left = float(pl[0][0])
+        (x0, _y0), (x1, _y1), (bx1, by1), (bx0, by0) = h["quad"]
+        self.assertGreater(x0, x_left)                       # from_px .. to_px in from the plinth's left end
+        self.assertLess(x1 - x0, 80.5 - 12.0 + 0.5)
+        self.assertAlmostEqual(by0, float(pl[0][1] + (x0 - pl[0][0]) * (pl[1][1] - pl[0][1]) / (pl[1][0] - pl[0][0])), delta=0.2)
+
+    def test_appliance_bay_never_flagged(self):          # CTO condition (1): dishwasher / oven / fridge bay
+        new, _ = self._apply_with([END_BAY])
+        [h] = new["open_bay_hints"]
+        for kind in ("appliance", "opening"):
+            m = copy.deepcopy(new)
+            m.pop("open_bay_hints")
+            (x0, y0), (x1, _), (_, _), (_, y3) = h["quad"]
+            m["lines"].update({"AP_t": [[0, y0], [1000, y0]], "AP_b": [[0, y3], [1000, y3]],
+                               "AP_l": [[x0 - 2, 0], [x0 - 2, 1000]], "AP_r": [[x1 + 2, 0], [x1 + 2, 1000]]})
+            m["fronts"].append({"id": "AP", "type": kind, "kind": kind, "sides": ["AP_t", "AP_r", "AP_b", "AP_l"]})
+            self.assertEqual(open_bay_hints(m, [open_bays(plinth_rep([END_BAY]))[0]]), [], kind)
+        far = copy.deepcopy(new)                             # an appliance elsewhere in the kitchen: still flagged
+        far["lines"].update({"AP_t": [[0, 10], [1000, 10]], "AP_b": [[0, 40], [1000, 40]],
+                             "AP_l": [[2, 0], [2, 1000]], "AP_r": [[30, 0], [30, 1000]]})
+        far["fronts"].append({"id": "AP", "type": "appliance", "kind": "appliance", "sides": ["AP_t", "AP_r", "AP_b", "AP_l"]})
+        self.assertEqual(len(open_bay_hints(far, open_bays(plinth_rep([END_BAY])))), 1)
+
+
+QUAD = [[100.0, 200.0], [160.0, 200.0], [160.0, 300.0], [100.0, 300.0]]
+
+
+class TestAnswersKept(unittest.TestCase):
+    def test_answer_carried_to_the_same_bay(self):
+        old = {"open_bay_hints": [{"id": "OB1", "quad": QUAD, "answer": "open"}]}
+        moved = [[x + 8, y] for x, y in QUAD]                 # the re-run found the same bay a little off
+        new = {"lines": {}, "fronts": [], "open_bay_hints": [{"id": "OB1", "quad": moved}]}
+        self.assertEqual(carry_open_bay_answers(old, new)["open_bay_hints"][0]["answer"], "open")
+        other = {"lines": {}, "fronts": [], "open_bay_hints": [{"id": "OB1", "quad": [[x + 400, y] for x, y in QUAD]}]}
+        self.assertIs(carry_open_bay_answers(old, other), other)          # a different bay: still to check
+        self.assertIs(carry_open_bay_answers(None, new), new)
+        self.assertIs(carry_open_bay_answers({"open_bay_hints": [{"id": "OB1", "quad": QUAD}]}, new), new)
+
+
+class FakeStep:
+    """Adds one open-bay hint to the agent's map (the real step's output shape), nothing else."""
+    def apply(self, doc, img):
+        return dict(doc, open_bay_hints=[{"id": "OB1", "plinth": "PL1", "kind": "end", "quad": QUAD}]), {"added": [], "kept": None}
+
+
+class TestAnswerInTheJob(ApiCase):
+    def test_leave_it_survives_reload_and_rerun(self):   # CTO condition (3)
+        img = kitchen_with_handles()
+        self.make(provider=ScriptedProvider(agent_map(img)))
+        self.app.state.runner.plinth_step = FakeStep()
+        ph = self.photo(img=img, allow_small=True)["photo_id"]
+
+        def run():
+            r = self.auto_map(ph)
+            self.assertEqual(r.status_code, 202, r.content)
+            self.drain()
+            return self.a.get(f"/api/v1/photos/{ph}/map").json()
+        mv = run()
+        self.assertNotIn("answer", mv["map"]["open_bay_hints"][0])
+        m = copy.deepcopy(mv["map"])
+        m["open_bay_hints"][0]["answer"] = "open"
+        r = self.a.put(f"/api/v1/photos/{ph}/map", json={"map": m, "base_version": mv["version"]})
+        self.assertEqual(r.status_code, 200, r.content)
+        again = self.a.get(f"/api/v1/photos/{ph}/map").json()["map"]          # reload
+        self.assertEqual(again["open_bay_hints"][0]["answer"], "open")
+        self.assertEqual({k: v for k, v in again.items() if k != "open_bay_hints"},
+                         {k: v for k, v in mv["map"].items() if k != "open_bay_hints"})   # no geometry change
+        rerun = run()["map"]                                                     # a fresh auto map of the photo
+        self.assertEqual(rerun["open_bay_hints"][0]["answer"], "open")
+
+    def test_bad_answer_refused(self):
+        img = kitchen_with_handles()
+        self.make(provider=ScriptedProvider(agent_map(img)))
+        ph = self.photo(img=img, allow_small=True)["photo_id"]
+        m = validate_map(agent_map(img))
+        m["open_bay_hints"] = [{"id": "OB1", "quad": QUAD, "answer": "maybe"}]
+        self.assertEqual(self.a.put(f"/api/v1/photos/{ph}/map", json={"map": m}).status_code, 422)
 
 if __name__ == "__main__":
     unittest.main()

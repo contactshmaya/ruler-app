@@ -168,7 +168,8 @@
     "behind": "partly hidden: size estimated",
     "noPlinth": "No toe kick mapped",
     "opening": "Opening: missing front or space for an appliance?",
-    "appliance": "overlaps an appliance: is it behind it?"
+    "appliance": "overlaps an appliance: is it behind it?",
+    "openBay": "Open space with a toe kick under it: missing front?"
   },
   "finish": {
     "button": "Finish kitchen",
@@ -190,6 +191,11 @@
   "opening": {
     "paint": "Missing front: paint it",
     "leave": "Appliance space: leave it"
+  },
+  "openBay": {
+    "front": "Missing front: I'll draw it",
+    "open": "Open on purpose: leave it",
+    "note": "Preview: in the photo the toe kick runs on under this space, so a front may be missing here. Not a measurement."
   },
   "openings": {
     "opening": {

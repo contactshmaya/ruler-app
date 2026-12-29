@@ -9,10 +9,11 @@ import { lineExtent, moveSize } from './geom';
 import { addFront, addFrontCorners, copyFront, deleteFront, joinFronts, moveFront, setFrontKind, splitFront, type FrontKind } from './ops';
 import { joinCollinear } from './rows';
 import { addAppliances, closeTowerGaps, isPlinth, missingAppliances, pairOf, plinthsBehind, reachFloor, sizePairs, underSink } from './rules';
+import { setOpenBayAnswer } from './openBays';
 import { cornersOutside, neverQuoted, partsToCheck, setFront, setSizeLike, squareFront, toggleBehind, type CheckItem, type PhotoSize } from './quote';
 import { quad } from './geom';
 import { addFill, clearFills, FILL_TOL_DEFAULT, FILL_TOL_MAX, FILL_TOL_MIN, FILL_TOL_STEP, refill, type Pixels } from './fill';
-import { parseMap, type Line, type MapSpec, type Pt } from './schema';
+import { parseMap, type Line, type MapSpec, type OpenBayAnswer, type Pt } from './schema';
 import { migrateMap, setQuoteClass, type QuoteClass } from './classes';
 import {
   applyGuesses, confirmOpening, handleForAll, hasOpenings, needsOpening, nextToConfirm, sameForSimilar, setCup, setHandle,
@@ -114,6 +115,9 @@ export interface EditorActions {
   setGlassInclude(on: boolean): void;
   /** T-024: the carpenter accepts the engine's glass hint on this front (one tap = glass, one undo step, selects it). */
   acceptGlassHint(id: string): void;
+  /** T-160: the carpenter answers an open-bay hint: "front" (a front is missing: the add tool opens so he draws it) or
+   * "open" (open on purpose: leave it). Saved on the map's hint only (no geometry), one undo step. */
+  answerOpenBay(id: string, answer: OpenBayAnswer): void;
   undo(): void;
   redo(): void;
   retrySave(): void;
@@ -828,6 +832,15 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
         if (!glassOn() || !map || !f || !glassHintOpen(f)) return;
         commit(glassSet(map, id, true), 'type', { target: [id], detail: { from: { type: f.type, kind: f.kind }, glass: true, hint: true } },
           { selectedFront: id, selectedLine: null });
+      },
+
+      answerOpenBay(id, answer) {
+        const { map } = get();
+        if (!map) return;
+        const next = setOpenBayAnswer(map, id, answer);
+        if (next === map) return;
+        commit(next, 'open_bay', { target: [id], detail: { open_bay: answer } },
+          answer === 'front' ? { tool: 'add', selectedFront: null, selectedLine: null } : {});
       },
 
       setGlassInclude(on) {
