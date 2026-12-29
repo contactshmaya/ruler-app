@@ -47,12 +47,19 @@ describe('T-164 pair mark (D-71 / D-73)', () => {
     expect([mark('X'), mark('DR'), mark('OV')]).toEqual([null, null, null]);
   });
 
-  it('the label text: the mark, then the other front\'s name; nothing without a pair', () => {
+  it('the label text: the mark, a no-break space, then the other front\'s name; nothing without a pair', () => {
     const name = (id: string) => `#${id}`;
-    expect(pairLabel(pairOf(pairs, 'L'), name)).toBe(' |#R');
-    expect(pairLabel(pairOf(pairs, 'B'), name)).toBe(' =#A');
-    expect(pairLabel(pairOf(pairs, 'T2'), name)).toBe(' ≈#T1');
+    expect(pairLabel(pairOf(pairs, 'L'), name)).toBe(' |\u00a0#R');
+    expect(pairLabel(pairOf(pairs, 'B'), name)).toBe(' =\u00a0#A');
+    expect(pairLabel(pairOf(pairs, 'T2'), name)).toBe(' ≈\u00a0#T1');
     expect(pairLabel(pairOf(pairs, 'X'), name)).toBe('');
+  });
+
+  it('r2 (owner\'s eye): the mark never touches the number – "Door | 1", never "Door |1" (read as "11")', () => {
+    for (const id of ['L', 'R', 'A', 'B', 'T1', 'T2']) {
+      const text = pairLabel(pairOf(pairs, id), (x) => String(x.length + 9));   // two-digit names, e.g. 10 / 11
+      expect(text).toMatch(/^ [|=≈]\u00a0\d{2}$/);
+    }
   });
 
   it('drawing only: the pairs found are unchanged', () => {

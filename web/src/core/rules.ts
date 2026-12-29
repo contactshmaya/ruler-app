@@ -178,8 +178,9 @@ export const pairOf = (pairs: SizePair[], id: string): PairInfo | null => {
  *  sure), "=" stacked with a larger part (sure), "≈" drawers touching in a tower without one (probably, check). */
 export type PairMark = '|' | '=' | '≈';
 export const pairMark = (p: Pick<PairInfo, 'axis' | 'sure'>): PairMark => (p.axis === 'w' ? '|' : p.sure ? '=' : '≈');
-/** The label's pair part: « <mark><other front's name>», or '' without a pair. */
-export const pairLabel = (p: PairInfo | null, name: (id: string) => string): string => (p ? ` ${pairMark(p)}${name(p.other)}` : '');
+/** The label's pair part: « <mark> <other front's name>», or '' without a pair. r2 (owner's eye): a no-break space
+ *  between the mark and the name, so "|1" never reads as "11" and the mark never wraps away from its number. */
+export const pairLabel = (p: PairInfo | null, name: (id: string) => string): string => (p ? ` ${pairMark(p)}\u00a0${name(p.other)}` : '');
 
 // ---------------------------------------------------------------- I16 gaps in a tower (D-69)
 // In a tower of drawers or cabinets no front has a gap both above and below it. The top edge is right; the dark

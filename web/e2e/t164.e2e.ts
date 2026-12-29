@@ -1,8 +1,8 @@
 // T-164 (rulebook mismatch a6; D-71, D-72, D-73): the map editor's pair marks on the front labels, in a real browser
 // (Chromium), Hebrew and English, tablet (1366 × 1024) and phone (390 × 844), on the local engine (fake login, fake map
 // provider, $0, synthetic kitchen only). The synthetic map's left base cabinet is drawn as a top drawer over two doors
-// side by side (through the engine's own map save), so it holds a door pair. Checks: the two doors read «|» + each
-// other's name (before T-164: «=»), no other front has a mark; the map is not changed by opening the editor (drawing only).
+// side by side (through the engine's own map save), and r2 the top row's last door too (two-digit numbers). Checks: each
+// door reads «|», a no-break space, then its partner's number (before T-164: «=»; r2: never «|1» touching), no other mark; the map is not changed by opening the editor (drawing only).
 // The canvas labels are read from the 2D context's fillText calls (a test-only init script).
 // Shots go to RULER_E2E_SHOTS/T-164 when set.
 import { randomUUID } from 'node:crypto';
@@ -93,25 +93,32 @@ for (const lang of LANGS) {
         const [tl, rl, bl, ll] = f.sides.map((n) => lines[n]!);
         return { y0: tl![0]![1], x1: rl![0]![0], y1: bl![0]![1], x0: ll![0]![0] };
       };
+      // r2: also the top row's last door (a two-digit partner number, e.g. 10 / 11): a top drawer over two doors
       const row = fronts.filter((f) => f.type !== 'appliance' && box(f).y0 > 600).sort((x, y) => box(x).x0 - box(y).x0);
+      const top = fronts.filter((f) => f.type !== 'appliance' && box(f).y1 < 600).sort((x, y) => box(x).x0 - box(y).x0);
       expect(row.length, 'base row fronts').toBeGreaterThanOrEqual(3);
-      const left = row[0]!, b = box(left);
-      const mid = Math.round((b.x0 + b.x1) / 2), band = Math.round(b.y0 + 0.2 * (b.y1 - b.y0));
-      lines.T164_band = [[0, band], [1800, band]];
-      lines.T164_band2 = [[0, band + 3], [1800, band + 3]];
-      lines.T164_mid = [[mid, 0], [mid, 1200]];
-      lines.T164_mid2 = [[mid + 3, 0], [mid + 3, 1200]];
-      const [T, R, B, L] = left.sides as [string, string, string, string];
-      m.fronts = fronts.flatMap((f) => (f !== left ? [f] : [
-        { id: `${f.id}a`, type: 'front', kind: 'drawer', sides: [T, R, 'T164_band', L] },
-        { id: `${f.id}b`, type: 'front', kind: 'door', sides: ['T164_band2', 'T164_mid', B, L] },
-        { id: `${f.id}c`, type: 'front', kind: 'door', sides: ['T164_band2', R, B, 'T164_mid2'] },
-      ]));
+      expect(top.length, 'top row fronts').toBeGreaterThanOrEqual(2);
+      const split = (f: MapFront, k: string): MapFront[] => {
+        const b = box(f);
+        const mid = Math.round((b.x0 + b.x1) / 2), band = Math.round(b.y0 + 0.2 * (b.y1 - b.y0));
+        lines[`T164_${k}band`] = [[0, band], [1800, band]];
+        lines[`T164_${k}band2`] = [[0, band + 3], [1800, band + 3]];
+        lines[`T164_${k}mid`] = [[mid, 0], [mid, 1200]];
+        lines[`T164_${k}mid2`] = [[mid + 3, 0], [mid + 3, 1200]];
+        const [T, R, B, L] = f.sides as [string, string, string, string];
+        return [
+          { id: `${f.id}a`, type: 'front', kind: 'drawer', sides: [T, R, `T164_${k}band`, L] },
+          { id: `${f.id}b`, type: 'front', kind: 'door', sides: [`T164_${k}band2`, `T164_${k}mid`, B, L] },
+          { id: `${f.id}c`, type: 'front', kind: 'door', sides: [`T164_${k}band2`, R, B, `T164_${k}mid2`] },
+        ];
+      };
+      const left = row[0]!, last = top[top.length - 1]!;
+      m.fronts = fronts.flatMap((f) => (f === left ? split(f, 'a') : f === last ? split(f, 'b') : [f]));
       expect((await r.put(`${API}/photos/${photo}/map`, { headers: auth, data: { map: m } })).status()).toBe(200);
       base = (await engineMap()).map;
     });
 
-    test('2. tablet: the two doors read «|» and each other\'s name, no other mark', async () => {
+    test('2. tablet: both door pairs read «| » and each other\'s number (one has two digits), no other mark', async () => {
       await clear();
       await openEditor();
       await expect.poll(async () => (await labels()).length, { timeout: 15_000 }).toBeGreaterThanOrEqual(8);
@@ -124,22 +131,24 @@ for (const lang of LANGS) {
       phone = await labels();
       await page.setViewportSize(TABLET);
       const name = (x: string) => x.split(' · ')[0]!.replace(/^\? /, '');
-      const other = (x: string, mark: string) => x.slice(x.lastIndexOf(` ${mark}`) + 2);
-      const bars = all.filter((x) => / \|\S+$/.test(x));
-      expect(bars, all.join(' / ')).toHaveLength(2);
+      // r2 (owner's eye): a no-break space between the mark and the partner's number («Door | 1», never «Door |1»)
+      const bars = all.filter((x) => x.includes('|'));
+      expect(bars, all.join(' / ')).toHaveLength(4);
+      for (const x of bars) expect(x, x).toMatch(/ \|\u00a0\d+$/);
       expect(bars.every((x) => x.includes(t('kind.door'))), bars.join(' / ')).toBe(true);
-      expect(other(bars[0]!, '|')).toBe(name(bars[1]!));
-      expect(other(bars[1]!, '|')).toBe(name(bars[0]!));
+      const partner = new Map(bars.map((x) => [name(x), x.slice(x.lastIndexOf('\u00a0') + 1)] as const));
+      for (const [a, b] of partner) expect(partner.get(b), `${a} ↔ ${b}`).toBe(a);
+      expect([...partner.values()].some((x) => x.length >= 2), 'a two-digit partner number').toBe(true);
       // the two middle drawers differ 11 % in this photo (> the 10 % "probably" limit) and no part is larger: no pair,
       // so no «≈» and no «=» here (both marks are unit-tested in core/pairmark.test.ts)
-      expect(all.filter((x) => / [=≈]\S+$/.test(x)), all.join(' / ')).toEqual([]);
+      expect(all.filter((x) => /[=≈]/.test(x)), all.join(' / ')).toEqual([]);
     });
 
     test('3. phone (labels read in 2): the same marks where the label fits; the map is unchanged (drawing only)', async () => {
       const all = phone;
       // T-111 r2: a label wider than its front falls back to the code alone (no mark), as for «=» / «≈» before
-      for (const x of all.filter((y) => y.includes('|'))) expect(x).toMatch(/ \|\S+$/);
-      expect(all.filter((x) => / =\S+$/.test(x))).toEqual([]);
+      for (const x of all.filter((y) => y.includes('|'))) expect(x).toMatch(/ \|\u00a0\d+$/);
+      expect(all.filter((x) => /[=≈]/.test(x))).toEqual([]);
       const now = (await engineMap()).map;
       expect(now.lines).toEqual(base!.lines);
       expect(now.fronts).toEqual(base!.fronts);
