@@ -205,3 +205,15 @@ T-143 (owner's high-angle demo points 5, 6): `plinth.py` replaced by Ruler T9q r
 T-142 owner's eye (T-139 points 2, 7): `plinth.py` replaced by Ruler T9q r3c `e70d2c1` (SHA-256 `0fed35df1b522ad0c0b6bb28c37f1ea3ed52b42f54ce76ce0c1bd204aacbeb5b`, copy = source): under `floor_joints`, a run whose edge the floor joints kept gets its bottom line moved up onto the plinth's own thin dark gap with the floor (no new setting). `../tests/test_plinth_floor_joints_t142.py` = Ruler `tests/test_plinth_floor_joints.py` (imports only).
 
 T-138 (verified own_075418 dishwasher end): `plinth.py` replaced by Ruler T9q r5 `087fc03` (SHA-256 `1602f809ce18b23a3c5cc07c306bf78cca892c706dc39bf5ac3444bf273b42e4`, copy = source): `side_strip` (pack on) - at an appliance end, a cabinet side seen as a strip between the plinth and the appliance ends the plinth at the strip's inner edge (setback_de / end_de / setback_out unchanged). `../tests/test_plinth_side_strip_t138.py` = Ruler `tests/test_plinth_side_strip.py` (imports only).
+
+## T-159 step 1 (2026-12-29): on-screen visibility rule, report only (rulebook mismatch a1, D-02 / D-18)
+
+Copied 2026-12-29 from the Ruler engine repo, read from the working file `C:\DIR\AIDIR\Ruler\engine\qa.py` (clean in
+git, last commit touching it `98e954e`; nothing in Ruler was changed, not even line endings).
+Source SHA-256 (file, LF) `1f7f1e1bbeabf4a5989b60e933ed404f378ebc7865896c69954c04e56780f767` (the same file as the
+2026-12-13 `qa.py` copy above). Copied block = source lines 54-204 (`VISIBILITY_DEFAULTS`, `_lab`, `_dE`,
+`visibility_qa`), SHA-256 of the block (LF, no final newline) `4d427047242b1ef6738cb722c0353fa4930aca6ec3ef8162917f87ec1b007650`.
+
+| File here | Source | Source SHA-256 at copy | Changes in this copy |
+|---|---|---|---|
+| `visibility_qa.py` (new) | `Ruler/engine/qa.py` lines 54-204 (T2) | file `1f7f1e1b...0f767`, block `4d427047...7650` | none in the block (byte for byte; thresholds = the approved 2026-11-23 numbers, `tests/test_visibility_qa_t159.py` checks the block hash and the numbers). Added only: a module docstring, `import numpy as np`, `__version__ = "T2"` (put in a new file so `qa.py` and `assert_no_bleed` stay byte for byte unchanged). `front_coverage` and `mask_iou` not copied (not needed). **Report only:** nothing in the job runner, render engine or self-test calls it; `cloud/visibility_report.py` (app code, not a copy) builds its inputs from the app render, `scripts/measure_visibility_t159.py` runs it over the local renders. |
