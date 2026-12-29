@@ -209,19 +209,23 @@ class _Worker:
 
     def __init__(self):
         self._slot = threading.Semaphore(1)
+        self._stores = threading.BoundedSemaphore(STORE_THREADS)   # T-163 r2: store threads alive at once
+        self.store_timeout_s = STORE_TIMEOUT_S
         self._idle = threading.Event()
         self._idle.set()
         self.dropped = 0
         self.fn = log_report
 
     def submit(self, job_id, image_bgr, map_doc, out, mask, worktop=(None, ()), on_done=None) -> bool:
-        """T-163: `on_done(summary)` (optional) gets the check's summary on the worker thread when it ends (None when
-        it was not measured or crashed), or SKIPPED_BUSY at once when the check is dropped. Its errors are logged."""
+        """T-163: `on_done(summary, deadline)` (optional) stores the check's summary when it ends (None when it was not
+        measured or crashed), or SKIPPED_BUSY when the check is dropped. r2: always on its own store thread, never on the
+        caller's (the job runner's) thread; `deadline` = time.monotonic() + store_timeout_s, after which nothing is
+        written. Its errors are logged."""
         if not self._slot.acquire(blocking=False):
             self.dropped += 1
             log.info("job %s visibility report-only: dropped (a check is running), %d dropped so far", job_id,
                      self.dropped)
-            _call(on_done, job_id, SKIPPED_BUSY)
+            self._store(on_done, job_id, SKIPPED_BUSY)      # off-thread; the caller does not wait
             return False
         self._idle.clear()
         held = [image_bgr, map_doc, out, mask, worktop]
@@ -236,7 +240,11 @@ class _Worker:
             finally:
                 held.clear()                             # free the arrays as soon as the check is done
             try:
-                _call(on_done, job_id, summ)             # T-163: store the numbers (still on this thread, slot held)
+                t = self._store(on_done, job_id, summ)   # T-163 r2: the slot is held at most store_timeout_s for it
+                if t is not None:
+                    t.join(self.store_timeout_s)
+                    if t.is_alive():
+                        log.info("job %s visibility report-only: not stored (store timed out)", job_id)
             finally:
                 self._idle.set()
                 self._slot.release()
@@ -250,16 +258,45 @@ class _Worker:
             return False
         return True
 
+    def _store(self, on_done, job_id, summary):
+        """T-163 r2: run on_done on a daemon store thread with a deadline; at most STORE_THREADS alive at once (a slow
+        database cannot pile threads up: when all are busy the numbers are not stored, one info line). The thread or
+        None."""
+        if on_done is None:
+            return None
+        if not self._stores.acquire(blocking=False):
+            log.info("job %s visibility report-only: not stored (store busy)", job_id)
+            return None
+        deadline = time.monotonic() + self.store_timeout_s
+
+        def go():
+            try:
+                _call(on_done, job_id, summary, deadline)
+            finally:
+                self._stores.release()
+        try:
+            t = threading.Thread(target=go, name="visibility-store", daemon=True)
+            t.start()
+            return t
+        except BaseException as e:                       # noqa: BLE001 - no thread: nothing stored
+            self._stores.release()
+            log.warning("job %s visibility report-only: not stored (%s)", job_id, type(e).__name__)
+            return None
+
     def wait_idle(self, timeout: float = 30.0) -> bool:
         """Tests / scripts: wait until no check is running."""
         return self._idle.wait(timeout)
 
 
-def _call(on_done, job_id, summary) -> None:
+STORE_TIMEOUT_S = 3.0      # T-163 r2: a slow database frees the check slot after this; the key is then not set
+STORE_THREADS = 4          # T-163 r2: store threads alive at once (busy skips + the running check's result)
+
+
+def _call(on_done, job_id, summary, deadline=None) -> None:
     if on_done is None:
         return
     try:
-        on_done(summary)
+        on_done(summary, deadline)
     except BaseException as e:                           # noqa: BLE001 - report only: a failed store changes nothing
         log.warning("job %s visibility report-only: not stored (%s)", job_id, type(e).__name__)
 

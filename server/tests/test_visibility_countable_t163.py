@@ -13,6 +13,7 @@ import json
 import os
 import sys
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -145,7 +146,73 @@ class TestStoredInMemory(StoredCase):
             jid = self.render(ph)
             gate.set()
             self.assertTrue(self.worker.wait_idle(60))
-        self.assertEqual(self.get(jid)["result"]["visibility"], {"skipped": "busy"})
+        self.assertEqual(self.poll(jid), {"skipped": "busy"})
+
+    def poll(self, jid, s=10.0):
+        end = time.monotonic() + s                            # r2: the skip is stored on its own thread
+        while time.monotonic() < end:
+            v = (self.repo.get_job(self.A, jid).result or {}).get("visibility")
+            if v is not None:
+                return v
+            time.sleep(0.02)
+        return None
+
+    def test_r2_runner_thread_never_waits_on_a_db_write(self):
+        """Both stores (a check's numbers and a busy skip) run on visibility-store threads; the job is done and the
+        runner free while the database write still hangs."""
+        self.make()
+        ph, _ = self.mapped_photo()
+        hold, threads = threading.Event(), []
+        real = self.repo.set_job_result_key
+
+        def slow_db(*a, **k):
+            threads.append(threading.current_thread().name)
+            hold.wait(30)
+            return real(*a, **k)
+        gate = threading.Event()
+        with mock.patch.object(self.repo, "set_job_result_key", slow_db), \
+                mock.patch.object(self.worker, "store_timeout_s", 30.0):
+            with mock.patch.object(self.worker, "fn", lambda *a: gate.wait(30)):    # worker busy: the job's check skips
+                self.assertTrue(self.worker.submit("other", None, None, None, None))
+                t0 = time.monotonic()
+                jid = self.render(ph)                         # render() drains the runner
+                self.assertLess(time.monotonic() - t0, 5.0)
+                self.assertEqual(self.repo.get_job(self.A, jid).status, "done")
+                gate.set()
+                self.assertTrue(self.worker.wait_idle(30))
+            for _ in range(200):
+                if threads:
+                    break
+                time.sleep(0.02)
+            jid2 = self.render(ph)                             # a normal check; its store hangs too
+            self.assertEqual(self.repo.get_job(self.A, jid2).status, "done")
+            hold.set()
+            self.assertTrue(self.worker.wait_idle(30))
+        self.assertTrue(threads)
+        self.assertTrue(all(n == "visibility-store" for n in threads), threads)
+        self.assertEqual(self.poll(jid), {"skipped": "busy"})
+
+    def test_r2_slow_db_frees_the_slot_after_the_timeout(self):
+        self.make()
+        ph, _ = self.mapped_photo()
+        hold = threading.Event()
+        real = self.repo.set_job_result_key
+
+        def slow_db(*a, **k):
+            hold.wait(30)
+            return real(*a, **k)                              # past the deadline: writes nothing
+        with mock.patch.object(self.repo, "set_job_result_key", slow_db), \
+                mock.patch.object(self.worker, "store_timeout_s", 0.3):
+            jid = self.render(ph)
+            t0 = time.monotonic()
+            self.assertTrue(self.worker.wait_idle(10))
+            self.assertLess(time.monotonic() - t0, 5.0)      # slot free after ~0.3 s, the write still hanging
+            self.assertTrue(self.worker.submit("next", None, None, None, None))   # the slot takes a new check
+            self.assertTrue(self.worker.wait_idle(10))
+            hold.set()
+        time.sleep(0.3)
+        self.assertNotIn("visibility", self.repo.get_job(self.A, jid).result)
+        self.assertEqual(self.repo.get_job(self.A, jid).status, "done")
 
     def test_crash_or_failed_write_never_changes_the_job(self):
         self.make(renderer=HoleRenderer())
@@ -203,20 +270,35 @@ class TestStoredSupabase(TestStoredInMemory):
         ph, _ = self.mapped_photo()
         with mock.patch.object(jobs, "visibility_log", lambda *a, **k: None):
             jid = self.render(ph)
-        real_get, n = self.repo.get_job, []
+        real_sel, n = self.repo.c.select, []
 
-        def get_then_someone_writes(user_id, job_id):
-            j = real_get(user_id, job_id)
-            if not n:
+        def read_then_someone_writes(table, params, timeout=None):
+            rows = real_sel(table, params, timeout=timeout)
+            if table == "jobs" and not n:                     # right after the CAS's own read
                 n.append(1)
-                k = real_get(user_id, job_id)
+                k = self.repo.get_job(self.A, jid)
                 k.result = {**k.result, "checked_at": "2026-12-29T10:00:00Z"}
                 self.repo.update_job(k)
-            return j
-        with mock.patch.object(self.repo, "get_job", get_then_someone_writes):
+            return rows
+        with mock.patch.object(self.repo.c, "select", read_then_someone_writes):
             self.assertTrue(self.repo.set_job_result_key(self.A, jid, "visibility", {"skipped": "busy"}))
         r = self.repo.get_job(self.A, jid).result
         self.assertEqual((r["checked_at"], r["visibility"]), ("2026-12-29T10:00:00Z", {"skipped": "busy"}))
+
+    def test_r2_deadline_bounds_each_request(self):
+        self.make()
+        ph, _ = self.mapped_photo()
+        with mock.patch.object(jobs, "visibility_log", lambda *a, **k: None):
+            jid = self.render(ph)
+        sent = []
+        rs, ru = self.repo.c.select, self.repo.c.update
+        with mock.patch.object(self.repo.c, "select", lambda t, p, timeout=None: sent.append(timeout) or rs(t, p, timeout)), \
+                mock.patch.object(self.repo.c, "update", lambda t, p, v, timeout=None: sent.append(timeout) or ru(t, p, v, timeout)):
+            self.assertFalse(self.repo.set_job_result_key(self.A, jid, "visibility", {"ms": 1}, deadline=time.monotonic() - 1))
+            self.assertEqual(sent, [])                        # past the deadline: no request at all
+            self.assertTrue(self.repo.set_job_result_key(self.A, jid, "visibility", {"ms": 1}, deadline=time.monotonic() + 3))
+        self.assertEqual(len(sent), 2)
+        self.assertTrue(all(0 < x <= 3 for x in sent), sent)
 
     def test_patch_sends_only_the_result_column(self):
         self.make()
@@ -225,7 +307,7 @@ class TestStoredSupabase(TestStoredInMemory):
             jid = self.render(ph)
         sent = []
         real = self.repo.c.update
-        with mock.patch.object(self.repo.c, "update", lambda t, p, v: sent.append((t, p, v)) or real(t, p, v)):
+        with mock.patch.object(self.repo.c, "update", lambda t, p, v, timeout=None: sent.append((t, p, v)) or real(t, p, v)):
             self.assertTrue(self.repo.set_job_result_key(self.A, jid, "visibility", {"ms": 5}))
         self.assertEqual(len(sent), 1)
         t, p, v = sent[0]

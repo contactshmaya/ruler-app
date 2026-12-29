@@ -8,6 +8,7 @@ ENGINE_DOWN, the spend guard fails closed). Other 4xx → SupabaseError. The key
 import json
 import logging
 import re
+import time
 import uuid
 from datetime import datetime, timedelta, timezone, tzinfo
 from urllib.parse import quote
@@ -93,8 +94,8 @@ class SupabaseClient:
                             str(body.get("message") or body.get("msg") or ""))
 
     # -- PostgREST
-    def select(self, table, params) -> list[dict]:
-        r = self._send("GET", f"/rest/v1/{table}", params=params)
+    def select(self, table, params, timeout=None) -> list[dict]:
+        r = self._send("GET", f"/rest/v1/{table}", params=params, **({"timeout": timeout} if timeout else {}))
         if r.status_code != 200:
             self._fail(r)
         return r.json()
@@ -107,9 +108,9 @@ class SupabaseClient:
             self._fail(r)
         return r.json() if r.content else []
 
-    def update(self, table, params, values) -> list[dict]:
+    def update(self, table, params, values, timeout=None) -> list[dict]:
         r = self._send("PATCH", f"/rest/v1/{table}", params=params, json=values,
-                       headers={"Prefer": "return=representation"})
+                       headers={"Prefer": "return=representation"}, **({"timeout": timeout} if timeout else {}))
         if r.status_code not in (200, 204):
             self._fail(r)
         return r.json() if r.content else []
@@ -306,19 +307,26 @@ class SupabaseRepo:
             row.pop(k)
         self.c.update("jobs", {"id": eq(job.id), "user_id": eq(job.user_id)}, row)
 
-    def set_job_result_key(self, user_id, job_id, key, value, tries=3):
+    def set_job_result_key(self, user_id, job_id, key, value, deadline=None, tries=3):
         """T-163: compare-and-set on the result column only, in one statement - PATCH jobs SET result = (what was read
         + this key) WHERE id AND user_id AND status = 'done' AND result = (what was read). Postgres compares (jsonb
         equality) and writes together, so a write made to the job after our read makes the PATCH match no row and we
         read again; no other column is sent. No migration: same table, same secret-key path as update_job."""
+        def left():                                      # T-163 r2: each request's own timeout = time left
+            return None if deadline is None else deadline - time.monotonic()
         for _ in range(tries):
-            cur = self.get_job(user_id, job_id)
+            if (t := left()) is not None and t <= 0:
+                return False
+            rows = self.c.select("jobs", {"id": eq(job_id), "user_id": eq(user_id), "limit": "1"}, timeout=t)
+            cur = self._job(rows[0]) if rows else None
             if cur is None or cur.status != "done":
                 return False
             old = cur.result
             flt = {"id": eq(job_id), "user_id": eq(user_id), "status": eq("done"),
                    "result": "is.null" if old is None else eq(json.dumps(old, separators=(",", ":"), sort_keys=True))}
-            if self.c.update("jobs", flt, {"result": {**(old or {}), key: value}}):
+            if (t := left()) is not None and t <= 0:
+                return False
+            if self.c.update("jobs", flt, {"result": {**(old or {}), key: value}}, timeout=t):
                 return True
         return False
 

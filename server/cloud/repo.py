@@ -9,6 +9,7 @@ bypasses RLS, so these same per-user checks stay in the engine (architecture §3
 """
 import copy
 import threading
+import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -218,10 +219,11 @@ class Repo(Protocol):
     def job_by_request(self, user_id: str, kind: str, request_id: str) -> Job | None: ...
     def get_job(self, user_id: str, job_id: str) -> Job | None: ...
     def update_job(self, job: Job) -> None: ...
-    def set_job_result_key(self, user_id: str, job_id: str, key: str, value) -> bool:
+    def set_job_result_key(self, user_id: str, job_id: str, key: str, value, deadline: float | None = None) -> bool:
         """T-163: set ONE key of a finished (done) job's result and nothing else: no other key, column or status is
         written, and a write made to the job meanwhile is never lost (key-level merge / compare-and-set). False when
-        the job is gone, not done or kept changing."""
+        the job is gone, not done or kept changing. r2: `deadline` (time.monotonic()): no request starts after it and
+        none waits past it (False)."""
         ...
     def auto_map_jobs(self, user_id: str, photo_id: str) -> list[Job]:
         """Every automatic-map job of this photo (any status), for the D-151 grace rule."""
@@ -440,7 +442,9 @@ class InMemoryRepo:
             if job.id in self._jobs and self._jobs[job.id].user_id == job.user_id:
                 self._jobs[job.id] = copy.deepcopy(job)
 
-    def set_job_result_key(self, user_id, job_id, key, value):
+    def set_job_result_key(self, user_id, job_id, key, value, deadline=None):
+        if deadline is not None and time.monotonic() >= deadline:
+            return False
         with self._lock:                                 # one key merged under the lock: nothing else is written
             j = self._jobs.get(job_id)
             if j is None or j.user_id != user_id or j.status != "done":

@@ -181,14 +181,15 @@ class JobRunner:
                 log.warning("job %s visibility report-only: not started (%s)", job.id, type(e).__name__)
         vis.clear()                                                  # the arrays are not kept on this thread
 
-    def _save_visibility(self, user_id: str, job_id: str, summary) -> None:
+    def _save_visibility(self, user_id: str, job_id: str, summary, deadline: float | None = None) -> None:
         """T-163: store the report-only check's numbers as result.visibility (numbers only, D-236: the sim's runner
-        writes to its own in-memory repo). Never raises; a failed or late write changes nothing else of the job."""
+        writes to its own in-memory repo). Runs on the worker's store thread (r2), never on this runner's. Never
+        raises; a failed, timed-out or late write changes nothing else of the job."""
         v = visibility_numbers(summary)
         if v is None:
             return
         try:
-            ok = self.repo.set_job_result_key(user_id, job_id, "visibility", v)
+            ok = self.repo.set_job_result_key(user_id, job_id, "visibility", v, deadline=deadline)
         except Exception as e:                                       # noqa: BLE001 - report only
             log.warning("job %s visibility report-only: not stored (%s)", job_id, type(e).__name__)
             return
