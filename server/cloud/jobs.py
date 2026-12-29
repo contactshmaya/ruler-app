@@ -219,7 +219,7 @@ class JobRunner:
         doc, pinfo = self.plinth_step.apply(doc, img)                   # T-085: $0, keeps the agent map on any problem
         if doc.get("open_bay_hints"):                                   # T-160: a re-run keeps the carpenter's answers
             prev = self._retry(self.repo.latest_map, job.user_id, photo.id)
-            doc = carry_open_bay_answers(prev.map if prev else None, doc)
+            doc = carry_open_bay_answers(prev.map if prev else None, doc, max(img.shape[:2]))   # T-161: same bay only
         v = self._retry(self.repo.save_map, job.user_id, photo.id, "auto", doc, None)
         out = {"map_version": v.version, "fronts": len(doc["fronts"])}
         if pinfo["added"]:

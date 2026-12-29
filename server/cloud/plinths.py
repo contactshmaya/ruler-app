@@ -143,7 +143,9 @@ def open_bays(rep):
 
 
 OPEN_BAY_COVER = 0.5             # T-160: an appliance / opening part over >= this share of a bay's width: no flag
-OPEN_BAY_SAME = 0.5              # T-160: a re-run's bay is the same bay when they share >= this of the narrower width
+OPEN_BAY_SAME_VIEW_PT = 3.0      # T-161: a re-run's bay is the same bay when both x edges are within this many pt of
+                                 # the 1366 pt view (engine/plinth_clip.py TOL_VIEW_PX, the line finder's error)
+VIEW_LONG_PT = 1366.0            # the view's long side in pt (engine/masks.py view_long_pt)
 OPEN_BAY_ANSWERS = ("front", "open")
 
 
@@ -268,25 +270,41 @@ def open_bay_hints(doc, bays, img_h=None):
     return out
 
 
-def carry_open_bay_answers(old, new):
-    """T-160: a re-run keeps the carpenter's answers. Each hint of `new` without an answer takes the answer of the
-    `old` map's answered hint that covers the same bay (shared width >= OPEN_BAY_SAME of the narrower one). Only the
-    hints' `answer` fields change; returns `new` itself when nothing is carried."""
-    olds = [h for h in ((old or {}).get("open_bay_hints") or []) if isinstance(h, dict)
-            and h.get("answer") in OPEN_BAY_ANSWERS and isinstance(h.get("quad"), list) and len(h["quad"]) == 4]
+def carry_open_bay_answers(old, new, long_px):
+    """T-160 / T-161: a re-run keeps the carpenter's "open on purpose" answers, and only for the same bay.
+    A hint of `new` without an answer takes "open" from a hint of the `old` map when all of these hold (T-161, Vera):
+    - same span: |new x0 - old x0| <= tol and |new x1 - old x1| <= tol, with x0 / x1 = min / max x of the quad's
+      corners (photo px) and tol = OPEN_BAY_SAME_VIEW_PT x long_px / VIEW_LONG_PT (3.0 pt of the 1366 pt view, the
+      T-144 / T-147 line finder's error on true lines, TOL_VIEW_PX in engine/plinth_clip.py; long_px = the photo's long
+      side, the view_long_pt convention of engine/masks.py); bounds inclusive. A narrower bay inside an old one is asked
+      again;
+    - one to one: the new hint's x span overlaps (> 0 px) no other old hint, and the old hint's overlaps no other new
+      hint. A bay that split or merged is asked again;
+    - the old answer is "open". A "front" answer ("I'll draw it") is never carried: the re-run still flags the bay, so
+      there is no front there and the question comes back.
+    Only the hints' `answer` fields change; returns `new` itself when nothing is carried."""
+    def span(h):
+        return _x_span(h["quad"]) if isinstance(h, dict) and isinstance(h.get("quad"), list) \
+            and len(h["quad"]) == 4 else None
+    olds = [(h, span(h)) for h in ((old or {}).get("open_bay_hints") or [])]
+    olds = [(h, s) for h, s in olds if s is not None]
     hints = (new or {}).get("open_bay_hints")
-    if not olds or not isinstance(hints, list):
+    if not any(h.get("answer") == "open" for h, _ in olds) or not isinstance(hints, list) \
+            or not isinstance(long_px, (int, float)) or not long_px > 0:
         return new
+    tol = OPEN_BAY_SAME_VIEW_PT * float(long_px) / VIEW_LONG_PT
+    news = [span(h) for h in hints]
     out, changed = [], False
-    for h in hints:
-        if isinstance(h, dict) and "answer" not in h and isinstance(h.get("quad"), list):
-            a0, a1 = _x_span(h["quad"])
-            for o in olds:
-                b0, b1 = _x_span(o["quad"])
-                if _overlap(a0, a1, b0, b1) >= OPEN_BAY_SAME * max(min(a1 - a0, b1 - b0), 1e-9):
-                    h = dict(h, answer=o["answer"])
+    for h, ns in zip(hints, news):
+        if ns is not None and "answer" not in h:
+            hit = [(o, s) for o, s in olds if _overlap(*ns, *s) > 0]
+            if len(hit) == 1:
+                o, s = hit[0]
+                back = [n for n in news if n is not None and _overlap(*n, *s) > 0]
+                if (o.get("answer") == "open" and len(back) == 1
+                        and abs(ns[0] - s[0]) <= tol and abs(ns[1] - s[1]) <= tol):
+                    h = dict(h, answer="open")
                     changed = True
-                    break
         out.append(h)
     return dict(new, open_bay_hints=out) if changed else new
 

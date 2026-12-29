@@ -173,13 +173,13 @@ QUAD = [[100.0, 200.0], [160.0, 200.0], [160.0, 300.0], [100.0, 300.0]]
 class TestAnswersKept(unittest.TestCase):
     def test_answer_carried_to_the_same_bay(self):
         old = {"open_bay_hints": [{"id": "OB1", "quad": QUAD, "answer": "open"}]}
-        moved = [[x + 8, y] for x, y in QUAD]                 # the re-run found the same bay a little off
+        moved = [[x + 8, y] for x, y in QUAD]                 # same bay a little off (T-161: 8 <= 3 pt = 8.86 px of 4032)
         new = {"lines": {}, "fronts": [], "open_bay_hints": [{"id": "OB1", "quad": moved}]}
-        self.assertEqual(carry_open_bay_answers(old, new)["open_bay_hints"][0]["answer"], "open")
+        self.assertEqual(carry_open_bay_answers(old, new, 4032)["open_bay_hints"][0]["answer"], "open")
         other = {"lines": {}, "fronts": [], "open_bay_hints": [{"id": "OB1", "quad": [[x + 400, y] for x, y in QUAD]}]}
-        self.assertIs(carry_open_bay_answers(old, other), other)          # a different bay: still to check
-        self.assertIs(carry_open_bay_answers(None, new), new)
-        self.assertIs(carry_open_bay_answers({"open_bay_hints": [{"id": "OB1", "quad": QUAD}]}, new), new)
+        self.assertIs(carry_open_bay_answers(old, other, 4032), other)          # a different bay: still to check
+        self.assertIs(carry_open_bay_answers(None, new, 4032), new)
+        self.assertIs(carry_open_bay_answers({"open_bay_hints": [{"id": "OB1", "quad": QUAD}]}, new, 4032), new)
 
 
 class FakeStep:
