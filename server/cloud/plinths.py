@@ -162,7 +162,10 @@ OPEN_BAY_FREE = 0.5              # T-160 r2: the open part left beside mapped fr
 def _free_box(x0, x1, ytop, ybot, mapped):
     """T-160 r2 (owner's eye): the bay box covers only open space. A mapped part whose middle lies above the box lowers
     its top to the part's bottom; a part beside it (middle inside the box's height) cuts its x range. Returns the widest
-    open x range (x0, x1, top) or None when less than OPEN_BAY_FREE of the bay's width is left (the bay is mapped)."""
+    open x range (x0, x1, top) or None when less than OPEN_BAY_FREE of the bay's width is left (the bay is mapped).
+    Definition (CTO 12-29), photo px, x widths only (not areas): each part's x span = min..max x of its quad corners;
+    the spans are subtracted from [x0, x1] one by one (overlapping parts count once, as their union); open width = the
+    widest single gap left (not the sum); kept when open width >= OPEN_BAY_FREE x (x1 - x0), None when below."""
     boxes = [(*_x_span(q), float(np.min(q[:, 1])), float(np.max(q[:, 1]))) for q in mapped]
     top = ytop
     for bx0, bx1, by0, by1 in boxes:

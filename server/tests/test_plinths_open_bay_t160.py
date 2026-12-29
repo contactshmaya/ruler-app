@@ -145,6 +145,28 @@ class TestStepInfo(unittest.TestCase):
 
 
 
+def front_box(x0, x1, y0=10.0, y1=90.0):
+    return np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], float)
+
+
+class TestHalfRule(unittest.TestCase):
+    """CTO 12-29: the "mostly mapped" boundary. Bay x 0-100, top 0, bottom 100; mapped parts beside it (middle level
+    with it). The open part = the widest x range of the bay no part's x span covers; flag kept when it is >= 0.5 x the
+    bay's width (50 px), dropped below."""
+    def test_just_below_at_and_just_above(self):
+        F = __import__("cloud.plinths", fromlist=["_free_box"])._free_box
+        self.assertEqual(F(0.0, 100.0, 0.0, 100.0, [front_box(0.0, 49.9)]), (49.9, 100.0, 0.0))   # open 50.1: kept
+        self.assertEqual(F(0.0, 100.0, 0.0, 100.0, [front_box(0.0, 50.0)]), (50.0, 100.0, 0.0))   # open 50.0: kept (>=)
+        self.assertIsNone(F(0.0, 100.0, 0.0, 100.0, [front_box(0.0, 50.1)]))                       # open 49.9: no flag
+
+    def test_overlapping_parts_counted_once_widest_gap_only(self):
+        F = __import__("cloud.plinths", fromlist=["_free_box"])._free_box
+        # two parts overlapping each other (x 0-30 and 20-50): their union covers 0-50 once -> open 50: kept
+        self.assertEqual(F(0.0, 100.0, 0.0, 100.0, [front_box(0.0, 30.0), front_box(20.0, 50.0)]), (50.0, 100.0, 0.0))
+        # a part in the middle (x 40-60) leaves 40 + 40 px open: the widest single gap (40) counts, not the sum -> no flag
+        self.assertIsNone(F(0.0, 100.0, 0.0, 100.0, [front_box(40.0, 60.0)]))
+
+
 QUAD = [[100.0, 200.0], [160.0, 200.0], [160.0, 300.0], [100.0, 300.0]]
 
 
