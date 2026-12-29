@@ -1,7 +1,9 @@
 """T-162 (D-313, owner 2026-12-29): the on-screen visibility check leaves out the worktop strip.
 
 On each front the T-144 worktop band step trims, the band's own pixels are taken out of that front's mask before Ruler's
-rule runs (cloud/visibility_report.py, app side). The copied rule (engine/visibility_qa.py) and its numbers are unchanged.
+rule runs (cloud/visibility_report.py, app side). r2 (CTO): the band is the very mask the render kept as photo, handed
+over in the render info (`worktop_band_mask`), never recomputed; no band in the info = nothing left out. The copied rule
+(engine/visibility_qa.py) and its numbers are unchanged.
 
 - (a) the trimmed fronts pass: synthetic T-144 kitchen (B1 / B2 failed at 90 % coverage before T-162) and the owner's
   high-angle render (B10 97.99 %, B11 97.43 % / 1.37 pt before; skipped where the git-ignored photo is absent, as the
@@ -9,6 +11,8 @@ rule runs (cloud/visibility_report.py, app side). The copied rule (engine/visibi
 - (b) an UNTRIMMED front with the same gap (same pixels, same size and place as the band) still fails;
 - (c) a gap outside the strip on a trimmed front still fails;
 - a front that is not trimmed is measured exactly as before; the band's pixels on a trimmed front never count;
+- r2: the pixels left out are exactly the render's own band; a missing / unusable band leaves nothing out; the job hands
+  the render's band to the check and its JSON result carries no mask;
 - the numbers equal Ruler's (98 %, 1.0 pt, 2.0 pt, 4 pt2, 100 pt), read from Ruler's own file where it is on this PC.
 
 Synthetic arrays and the fake renderer, $0. Run from server/:
@@ -38,9 +42,12 @@ COLOR = "#3B536B"
 
 
 def _old(img, m, out, mask):
-    """The T-159 measurement (no strip left out)."""
-    with mock.patch.object(vr, "worktop_strip", lambda i, d: (None, set())):
-        return vr.measure(img, m, out, mask)
+    """The T-159 measurement (no strip left out): no band handed over."""
+    return vr.measure(img, m, out, mask)
+
+
+def _new(img, m, out, mask, info):
+    return vr.measure(img, m, out, mask, worktop=vr.worktop_from_info(info))
 
 
 def _row(rows, fid):
@@ -55,7 +62,7 @@ class _Kitchen(unittest.TestCase):
         assert_no_bleed(cls.img, cls.out, cls.mask)
         cls.trimmed = sorted(t["id"] for t in cls.info["worktop_band"]["trimmed"])
         fr, _, doc = vr.qa_fronts(cls.img, cls.m)
-        cls.keep, _ = vr.worktop_strip(cls.img, doc)
+        cls.keep = cls.info["worktop_band_mask"]
         cls.fm = dict(fr)
 
 
@@ -63,7 +70,7 @@ class TestTrimmedFrontsPass(_Kitchen):
     def test_a_trimmed_fronts_failed_before_and_pass_now(self):
         self.assertEqual(self.trimmed, ["B1", "B2"])
         old, _ = _old(self.img, self.m, self.out, self.mask)
-        rows, s = vr.measure(self.img, self.m, self.out, self.mask)
+        rows, s = _new(self.img, self.m, self.out, self.mask, self.info)
         for fid in self.trimmed:
             with self.subTest(fid):
                 self.assertFalse(_row(old, fid)["pass"])                 # T-159: the strip counted as unpainted
@@ -78,7 +85,7 @@ class TestTrimmedFrontsPass(_Kitchen):
             seen.update(fronts)
             return vq.visibility_qa(orig, out, pm, fronts, occ, handles, cfg)
         with mock.patch.object(vr, "visibility_qa", spy):
-            vr.measure(self.img, self.m, self.out, self.mask)
+            _new(self.img, self.m, self.out, self.mask, self.info)
         for fid, m in self.fm.items():
             with self.subTest(fid):
                 if fid in self.trimmed:
@@ -93,14 +100,15 @@ class TestStillFails(_Kitchen):
         """B1 without its group is not trimmed (T-144: grouped base fronts only); same render pixels, same gap."""
         m2 = copy.deepcopy(self.m)
         next(f for f in m2["fronts"] if f["id"] == "B1").pop("group")
-        fr2, _, doc2 = vr.qa_fronts(self.img, m2)
-        _, ids2 = vr.worktop_strip(self.img, doc2)
+        _, _, info2 = FakeRenderEngine().render(self.img, m2, COLOR)           # that render does not trim B1
+        _, ids2 = vr.worktop_from_info(info2)
         self.assertNotIn("B1", ids2)
+        fr2, _, _ = vr.qa_fronts(self.img, m2)
         self.assertTrue(np.array_equal(dict(fr2)["B1"], self.fm["B1"]))        # same front
         gap = self.fm["B1"] & self.keep
         self.assertGreater(int(gap.sum()), 1000)
         self.assertFalse(self.mask[gap].any())                                 # the same unpainted strip
-        rows, s = vr.measure(self.img, m2, self.out, self.mask)
+        rows, s = _new(self.img, m2, self.out, self.mask, info2)
         r = _row(rows, "B1")
         self.assertFalse(r["pass"])
         self.assertTrue(any("coverage" in x for x in r["reasons"]), r["reasons"])
@@ -113,7 +121,7 @@ class TestStillFails(_Kitchen):
         self.assertFalse((hole & self.keep).any())
         self.assertTrue((hole <= self.fm["B1"]).all())
         out[hole], mask[hole] = self.img[hole], False
-        rows, _ = vr.measure(self.img, self.m, out, mask)
+        rows, _ = _new(self.img, self.m, out, mask, self.info)
         r = _row(rows, "B1")
         self.assertFalse(r["pass"])
         self.assertGreaterEqual(r["holes_visible"], 1, r)
@@ -126,14 +134,14 @@ class TestStillFails(_Kitchen):
         self.assertFalse((rim & self.keep).any())
         rim &= self.fm["B1"]
         out[rim], mask[rim] = self.img[rim], False
-        rows, _ = vr.measure(self.img, self.m, out, mask)
+        rows, _ = _new(self.img, self.m, out, mask, self.info)
         self.assertFalse(_row(rows, "B1")["pass"], _row(rows, "B1"))
 
 
 class TestOthersUnchanged(_Kitchen):
     def test_untrimmed_fronts_measured_exactly_as_before(self):
         old, so = _old(self.img, self.m, self.out, self.mask)
-        rows, s = vr.measure(self.img, self.m, self.out, self.mask)
+        rows, s = _new(self.img, self.m, self.out, self.mask, self.info)
         for r0 in old:
             if r0["id"] in self.trimmed:
                 continue
@@ -146,8 +154,8 @@ class TestOthersUnchanged(_Kitchen):
         band = self.keep & (self.fm["B1"] | self.fm["B2"])
         out, mask = self.out.copy(), self.mask.copy()
         out[band], mask[band] = (59, 83, 107), True
-        a, _ = vr.measure(self.img, self.m, self.out, self.mask)
-        b, _ = vr.measure(self.img, self.m, out, mask)
+        a, _ = _new(self.img, self.m, self.out, self.mask, self.info)
+        b, _ = _new(self.img, self.m, out, mask, self.info)
         for fid in self.trimmed:
             with self.subTest(fid):
                 ra, rb = _row(a, fid), _row(b, fid)
@@ -160,13 +168,102 @@ class TestOthersUnchanged(_Kitchen):
         self.assertIs(vr.leave_out_strip(fr, None, {"X"})[0], fr)
         self.assertIs(vr.leave_out_strip(fr, np.ones((4, 4), bool), set())[0], fr)
 
-    def test_band_step_error_leaves_the_measurement_as_before(self):
+    def test_band_step_error_leaves_nothing_out(self):
         with mock.patch("engine.worktop_band.worktop_band", side_effect=ValueError("x")):
-            self.assertEqual(vr.worktop_strip(self.img, self.m), (None, set()))
+            _, _, info = FakeRenderEngine().render(self.img, self.m, COLOR)
+        self.assertIsNone(info["worktop_band_mask"])
+        self.assertEqual(vr.worktop_from_info(info), (None, set()))
+
+
+class TestRendersOwnBand(_Kitchen):
+    """r2 (CTO): the check takes the band the render itself kept, never its own recompute."""
+
+    def test_left_out_pixels_are_exactly_the_renders_band(self):
+        from cloud.providers import paints
+        from engine.worktop_band import worktop_band
+        self.assertEqual(self.keep.dtype, bool)
+        self.assertEqual(self.keep.shape, self.mask.shape)
+        seen = {}
+
+        def spy(orig, out, pm, fronts, occ, handles, cfg=None):
+            seen.update(fronts)
+            return vq.visibility_qa(orig, out, pm, fronts, occ, handles, cfg)
+        with mock.patch.object(vr, "visibility_qa", spy), \
+                mock.patch("engine.worktop_band.worktop_band", side_effect=AssertionError("recomputed")):
+            rows, s = _new(self.img, self.m, self.out, self.mask, self.info)     # no recompute: the patch never fires
+        left = np.zeros_like(self.mask)
+        for fid in self.trimmed:
+            left |= self.fm[fid] & ~seen[fid]
+            self.assertEqual(s["worktop_strip_px"][fid], int((self.fm[fid] & self.keep).sum()))
+        trimmed_area = np.zeros_like(self.mask)
+        for fid in self.trimmed:
+            trimmed_area |= self.fm[fid]
+        self.assertTrue(np.array_equal(left, self.keep & trimmed_area))           # exactly the render's band
+        put_back = self.keep & ~self.mask & trimmed_area
+        self.assertGreater(int(put_back.sum()), 0)
+        keep2, _ = worktop_band(self.img, vr.qa_fronts(self.img, self.m)[2], paints)
+        self.assertTrue(np.array_equal(keep2, self.keep))                         # the T-144 step's own mask
+
+    def test_missing_band_leaves_nothing_out(self):
+        old, _ = _old(self.img, self.m, self.out, self.mask)
+        for info in ({k: v for k, v in self.info.items() if k != "worktop_band_mask"},          # an old job
+                     {**self.info, "worktop_band_mask": None},                                # no band found
+                     {k: v for k, v in self.info.items() if k != "worktop_band"},              # no worktop step
+                     {**self.info, "worktop_band": {"trimmed": [], "refused": []}},
+                     {**self.info, "worktop_band_mask": self.keep.astype(np.uint8)},           # not a bool mask
+                     {**self.info, "worktop_band_mask": self.keep[:-1]},                       # another size
+                     None, {}):
+            with self.subTest(keys=sorted(info) if info else info):
+                w = vr.worktop_from_info(info)
+                rows, s = vr.measure(self.img, self.m, self.out, self.mask, worktop=w)
+                self.assertEqual(rows, old)
+                self.assertEqual(s["worktop_strip_px"], {})
+                self.assertFalse(all(r["pass"] for r in rows if r["id"] in self.trimmed))  # strict: they still fail
+        rows, s = vr.measure(self.img, self.m, self.out, self.mask, worktop=(self.keep[:-1], {"B1"}))
+        self.assertEqual(rows, old)
+
+    def test_report_stays_json(self):
+        self.assertNotIn("_band", self.info["worktop_band"])
+        json.dumps(self.info["worktop_band"])
+
+    def test_job_hands_the_renders_band_to_the_check(self):
+        import cloud.jobs as jobs
+        from cloud import providers
+        from tests.test_cloud_api import ApiCase, rid
+        got, made = [], []
+
+        def kw(i, o, k, d):
+            band = np.zeros(k.shape, bool)
+            band[5:9, 5:40] = True
+            made.append(band)
+            return o, k, 0, {"trimmed": [{"id": "B1", "cut_px": 1}], "refused": [], "_band": band}
+
+        class Case(ApiCase):
+            def runTest(self):
+                self.make()
+                ph, _ = self.mapped_photo()
+                with mock.patch.object(providers, "keep_worktop", kw), \
+                        mock.patch.object(jobs, "visibility_log", lambda *a, **k: got.append(a)):
+                    r = self.a.post("/api/v1/jobs/render", json={"photo_id": ph["photo_id"], "request_id": rid(),
+                                                                 "color": "#3b536b"})
+                    self.assertEqual(r.status_code, 202, r.content)
+                    self.drain()
+                j = self.a.get(f"/api/v1/jobs/{r.json()['job_id']}").json()
+                self.assertEqual(j["status"], "done", j)
+                self.assertEqual(j["result"]["worktop_band"]["trimmed"], [{"id": "B1", "cut_px": 1}])
+                self.assertNotIn('"_band"', json.dumps(j["result"]))
+
+        with open(os.devnull, "w") as sink:
+            res = unittest.TextTestRunner(stream=sink).run(Case())
+        self.assertTrue(res.wasSuccessful(), [str(e[1]) for e in res.failures + res.errors])
+        self.assertEqual(len(got), 1)
+        keep, ids = got[0][5]
+        self.assertIs(keep, made[-1])
+        self.assertEqual(ids, {"B1"})
 
     def test_log_line_names_the_strip(self):
         with self.assertLogs("ruler.engine.visibility", "INFO") as cm:
-            vr.log_report("j1", self.img, self.m, self.out, self.mask)
+            vr.log_report("j1", self.img, self.m, self.out, self.mask, vr.worktop_from_info(self.info))
         line = "\n".join(cm.output)
         self.assertIn("worktop strip left out B1:", line)
         json.dumps(vr.measure(self.img, self.m, self.out, self.mask)[1])
@@ -221,7 +318,7 @@ class TestOwnHighAngle(unittest.TestCase):
 
     def test_b10_b11_failed_before_and_pass_now(self):
         old, _ = _old(self.img, self.map, self.out, self.mask)
-        rows, s = vr.measure(self.img, self.map, self.out, self.mask)
+        rows, s = _new(self.img, self.map, self.out, self.mask, self.info)
         for fid in ("B10", "B11"):
             with self.subTest(fid):
                 self.assertFalse(_row(old, fid)["pass"])

@@ -31,7 +31,7 @@ sys.path.insert(0, str(SERVER))
 
 from cloud import providers  # noqa: E402
 from cloud.providers import YuvalRenderEngine  # noqa: E402
-from cloud.visibility_report import VISIBILITY_DEFAULTS, measure  # noqa: E402
+from cloud.visibility_report import VISIBILITY_DEFAULTS, measure, worktop_from_info  # noqa: E402
 from engine.qa import BleedError, assert_no_bleed  # noqa: E402
 
 COLOR = "#3B536B"
@@ -69,7 +69,7 @@ def one(rec, label, img, doc, out, mask, style=None, handles=None, info=None):
     except BleedError:
         bleed_ok = False
     t0 = time.perf_counter()
-    rows, summ = measure(img, doc, out, mask)
+    rows, summ = measure(img, doc, out, mask, worktop=worktop_from_info(info))   # T-162: the render's own band
     rec.append({"render": label, "size": [int(img.shape[1]), int(img.shape[0])], "style": style, "handles": handles,
                 "bleed_pass": bleed_ok, "summary": summ, "cuts": cuts_of(info), "qa_s": round(time.perf_counter() - t0, 2),
                 "fronts": [{k: r[k] for k in ("id", "pass", "reasons", "w_pt", "h_pt", "large", "coverage_pct",

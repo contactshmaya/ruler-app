@@ -18,6 +18,7 @@ import cv2
 import numpy as np
 
 from engine.qa import BleedError, assert_no_bleed
+from .visibility_report import worktop_from_info
 from .visibility_report import submit_report as visibility_log
 
 from .diag import describe
@@ -314,7 +315,7 @@ class JobRunner:
         # T-159 r3 (CTO decisions b + r3): Ruler's on-screen visibility rule, REPORT ONLY, on the step-1 arrays the bleed
         # refusal passed. Handed to a background worker after the result is built: the job does not wait for it; at most
         # one check at a time, dropped when busy; logs ids and numbers, never refuses, never changes the result.
-        visibility_log(job.id, img, doc, step1_out, mask)
+        visibility_log(job.id, img, doc, step1_out, mask, worktop_from_info(render_info))   # T-162: its own band
         return res
 
 

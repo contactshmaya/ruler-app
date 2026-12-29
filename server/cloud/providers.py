@@ -221,8 +221,9 @@ class FakeRenderEngine:
             out[mask] = rec_bgr[mask]
         out, mask, hidden_px = keep_hidden(image_bgr, out, mask, map_doc)
         out, mask, wt_px, wt = keep_worktop(image_bgr, out, mask, map_doc)   # T-144: the worktop wins
+        wt_band = worktop_band_mask(wt)                  # T-162: the band this render kept, off the JSON report
         return out, mask, {"painted_px": int(mask.sum()), "fronts": len(q), "hidden_px": hidden_px,
-                           "worktop_px": wt_px, "worktop_band": wt, "plinth_clip": pc}
+                           "worktop_px": wt_px, "worktop_band": wt, "worktop_band_mask": wt_band, "plinth_clip": pc}
 
 
 class OffRenderEngine:
@@ -1021,12 +1022,20 @@ def keep_worktop(image_bgr, out, mask, map_doc):
         return out, mask, 0, {"trimmed": [], "refused": [{"id": None, "why": "error"}]}
     if keep is None:
         return out, mask, 0, rep
+    rep["_band"] = keep          # T-162: the band itself, for the report-only visibility check (popped by the engines)
     band = keep & mask
     if not band.any():
         return out, mask, 0, rep
     out = out.copy()
     out[band] = image_bgr[band]
     return out, mask & ~band, int(band.sum()), rep
+
+
+def worktop_band_mask(rep):
+    """T-162 (D-313): takes the band mask keep_worktop left on its report (`_band`) off the report, so the report stays
+    JSON (it goes into the job result as is) and the mask goes to the render info as `worktop_band_mask` (the exact
+    pixels the T-144 step kept as photo, before `& mask`). None when the step found no band, failed or was replaced."""
+    return rep.pop("_band", None) if isinstance(rep, dict) else None
 
 
 def clip_plinths(image_bgr, map_doc):
@@ -1434,6 +1443,7 @@ class YuvalRenderEngine:
         out, mask, hidden_px = keep_hidden(image_bgr, out, mask, map_doc)
         out, mask, gap_px = keep_seam_gaps(image_bgr, out, mask, map_doc)   # T-128: the photo's gap stays
         out, mask, wt_px, wt = keep_worktop(image_bgr, out, mask, map_doc)   # T-144: the worktop wins
+        wt_band = worktop_band_mask(wt)                  # T-162: the band this render kept, off the JSON report
         info = {k: r.get(k) for k in ("engine", "handles", "seconds", "raw_diff_outside", "warning")}
         if style or handles:
             info.update(style=style or self.style, handles_asked=handles)
@@ -1441,7 +1451,7 @@ class YuvalRenderEngine:
                 log.warning("render design %s/%s: engine warning", style or self.style, handles)
         info.update(painted_px=int(mask.sum()), d47_clipped_px=int(wide.sum()), edge_cut_px=int(far.sum()),
                     hidden_px=hidden_px, cover_px=cover_px, edge_soft_px=soft_px, edge_lift_px=lift_px, edge_strip_px=strip_px, occluder_px=occ_px,
-                    seam_gap_px=gap_px, worktop_px=wt_px, worktop_band=wt, plinth_clip=pc)
+                    seam_gap_px=gap_px, worktop_px=wt_px, worktop_band=wt, worktop_band_mask=wt_band, plinth_clip=pc)
         return out, mask, info
 
 
