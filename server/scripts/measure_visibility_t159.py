@@ -47,7 +47,22 @@ RENDER_TESTS = [
 MARK_A, MARK_B = "<!-- T159-MEASURE:BEGIN -->", "<!-- T159-MEASURE:END -->"
 
 
-def one(rec, label, img, doc, out, mask, style=None, handles=None):
+CUTS = ("hidden_px", "seam_gap_px", "worktop_px", "occluder_px", "edge_cut_px", "d47_clipped_px")
+
+
+def cuts_of(info):
+    """What the render put back to the photo inside the fronts (px), and which fronts the T-144 worktop band trimmed
+    and the T-147 plinth clip clipped: ids and counts only."""
+    info = info or {}
+    c = {k: int(info[k]) for k in CUTS if info.get(k)}
+    for k, sub in (("worktop_band", "trimmed"), ("plinth_clip", "clipped")):
+        ids = [x.get("id") for x in ((info.get(k) or {}).get(sub) or []) if isinstance(x, dict)]
+        if ids:
+            c[f"{k}_{sub}"] = ids
+    return c
+
+
+def one(rec, label, img, doc, out, mask, style=None, handles=None, info=None):
     try:
         assert_no_bleed(img, out, mask)
         bleed_ok = True
@@ -56,7 +71,7 @@ def one(rec, label, img, doc, out, mask, style=None, handles=None):
     t0 = time.perf_counter()
     rows, summ = measure(img, doc, out, mask)
     rec.append({"render": label, "size": [int(img.shape[1]), int(img.shape[0])], "style": style, "handles": handles,
-                "bleed_pass": bleed_ok, "summary": summ, "qa_s": round(time.perf_counter() - t0, 2),
+                "bleed_pass": bleed_ok, "summary": summ, "cuts": cuts_of(info), "qa_s": round(time.perf_counter() - t0, 2),
                 "fronts": [{k: r[k] for k in ("id", "pass", "reasons", "w_pt", "h_pt", "large", "coverage_pct",
                                               "rim_pt", "rim_dE", "holes_visible", "worst_hole")} for r in rows]})
     s = rec[-1]
@@ -72,12 +87,12 @@ def builtin(rec, eng):
     for w, h in ((900, 600), (1800, 1200)):
         img = st.kitchen(w, h)
         doc = st.kitchen_map(w)
-        out, mask, _ = eng.render(img, doc, st.COLOR)
-        one(rec, f"selftest_kitchen_{w}x{h}", img, doc, out, mask)
+        out, mask, info = eng.render(img, doc, st.COLOR)
+        one(rec, f"selftest_kitchen_{w}x{h}", img, doc, out, mask, info=info)
     img = synthetic_kitchen(900, 600)
     doc = synthetic_map()
-    out, mask, _ = eng.render(img, doc, COLOR)
-    one(rec, "api_tests_kitchen_900x600", img, doc, out, mask)
+    out, mask, info = eng.render(img, doc, COLOR)
+    one(rec, "api_tests_kitchen_900x600", img, doc, out, mask, info=info)
     syn = SERVER.parent / "data" / "synthetic-ruler"
     photo = syn / "images" / "syn1.jpg"
     if photo.is_file():
@@ -92,8 +107,11 @@ def builtin(rec, eng):
                 doc = validate_map(doc)
             except Exception as e:                       # noqa: BLE001 - report, not stop
                 print(f"syn1_{tag}: map not valid for the app ({type(e).__name__}), rendered as is")
-            out, mask, _ = eng.render(img, doc, COLOR)
-            one(rec, f"synthetic_ruler_syn1_{tag}", img, doc, out, mask)
+            out, mask, info = eng.render(img, doc, COLOR)
+            one(rec, f"synthetic_ruler_syn1_{tag}", img, doc, out, mask, info=info)
+
+
+CURRENT = {"test": "?"}           # set by the TestCase.run wrapper: names renders made on another thread (self-test)
 
 
 def current_test():
@@ -105,24 +123,33 @@ def current_test():
             c = fr.frame.f_locals.get("cls")
             if c is not None:
                 return f"{c.__module__.replace('tests.', '')}.{c.__name__}.setUpClass"
-    return "?"
+    return CURRENT["test"] + " (render thread)"
 
 
 def from_tests(rec, modules):
     orig = YuvalRenderEngine.render
+    real_child = providers._run_child
+    orig_run = unittest.TestCase.run
     seen = {}
+
+    def run(self, result=None):
+        CURRENT["test"] = self.id().replace("tests.", "")
+        return orig_run(self, result)
 
     def render(self, image_bgr, map_doc, color_hex, style=None, handles=None):
         out, mask, info = orig(self, image_bgr, map_doc, color_hex, style, handles)
-        if getattr(self, "target", None) is providers._yuval_render_job:   # a real render, not a stand-in
+        # a real render only: not a swapped engine target, not a stand-in render process (patched _run_child)
+        if getattr(self, "target", None) is providers._yuval_render_job and providers._run_child is real_child \
+                and (info or {}).get("engine") != "stand-in":
             try:
                 t = current_test()
                 seen[t] = seen.get(t, 0) + 1
-                one(rec, f"{t}#{seen[t]}", image_bgr, map_doc, out, mask, style, handles)
+                one(rec, f"{t}#{seen[t]}", image_bgr, map_doc, out, mask, style, handles, info)
             except Exception as e:                       # noqa: BLE001 - the measurement never breaks a test
                 print(f"measure failed in {current_test()}: {type(e).__name__}: {e}")
         return out, mask, info
     YuvalRenderEngine.render = render
+    unittest.TestCase.run = run
     try:
         suite = unittest.defaultTestLoader.loadTestsFromNames(modules)
         res = unittest.TextTestRunner(verbosity=0, stream=sys.stderr).run(suite)
@@ -130,6 +157,7 @@ def from_tests(rec, modules):
                 "skipped": len(res.skipped)}
     finally:
         YuvalRenderEngine.render = orig
+        unittest.TestCase.run = orig_run
 
 
 def card_section(rec, meta):
@@ -145,14 +173,24 @@ def card_section(rec, meta):
          f"today: **{len(would)}**."]
     if meta.get("tests"):
         L.append(f"- Render tests run with the recorder: {json.dumps(meta['tests'])}.")
-    L += ["", "| render | size | design | bleed | fronts pass/all | max rim pt | failing fronts (reasons) |",
-          "|---|---|---|---|---|---|---|"]
+    L += ["", "| render | size | design | bleed | fronts pass/all | max rim pt | failing fronts (reasons) | render cuts "
+          "(px put back to the photo; failing renders only) |", "|---|---|---|---|---|---|---|---|"]
     for r in rec:
         s = r["summary"]
         bad = "; ".join(f"{f['id']}: {', '.join(f['reasons'])}" for f in r["fronts"] if not f["pass"]) or "-"
         des = "/".join(x for x in (r["style"], r["handles"]) if x) or "default"
         L.append(f"| {r['render']} | {r['size'][0]}x{r['size'][1]} | {des} | {'pass' if r['bleed_pass'] else 'FAIL'} "
-                 f"| {s['pass']}/{s['fronts']} | {s['max_rim_pt']} | {bad} |")
+                 f"| {s['pass']}/{s['fronts']} | {s['max_rim_pt']} | {bad} | "
+                 f"{json.dumps(r['cuts']) if s['fail'] else '-'} |")
+    for r in fail:                                       # the numbers of every failing front
+        L += ["", f"Failing fronts of `{r['render']}` (scale {r['summary']['scale_pt_per_px']} pt/px):", "",
+              "| front | w x h pt | large | coverage % | rim pt | rim dE | visible holes | worst hole pt2 / dE | reasons |",
+              "|---|---|---|---|---|---|---|---|---|"]
+        for f in r["fronts"]:
+            if not f["pass"]:
+                L.append(f"| {f['id']} | {f['w_pt']} x {f['h_pt']} | {f['large']} | {f['coverage_pct']} | {f['rim_pt']} "
+                         f"| {f['rim_dE']} | {f['holes_visible']} | {f['worst_hole']['area_pt2']} / "
+                         f"{f['worst_hole']['dE']} | {'; '.join(f['reasons'])} |")
     L += ["", MARK_B]
     return "\n".join(L)
 
