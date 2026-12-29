@@ -18,7 +18,7 @@ import cv2
 import numpy as np
 
 from engine.qa import BleedError, assert_no_bleed
-from .visibility_report import log_report as visibility_log
+from .visibility_report import submit_report as visibility_log
 
 from .diag import describe
 from .errors import ApiError
@@ -270,9 +270,7 @@ class JobRunner:
                 if i == n - 1:
                     raise JobFailed(ApiError("JOB_FAILED", attempts=n))
                 self.sleep(0.5 * 2 ** i)
-        # T-159 (CTO decision b): Ruler's on-screen visibility rule, REPORT ONLY - after the bleed refusal passed, on the
-        # same arrays; logs ids and numbers, never raises, never refuses, changes nothing in the result
-        visibility_log(job.id, img, doc, out, mask)
+        step1_out = out                                  # T-159: the image the bleed check passed (before step 2)
         straighten = job.params.get("mode") == "straighten"
         render_info = info if isinstance(info, dict) else {}
         info = {}
@@ -313,6 +311,10 @@ class JobRunner:
             # claimed for this image. The step-1 image it started from passed the bleed assert above.
             res.update({"bleed_pct": None, "step1_bleed_pct": bleed_pct, "mode": "straighten", "shown": bool(info.get("shown")),
                         "reason_code": info.get("reason_code"), **({"stub": True} if info.get("stub") else {})})
+        # T-159 r3 (CTO decisions b + r3): Ruler's on-screen visibility rule, REPORT ONLY, on the step-1 arrays the bleed
+        # refusal passed. Handed to a background worker after the result is built: the job does not wait for it; at most
+        # one check at a time, dropped when busy; logs ids and numbers, never refuses, never changes the result.
+        visibility_log(job.id, img, doc, step1_out, mask)
         return res
 
 

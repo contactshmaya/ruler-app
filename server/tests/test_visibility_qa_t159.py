@@ -91,6 +91,8 @@ class TestBleedRefusalUnchanged(unittest.TestCase):
         self.assertEqual(t.count("visibility_log("), 1)
         self.assertLess(t.index("bleed_pct = assert_no_bleed(img, out, mask)"), t.index("visibility_log(job.id"))
         self.assertLess(t.index("raise JobFailed(ApiError(\"RENDER_QA_FAILED\"))"), t.index("visibility_log(job.id"))
+        self.assertIn("import submit_report as visibility_log", t)          # r3: handed to the background worker
+        self.assertLess(t.index("visibility_log(job.id"), t.index("        return res", t.index("def _render(")))
 
 
 def _scene(rim_px=0, hole_px=0, contrast=True):
@@ -168,13 +170,55 @@ class HoleRenderer(FakeRenderEngine):
 
 
 class TestReportOnlyInJob(sp.TestStraightenPreview):
-    """CTO decision b: the render job logs the rule's numbers and never refuses on them. Fake renderer, $0."""
+    """CTO decisions b + r3: the render job hands the rule to a background worker, which logs its numbers; the job never
+    waits for it and is never refused or changed by it. Fake renderer, $0."""
 
-    def render(self, ph):
+    def setUp(self):
+        super().setUp()
+        from cloud.visibility_report import WORKER
+        self.worker = WORKER
+        self.assertTrue(WORKER.wait_idle(60))
+
+    def render(self, ph, wait=True):
         r = self.a.post("/api/v1/jobs/render", json={"photo_id": ph["photo_id"], "request_id": rid(), "color": "#3b536b"})
         self.assertEqual(r.status_code, 202, r.content)
         self.drain()
-        return self.a.get(f"/api/v1/jobs/{r.json()['job_id']}").json()
+        j = self.a.get(f"/api/v1/jobs/{r.json()['job_id']}").json()
+        if wait:
+            self.assertTrue(self.worker.wait_idle(60))
+        return j
+
+    @staticmethod
+    def same(j):
+        return {k: v for k, v in j["result"].items() if "url" not in k and "path" not in k}
+
+    def test_failing_or_crashing_check_never_touches_the_job(self):
+        """r3: a check that fails the rule, raises, or is still running when the job ends: same status and result."""
+        self.make(renderer=HoleRenderer())
+        ph, _ = self.mapped_photo()
+        with mock.patch.object(jobs, "visibility_log", lambda *a, **k: None):
+            base = self.render(ph)
+        self.assertEqual(base["status"], "done", base.get("error"))
+
+        def crash(*a):
+            raise RuntimeError("check crashed")
+        gate, started = __import__("threading").Event(), __import__("threading").Event()
+
+        def slow(*a):
+            started.set()
+            gate.wait(30)
+            raise ZeroDivisionError("late crash")
+        for fn in (crash, slow):
+            with self.subTest(fn.__name__), mock.patch.object(self.worker, "fn", fn), \
+                    self.assertLogs("ruler.engine.visibility", "WARNING"):
+                j = self.render(ph, wait=False)
+                if fn is slow:
+                    self.assertTrue(started.wait(30))
+                    self.assertFalse(self.worker._idle.is_set())    # the job is done while the check still runs
+                    self.assertFalse(self.worker.submit("x", None, None, None, None))   # busy: the next one is dropped
+                    gate.set()
+                self.assertTrue(self.worker.wait_idle(60))
+            self.assertEqual((j["status"], self.same(j)), ("done", self.same(base)))
 
     def test_failing_render_is_not_refused_and_logged(self):
         self.make(renderer=HoleRenderer())
@@ -191,9 +235,7 @@ class TestReportOnlyInJob(sp.TestStraightenPreview):
         with mock.patch.object(jobs, "visibility_log", lambda *a, **k: None):
             j2 = self.render(ph)
         self.assertEqual(j2["status"], "done")
-        drop = ("job_id", "id", "created_at", "updated_at", "finished_at", "started_at", "render_url", "url")
-        self.assertEqual({k: v for k, v in j["result"].items() if k not in drop and "url" not in k and "path" not in k},
-                         {k: v for k, v in j2["result"].items() if k not in drop and "url" not in k and "path" not in k})
+        self.assertEqual(self.same(j), self.same(j2))
 
     def test_report_error_never_breaks_the_render(self):
         self.make(renderer=HoleRenderer())

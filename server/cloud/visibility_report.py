@@ -22,6 +22,7 @@ import json
 import logging
 import os
 import tempfile
+import threading
 import time
 
 import cv2
@@ -113,4 +114,57 @@ def log_report(job_id, image_bgr, map_doc, out, mask):
     return {**summ, "ms": ms}
 
 
-__all__ = ["VISIBILITY_DEFAULTS", "log_report", "measure", "qa_fronts", "qa_occluders"]
+class _Worker:
+    """T-159 r3: one background check at a time, off the job's path. `submit` never blocks: when a check is still
+    running, the new one is dropped (one debug line). The worker holds the arrays only while its check runs and lets go
+    of them at once after (the holder is emptied, nothing is kept on the thread). A daemon thread per check (started
+    only when the slot is free), so nothing is left waiting at shutdown."""
+
+    def __init__(self):
+        self._slot = threading.Semaphore(1)
+        self._idle = threading.Event()
+        self._idle.set()
+        self.dropped = 0
+        self.fn = log_report
+
+    def submit(self, job_id, image_bgr, map_doc, out, mask) -> bool:
+        if not self._slot.acquire(blocking=False):
+            self.dropped += 1
+            log.debug("job %s visibility report-only: skipped (a check is running)", job_id)
+            return False
+        self._idle.clear()
+        held = [image_bgr, map_doc, out, mask]
+
+        def run():
+            try:
+                self.fn(job_id, *held)
+            except BaseException as e:                   # noqa: BLE001 - log_report never raises; belt and braces
+                log.warning("job %s visibility report-only: not measured (%s)", job_id, type(e).__name__)
+            finally:
+                held.clear()                             # free the arrays as soon as the check is done
+                self._idle.set()
+                self._slot.release()
+        try:
+            threading.Thread(target=run, name="visibility-report", daemon=True).start()
+        except BaseException as e:                       # noqa: BLE001 - no thread: no report, the job is unaffected
+            held.clear()
+            self._idle.set()
+            self._slot.release()
+            log.warning("job %s visibility report-only: not started (%s)", job_id, type(e).__name__)
+            return False
+        return True
+
+    def wait_idle(self, timeout: float = 30.0) -> bool:
+        """Tests / scripts: wait until no check is running."""
+        return self._idle.wait(timeout)
+
+
+WORKER = _Worker()
+
+
+def submit_report(job_id, image_bgr, map_doc, out, mask) -> bool:
+    """The render job's entry (T-159 r3): hands the check to the background worker and returns at once."""
+    return WORKER.submit(job_id, image_bgr, map_doc, out, mask)
+
+
+__all__ = ["VISIBILITY_DEFAULTS", "WORKER", "log_report", "submit_report", "measure", "qa_fronts", "qa_occluders"]
