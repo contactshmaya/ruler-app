@@ -18,7 +18,7 @@ import { paintTargets } from '../core/tapFlash';
 import { movableFront } from '../core/ops';
 import { glassHintOpen, glassOn, kindKey } from '../core/glass';
 import { partsToCheck } from '../core/quote';
-import { pairOf, sizePairs } from '../core/rules';
+import { pairLabel, pairOf, sizePairs } from '../core/rules';
 
 const TAP_SLOP = 6; // screen px: less movement than this = a tap
 
@@ -166,7 +166,7 @@ export default function EditorCanvas({ store, photoUrl, fitSignal, idOf = (id) =
         const hint = glassOn() && glassHintOpen(f) ? ` · ${t('glass.hintTag')}` : '';
         // T-137: a part without a number (appliance, opening) is named by its kind alone – never "Fridge · Fridge"
         const name = idOf(f.id), kind = t(kindKey(f));
-        return `${name === kind ? kind : `${name} · ${kind}`}${hint}${p ? ` ${p.sure ? '=' : '≈'}${idOf(p.other)}` : ''}`;
+        return `${name === kind ? kind : `${name} · ${kind}`}${hint}${pairLabel(p, idOf)}`;  // T-164: «|» / «=» / «≈» (D-71 / D-73)
       },
     });
   }, [s.map, s.selectedFront, s.selectedOpenBay, s.selectedLine, s.preview, s.previewColor, s.photo, s.inspect, img, view, size, highlight, addRect, grab, addPts, t, idOf, review?.mark]);

@@ -174,6 +174,13 @@ export const pairOf = (pairs: SizePair[], id: string): PairInfo | null => {
   return p ? { other: p.a === id ? p.b : p.a, diff: p.diff, axis: p.axis, sure: p.sure } : null;
 };
 
+/** T-164 (D-71 / D-73): the pair mark on a front's label – "|" two doors side by side of one cabinet (same width,
+ *  sure), "=" stacked with a larger part (sure), "≈" drawers touching in a tower without one (probably, check). */
+export type PairMark = '|' | '=' | '≈';
+export const pairMark = (p: Pick<PairInfo, 'axis' | 'sure'>): PairMark => (p.axis === 'w' ? '|' : p.sure ? '=' : '≈');
+/** The label's pair part: « <mark><other front's name>», or '' without a pair. */
+export const pairLabel = (p: PairInfo | null, name: (id: string) => string): string => (p ? ` ${pairMark(p)}${name(p.other)}` : '');
+
 // ---------------------------------------------------------------- I16 gaps in a tower (D-69)
 // In a tower of drawers or cabinets no front has a gap both above and below it. The top edge is right; the dark
 // shadowed band under a front belongs to the front below (its handle area), so the lower front's top moves up to meet
