@@ -16,6 +16,8 @@ import sys
 import unittest
 from pathlib import Path
 
+from unittest import mock
+
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -77,14 +79,18 @@ class TestBleedRefusalUnchanged(unittest.TestCase):
         self.assertEqual(h(qa.assert_no_bleed), "3be5cfb76349d95a3d62eeb54caa7486f4b364fe235e2d5f7f3090b10581a1d8")
         self.assertEqual(h(qa.BleedError), "bac265c8a9c4f8cbc822add87bc2cbb4554eb28c9195b6c3448ab08506d8dc0d")
 
-    def test_live_path_does_not_call_visibility(self):
-        for rel in ("cloud/jobs.py", "cloud/providers.py", "cloud/render_selftest.py", "engine/renderer.py",
-                    "engine/qa.py", "app.py", "cloud_app.py"):
-            p = SERVER / rel
-            if p.is_file():
-                t = p.read_text(encoding="utf-8")
-                self.assertNotIn("visibility_qa", t, rel)
-                self.assertNotIn("visibility_report", t, rel)
+    def test_only_the_job_runner_calls_it_after_the_bleed_check(self):
+        """CTO decision b: report only, from the job runner, after assert_no_bleed passed; nothing else calls it."""
+        for rel in ("cloud/providers.py", "cloud/render_selftest.py", "engine/renderer.py", "engine/qa.py", "app.py",
+                    "cloud_app.py"):
+            t = (SERVER / rel).read_text(encoding="utf-8")
+            self.assertNotIn("visibility_qa", t, rel)
+            self.assertNotIn("visibility_report", t, rel)
+            self.assertNotIn("visibility_log", t, rel)
+        t = (SERVER / "cloud" / "jobs.py").read_text(encoding="utf-8")
+        self.assertEqual(t.count("visibility_log("), 1)
+        self.assertLess(t.index("bleed_pct = assert_no_bleed(img, out, mask)"), t.index("visibility_log(job.id"))
+        self.assertLess(t.index("raise JobFailed(ApiError(\"RENDER_QA_FAILED\"))"), t.index("visibility_log(job.id"))
 
 
 def _scene(rim_px=0, hole_px=0, contrast=True):
@@ -137,6 +143,79 @@ class TestAppAdapter(unittest.TestCase):
         rows, s = measure(img, doc, out, mask)
         self.assertEqual(sorted(r["id"] for r in rows), ["B1", "B2", "B3", "U1", "U2", "U3"])   # glass / unquoted out
         self.assertEqual(s["scale_pt_per_px"], round(1366 / 900, 4))
+
+
+from cloud.providers import FakeRenderEngine  # noqa: E402
+import cloud.jobs as jobs  # noqa: E402
+from tests.test_cloud_api import BleedingRenderer, rid  # noqa: E402
+from tests import test_straighten_preview as sp  # noqa: E402  (module import: its class is not collected here)
+
+
+class HoleRenderer(FakeRenderEngine):
+    """A render that fails the visibility rule and passes the bleed check: the middle of the first front is put back
+    to the photo and left out of the paint mask (a big visible hole, nothing outside the mask changed)."""
+
+    def render(self, image_bgr, map_doc, color_hex, **kw):
+        from engine.quads import quads
+        out, mask, info = super().render(image_bgr, map_doc, color_hex, **kw)
+        q = np.asarray(next(iter(quads({"lines": map_doc["lines"], "fronts": [
+            f for f in map_doc["fronts"] if "glass" not in (f.get("type"), f.get("kind"))][:1]}).values())))
+        (x0, y0), (x1, y1) = q.min(0).astype(int), q.max(0).astype(int)
+        dx, dy = (x1 - x0) // 3, (y1 - y0) // 3
+        out[y0 + dy:y1 - dy, x0 + dx:x1 - dx] = image_bgr[y0 + dy:y1 - dy, x0 + dx:x1 - dx]
+        mask[y0 + dy:y1 - dy, x0 + dx:x1 - dx] = False
+        return out, mask, info
+
+
+class TestReportOnlyInJob(sp.TestStraightenPreview):
+    """CTO decision b: the render job logs the rule's numbers and never refuses on them. Fake renderer, $0."""
+
+    def render(self, ph):
+        r = self.a.post("/api/v1/jobs/render", json={"photo_id": ph["photo_id"], "request_id": rid(), "color": "#3b536b"})
+        self.assertEqual(r.status_code, 202, r.content)
+        self.drain()
+        return self.a.get(f"/api/v1/jobs/{r.json()['job_id']}").json()
+
+    def test_failing_render_is_not_refused_and_logged(self):
+        self.make(renderer=HoleRenderer())
+        ph, _ = self.mapped_photo()
+        with self.assertLogs("ruler.engine.visibility", "INFO") as lg:
+            j = self.render(ph)
+        self.assertEqual(j["status"], "done", j.get("error"))
+        self.assertEqual(j["result"]["bleed_pct"], 0.0)
+        line = "\n".join(lg.output)
+        self.assertIn("visibility report-only", line)
+        self.assertIn(":FAIL,", line)
+        self.assertNotIn("http", line)
+        # the result is the same as with the report switched off: no number changed
+        with mock.patch.object(jobs, "visibility_log", lambda *a, **k: None):
+            j2 = self.render(ph)
+        self.assertEqual(j2["status"], "done")
+        drop = ("job_id", "id", "created_at", "updated_at", "finished_at", "started_at", "render_url", "url")
+        self.assertEqual({k: v for k, v in j["result"].items() if k not in drop and "url" not in k and "path" not in k},
+                         {k: v for k, v in j2["result"].items() if k not in drop and "url" not in k and "path" not in k})
+
+    def test_report_error_never_breaks_the_render(self):
+        self.make(renderer=HoleRenderer())
+        ph, _ = self.mapped_photo()
+        with mock.patch("cloud.visibility_report.measure", side_effect=RuntimeError("boom")), \
+                self.assertLogs("ruler.engine.visibility", "WARNING"):
+            j = self.render(ph)
+        self.assertEqual(j["status"], "done", j.get("error"))
+
+    def test_bleed_refusal_still_fires_and_no_report(self):
+        self.make(renderer=BleedingRenderer())
+        ph, _ = self.mapped_photo()
+        spy = mock.Mock()
+        with mock.patch.object(jobs, "visibility_log", spy):
+            j = self.render(ph)
+        self.assertEqual((j["status"], j["error"]["reason"]), ("failed", "RENDER_QA_FAILED"))
+        spy.assert_not_called()
+
+
+for _name in [n for n in dir(sp.TestStraightenPreview) if n.startswith("test_")]:
+    if getattr(TestReportOnlyInJob, _name) is getattr(sp.TestStraightenPreview, _name):
+        setattr(TestReportOnlyInJob, _name, None)
 
 
 if __name__ == "__main__":

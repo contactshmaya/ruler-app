@@ -19,9 +19,12 @@ handles)):
   the visibility check in Ruler/output/yuval_08/2026-12-02/agent/visqa.py for this engine).
 """
 import json
+import logging
 import os
 import tempfile
+import time
 
+import cv2
 import numpy as np
 
 from engine.visibility_qa import VISIBILITY_DEFAULTS, visibility_qa
@@ -44,11 +47,29 @@ def qa_fronts(image_bgr, map_doc):
         if f.get("type", "front") != "front" or f.get("quad") is None:
             continue
         q = np.asarray(f["quad"], float)
-        m = _raster(shape, [q], 4).reshape(shape[0], 4, shape[1], 4).any(axis=(1, 3))
+        m = _touched(shape, q)
         quads.append(q)
         if m.any():
             fronts.append((str(f.get("id")), m))
     return fronts, quads, doc
+
+
+def _touched(shape, q, s=4):
+    """Every pixel the quad touches: the same pixels as providers._raster(shape, [q], 4) folded 4 x 4 (as _areas), drawn
+    only inside the quad's box (a whole-pixel shift does not change fillPoly's raster; T-159 cost: ~10x faster)."""
+    H, W = shape[:2]
+    p = np.round(np.asarray(q, float) * s).astype(np.int64)
+    if not len(p):
+        return np.zeros((H, W), bool)
+    x0, y0 = max(0, int(p[:, 0].min()) // s - 1), max(0, int(p[:, 1].min()) // s - 1)
+    x1, y1 = min(W, int(p[:, 0].max()) // s + 2), min(H, int(p[:, 1].max()) // s + 2)
+    out = np.zeros((H, W), bool)
+    if x1 <= x0 or y1 <= y0:
+        return out
+    m = np.zeros(((y1 - y0) * s, (x1 - x0) * s), np.uint8)
+    cv2.fillPoly(m, [(p - np.array([x0 * s, y0 * s])).astype(np.int32)], 1)
+    out[y0:y1, x0:x1] = m.reshape(y1 - y0, s, x1 - x0, s).any(axis=(1, 3))
+    return out
 
 
 def qa_occluders(shape, map_doc, quads):
@@ -70,4 +91,26 @@ def measure(image_bgr, map_doc, out, mask, cfg=None):
     return visibility_qa(image_bgr, out, mask.astype(bool), fronts, occ, handles, cfg)
 
 
-__all__ = ["VISIBILITY_DEFAULTS", "measure", "qa_fronts", "qa_occluders"]
+log = logging.getLogger("ruler.engine.visibility")
+
+
+def log_report(job_id, image_bgr, map_doc, out, mask):
+    """T-159 (CTO decision b, 2026-12-29): REPORT ONLY in the render path. Runs after the bleed refusal passed, logs one
+    line per render - job id, then per front: id, coverage %, rim pt, visible holes, pass / fail - and returns the
+    summary (None on any error). It never raises, never refuses and changes no number or pixel of the result
+    (app-CLAUDE §3: ids and numbers only; no image bytes, URLs or names)."""
+    t0 = time.perf_counter()
+    try:
+        rows, summ = measure(image_bgr, map_doc, out, mask)
+    except Exception as e:                               # noqa: BLE001 - report only: never breaks a render
+        log.warning("job %s visibility report-only: not measured (%s)", job_id, type(e).__name__)
+        return None
+    ms = int((time.perf_counter() - t0) * 1000)
+    fronts = " ".join(f"{r['id']}:{'pass' if r['pass'] else 'FAIL'},cov={r['coverage_pct']},rim_pt={r['rim_pt']},"
+                      f"holes={r['holes_visible']}" for r in rows)
+    log.info("job %s visibility report-only: %d/%d fronts pass, max rim %s pt, %d ms; %s", job_id, summ["pass"],
+             summ["fronts"], summ["max_rim_pt"], ms, fronts)
+    return {**summ, "ms": ms}
+
+
+__all__ = ["VISIBILITY_DEFAULTS", "log_report", "measure", "qa_fronts", "qa_occluders"]
