@@ -59,7 +59,10 @@ def per_front(img, out, mask, qm, occ, band, scale):
         unp[ys[nd], xs[nd]] = False
     m = cv2.copyMakeBorder(qm.astype(np.uint8), 4, 4, 4, 4, cv2.BORDER_REPLICATE)
     d = cv2.distanceTransform(m, cv2.DIST_L2, cv2.DIST_MASK_PRECISE)[4:-4, 4:-4]
-    # the rule pads only where the crop meets the photo frame; the fronts here do not touch the frame (checked below)
+    # the rule pads its crop by 4 px (edge-replicated) only on the sides where the crop meets the photo frame, so the
+    # frame is not an edge. Here the whole image is padded on all four sides: on a side where the front meets the frame
+    # that is the rule's padding; on the other sides the front does not reach the image border, so the padding changes
+    # no distance. B11 DOES touch the photo frame (`touches_frame` true); its rim p95 here (1.37 pt) equals the rule's.
     band_px = max(1.5, C["rim_pt_max_lowcontrast"] / scale)
     on_edge = np.zeros_like(unp)
     if unp.any():

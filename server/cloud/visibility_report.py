@@ -1,8 +1,10 @@
 """T-159 step 1 (rulebook mismatch a1): the on-screen visibility rule measured on the app's renders - REPORT ONLY.
 
 `engine/visibility_qa.visibility_qa` is Ruler's rule, copied unchanged (thresholds included). This module only builds
-its inputs from what the app's render path already has, and is NOT called by the job runner: the only refusal stays
-engine/qa.assert_no_bleed. Whether a failing render is refused is the owner's call (T-159 step 2).
+its inputs from what the app's render path already has. Since r2 / r3 the render job hands each render to
+`submit_report` (a background worker, after the result is built), which only logs ids and numbers: it never refuses or
+changes a result; the only refusal stays engine/qa.assert_no_bleed. Whether a failing render is refused is the owner's
+call.
 
 Inputs, as Ruler's own callers pass them (Ruler tests/run_regression.py: visibility_qa(img, out, mask, fronts, occ,
 handles)):
@@ -21,6 +23,7 @@ handles)):
 import json
 import logging
 import os
+import sys
 import tempfile
 import threading
 import time
@@ -114,6 +117,23 @@ def log_report(job_id, image_bgr, map_doc, out, mask):
     return {**summ, "ms": ms}
 
 
+LOW_PRIORITY_NICE = 10
+
+
+def lower_priority() -> bool:
+    """T-159 r4 (1-vCPU server): lower the CALLING THREAD's CPU priority where it is cheap. Linux: setpriority on the
+    thread's own id (on Linux a thread is its own scheduling task, so only this check's thread is lowered, and the
+    thread ends with the check). Other platforms (Windows dev PCs): no-op. Never raises. True when lowered."""
+    if not sys.platform.startswith("linux") or not hasattr(os, "setpriority"):
+        return False
+    try:
+        tid = threading.get_native_id()
+        os.setpriority(os.PRIO_PROCESS, tid, min(19, os.getpriority(os.PRIO_PROCESS, tid) + LOW_PRIORITY_NICE))
+        return True
+    except (OSError, AttributeError, ValueError):
+        return False
+
+
 class _Worker:
     """T-159 r3: one background check at a time, off the job's path. `submit` never blocks: when a check is still
     running, the new one is dropped (one debug line). The worker holds the arrays only while its check runs and lets go
@@ -130,13 +150,15 @@ class _Worker:
     def submit(self, job_id, image_bgr, map_doc, out, mask) -> bool:
         if not self._slot.acquire(blocking=False):
             self.dropped += 1
-            log.debug("job %s visibility report-only: skipped (a check is running)", job_id)
+            log.info("job %s visibility report-only: dropped (a check is running), %d dropped so far", job_id,
+                     self.dropped)
             return False
         self._idle.clear()
         held = [image_bgr, map_doc, out, mask]
 
         def run():
             try:
+                lower_priority()
                 self.fn(job_id, *held)
             except BaseException as e:                   # noqa: BLE001 - log_report never raises; belt and braces
                 log.warning("job %s visibility report-only: not measured (%s)", job_id, type(e).__name__)

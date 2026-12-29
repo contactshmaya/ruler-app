@@ -1,9 +1,10 @@
 """On-screen visibility rule (D-02, D-18; Ruler CLAUDE.md §4, approved 2026-11-23): REPORT ONLY in the app (T-159).
 
 Copied byte-for-byte from Ruler/engine/qa.py (T2; see SOURCES.md): `VISIBILITY_DEFAULTS`, `_lab`, `_dE`,
-`visibility_qa` (lines 54-204 of the source). Nothing else in this file. No threshold changed. Not called by the job
-runner: the only refusal on a render is still engine/qa.assert_no_bleed (0.00 % exterior bleed). Wiring this rule into
-the refusal path is the owner's call (T-159 step 2).
+`visibility_qa` (lines 54-204 of the source). Nothing else in this file. No threshold changed. Report only:
+since T-159 r2 / r3 the render job hands each render to it on a background worker (cloud/visibility_report.py), which
+only logs; the only refusal on a render is still engine/qa.assert_no_bleed (0.00 % exterior bleed). Wiring this rule
+into the refusal path is the owner's call.
 """
 import numpy as np
 

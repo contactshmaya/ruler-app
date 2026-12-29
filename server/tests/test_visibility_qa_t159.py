@@ -255,6 +255,36 @@ class TestReportOnlyInJob(sp.TestStraightenPreview):
         spy.assert_not_called()
 
 
+class TestWorkerPriorityAndDrops(unittest.TestCase):
+    """r4: the check thread lowers its own priority where cheap (Linux), is a no-op elsewhere; drops log at info."""
+
+    def test_lower_priority_never_fails_here(self):
+        import threading
+        from cloud import visibility_report as vr
+        got = []
+        t = threading.Thread(target=lambda: got.append(vr.lower_priority()))
+        t.start()
+        t.join(10)
+        self.assertEqual(got, [sys.platform.startswith("linux")])     # Windows: False, no error
+
+    def test_worker_calls_it_and_logs_drops_with_count(self):
+        import threading
+        from cloud import visibility_report as vr
+        w = vr._Worker()
+        gate, called = threading.Event(), []
+        w.fn = lambda *a: gate.wait(10)
+        with mock.patch.object(vr, "lower_priority", lambda: called.append(1) or False):
+            self.assertTrue(w.submit("j1", None, None, None, None))
+            with self.assertLogs("ruler.engine.visibility", "INFO") as lg:
+                self.assertFalse(w.submit("j2", None, None, None, None))
+                self.assertFalse(w.submit("j3", None, None, None, None))
+            gate.set()
+            self.assertTrue(w.wait_idle(10))
+        self.assertEqual(called, [1])
+        self.assertIn("job j2 visibility report-only: dropped (a check is running), 1 dropped so far", lg.output[0])
+        self.assertIn("2 dropped so far", lg.output[1])
+
+
 for _name in [n for n in dir(sp.TestStraightenPreview) if n.startswith("test_")]:
     if getattr(TestReportOnlyInJob, _name) is getattr(sp.TestStraightenPreview, _name):
         setattr(TestReportOnlyInJob, _name, None)
