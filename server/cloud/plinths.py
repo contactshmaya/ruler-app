@@ -107,6 +107,39 @@ def undo_seam_gaps(old, new, lines):
     return out
 
 
+def open_bays(rep):
+    """T-160 (D-245, D-69 I23; rulebook a5): bays the plinth rule carried a plinth on under - the photo shows plinth
+    there, so the bay is probably a missing door for the carpenter to confirm. From the post_map report only (a flag:
+    the map is not changed). "end": an open cabinet at a plinth end (engine end report "open_bay", distances in px along
+    the plinth from that end inward); "line": an open bay between two plinths on one line (T9m line_bay, listed once,
+    from the first plinth). Bad entries are skipped."""
+    num = (int, float)
+    out = []
+    for st in (rep or {}).get("steps", []) if isinstance(rep, dict) else []:
+        if not isinstance(st, dict) or st.get("rule") != "plinth_rule":
+            continue
+        for pl in st.get("plinths") or []:
+            ends = pl.get("ends") if isinstance(pl, dict) else None
+            if not isinstance(pl, dict) or not isinstance(pl.get("id"), str) or not isinstance(ends, list):
+                continue
+            for side, e in enumerate(ends[:2]):
+                if not isinstance(e, dict):
+                    continue
+                ob = e.get("open_bay")
+                if isinstance(ob, dict) and all(isinstance(ob.get(k), num) and not isinstance(ob.get(k), bool)
+                                                for k in ("from_px", "to_px")):
+                    out.append({"plinth": pl["id"], "side": side, "kind": "end",
+                                "from_px": float(ob["from_px"]), "to_px": float(ob["to_px"])})
+                if e.get("action") == "line_bay" and e.get("to") == "next" and isinstance(e.get("px"), num):
+                    nxt = next((q.get("id") for q in st.get("plinths") or [] if isinstance(q, dict)
+                                and isinstance(q.get("ends"), list) and q["ends"]
+                                and isinstance(q["ends"][0], dict) and q["ends"][0].get("action") == "line_bay"
+                                and q["ends"][0].get("to") == "previous" and q is not pl), None)
+                    out.append({"plinth": pl["id"], "side": side, "kind": "line", "next": nxt,
+                                "gap_px": float(e["px"])})
+    return out
+
+
 def thin_panel_dropped(rep):
     """Ids the thin_panel step (if it ran) reports as dropped."""
     return [d["id"] for st in (rep or {}).get("steps", []) if st.get("rule") == "thin_panel"
@@ -172,4 +205,7 @@ class PlinthStep:
             info["dropped"] = dropped                                   # T-113: thin "panels" in a gap, removed
         if gap_lines:
             info["seam_gaps"] = gap_lines                               # T-128: lines moved onto a gap centre
+        bays = open_bays(rep)
+        if bays:
+            info["open_bays"] = bays                                    # T-160 (D-245): flag only, map unchanged
         return new, info
