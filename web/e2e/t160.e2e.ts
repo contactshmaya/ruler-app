@@ -16,11 +16,10 @@ const TABLET = { width: 1366, height: 1024 };
 const PHONE = { width: 390, height: 844 };
 type Hint = { id: string; quad: [number, number][]; answer?: string; plinth?: string; kind?: string };
 type EngineMap = { lines: Record<string, unknown>; fronts: unknown[]; open_bay_hints?: Hint[] } & Record<string, unknown>;
-// two bays on the synthetic kitchen's base row (a preview outline, as the plinth step writes it)
-const HINTS: Hint[] = [
-  { id: 'OB1', plinth: 'PL1', kind: 'end', quad: [[230, 700], [420, 700], [420, 1000], [230, 1000]] },
-  { id: 'OB2', plinth: 'PL1', kind: 'line', quad: [[1300, 700], [1480, 700], [1480, 1000], [1300, 1000]] },
-];
+type MapFront = { id: string; type?: string; kind?: string; sides: string[] };
+// r2 (owner's eye): the bays are real open spaces - the base row's first and last fronts are taken off the synthetic
+// map (the last one narrowed to its right half) and the plinth step's two hints sit in the open spaces (a preview
+// outline, as the step writes it, inset 4 px)
 
 for (const lang of LANGS) {
   test.describe(`T-160 open bay to confirm (${lang})`, () => {
@@ -28,7 +27,7 @@ for (const lang of LANGS) {
     const user = USERS[lang].t160;
     const email = `t160-${lang}@e2e.invalid`;
     const auth = { Authorization: `Bearer fake:${user}` };
-    const t = (key: string) => msg(lang, key);
+    const t = (key: string, params?: Record<string, string | number>) => msg(lang, key, params);
     let ctx: BrowserContext;
     let page: Page;
     let csp: string[] = [];
@@ -92,7 +91,25 @@ for (const lang of LANGS) {
       await expect.poll(async () => ((await (await r.get(`${API}/jobs/${jid}`, { headers: auth })).json()) as { status: string }).status,
         { timeout: 30_000 }).toBe('done');
       const m = (await engineMap()).map;
-      m.open_bay_hints = HINTS;
+      const lines = m.lines as Record<string, [number, number][]>;
+      const fronts = m.fronts as MapFront[];
+      const box = (f: MapFront) => {
+        const [tl, rl, bl, ll] = f.sides.map((n) => lines[n]!);
+        return { y0: tl![0]![1], x1: rl![0]![0], y1: bl![0]![1], x0: ll![0]![0] };
+      };
+      const row = fronts.filter((f) => f.type !== 'appliance' && box(f).y0 > 600).sort((a, b) => box(a).x0 - box(b).x0);
+      expect(row.length, 'base row fronts').toBeGreaterThanOrEqual(3);
+      // bay 1 where the first base front was; bay 2 in the left half of the last one (that front keeps its right half)
+      const first = row[0]!, last = row[row.length - 1]!;
+      const b1 = box(first), b2 = box(last);
+      const mid = Math.round((b2.x0 + b2.x1) / 2);
+      lines.T160_mid = [[mid, 0], [mid, 1200]];
+      m.fronts = fronts.filter((f) => f !== first).map((f) => (f === last ? { ...f, sides: [f.sides[0]!, f.sides[1]!, f.sides[2]!, 'T160_mid'] } : f));
+      const quad = (x0: number, x1: number, y0: number, y1: number) => [[x0 + 4, y0 + 4], [x1 - 4, y0 + 4], [x1 - 4, y1], [x0 + 4, y1]] as [number, number][];
+      m.open_bay_hints = [
+        { id: 'OB1', plinth: 'PL1', kind: 'end', quad: quad(b1.x0, b1.x1, b1.y0, b1.y1) },
+        { id: 'OB2', plinth: 'PL1', kind: 'line', quad: quad(b2.x0, mid, b2.y0, b2.y1) },
+      ];
       expect((await r.put(`${API}/photos/${photo}/map`, { headers: auth, data: { map: m } })).status()).toBe(200);
       base = (await engineMap()).map;
     });
@@ -102,8 +119,23 @@ for (const lang of LANGS) {
       await expect(items()).toHaveCount(2, { timeout: 15_000 });
       await expect(items().first()).toContainText(t('check.openBay'));
       await expect(items().first()).toContainText(t('openBay.note'));
+      // r2: each item names its place by the neighbouring front's plain number; the two items differ
+      const place = new RegExp(t('openBay.place', { name: '\u0000' }).replace('\u0000', '\\d+'));
+      const texts = await items().locator('button[aria-pressed]').allInnerTexts();
+      for (const x of texts) expect(x).toMatch(place);
+      expect(new Set(texts).size).toBe(2);
       for (const k of ['openBay.front', 'openBay.open']) expect((await btn(k).boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      expect((await items().first().locator('button[aria-pressed]').boundingBox())!.height).toBeGreaterThanOrEqual(44);
       await shot('before', TABLET);
+      // r2: picking an item marks its box on the photo (the canvas draws the picked one standing out)
+      const canvas = page.locator('canvas.editor-canvas');
+      await expect(canvas).toHaveAttribute('data-open-bay-picked', '');
+      await items().nth(1).locator('button[aria-pressed]').click();
+      await expect(items().nth(1).locator('button[aria-pressed]')).toHaveAttribute('aria-pressed', 'true');
+      await expect(canvas).toHaveAttribute('data-open-bay-picked', 'OB2');
+      await shot('picked', TABLET);
+      await items().nth(1).locator('button[aria-pressed]').click();
+      await expect(canvas).toHaveAttribute('data-open-bay-picked', '');
       await page.setViewportSize(PHONE);
       await page.waitForTimeout(300);
       await details();
@@ -111,6 +143,10 @@ for (const lang of LANGS) {
       for (const k of ['openBay.front', 'openBay.open']) expect((await btn(k).boundingBox())!.height).toBeGreaterThanOrEqual(44);
       await noSideways('editor phone');
       await shot('before', PHONE);
+      await items().first().locator('button[aria-pressed]').click();
+      await expect(page.locator('canvas.editor-canvas')).toHaveAttribute('data-open-bay-picked', 'OB1');
+      await shot('picked', PHONE);
+      await items().first().locator('button[aria-pressed]').click();
       await page.setViewportSize(TABLET);
     });
 

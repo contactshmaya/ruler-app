@@ -195,7 +195,8 @@
   "openBay": {
     "front": "Missing front: I'll draw it",
     "open": "Open on purpose: leave it",
-    "note": "Preview: in the photo the toe kick runs on under this space, so a front may be missing here. Not a measurement."
+    "note": "Preview: in the photo the toe kick runs on under this space, so a front may be missing here. Not a measurement.",
+    "place": "next to front {{name}}"
   },
   "openings": {
     "opening": {

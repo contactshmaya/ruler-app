@@ -25,7 +25,7 @@ import { INSPECT_MARGINS } from '../core/view';
 import { editorNumbers } from '../core/kitchen';
 import { KIND_TINT } from './draw';
 import { canMark, coverOf, isUnderside, stripPainted, undersideChecks } from '../core/underside';
-import { openBaysToCheck } from '../core/openBays';
+import { openBayNear, openBaysToCheck } from '../core/openBays';
 import type { MapSpec } from '../core/schema';
 import { blockPageZoom } from '../adapters/pagezoom';
 import EditorCanvas from './EditorCanvas';
@@ -718,16 +718,26 @@ export function EditorScreen({ api, store, edition, onBack, title, extra, lean =
                   {x.id && <><span dir="ltr">{idOf(x.id)}</span>: </>}{x.reasons.map((r) => t(`check.${r}`, { n: x.outside })).join(' · ')}
                 </button>
               ))}
-              {openBays.map((h) => (
-                <div key={h.id} className="flex flex-col gap-1 rounded bg-amber-900/50 p-1.5" role="group" aria-label={t('check.openBay')} data-open-bay={h.id}>
-                  <span className="font-medium">{t('check.openBay')}</span>
-                  <span className="text-slate-300">{t('openBay.note')}</span>
-                  <div className="flex flex-wrap gap-1.5">
-                    <Btn small onClick={() => s.answerOpenBay(h.id, 'front')} label={t('openBay.front')} />
-                    <Btn small onClick={() => s.answerOpenBay(h.id, 'open')} label={t('openBay.open')} />
+              {openBays.map((h) => {
+                // T-160 r2: a calmer card than the warnings (the hints' tone); each names its place by the neighbouring
+                // front's plain number (D-312); tapping the question picks it, so its box stands out on the photo
+                const near = s.map ? openBayNear(s.map, h) : null;
+                const picked = s.selectedOpenBay === h.id;
+                return (
+                  <div key={h.id} className={`flex flex-col gap-1 rounded bg-cyan-900/40 p-1.5 ${picked ? 'ring-2 ring-inset ring-amber-400' : ''}`}
+                    role="group" aria-label={t('check.openBay')} data-open-bay={h.id} data-picked={picked ? '' : undefined}>
+                    <button type="button" aria-pressed={picked} onClick={() => s.pickOpenBay(picked ? null : h.id)}
+                      className="min-h-11 rounded px-1 text-start font-medium">
+                      {t('check.openBay')}{near && <> · <span>{t('openBay.place', { name: idOf(near) })}</span></>}
+                    </button>
+                    <span className="text-slate-300">{t('openBay.note')}</span>
+                    <div className="flex flex-wrap gap-1.5">
+                      <Btn small onClick={() => s.answerOpenBay(h.id, 'front')} label={t('openBay.front')} />
+                      <Btn small onClick={() => s.answerOpenBay(h.id, 'open')} label={t('openBay.open')} />
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
               {hints.length > 0 && (
                 <div className="flex flex-col gap-1 rounded bg-cyan-900/40 p-1.5" role="group" aria-label={t('glass.hintsTitle', { n: hints.length })}>
                   <div className="font-medium">{t('glass.hintsTitle', { n: hints.length })}</div>

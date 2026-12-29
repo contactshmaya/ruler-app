@@ -156,6 +156,7 @@ export default function EditorCanvas({ store, photoUrl, fitSignal, idOf = (id) =
       active: grab?.name ?? s.selectedLine, grab, addPts,
       preview: s.preview, previewColor: s.previewColor, showLabels: !s.preview, addRect,
       focus: s.inspect !== null ? s.selectedFront : null,
+      openBayPicked: s.selectedOpenBay,
       mark: review?.mark ?? null,
       photo: s.photo, toCheck: new Set(s.map ? partsToCheck(s.map, s.photo).map((x) => x.id) : []),
       code: (f) => idOf(f.id),
@@ -168,7 +169,7 @@ export default function EditorCanvas({ store, photoUrl, fitSignal, idOf = (id) =
         return `${name === kind ? kind : `${name} · ${kind}`}${hint}${p ? ` ${p.sure ? '=' : '≈'}${idOf(p.other)}` : ''}`;
       },
     });
-  }, [s.map, s.selectedFront, s.selectedLine, s.preview, s.previewColor, s.photo, s.inspect, img, view, size, highlight, addRect, grab, addPts, t, idOf, review?.mark]);
+  }, [s.map, s.selectedFront, s.selectedOpenBay, s.selectedLine, s.preview, s.previewColor, s.photo, s.inspect, img, view, size, highlight, addRect, grab, addPts, t, idOf, review?.mark]);
 
   const local = (e: React.PointerEvent): Pt => {
     const r = canvas.current!.getBoundingClientRect();
@@ -324,6 +325,7 @@ export default function EditorCanvas({ store, photoUrl, fitSignal, idOf = (id) =
         className="editor-canvas"
         // the view state for tests and tools: 'loading' (no image yet), 'fit' (image decoded, the fitted view drawn),
         // 'moved' (zoomed / panned since) – T-033: the browser test waits for 'fit' instead of a fixed time
+        data-open-bay-picked={s.selectedOpenBay ?? ''}   // T-160 r2: the picked open-bay box (drawn standing out)
         data-view={!img ? 'loading' : view === lastFit.current.view ? 'fit' : 'moved'}
         style={{ width: size.w, height: size.h, cursor: readOnly ? (review?.onTap ? 'crosshair' : 'grab') : s.tool === 'add' || s.tool === 'copy' || s.tool === 'fill' ? 'crosshair' : 'default' }}
         onPointerDown={onDown}

@@ -59,6 +59,7 @@ export interface EditorState {
   finished: boolean;                 // the carpenter pressed "finish" on this kitchen
   agentMap: MapSpec | null;          // the kitchen's agent map (appliances to offer on hand / best maps, I26)
   edgeOnly: boolean;                 // D-78: a seam edge moves alone (sets the gap); off = both edges move together
+  selectedOpenBay: string | null;    // T-160 r2: the open-bay item the carpenter picked (its box stands out)
   inspect: number | null;            // D-80: zoomed onto the selected front with this margin (share of its size)
   /**
    * Precise mapping (owner 12-12): a new front drawn against an existing one gets its own edge (two edges per seam) and
@@ -100,6 +101,8 @@ export interface EditorActions {
   /** Remove the selected front's fills. */
   clearFrontFills(): void;
   selectFront(id: string | null): void;
+  /** T-160 r2: pick an open-bay item (null = none); its box stands out on the photo. Not a map edit. */
+  pickOpenBay(id: string | null): void;
   selectLine(name: string | null): void;
   previewDrag(d: DragStart, delta: Pt): void;
   finishDrag(d: DragStart, delta: Pt): Promise<void>;
@@ -295,6 +298,7 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
       future: [],
       selectedFront: null,
       selectedLine: null,
+      selectedOpenBay: null,
       tool: 'select',
       rowMode: true,
       snapOn: true,
@@ -339,7 +343,7 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
           const info = await api.openSet(path);
           set({
             setInfo: info, kitchens: await api.kitchens(), kitchen: null, map: null, past: [], future: [], edits: 0,
-            selectedFront: null, selectedLine: null, lastMove: null, finished: false, agentMap: null, inspect: null,
+            selectedFront: null, selectedLine: null, selectedOpenBay: null, lastMove: null, finished: false, agentMap: null, inspect: null,
             busy: false,
             message: { code: 'info.setOpened', params: { name: info.name, n: info.kitchens, made: info.made_maps ?? 0 } },
           });
@@ -479,7 +483,8 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
         const next = clearFills(map, selectedFront);
         if (next !== map) commit(next, 'fill', { target: [selectedFront], detail: { cleared: true } }, { lastFill: null });
       },
-      selectFront: (id) => set({ selectedFront: id, selectedLine: null, ...(id ? {} : { inspect: null }) }),
+      selectFront: (id) => set({ selectedFront: id, selectedLine: null, ...(id ? { selectedOpenBay: null } : { inspect: null }) }),
+      pickOpenBay: (id) => set({ selectedOpenBay: id, ...(id ? { selectedFront: null, selectedLine: null, inspect: null } : {}) }),
       selectLine: (name) => set({ selectedLine: name }),
 
       previewDrag(d, delta) {
@@ -840,7 +845,7 @@ export function createEditorStore(api: Api, now: () => number = () => Date.now()
         const next = setOpenBayAnswer(map, id, answer);
         if (next === map) return;
         commit(next, 'open_bay', { target: [id], detail: { open_bay: answer } },
-          answer === 'front' ? { tool: 'add', selectedFront: null, selectedLine: null } : {});
+          answer === 'front' ? { tool: 'add', selectedFront: null, selectedLine: null, selectedOpenBay: null } : { selectedOpenBay: null });
       },
 
       setGlassInclude(on) {

@@ -9,6 +9,9 @@ import sys
 import unittest
 from unittest import mock
 
+import cv2
+import numpy as np
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from cloud.mapdoc import validate_map  # noqa: E402
@@ -24,8 +27,10 @@ def plinth_rep(plinths):
     return {"steps": [{"rule": "plinth_rule", "runs": [], "plinths": plinths}]}
 
 
-END_BAY = {"id": "PL1", "parts": ["F5"], "corner": [False, False],
-           "ends": [{"action": "kept", "open_bay": {"from_px": 12.0, "to_px": 80.5}}, {"action": "kept"}]}
+# the synthetic kitchen with its left base door F5 left open (taken off the agent map) and PL1 running on under that
+# space to x 100: the open bay is x 112-290 (F6 / F8 start at 301), as tall as the run's door F7
+END_BAY = {"id": "PL1", "parts": ["F7"], "corner": [False, False],
+           "ends": [{"action": "kept", "open_bay": {"from_px": 12.0, "to_px": 190.0}}, {"action": "kept"}]}
 LINE_BAY = [{"id": "PL1", "parts": ["F5"], "corner": [False, True],
              "ends": [{"action": "kept"}, {"action": "line_bay", "px": 140.2, "share": 0.95, "joint": "end", "to": "next"}]},
             {"id": "PL2", "parts": ["F7"], "corner": [True, False],
@@ -36,7 +41,7 @@ LINE_BAY = [{"id": "PL1", "parts": ["F5"], "corner": [False, True],
 class TestOpenBays(unittest.TestCase):
     def test_end_open_bay_is_listed(self):
         self.assertEqual(open_bays(plinth_rep([END_BAY])),
-                         [{"plinth": "PL1", "side": 0, "kind": "end", "from_px": 12.0, "to_px": 80.5, "parts": ["F5"]}])
+                         [{"plinth": "PL1", "side": 0, "kind": "end", "from_px": 12.0, "to_px": 190.0, "parts": ["F7"]}])
 
     def test_line_bay_listed_once(self):          # the joint is in both plinths' ends: one bay, from the first one
         self.assertEqual(open_bays(plinth_rep(LINE_BAY)),
@@ -58,7 +63,9 @@ class TestOpenBays(unittest.TestCase):
 class TestStepInfo(unittest.TestCase):
     def setUp(self):
         self.img = kitchen_with_handles()
-        self.m = validate_map(agent_map(self.img))
+        m = agent_map(self.img)
+        m["fronts"] = [f for f in m["fronts"] if f["id"] != "F5"]          # an open bay at x 100-300
+        self.m = validate_map(m)
 
     def _apply_with(self, plinths):
         st = PlinthStep()
@@ -66,6 +73,8 @@ class TestStepInfo(unittest.TestCase):
 
         def run(doc, img):
             new, rep = real(doc, img)
+            pl = next(f for f in new["fronts"] if is_plinth(f))
+            new["lines"][pl["sides"][3]] = [[100.0, 0.0], [100.0, 1000.0]]     # the plinth runs on under the bay
             for s in rep["steps"]:
                 if s.get("rule") == "plinth_rule":
                     s["plinths"] = copy.deepcopy(plinths)
@@ -78,7 +87,7 @@ class TestStepInfo(unittest.TestCase):
         new, info = self._apply_with([END_BAY])
         self.assertNotIn("open_bays", info0)
         self.assertNotIn("open_bay_hints", base)
-        self.assertEqual(info["open_bays"], [{"plinth": "PL1", "side": 0, "kind": "end", "from_px": 12.0, "to_px": 80.5, "parts": ["F5"]}])
+        self.assertEqual(info["open_bays"], [{"plinth": "PL1", "side": 0, "kind": "end", "from_px": 12.0, "to_px": 190.0, "parts": ["F7"]}])
         self.assertEqual(len(new["open_bay_hints"]), 1)
         self.assertEqual({k: v for k, v in new.items() if k != "open_bay_hints"}, base)   # flag only: no geometry change
         self.assertEqual(info["added"], info0["added"])
@@ -93,7 +102,8 @@ class TestStepInfo(unittest.TestCase):
         x_left = float(pl[0][0])
         (x0, _y0), (x1, _y1), (bx1, by1), (bx0, by0) = h["quad"]
         self.assertGreater(x0, x_left)                       # from_px .. to_px in from the plinth's left end
-        self.assertLess(x1 - x0, 80.5 - 12.0 + 0.5)
+        self.assertAlmostEqual(x0, x_left + 12.0, delta=0.2)
+        self.assertAlmostEqual(x1, x_left + 190.0, delta=0.2)
         self.assertAlmostEqual(by0, float(pl[0][1] + (x0 - pl[0][0]) * (pl[1][1] - pl[0][1]) / (pl[1][0] - pl[0][0])), delta=0.2)
 
     def test_appliance_bay_never_flagged(self):          # CTO condition (1): dishwasher / oven / fridge bay
@@ -112,6 +122,27 @@ class TestStepInfo(unittest.TestCase):
                              "AP_l": [[2, 0], [2, 1000]], "AP_r": [[30, 0], [30, 1000]]})
         far["fronts"].append({"id": "AP", "type": "appliance", "kind": "appliance", "sides": ["AP_t", "AP_r", "AP_b", "AP_l"]})
         self.assertEqual(len(open_bay_hints(far, open_bays(plinth_rep([END_BAY])))), 1)
+
+    def _no_front_under(self, m, hint):
+        q = quads(m)
+        box = np.asarray(hint["quad"], np.float32)
+        for f in m["fronts"]:
+            if is_plinth(f):
+                continue
+            area, _ = cv2.intersectConvexConvex(box, np.asarray(q[f["id"]], np.float32))
+            self.assertEqual(area, 0.0, f"{hint['id']} over {f['id']}")
+
+    def test_box_never_over_a_mapped_front(self):       # owner's eye r2 (2): only the open space
+        new, _ = self._apply_with([END_BAY])
+        self._no_front_under(new, new["open_bay_hints"][0])
+        wide = dict(END_BAY, ends=[{"action": "kept", "open_bay": {"from_px": 12.0, "to_px": 300.0}}, {"action": "kept"}])
+        m = {k: v for k, v in new.items() if k != "open_bay_hints"}
+        [h] = open_bay_hints(m, open_bays(plinth_rep([wide])))          # the engine's range runs on under F6 / F8
+        self.assertLessEqual(h["quad"][1][0], 301.0)                     # cut at F6's side
+        self._no_front_under(m, h)
+        under = dict(END_BAY, ends=[{"action": "kept", "open_bay": {"from_px": 150.0, "to_px": 450.0}}, {"action": "kept"}])
+        self.assertEqual(open_bay_hints(m, open_bays(plinth_rep([under]))), [])   # mostly mapped fronts: no question
+
 
 
 QUAD = [[100.0, 200.0], [160.0, 200.0], [160.0, 300.0], [100.0, 300.0]]

@@ -39,6 +39,7 @@ export interface DrawInput {
   addPts: Pt[];               // corners tapped so far for a new front (image px)
   photo: PhotoSize | null;    // parts beyond it are drawn dashed (estimated, not seen)
   toCheck: Set<string>;       // parts the carpenter still has to confirm (shown with "?")
+  openBayPicked?: string | null;   // T-160 r2: this open-bay box stands out (thicker, light fill), the others fade
   focus?: string | null;      // D-80 inspect: only this front is drawn in full; neighbours dashed and faint
   label: (f: Front) => string;
   /** The front's short name (shown alone when the full label does not fit the front, T-111 r2). */
@@ -234,15 +235,21 @@ export function draw(ctx: CanvasRenderingContext2D, w: number, h: number, dpr: n
     ctx.fillText(tag, tx + 5, ty);
   }
 
-  // T-160 open bay to confirm (a hint, never a part): a dashed amber outline, no fill, until the carpenter answers
+  // T-160 open bay to confirm (a hint, never a part): a dashed amber outline, no fill, until the carpenter answers.
+  // r2: the picked one stands out (thicker, light amber fill); the others fade while one is picked
   if (!d.preview && !d.focus) {
+    const picked = d.openBayPicked ?? null;
     for (const h of openBaysToCheck(map)) {
+      const on = picked === h.id;
       path(openBayQuad(h));
-      ctx.setLineDash([10, 6]);
-      ctx.lineWidth = 2.5;
+      ctx.save();
+      if (picked && !on) ctx.globalAlpha = 0.35;
+      if (on) { ctx.fillStyle = 'rgba(245,158,11,0.22)'; ctx.fill(); }
+      ctx.setLineDash(on ? [] : [10, 6]);
+      ctx.lineWidth = on ? 4.5 : 2.5;
       ctx.strokeStyle = '#f59e0b';
       ctx.stroke();
-      ctx.setLineDash([]);
+      ctx.restore();
     }
   }
 

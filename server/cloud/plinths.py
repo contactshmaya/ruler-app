@@ -15,6 +15,7 @@ seam_gaps entry whose "at" is the new line and gap_px <= SEAM_GAP_CAP_PX. Anythi
 Version-agnostic: whatever engine/plinth.py is copied in (T-082: Ruler 36d5bda), the step only calls post_map.
 """
 import copy
+import math
 import logging
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 
@@ -155,6 +156,42 @@ def _overlap(a0, a1, b0, b1):
     return max(0.0, min(a1, b1) - max(a0, b0))
 
 
+OPEN_BAY_FREE = 0.5              # T-160 r2: the open part left beside mapped fronts must be >= this share of the bay
+
+
+def _free_box(x0, x1, ytop, ybot, mapped):
+    """T-160 r2 (owner's eye): the bay box covers only open space. A mapped part whose middle lies above the box lowers
+    its top to the part's bottom; a part beside it (middle inside the box's height) cuts its x range. Returns the widest
+    open x range (x0, x1, top) or None when less than OPEN_BAY_FREE of the bay's width is left (the bay is mapped)."""
+    boxes = [(*_x_span(q), float(np.min(q[:, 1])), float(np.max(q[:, 1]))) for q in mapped]
+    top = ytop
+    for bx0, bx1, by0, by1 in boxes:
+        if _overlap(x0, x1, bx0, bx1) > 0 and (by0 + by1) / 2 < ytop and by1 > top:
+            top = by1
+    if ybot - top <= 1.0:
+        return None
+    free = [(x0, x1)]
+    for bx0, bx1, by0, by1 in boxes:
+        if _overlap(top, ybot, by0, by1) <= 0 or (by0 + by1) / 2 < ytop:
+            continue
+        nxt = []
+        for a, b in free:
+            if bx1 <= a or bx0 >= b:
+                nxt.append((a, b))
+                continue
+            if bx0 > a:
+                nxt.append((a, bx0))
+            if bx1 < b:
+                nxt.append((bx1, b))
+        free = nxt
+    if not free:
+        return None
+    a, b = max(free, key=lambda r: r[1] - r[0])
+    if b - a < OPEN_BAY_FREE * (x1 - x0):
+        return None
+    return a, b, top
+
+
 def open_bay_hints(doc, bays, img_h=None):
     """T-160: the open bays as map hints `{id, plinth, kind, quad}` (quad [top-left, top-right, bottom-right,
     bottom-left] in photo px: the bay's width on the plinth's top line, as tall as the plinth's own parts). A preview to
@@ -170,6 +207,7 @@ def open_bay_hints(doc, bays, img_h=None):
     except Exception:                                               # noqa: BLE001 - a hint never fails the job
         return []
     fronts = doc.get("fronts", [])
+    mapped = [qs[f["id"]] for f in fronts if f["id"] in qs and not is_plinth(f)]
     blockers = [qs[f["id"]] for f in fronts if f["id"] in qs and not is_plinth(f)
                 and ("appliance" in (f.get("type"), f.get("kind")) or "opening" in (f.get("type"), f.get("kind")))]
     out = []
@@ -200,8 +238,7 @@ def open_bay_hints(doc, bays, img_h=None):
         hs = [float(np.max(qs[i][:, 1]) - np.min(qs[i][:, 1])) for i in b.get("parts") or [] if i in qs]
         h = float(np.median(hs)) if hs else (0.25 * img_h if img_h else 0.0)
         y0, y1 = top_y(x0), top_y(x1)
-        quad = [[x0, y0 - h], [x1, y1 - h], [x1, y1], [x0, y0]]
-        if not all(np.isfinite(v) for p in quad for v in p) or h <= 0:
+        if not all(np.isfinite(v) for v in (x0, x1, y0, y1)) or h <= 0:
             continue
         ytop, ybot = min(y0, y1) - h, max(y0, y1)
         covered = False
@@ -213,8 +250,18 @@ def open_bay_hints(doc, bays, img_h=None):
                 break
         if covered:
             continue
-        out.append({"id": f"OB{len(out) + 1}", "plinth": b["plinth"], "kind": b["kind"],
-                    "quad": [[round(x, 1), round(y, 1)] for x, y in quad]})
+        box = _free_box(x0, x1, ytop, ybot, mapped)       # r2: only the open space, never over a mapped front
+        if box is None:
+            continue
+        fx0, fx1, ftop = box
+        quad = [[fx0, max(top_y(fx0) - h, ftop)], [fx1, max(top_y(fx1) - h, ftop)], [fx1, top_y(fx1)], [fx0, top_y(fx0)]]
+        quad = [[math.ceil(quad[0][0] * 10) / 10, math.ceil(quad[0][1] * 10) / 10],
+                [math.floor(quad[1][0] * 10) / 10, math.ceil(quad[1][1] * 10) / 10],
+                [math.floor(quad[2][0] * 10) / 10, round(quad[2][1], 1)],
+                [math.ceil(quad[3][0] * 10) / 10, round(quad[3][1], 1)]]
+        if quad[1][0] - quad[0][0] <= 1.0 or quad[3][1] - quad[0][1] <= 1.0:
+            continue
+        out.append({"id": f"OB{len(out) + 1}", "plinth": b["plinth"], "kind": b["kind"], "quad": quad})
     return out
 
 

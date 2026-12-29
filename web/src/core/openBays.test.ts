@@ -6,7 +6,7 @@ import en from '../../messages/en.json';
 import he from '../../messages/he.json';
 import js from '../../../schema/map.schema.json';
 import type { Api, MapSource } from './api';
-import { openBayQuad, openBaysToCheck, setOpenBayAnswer } from './openBays';
+import { openBayNear, openBayQuad, openBaysToCheck, setOpenBayAnswer } from './openBays';
 import { parseMap, type MapSpec } from './schema';
 import { createEditorStore, whenSaved } from './store';
 
@@ -92,15 +92,38 @@ describe('T-160 open bays', () => {
     expect(s.getState().map!.open_bay_hints![1]!.answer).toBe('front');
   });
 
+  it('r2: each item names its place by the neighbouring front; picking one is not a map edit', async () => {
+    expect(openBayNear(MAP, MAP.open_bay_hints![0]!)).toBe('D');            // D (x 0-100) is level with OB1 (x 100-160)
+    const two: MapSpec = { ...MAP, lines: { ...MAP.lines, E: [[500, 0], [500, 300]], F: [[600, 0], [600, 300]] },
+      fronts: [...MAP.fronts, { id: 'E', type: 'front', kind: 'drawer', sides: ['T', 'F', 'B', 'E'] }] };
+    expect(openBayNear(two, two.open_bay_hints![1]!)).toBe('E');            // OB2 (x 400-460) is nearer E than D
+    expect(openBayNear({ lines: {}, fronts: [] }, MAP.open_bay_hints![0]!)).toBeNull();
+    const { s, saved } = await opened();
+    const past = s.getState().past.length;
+    s.getState().pickOpenBay('OB2');
+    expect(s.getState().selectedOpenBay).toBe('OB2');
+    expect(s.getState().past.length).toBe(past);
+    s.getState().selectFront('D');
+    expect(s.getState().selectedOpenBay).toBeNull();
+    s.getState().pickOpenBay('OB1');
+    expect(s.getState().selectedFront).toBeNull();
+    s.getState().answerOpenBay('OB1', 'open');
+    expect(s.getState().selectedOpenBay).toBeNull();
+    await whenSaved(s);
+    expect(saved).toHaveLength(1);                                           // only the answer was saved
+  });
+
   it('approved wording (CTO 12-29), he + en', () => {
-    const k = (m: typeof en) => [m.check.openBay, m.openBay.front, m.openBay.open, m.openBay.note];
+    const k = (m: typeof en) => [m.check.openBay, m.openBay.front, m.openBay.open, m.openBay.note, m.openBay.place];
     expect(k(en)).toEqual([
       'Open space with a toe kick under it: missing front?', "Missing front: I'll draw it", 'Open on purpose: leave it',
       'Preview: in the photo the toe kick runs on under this space, so a front may be missing here. Not a measurement.',
+      'next to front {{name}}',
     ]);
     expect(k(he)).toEqual([
       'חלל פתוח עם צוקל מתחתיו: חסרה חזית?', 'חסרה חזית: אסמן אותה', 'פתוח בכוונה: להשאיר',
       'תצוגה מקדימה: בתמונה הצוקל ממשיך מתחת לחלל הזה, אז אולי חסרה כאן חזית. זו לא מדידה.',
+      'ליד חזית {{name}}',
     ]);
   });
 });
