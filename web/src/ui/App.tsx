@@ -728,7 +728,7 @@ export function EditorScreen({ api, store, edition, onBack, title, extra, lean =
                     role="group" aria-label={t('check.openBay')} data-open-bay={h.id} data-picked={picked ? '' : undefined}>
                     <button type="button" aria-pressed={picked} onClick={() => s.pickOpenBay(picked ? null : h.id)}
                       className="min-h-11 rounded px-1 text-start font-medium">
-                      {t('check.openBay')}{near && <> · <span>{t('openBay.place', { name: idOf(near) })}</span></>}
+                      {t('check.openBay')}{near && <> <span className="whitespace-nowrap">· {t('openBay.place', { name: idOf(near) })}</span></>}
                     </button>
                     <span className="text-slate-300">{t('openBay.note')}</span>
                     <div className="flex flex-wrap gap-1.5">

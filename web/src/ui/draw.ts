@@ -236,7 +236,7 @@ export function draw(ctx: CanvasRenderingContext2D, w: number, h: number, dpr: n
   }
 
   // T-160 open bay to confirm (a hint, never a part): a dashed amber outline, no fill, until the carpenter answers.
-  // r2: the picked one stands out (thicker, light amber fill); the others fade while one is picked
+  // r2: the picked one stands out (thicker, light orange fill); the others fade while one is picked
   if (!d.preview && !d.focus) {
     const picked = d.openBayPicked ?? null;
     for (const h of openBaysToCheck(map)) {
@@ -244,7 +244,7 @@ export function draw(ctx: CanvasRenderingContext2D, w: number, h: number, dpr: n
       path(openBayQuad(h));
       ctx.save();
       if (picked && !on) ctx.globalAlpha = 0.35;
-      if (on) { ctx.fillStyle = 'rgba(245,158,11,0.22)'; ctx.fill(); }
+      if (on) { ctx.fillStyle = 'rgba(251,146,60,0.12)'; ctx.fill(); }   // a light tint of the orange #fb923c (not the drawers' amber)
       ctx.setLineDash(on ? [] : [10, 6]);
       ctx.lineWidth = on ? 4.5 : 2.5;
       ctx.strokeStyle = '#f59e0b';
