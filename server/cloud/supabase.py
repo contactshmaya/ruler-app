@@ -306,6 +306,22 @@ class SupabaseRepo:
             row.pop(k)
         self.c.update("jobs", {"id": eq(job.id), "user_id": eq(job.user_id)}, row)
 
+    def set_job_result_key(self, user_id, job_id, key, value, tries=3):
+        """T-163: compare-and-set on the result column only, in one statement - PATCH jobs SET result = (what was read
+        + this key) WHERE id AND user_id AND status = 'done' AND result = (what was read). Postgres compares (jsonb
+        equality) and writes together, so a write made to the job after our read makes the PATCH match no row and we
+        read again; no other column is sent. No migration: same table, same secret-key path as update_job."""
+        for _ in range(tries):
+            cur = self.get_job(user_id, job_id)
+            if cur is None or cur.status != "done":
+                return False
+            old = cur.result
+            flt = {"id": eq(job_id), "user_id": eq(user_id), "status": eq("done"),
+                   "result": "is.null" if old is None else eq(json.dumps(old, separators=(",", ":"), sort_keys=True))}
+            if self.c.update("jobs", flt, {"result": {**(old or {}), key: value}}):
+                return True
+        return False
+
     # -- T-025: delete a photo / a job (rows; the API deletes the files first)
     def delete_photo(self, user_id, photo_id):
         if self.get_photo(user_id, photo_id) is None:

@@ -218,6 +218,11 @@ class Repo(Protocol):
     def job_by_request(self, user_id: str, kind: str, request_id: str) -> Job | None: ...
     def get_job(self, user_id: str, job_id: str) -> Job | None: ...
     def update_job(self, job: Job) -> None: ...
+    def set_job_result_key(self, user_id: str, job_id: str, key: str, value) -> bool:
+        """T-163: set ONE key of a finished (done) job's result and nothing else: no other key, column or status is
+        written, and a write made to the job meanwhile is never lost (key-level merge / compare-and-set). False when
+        the job is gone, not done or kept changing."""
+        ...
     def auto_map_jobs(self, user_id: str, photo_id: str) -> list[Job]:
         """Every automatic-map job of this photo (any status), for the D-151 grace rule."""
         ...
@@ -434,6 +439,14 @@ class InMemoryRepo:
         with self._lock:
             if job.id in self._jobs and self._jobs[job.id].user_id == job.user_id:
                 self._jobs[job.id] = copy.deepcopy(job)
+
+    def set_job_result_key(self, user_id, job_id, key, value):
+        with self._lock:                                 # one key merged under the lock: nothing else is written
+            j = self._jobs.get(job_id)
+            if j is None or j.user_id != user_id or j.status != "done":
+                return False
+            j.result = {**(j.result or {}), key: copy.deepcopy(value)}
+            return True
 
     def _drop_photos(self, ids):
         for pid in ids:

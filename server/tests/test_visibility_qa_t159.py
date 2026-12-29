@@ -89,10 +89,20 @@ class TestBleedRefusalUnchanged(unittest.TestCase):
             self.assertNotIn("visibility_log", t, rel)
         t = (SERVER / "cloud" / "jobs.py").read_text(encoding="utf-8")
         self.assertEqual(t.count("visibility_log("), 1)
-        self.assertLess(t.index("bleed_pct = assert_no_bleed(img, out, mask)"), t.index("visibility_log(job.id"))
-        self.assertLess(t.index("raise JobFailed(ApiError(\"RENDER_QA_FAILED\"))"), t.index("visibility_log(job.id"))
         self.assertIn("import submit_report as visibility_log", t)          # r3: handed to the background worker
-        self.assertLess(t.index("visibility_log(job.id"), t.index("        return res", t.index("def _render(")))
+        # T-163 (CTO condition 1): _render only collects the step-1 arrays after the bleed refusal passed; _run hands
+        # them to the worker after the job's final save, and only for a done job
+        r = t.index("def _render(")
+        got = t.index("vis.append((img, doc, step1_out, mask", r)
+        self.assertLess(t.index("bleed_pct = assert_no_bleed(img, out, mask)", r), got)
+        self.assertLess(t.index("raise JobFailed(ApiError(\"RENDER_QA_FAILED\"))", r), got)
+        self.assertLess(got, t.index("        return res", r))
+        run = t.index("def _run(")
+        save = t.index("        self.repo.update_job(job)\n", t.index("job.finished_at = self.clock()", run))
+        call = t.index("visibility_log(job.id", run)
+        self.assertLess(save, call)
+        self.assertLess(t.index('if job.status == "done" and vis:', run), call)
+        self.assertLess(call, t.index("def _save_visibility(", run))
 
 
 def _scene(rim_px=0, hole_px=0, contrast=True):
@@ -190,7 +200,9 @@ class TestReportOnlyInJob(sp.TestStraightenPreview):
 
     @staticmethod
     def same(j):
-        return {k: v for k, v in j["result"].items() if "url" not in k and "path" not in k}
+        # T-163: result.visibility is the check's own stored report (tests/test_visibility_countable_t163.py); every
+        # other key of the result must stay the same
+        return {k: v for k, v in j["result"].items() if "url" not in k and "path" not in k and k != "visibility"}
 
     def test_failing_or_crashing_check_never_touches_the_job(self):
         """r3: a check that fails the rule, raises, or is still running when the job ends: same status and result."""

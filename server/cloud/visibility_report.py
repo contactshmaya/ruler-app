@@ -160,7 +160,28 @@ def log_report(job_id, image_bgr, map_doc, out, mask, worktop=(None, ())):
     strip = ",".join(f"{k}:{v}" for k, v in sorted(summ.get("worktop_strip_px", {}).items())) or "-"
     log.info("job %s visibility report-only: %d/%d fronts pass, max rim %s pt, %d ms, worktop strip left out %s; %s",
              job_id, summ["pass"], summ["fronts"], summ["max_rim_pt"], ms, strip, fronts)
-    return {**summ, "ms": ms}
+    return {**summ, "ms": ms, "worst_cov_pct": min((r["coverage_pct"] for r in rows), default=None)}
+
+
+def visibility_numbers(summary):
+    """T-163 (CTO condition 3): the numbers stored as jobs.result.visibility - numbers only, no ids, names, paths or
+    URLs: {pass, fronts, worst_cov_pct, worst_rim_pt, ms}, or {"skipped": "busy"} for a check dropped because one was
+    running. None (nothing stored) for anything else, e.g. a check that crashed or was not measured."""
+    if summary == SKIPPED_BUSY:
+        return dict(SKIPPED_BUSY)
+    if not isinstance(summary, dict):
+        return None
+    try:
+        fronts, passed = int(summary["fronts"]), int(summary["pass"])
+        cov = summary.get("worst_cov_pct")
+        return {"pass": passed == fronts, "fronts": fronts,
+                "worst_cov_pct": None if cov is None else round(float(cov), 2),
+                "worst_rim_pt": round(float(summary["max_rim_pt"]), 2), "ms": int(summary["ms"])}
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+SKIPPED_BUSY = {"skipped": "busy"}
 
 
 LOW_PRIORITY_NICE = 10
@@ -193,23 +214,30 @@ class _Worker:
         self.dropped = 0
         self.fn = log_report
 
-    def submit(self, job_id, image_bgr, map_doc, out, mask, worktop=(None, ())) -> bool:
+    def submit(self, job_id, image_bgr, map_doc, out, mask, worktop=(None, ()), on_done=None) -> bool:
+        """T-163: `on_done(summary)` (optional) gets the check's summary on the worker thread when it ends (None when
+        it was not measured or crashed), or SKIPPED_BUSY at once when the check is dropped. Its errors are logged."""
         if not self._slot.acquire(blocking=False):
             self.dropped += 1
             log.info("job %s visibility report-only: dropped (a check is running), %d dropped so far", job_id,
                      self.dropped)
+            _call(on_done, job_id, SKIPPED_BUSY)
             return False
         self._idle.clear()
         held = [image_bgr, map_doc, out, mask, worktop]
 
         def run():
+            summ = None
             try:
                 lower_priority()
-                self.fn(job_id, *held)
+                summ = self.fn(job_id, *held)
             except BaseException as e:                   # noqa: BLE001 - log_report never raises; belt and braces
                 log.warning("job %s visibility report-only: not measured (%s)", job_id, type(e).__name__)
             finally:
                 held.clear()                             # free the arrays as soon as the check is done
+            try:
+                _call(on_done, job_id, summ)             # T-163: store the numbers (still on this thread, slot held)
+            finally:
                 self._idle.set()
                 self._slot.release()
         try:
@@ -227,14 +255,23 @@ class _Worker:
         return self._idle.wait(timeout)
 
 
+def _call(on_done, job_id, summary) -> None:
+    if on_done is None:
+        return
+    try:
+        on_done(summary)
+    except BaseException as e:                           # noqa: BLE001 - report only: a failed store changes nothing
+        log.warning("job %s visibility report-only: not stored (%s)", job_id, type(e).__name__)
+
+
 WORKER = _Worker()
 
 
-def submit_report(job_id, image_bgr, map_doc, out, mask, worktop=(None, ())) -> bool:
+def submit_report(job_id, image_bgr, map_doc, out, mask, worktop=(None, ()), on_done=None) -> bool:
     """The render job's entry (T-159 r3): hands the check to the background worker and returns at once. T-162: `worktop`
-    = worktop_from_info(the render's info)."""
-    return WORKER.submit(job_id, image_bgr, map_doc, out, mask, worktop)
+    = worktop_from_info(the render's info). T-163: `on_done` stores the numbers (see _Worker.submit)."""
+    return WORKER.submit(job_id, image_bgr, map_doc, out, mask, worktop, on_done)
 
 
-__all__ = ["VISIBILITY_DEFAULTS", "WORKER", "log_report", "submit_report", "measure", "qa_fronts", "qa_occluders",
-           "worktop_from_info", "leave_out_strip"]
+__all__ = ["VISIBILITY_DEFAULTS", "WORKER", "SKIPPED_BUSY", "log_report", "submit_report", "measure", "qa_fronts",
+           "qa_occluders", "worktop_from_info", "leave_out_strip", "visibility_numbers"]

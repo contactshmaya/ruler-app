@@ -20,6 +20,7 @@ import numpy as np
 from engine.qa import BleedError, assert_no_bleed
 from .visibility_report import worktop_from_info
 from .visibility_report import submit_report as visibility_log
+from .visibility_report import visibility_numbers
 
 from .diag import describe
 from .errors import ApiError
@@ -155,8 +156,9 @@ class JobRunner:
         job.status, job.started_at, job.attempts = "running", self.clock(), job.attempts + 1
         self.repo.update_job(job)
         t0 = time.time()
+        vis: list = []                                   # T-163: the render's report-only check, started after the save
         try:
-            job.result = (self._auto_map if job.kind == "auto_map" else self._render)(job)
+            job.result = self._auto_map(job) if job.kind == "auto_map" else self._render(job, vis)
             job.status = "done"
         except JobFailed as e:
             job.status, job.error = "failed", _err(e.err)
@@ -168,6 +170,30 @@ class JobRunner:
         self.repo.update_job(job)
         log.info("job %s kind=%s status=%s reason=%s ms=%d", job.id, job.kind, job.status,
                  (job.error or {}).get("reason"), int(1000 * (time.time() - t0)))
+        if job.status == "done" and vis:
+            # T-159 r3 / T-163 (CTO condition 1): Ruler's on-screen visibility rule, REPORT ONLY, handed to the background
+            # worker only AFTER the job's final save above, so that save can never overwrite the stored report. Its
+            # numbers go into result.visibility alone (key-level write, Repo.set_job_result_key); nothing here can
+            # change the job's status or the render the user got.
+            try:
+                visibility_log(job.id, *vis[0], on_done=functools.partial(self._save_visibility, job.user_id, job.id))
+            except Exception as e:                                   # noqa: BLE001 - report only
+                log.warning("job %s visibility report-only: not started (%s)", job.id, type(e).__name__)
+        vis.clear()                                                  # the arrays are not kept on this thread
+
+    def _save_visibility(self, user_id: str, job_id: str, summary) -> None:
+        """T-163: store the report-only check's numbers as result.visibility (numbers only, D-236: the sim's runner
+        writes to its own in-memory repo). Never raises; a failed or late write changes nothing else of the job."""
+        v = visibility_numbers(summary)
+        if v is None:
+            return
+        try:
+            ok = self.repo.set_job_result_key(user_id, job_id, "visibility", v)
+        except Exception as e:                                       # noqa: BLE001 - report only
+            log.warning("job %s visibility report-only: not stored (%s)", job_id, type(e).__name__)
+            return
+        if not ok:
+            log.info("job %s visibility report-only: not stored (job changed or gone)", job_id)
 
     def _photo(self, job: Job):
         photo = self.repo.get_photo(job.user_id, job.photo_id)
@@ -243,7 +269,7 @@ class JobRunner:
         look = {k: job.params[k] for k in ("style", "handles") if job.params.get(k)}
         return functools.partial(self.render_engine.render, **look) if look else self.render_engine.render
 
-    def _render(self, job: Job) -> dict:
+    def _render(self, job: Job, vis: list | None = None) -> dict:
         photo, img = self._photo(job)
         ver = job.params.get("map_version")
         mv = (self.repo.get_map(job.user_id, photo.id, ver) if ver else self.repo.latest_map(job.user_id, photo.id))
@@ -313,9 +339,11 @@ class JobRunner:
             res.update({"bleed_pct": None, "step1_bleed_pct": bleed_pct, "mode": "straighten", "shown": bool(info.get("shown")),
                         "reason_code": info.get("reason_code"), **({"stub": True} if info.get("stub") else {})})
         # T-159 r3 (CTO decisions b + r3): Ruler's on-screen visibility rule, REPORT ONLY, on the step-1 arrays the bleed
-        # refusal passed. Handed to a background worker after the result is built: the job does not wait for it; at most
-        # one check at a time, dropped when busy; logs ids and numbers, never refuses, never changes the result.
-        visibility_log(job.id, img, doc, step1_out, mask, worktop_from_info(render_info))   # T-162: its own band
+        # refusal passed. T-163: only collected here; _run hands it to the background worker after the job's final
+        # save: the job does not wait for it; at most one check at a time, dropped when busy; never refuses, never
+        # changes the result the user got.
+        if vis is not None:
+            vis.append((img, doc, step1_out, mask, worktop_from_info(render_info)))   # T-162: its own band
         return res
 
 
